@@ -4486,6 +4486,22 @@ body{
 .cc-widget .cc-w-num{ font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:22px; font-weight:600; color:var(--w-color,var(--ochre)); line-height:1; }
 .cc-widget .cc-w-label{ font-size:10.5px; color:rgba(42,36,16,0.55); margin-top:4px; }
 
+.cc-day[data-key]{ cursor:pointer; }
+.cc-day[data-key]:focus-visible{ outline:2px solid var(--gold-deep); outline-offset:2px; }
+.cc-day.is-selected{ background:#FFF1C9; color:var(--ink); font-weight:600; box-shadow:0 0 0 2px var(--ochre), 0 6px 14px -8px rgba(120,90,20,0.40); }
+.cc-day.has-activity[data-key]:hover{ cursor:pointer; }
+.cc-detail{ position:relative; z-index:1; margin-top:16px; padding:14px 16px 12px; border-radius:16px; background:rgba(255,255,255,0.78); border:1px solid rgba(0,0,0,0.06); box-shadow:0 6px 14px -10px rgba(120,90,20,0.20); }
+.cc-dd-head{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:8px; font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:14.5px; font-weight:600; color:var(--ink); }
+.cc-dd-count{ font-family:'JetBrains Mono', monospace; font-size:10.5px; font-weight:600; color:rgba(42,36,16,0.5); text-transform:uppercase; letter-spacing:0.3px; white-space:nowrap; }
+.cc-dd-empty{ margin:2px 0 4px; font-size:12.5px; color:rgba(42,36,16,0.5); }
+.cc-dd-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
+.cc-dd-list li{ display:grid; grid-template-columns:auto auto 1fr auto; align-items:center; gap:8px; padding:8px 0; border-top:1px dashed rgba(0,0,0,0.07); font-size:13px; color:var(--ink); }
+.cc-dd-list li:first-child{ border-top:0; }
+.cc-dd-list .cc-dot{ width:8px; height:8px; border-radius:50%; background:var(--d); display:inline-block; }
+.cc-dd-kind{ font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:600; letter-spacing:0.3px; text-transform:uppercase; color:rgba(42,36,16,0.5); }
+.cc-dd-title{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cc-dd-time{ font-size:11.5px; color:rgba(42,36,16,0.5); white-space:nowrap; }
+
 /* ---------- Add-course modal (same visual language as the tutor
    page's subject-name modal, duplicated here since this page is a
    separate srcdoc document and can't share the tutor page's styles) --- */
@@ -4841,7 +4857,7 @@ html,body{ height:100%; overflow:hidden; }
             <span class="cc-head-icon">🗓️</span>
             <div>
               <h3 id="cc-month-label">Month Year</h3>
-              <p>Days you showed up for this course</p>
+              <p>Tap a day to see the work you did</p>
             </div>
           </div>
           <div class="cc-nav">
@@ -4852,6 +4868,7 @@ html,body{ height:100%; overflow:hidden; }
         </div>
         <div class="cc-weekdays"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
         <div class="cc-grid" id="cc-grid"></div>
+        <div class="cc-detail" id="cc-day-detail" aria-live="polite"></div>
         <div class="cc-legend">
           <span><i class="cc-dot" style="--d:var(--ochre)"></i>Lesson</span>
           <span><i class="cc-dot" style="--d:var(--sage)"></i>Quiz</span>
@@ -5611,51 +5628,149 @@ html,body{ height:100%; overflow:hidden; }
      course's subject and buckets them by calendar day, then renders
      a decorated month grid (colored dots + count badge per active
      day) plus a row of small stat widgets underneath. */
-  let ccActivity = {};        // 'YYYY-M-D' -> {lessons,quizzes,summaries,notes}
+  let ccActivity = {};        // 'YYYY-M-D' -> {lessons,quizzes,summaries,notes} for the open course
+  let ccDetails = {};         // 'YYYY-M-D' -> [{k,id,title,subject,at}] newest first, for the open course
   let ccViewDate = new Date(); // month currently shown
+  let ccSelectedKey = null;    // day whose work is listed under the grid
+  let ccUserPicked = false;    // true once the person taps a day themselves (so a refresh never moves it)
+  let ccReq = 0;               // guards against a slow load landing on a different course
+  const CC_KINDS = {
+    lesson:  { field:'lessons',   label:'Lesson',  color:'var(--ochre)',     fallback:'Untitled lesson' },
+    quiz:    { field:'quizzes',   label:'Quiz',    color:'var(--sage)',      fallback:'Untitled quiz' },
+    summary: { field:'summaries', label:'Summary', color:'var(--gold-deep)', fallback:'Untitled summary' },
+    note:    { field:'notes',     label:'Note',    color:'var(--brick)',     fallback:'Untitled note' }
+  };
 
   function ccDateKey(d){ return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
-  function ccAdd(ts, field){
-    const d = new Date(ts);
-    const key = ccDateKey(d);
-    if(!ccActivity[key]) ccActivity[key] = { lessons:0, quizzes:0, summaries:0, notes:0 };
-    ccActivity[key][field]++;
-  }
   function ccWord(n, singular, plural){ return n + ' ' + (n===1 ? singular : plural); }
 
-  async function loadCourseCalendar(name){
-    ccActivity = {};
-    ccViewDate = new Date();
-    const grid = document.getElementById('cc-grid');
-    if(grid) grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:20px;font-size:12.5px;color:rgba(42,36,16,0.5);">Loading…</div>';
-    if(!homeShellUser){ renderCourseCalendar(); renderCourseWidgets(); return; }
-    const sub = homeShellUser.sub;
+  /* The calendar is backed by a saved activity log ("activity:<sub>"): every lesson, quiz,
+     summary and note records the day it was worked on. Opening a course also folds in whatever
+     is currently saved (so older work shows up too), then the log is written back. */
+  async function ccLoadLog(sub){
+    try{
+      const r = await window.storage.get('activity:' + sub, false);
+      const o = r ? JSON.parse(r.value) : null;
+      return (o && o.days) || {};
+    }catch(e){ return {}; }
+  }
+  async function ccSaveLog(sub, days){
+    try{
+      const keys = Object.keys(days);
+      if(keys.length > 400){
+        const newest = k => Math.max.apply(null, (days[k] || []).map(e => e.at || 0).concat([0]));
+        keys.sort((a,b) => newest(b) - newest(a)).slice(400).forEach(k => { delete days[k]; });
+      }
+      await window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
+    }catch(e){ console.error('Saving activity log failed:', e); }
+  }
+  // Reads the few fields we need from the start of a saved record, so big lessons / ink notes
+  // are not fully parsed just to learn their title and date.
+  function ccMeta(raw){
+    if(typeof raw !== 'string') return null;
+    const head = raw.slice(0, 150000);
+    const str = n => { const m = head.match(new RegExp('"' + n + '":"((?:[^"\\\\]|\\\\.)*)"')); if(!m) return undefined; try{ return JSON.parse('"' + m[1] + '"'); }catch(e){ return undefined; } };
+    const num = n => { const m = head.match(new RegExp('"' + n + '":(\\d+)')); return m ? +m[1] : undefined; };
+    let m = { id:str('id'), title:str('title'), subject:str('subject'), savedAt:num('savedAt'), updatedAt:num('updatedAt'), createdAt:num('createdAt') };
+    if(!m.id || (m.savedAt === undefined && m.updatedAt === undefined && m.createdAt === undefined)){
+      try{ const o = JSON.parse(raw); m = { id:o.id, title:o.title, subject:o.subject, savedAt:o.savedAt, updatedAt:o.updatedAt, createdAt:o.createdAt }; }catch(e){ return null; }
+    }
+    return m;
+  }
+  async function ccScanRecords(sub){
+    const out = [];
     const sources = [
-      { prefix:'session:'+sub+':', field:'lessons' },
-      { prefix:'quiz:'+sub+':', field:'quizzes' },
-      { prefix:'summary:'+sub+':', field:'summaries' },
-      { prefix:'notes:'+sub+':', field:'notes' }
+      { prefix:'session:'+sub+':', k:'lesson' },
+      { prefix:'quiz:'+sub+':',    k:'quiz' },
+      { prefix:'summary:'+sub+':', k:'summary' },
+      { prefix:'notes:'+sub+':',   k:'note' }
     ];
     for(const src of sources){
       try{
-        const listResult = await window.storage.list(src.prefix, false);
-        for(const key of (listResult.keys || [])){
+        const lr = await window.storage.list(src.prefix, false);
+        for(const key of ((lr && lr.keys) || [])){
           try{
             const rec = await window.storage.get(key, false);
             if(!rec) continue;
-            const item = JSON.parse(rec.value);
-            if((item.subject || 'Unsorted') !== name) continue;
-            const ts = item.savedAt;
-            if(!ts) continue;
-            ccAdd(ts, src.field);
-          } catch(e){ /* skip corrupt entry */ }
+            const m = ccMeta(rec.value);
+            if(!m) continue;
+            const at = m.savedAt || m.updatedAt || m.createdAt;   // notes carry updatedAt, the rest savedAt
+            if(!at) continue;
+            out.push({ k:src.k, id:String(m.id || key), title:m.title || '', subject:m.subject || 'Unsorted', at:at });
+          }catch(e){ /* skip corrupt entry */ }
         }
-      } catch(e){ console.error('Loading calendar data failed:', e); }
+      }catch(e){ console.error('Loading calendar data failed:', e); }
     }
-    if(openCourseName === name){
-      renderCourseCalendar();
-      renderCourseWidgets();
-    }
+    return out;
+  }
+  function ccMergeLog(days, recs){
+    let changed = false;
+    recs.forEach(r => {
+      const dk = ccDateKey(new Date(r.at));
+      const arr = days[dk] || (days[dk] = []);
+      const ex = arr.find(x => x.k === r.k && x.id === r.id);
+      if(ex){
+        if(ex.title !== r.title || ex.subject !== r.subject){ ex.title = r.title; ex.subject = r.subject; changed = true; }
+        if(r.at > (ex.at || 0)){ ex.at = r.at; changed = true; }
+      } else {
+        arr.push({ k:r.k, id:r.id, title:r.title, subject:r.subject, at:r.at });
+        changed = true;
+      }
+    });
+    return changed;
+  }
+  function ccBuild(days, name){
+    ccActivity = {}; ccDetails = {};
+    Object.keys(days).forEach(dk => {
+      (days[dk] || []).forEach(e => {
+        if((e.subject || 'Unsorted') !== name) return;
+        const kind = CC_KINDS[e.k];
+        if(!kind) return;
+        if(!ccActivity[dk]) ccActivity[dk] = { lessons:0, quizzes:0, summaries:0, notes:0 };
+        ccActivity[dk][kind.field]++;
+        (ccDetails[dk] = ccDetails[dk] || []).push(e);
+      });
+    });
+    Object.keys(ccDetails).forEach(dk => ccDetails[dk].sort((a,b) => (b.at||0) - (a.at||0)));
+  }
+  // With nothing picked yet, show today if there is work today, otherwise the latest day with work.
+  function ccPickDefaultDay(){
+    if(ccSelectedKey) return;
+    const todayKey = ccDateKey(new Date());
+    if(ccDetails[todayKey]){ ccSelectedKey = todayKey; return; }
+    let best = null, bestAt = 0;
+    Object.keys(ccDetails).forEach(dk => { const t = ccDetails[dk][0].at || 0; if(t > bestAt){ bestAt = t; best = dk; } });
+    ccSelectedKey = best || todayKey;
+  }
+  async function ccPurgeSubject(sub, name){
+    try{
+      const days = await ccLoadLog(sub);
+      let changed = false;
+      Object.keys(days).forEach(dk => {
+        const keep = (days[dk] || []).filter(e => (e.subject || 'Unsorted') !== name);
+        if(keep.length !== (days[dk] || []).length){ changed = true; if(keep.length) days[dk] = keep; else delete days[dk]; }
+      });
+      if(changed) await ccSaveLog(sub, days);
+    }catch(e){}
+  }
+  function ccRenderAll(){ renderCourseCalendar(); renderCourseWidgets(); renderDayDetail(); }
+
+  async function loadCourseCalendar(name){
+    const myReq = ++ccReq;
+    ccActivity = {}; ccDetails = {}; ccSelectedKey = null; ccUserPicked = false;
+    ccViewDate = new Date();
+    const grid = document.getElementById('cc-grid');
+    if(grid) grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:20px;font-size:12.5px;color:rgba(42,36,16,0.5);">Loading…</div>';
+    if(!homeShellUser){ ccRenderAll(); return; }
+    const sub = homeShellUser.sub;
+    const days = await ccLoadLog(sub);
+    if(myReq !== ccReq || openCourseName !== name) return;
+    ccBuild(days, name); ccPickDefaultDay(); ccRenderAll();      // the saved history shows straight away
+    const recs = await ccScanRecords(sub);
+    if(ccMergeLog(days, recs)) await ccSaveLog(sub, days);
+    if(myReq !== ccReq || openCourseName !== name) return;
+    if(!ccUserPicked) ccSelectedKey = null;      // re-pick now that the full picture is in
+    ccBuild(days, name); ccPickDefaultDay(); ccRenderAll();
   }
 
   function renderCourseCalendar(){
@@ -5674,7 +5789,7 @@ html,body{ height:100%; overflow:hidden; }
       const key = ccDateKey(new Date(year, month, day));
       const act = ccActivity[key];
       const isToday = key === todayKey;
-      let cls = 'cc-day' + (act ? ' has-activity' : '') + (isToday ? ' is-today' : '');
+      let cls = 'cc-day' + (act ? ' has-activity' : '') + (isToday ? ' is-today' : '') + (key === ccSelectedKey ? ' is-selected' : '');
       let dots = '', countBadge = '', titleAttr = '';
       if(act){
         const total = act.lessons + act.quizzes + act.summaries + act.notes;
@@ -5690,9 +5805,32 @@ html,body{ height:100%; overflow:hidden; }
         if(act.notes) parts.push(ccWord(act.notes,'note','notes'));
         titleAttr = ` title="${parts.join(', ')}"`;
       }
-      html += `<div class="${cls}"${titleAttr}><span>${day}</span><span class="cc-dots-row">${dots}</span>${countBadge}</div>`;
+      html += `<div class="${cls}" data-key="${key}" role="button" tabindex="0"${titleAttr}><span>${day}</span><span class="cc-dots-row">${dots}</span>${countBadge}</div>`;
     }
     grid.innerHTML = html;
+  }
+
+  // The list of work under the grid for the selected day.
+  function renderDayDetail(){
+    const box = document.getElementById('cc-day-detail');
+    if(!box) return;
+    if(!ccSelectedKey){ box.innerHTML = ''; return; }
+    const p = ccSelectedKey.split('-').map(Number);
+    const d = new Date(p[0], p[1]-1, p[2]);
+    const items = ccDetails[ccSelectedKey] || [];
+    let html = '<div class="cc-dd-head"><span>' + escapeHtmlHome(d.toLocaleDateString(undefined, { weekday:'long', day:'numeric', month:'long', year:'numeric' })) + '</span>' +
+      '<span class="cc-dd-count">' + (items.length ? ccWord(items.length, 'item', 'items') : '') + '</span></div>';
+    if(!items.length){
+      html += '<p class="cc-dd-empty">No work saved on this day.</p>';
+    } else {
+      html += '<ul class="cc-dd-list">' + items.map(e => {
+        const kind = CC_KINDS[e.k];
+        const time = new Date(e.at).toLocaleTimeString(undefined, { hour:'numeric', minute:'2-digit' });
+        return '<li><i class="cc-dot" style="--d:' + kind.color + '"></i><span class="cc-dd-kind">' + kind.label + '</span>' +
+          '<span class="cc-dd-title">' + escapeHtmlHome(e.title || kind.fallback) + '</span><span class="cc-dd-time">' + escapeHtmlHome(time) + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    box.innerHTML = html;
   }
 
   function renderCourseWidgets(){
@@ -5719,9 +5857,21 @@ html,body{ height:100%; overflow:hidden; }
       <div class="cc-widget"><div class="cc-w-num" style="--w-color:var(--brick);">${keys.length}</div><div class="cc-w-label">Active days total</div></div>
     `;
   }
-  document.getElementById('cc-prev').addEventListener('click', ()=>{ ccViewDate.setMonth(ccViewDate.getMonth()-1); renderCourseCalendar(); });
-  document.getElementById('cc-next').addEventListener('click', ()=>{ ccViewDate.setMonth(ccViewDate.getMonth()+1); renderCourseCalendar(); });
-  document.getElementById('cc-today').addEventListener('click', ()=>{ ccViewDate = new Date(); renderCourseCalendar(); });
+  document.getElementById('cc-prev').addEventListener('click', ()=>{ ccViewDate = new Date(ccViewDate.getFullYear(), ccViewDate.getMonth()-1, 1); renderCourseCalendar(); renderCourseWidgets(); });
+  document.getElementById('cc-next').addEventListener('click', ()=>{ ccViewDate = new Date(ccViewDate.getFullYear(), ccViewDate.getMonth()+1, 1); renderCourseCalendar(); renderCourseWidgets(); });
+  document.getElementById('cc-today').addEventListener('click', ()=>{ ccViewDate = new Date(); ccSelectedKey = ccDateKey(ccViewDate); ccUserPicked = true; ccRenderAll(); });
+  (function(){
+    const g = document.getElementById('cc-grid');
+    const pick = e => {
+      const cell = e.target.closest ? e.target.closest('.cc-day[data-key]') : null;
+      if(!cell) return false;
+      ccSelectedKey = cell.getAttribute('data-key'); ccUserPicked = true;
+      renderCourseCalendar(); renderDayDetail();
+      return true;
+    };
+    g.addEventListener('click', pick);
+    g.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && pick(e)) e.preventDefault(); });
+  })();
 
   function startCourseAction(page){
     parent.postMessage({ nav: page, presetSubject: openCourseName }, '*');
@@ -5842,6 +5992,7 @@ html,body{ height:100%; overflow:hidden; }
       await deleteItemsForSubject('summary:' + sub + ':', name);
       await deleteItemsForSubject('quiz:' + sub + ':', name);
       await deleteItemsForSubject('notes:' + sub + ':', name);
+      await ccPurgeSubject(sub, name);
     } catch(e){
       console.error('Could not delete course:', e);
     } finally {
@@ -13069,6 +13220,33 @@ function studentContextLine(){
 // There is deliberately no signed-out ('local') bucket: persistSession
 // and refreshSessionList both refuse to touch storage at all unless
 // currentUser is set, so guest work is never written anywhere durable.
+/* Day-by-day activity log (feeds the course calendar on the dashboard).
+   One small record per item per day, kept under "activity:<sub>" so the calendar can
+   show what was worked on, and when, even after an item is edited again later. */
+function clLogActivity(sub, kind, id, title, subject, at){
+  try{
+    if(!sub || !id) return;
+    const ts = at || Date.now(), d = new Date(ts);
+    const dk = d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate();
+    const seen = (window.__clLogSeen = window.__clLogSeen || {});
+    const sk = kind + '|' + id + '|' + dk;
+    const sig = (title || '') + '|' + (subject || '');
+    if(seen[sk] === sig) return;
+    seen[sk] = sig;
+    const run = () => Promise.resolve(window.storage.get('activity:' + sub, false)).catch(()=>null).then(rec => {
+      let days = {};
+      try{ const o = rec && JSON.parse(rec.value); if(o && o.days) days = o.days; }catch(e){}
+      const arr = days[dk] || (days[dk] = []);
+      const ex = arr.find(x => x.k === kind && x.id === String(id));
+      if(ex){ if(title) ex.title = title; if(subject) ex.subject = subject; ex.at = Math.max(ex.at || 0, ts); }
+      else arr.push({ k:kind, id:String(id), title:title || '', subject:subject || 'Unsorted', at:ts });
+      if(arr.length > 80){ arr.sort((a,b)=> (b.at||0) - (a.at||0)); arr.length = 80; }
+      return window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
+    }).catch(()=>{});
+    window.__clLogChain = (window.__clLogChain || Promise.resolve()).then(run);
+  }catch(e){}
+}
+
 function sessionKeyPrefix(){
   return 'session:' + currentUser.sub + ':';
 }
@@ -13244,6 +13422,7 @@ async function persistSession(){
     saved = await window.storage.set(sessionKeyPrefix() + currentSessionId, JSON.stringify(payload), false);
     setStatus(saved ? 'lesson saved (trimmed — storage nearly full)' : 'could not save lesson — storage is full');
   }
+  if(saved) clLogActivity(currentUser.sub, 'lesson', payload.id, payload.title, payload.subject, payload.savedAt);
   try{ parent.postMessage({ syncSoon:true }, '*'); } catch(e){}
   rememberActiveSession();
   refreshSessionList();
@@ -14087,6 +14266,33 @@ function showSummarySaveNote(on){ const n = document.getElementById('summary-sav
 const summarySubjectInput = document.getElementById('summary-subject-input');
 function currentSummarySubject(){ return (summarySubjectInput.value || '').trim(); }
 
+/* Day-by-day activity log (feeds the course calendar on the dashboard).
+   One small record per item per day, kept under "activity:<sub>" so the calendar can
+   show what was worked on, and when, even after an item is edited again later. */
+function clLogActivity(sub, kind, id, title, subject, at){
+  try{
+    if(!sub || !id) return;
+    const ts = at || Date.now(), d = new Date(ts);
+    const dk = d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate();
+    const seen = (window.__clLogSeen = window.__clLogSeen || {});
+    const sk = kind + '|' + id + '|' + dk;
+    const sig = (title || '') + '|' + (subject || '');
+    if(seen[sk] === sig) return;
+    seen[sk] = sig;
+    const run = () => Promise.resolve(window.storage.get('activity:' + sub, false)).catch(()=>null).then(rec => {
+      let days = {};
+      try{ const o = rec && JSON.parse(rec.value); if(o && o.days) days = o.days; }catch(e){}
+      const arr = days[dk] || (days[dk] = []);
+      const ex = arr.find(x => x.k === kind && x.id === String(id));
+      if(ex){ if(title) ex.title = title; if(subject) ex.subject = subject; ex.at = Math.max(ex.at || 0, ts); }
+      else arr.push({ k:kind, id:String(id), title:title || '', subject:subject || 'Unsorted', at:ts });
+      if(arr.length > 80){ arr.sort((a,b)=> (b.at||0) - (a.at||0)); arr.length = 80; }
+      return window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
+    }).catch(()=>{});
+    window.__clLogChain = (window.__clLogChain || Promise.resolve()).then(run);
+  }catch(e){}
+}
+
 function summarySessionKeyPrefix(){
   return 'summary:' + currentUser.sub + ':';
 }
@@ -14178,6 +14384,7 @@ async function persistSummarySession(html){
   }
   summaryUnsaved = false;
   showSummarySaveNote(false);
+  clLogActivity(currentUser.sub, 'summary', payload.id, payload.title, payload.subject, payload.savedAt);
   try{ parent.postMessage({ syncSoon:true }, '*'); } catch(e){}
   setStatus(subject === 'Unsorted'
     ? 'done — saved, but not filed under a course (type a course above to add it to one)'
@@ -17012,6 +17219,33 @@ function notesKeyPrefixN(){ return 'notes:' + shUserN.sub + ':'; }
    so a course's notes are stored, synced to the cloud and listed under that course only. Older notes were saved as
    "notes:<sub>:<id>" with the course only inside the note; they are still read, and move into their course's
    bucket the next time they're saved. */
+/* Day-by-day activity log (feeds the course calendar on the dashboard).
+   One small record per item per day, kept under "activity:<sub>" so the calendar can
+   show what was worked on, and when, even after an item is edited again later. */
+function clLogActivity(sub, kind, id, title, subject, at){
+  try{
+    if(!sub || !id) return;
+    const ts = at || Date.now(), d = new Date(ts);
+    const dk = d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate();
+    const seen = (window.__clLogSeen = window.__clLogSeen || {});
+    const sk = kind + '|' + id + '|' + dk;
+    const sig = (title || '') + '|' + (subject || '');
+    if(seen[sk] === sig) return;
+    seen[sk] = sig;
+    const run = () => Promise.resolve(window.storage.get('activity:' + sub, false)).catch(()=>null).then(rec => {
+      let days = {};
+      try{ const o = rec && JSON.parse(rec.value); if(o && o.days) days = o.days; }catch(e){}
+      const arr = days[dk] || (days[dk] = []);
+      const ex = arr.find(x => x.k === kind && x.id === String(id));
+      if(ex){ if(title) ex.title = title; if(subject) ex.subject = subject; ex.at = Math.max(ex.at || 0, ts); }
+      else arr.push({ k:kind, id:String(id), title:title || '', subject:subject || 'Unsorted', at:ts });
+      if(arr.length > 80){ arr.sort((a,b)=> (b.at||0) - (a.at||0)); arr.length = 80; }
+      return window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
+    }).catch(()=>{});
+    window.__clLogChain = (window.__clLogChain || Promise.resolve()).then(run);
+  }catch(e){}
+}
+
 function noteSlugN(subject){ return (subject && subject !== 'Unsorted') ? encodeURIComponent(String(subject).trim().toLowerCase()) : '__general__'; }
 function noteKeyN(subject, id){ return notesKeyPrefixN() + noteSlugN(subject) + ':' + id; }
 let currentNoteSubjectN = null, currentNoteKeyN = null;   // the open note's own course, and where it is stored
@@ -19605,6 +19839,7 @@ function saveCurrentNoteN(inkOnly){
       payload.body = pagesSnap.map(x => x.body).join('\n\n');
       const stored = await window.storage.set(key, JSON.stringify(payload), false);
       if(!stored) throw new Error('storage full');
+      clLogActivity(shUserN.sub, 'note', idSnap, titleSnap, subjSnap, now);
       if(oldKeySnap && oldKeySnap !== key){ try{ await window.storage.delete(oldKeySnap, false); }catch(e){} }   // older un-bucketed copy moves into its course
       if(currentNoteIdN === idSnap) currentNoteKeyN = key;
       loadedStampN = now;
@@ -21184,6 +21419,33 @@ function uid(){ return Date.now().toString(36) + Math.random().toString(36).slic
 function escapeHtmlQZ(str){ const d=document.createElement('div'); d.textContent=str; return d.innerHTML; }
 
 /* ---------------- state ---------------- */
+/* Day-by-day activity log (feeds the course calendar on the dashboard).
+   One small record per item per day, kept under "activity:<sub>" so the calendar can
+   show what was worked on, and when, even after an item is edited again later. */
+function clLogActivity(sub, kind, id, title, subject, at){
+  try{
+    if(!sub || !id) return;
+    const ts = at || Date.now(), d = new Date(ts);
+    const dk = d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate();
+    const seen = (window.__clLogSeen = window.__clLogSeen || {});
+    const sk = kind + '|' + id + '|' + dk;
+    const sig = (title || '') + '|' + (subject || '');
+    if(seen[sk] === sig) return;
+    seen[sk] = sig;
+    const run = () => Promise.resolve(window.storage.get('activity:' + sub, false)).catch(()=>null).then(rec => {
+      let days = {};
+      try{ const o = rec && JSON.parse(rec.value); if(o && o.days) days = o.days; }catch(e){}
+      const arr = days[dk] || (days[dk] = []);
+      const ex = arr.find(x => x.k === kind && x.id === String(id));
+      if(ex){ if(title) ex.title = title; if(subject) ex.subject = subject; ex.at = Math.max(ex.at || 0, ts); }
+      else arr.push({ k:kind, id:String(id), title:title || '', subject:subject || 'Unsorted', at:ts });
+      if(arr.length > 80){ arr.sort((a,b)=> (b.at||0) - (a.at||0)); arr.length = 80; }
+      return window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
+    }).catch(()=>{});
+    window.__clLogChain = (window.__clLogChain || Promise.resolve()).then(run);
+  }catch(e){}
+}
+
 let quizUser = null;
 let scopedSubject = null;      // set by presetSubject, if opened from a course card
 let selectedCount = 8;
@@ -21701,7 +21963,7 @@ async function finishQuiz(){
     try{
       const saved = await window.storage.set('quiz:' + quizUser.sub + ':' + currentQuizId, JSON.stringify(record), false);
       saveNote.textContent = saved ? ('Saved' + (currentSubject ? ' to ' + currentSubject : '') + '.') : "Couldn't save this quiz (storage may be full).";
-      if(saved){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
+      if(saved){ clLogActivity(quizUser.sub, 'quiz', record.id, record.title, record.subject, record.savedAt); try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
     } catch(e){
       console.error('Saving quiz failed:', e);
       saveNote.textContent = "Couldn't save this quiz.";
