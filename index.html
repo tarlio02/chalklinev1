@@ -2129,7 +2129,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -4108,6 +4108,33 @@ body{
   color:rgba(42,36,16,0.65); font-size:14.5px; line-height:1.6;
 }
 
+
+/* ---------- STUDY HUB: flashcards, exam mode, streak ---------- */
+#study-hub{ margin:0 0 18px; display:grid; gap:12px; }
+.sh-card{ background:var(--paper); border:1px solid rgba(42,36,16,0.10); border-radius:16px; padding:16px 18px; box-shadow:0 2px 10px rgba(42,36,16,0.05); }
+.sh-row{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.sh-grow{ flex:1; min-width:150px; }
+.sh-eyebrow{ font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; color:rgba(42,36,16,0.5); }
+.sh-big{ font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:22px; font-weight:600; color:var(--ink); line-height:1.15; margin-top:2px; }
+.sh-sub{ font-size:12.5px; color:rgba(42,36,16,0.6); margin-top:3px; }
+.sh-btn{ border:0; border-radius:10px; padding:9px 15px; font:600 13px 'Source Serif 4',Georgia,serif; cursor:pointer; background:var(--ochre); color:#fff; }
+.sh-btn.ghost{ background:rgba(42,36,16,0.06); color:var(--ink); }
+.sh-btn:disabled{ opacity:.5; cursor:default; }
+.sh-phases{ display:flex; gap:6px; margin-top:12px; }
+.sh-phase{ flex:1; padding:8px 10px; border-radius:10px; background:rgba(42,36,16,0.05); font-size:11.5px; color:rgba(42,36,16,0.6); }
+.sh-phase.on{ background:var(--ochre); color:#fff; }
+.sh-phase b{ display:block; font-size:12.5px; }
+.sh-quiet{ font-size:12px; color:rgba(42,36,16,0.6); padding:0 4px; }
+.sh-quiet summary{ cursor:pointer; list-style:none; }
+.sh-quiet summary::-webkit-details-marker{ display:none; }
+.sh-recap{ margin-top:8px; padding:12px 14px; background:rgba(42,36,16,0.04); border-radius:12px; line-height:1.6; }
+#fc-overlay{ position:fixed; inset:0; z-index:9999; background:rgba(30,26,12,0.55); display:flex; align-items:center; justify-content:center; padding:16px; }
+.fc-box{ width:min(520px,100%); background:var(--paper); border-radius:20px; padding:22px; box-shadow:0 20px 60px rgba(0,0,0,.3); }
+.fc-face{ min-height:170px; display:flex; align-items:center; justify-content:center; text-align:center; font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:19px; line-height:1.4; color:var(--ink); padding:14px; border-radius:14px; background:rgba(46,125,190,0.07); margin:12px 0; cursor:pointer; }
+.fc-rate{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+.fc-rate button{ border:0; border-radius:10px; padding:9px 4px; font:600 12px 'Source Serif 4',Georgia,serif; cursor:pointer; background:rgba(42,36,16,0.07); color:var(--ink); }
+.fc-rate button small{ display:block; font-weight:400; opacity:.6; margin-top:2px; }
+
 /* ---------- PROGRESS PANEL (XP + Weakness Radar) ---------- */
 .progress-panel{
   max-width:780px; margin:22px 0 34px; padding:20px 22px;
@@ -4923,6 +4950,8 @@ html,body{ height:100%; overflow:hidden; }
 
       <div id="progress-panel" style="max-width:780px;display:none;"></div>
 
+      <div id="study-hub" style="max-width:780px;"></div>
+
       <div class="dash-grid" id="course-action-grid" style="max-width:780px;"></div>
 
       <!-- ---------- Course activity calendar ---------- -->
@@ -5616,6 +5645,7 @@ html,body{ height:100%; overflow:hidden; }
     document.getElementById('course-detail-sub').textContent =
       `${c.lessons} ${lessonWord} · ${c.quizzes} ${quizWord} · ${c.summaries} ${summaryWord} · ${c.notes||0} ${noteWord}`;
     renderProgressPanel(name);
+    renderStudyHub(name);
 
     const actionGrid = document.getElementById('course-action-grid');
     const encName = escapeHtmlHome(name);
@@ -5662,6 +5692,183 @@ html,body{ height:100%; overflow:hidden; }
     loadCourseCalendar(name);
   }
   window.openCourseDetail = openCourseDetail;
+
+
+  /* ---------------- Study hub: flashcards (spaced repetition), exam date mode, streak + weekly recap ----------------
+     cards:<sub> = { v:1, cards:[{id,course,q,a,src,ease,ivl,reps,due}], done:[sourceIds], log:{dayKey:reviewCount} }
+     exam:<sub>  = { <course name>: 'YYYY-MM-DD' }   (both are cloud-synced via the sync key list) */
+  const SH_DAILY_CAP = 15, DAY_MS = 86400000;
+  let shData = { v:1, cards:[], done:[], log:{} };
+  function shSub(){ return homeShellUser && homeShellUser.sub; }
+  async function shLoad(){
+    try{ const r = await window.storage.get('cards:' + shSub(), false); const o = r ? JSON.parse(r.value) : null; if(o && o.cards) shData = { v:1, cards:o.cards, done:o.done || [], log:o.log || {} }; else shData = { v:1, cards:[], done:[], log:{} }; }
+    catch(e){ shData = { v:1, cards:[], done:[], log:{} }; }
+  }
+  async function shSave(){ try{ await window.storage.set('cards:' + shSub(), JSON.stringify(shData), false); }catch(e){ console.error('Saving cards failed:', e); } }
+  async function shLoadExams(){ try{ const r = await window.storage.get('exam:' + shSub(), false); return r ? (JSON.parse(r.value) || {}) : {}; }catch(e){ return {}; } }
+  async function shSaveExams(o){ try{ await window.storage.set('exam:' + shSub(), JSON.stringify(o), false); }catch(e){} }
+  function shEndOfToday(){ const d = new Date(); d.setHours(23,59,59,999); return d.getTime(); }
+  function shQueue(course){
+    const due = shData.cards.filter(c => c.course === course && c.due <= shEndOfToday()).sort((a,b) => a.due - b.due);
+    const doneToday = shData.log[ccDateKey(new Date())] || 0;
+    return due.slice(0, Math.max(0, SH_DAILY_CAP - doneToday));
+  }
+  function shNext(c, rating){   // rating 0 again, 1 hard, 2 good, 3 easy → new {ease, ivl, reps}
+    let ease = c.ease || 2.5, ivl = c.ivl || 0, reps = c.reps || 0;
+    if(rating === 0){ reps = 0; ivl = 0; ease = Math.max(1.3, ease - 0.2); }
+    else if(rating === 1){ ivl = Math.max(1, Math.round(ivl * 1.2)); ease = Math.max(1.3, ease - 0.15); reps++; }
+    else if(rating === 2){ ivl = reps === 0 ? 1 : reps === 1 ? 3 : Math.round(ivl * ease); reps++; }
+    else { ivl = reps === 0 ? 3 : Math.round(Math.max(ivl, 1) * ease * 1.3); ease += 0.15; reps++; }
+    return { ease:ease, ivl:ivl, reps:reps };
+  }
+  function shIvlLabel(n){ return n === 0 ? 'later today' : n === 1 ? '1 day' : n + ' days'; }
+  function shAuth(){ try{ const s = JSON.parse(localStorage.getItem('chalkline_session') || 'null'); return s && s.token ? { Authorization:'Bearer ' + s.token } : {}; }catch(e){ return {}; } }
+  const SH_WORKER = 'https://api.takundamambudzi02.workers.dev';
+  async function shAsk(prompt){
+    const headers = Object.assign({ 'Content-Type':'application/json' }, shAuth());
+    try{
+      const r = await fetch(SH_WORKER + '/gemini', { method:'POST', headers, body: JSON.stringify({ contents:[{ role:'user', parts:[{ text:prompt }] }], generationConfig:{ maxOutputTokens:2500, thinkingConfig:{ thinkingLevel:'low' } } }) });
+      const d = await r.json(); const p = r.ok && d.candidates && d.candidates[0].content.parts;
+      if(p){ const t = p.map(x => x.text || '').join('').trim(); if(t) return t; }
+    }catch(e){}
+    try{
+      const r = await fetch(SH_WORKER + '/groq', { method:'POST', headers, body: JSON.stringify({ model:'openai/gpt-oss-120b', max_tokens:2000, messages:[{ role:'user', content:prompt }] }) });
+      const d = await r.json(); const t = r.ok && d.choices && d.choices[0].message.content; if(t) return String(t).trim();
+    }catch(e){}
+    return null;
+  }
+  // Pulls readable text from this course's lessons + summaries that haven't been turned into cards yet.
+  async function shGatherNewSources(course){
+    const sub = shSub(), out = [];
+    for(const kind of ['summary','session']){
+      let lr; try{ lr = await window.storage.list(kind + ':' + sub + ':', false); }catch(e){ continue; }
+      for(const key of ((lr && lr.keys) || [])){
+        try{
+          const rec = await window.storage.get(key, false); if(!rec) continue;
+          const it = JSON.parse(rec.value); if((it.subject || 'Unsorted') !== course) continue;
+          const id = kind + ':' + (it.id || key); if(shData.done.indexOf(id) >= 0) continue;
+          let text = '';
+          if(kind === 'summary'){ const d = document.createElement('div'); d.innerHTML = it.html || ''; text = (d.textContent || '').replace(/\s+/g,' ').trim(); }
+          else (it.conversationHistory || []).forEach(m => { if(m.role === 'assistant'){ try{ const p = JSON.parse(m.content); if(p && p.speech) text += p.speech + ' '; }catch(e){} } });
+          if(text.length > 80) out.push({ id:id, title:it.title || '', text:text.slice(0, 5000) });
+        }catch(e){}
+      }
+    }
+    return out;
+  }
+  async function shGenerate(course, btn){
+    btn.disabled = true; btn.textContent = 'Reading your material…';
+    const srcs = await shGatherNewSources(course);
+    if(!srcs.length){ btn.textContent = 'Nothing new to turn into cards'; setTimeout(() => renderStudyHub(course), 2200); return; }
+    let added = 0;
+    for(const s of srcs.slice(0, 6)){
+      btn.textContent = 'Making cards… (' + (srcs.indexOf(s) + 1) + '/' + Math.min(srcs.length, 6) + ')';
+      const reply = await shAsk('Write 6 to 10 flashcards from this study material' + (s.title ? ' titled "' + s.title + '"' : '') + '. Each card tests ONE fact, definition, or idea; questions must make sense without the material. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 25 words.\n\nMATERIAL:\n' + s.text);
+      let arr = null;
+      try{ const m = reply && reply.match(/\[[\s\S]*\]/); arr = m && JSON.parse(m[0]); }catch(e){}
+      if(!Array.isArray(arr)) continue;
+      const seen = new Set(shData.cards.filter(c => c.course === course).map(c => c.q.toLowerCase().trim()));
+      arr.forEach(x => {
+        if(!x || !x.q || !x.a) return; const q = String(x.q).trim(); if(seen.has(q.toLowerCase())) return; seen.add(q.toLowerCase());
+        shData.cards.push({ id:'c' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), course:course, q:q, a:String(x.a).trim(), src:s.id, ease:2.5, ivl:0, reps:0, due:Date.now() });
+        added++;
+      });
+      shData.done.push(s.id);
+    }
+    await shSave();
+    renderStudyHub(course, added ? ('Added ' + added + ' cards') : 'Could not make cards just now — try again');
+  }
+  function shStartReview(course){
+    const queue = shQueue(course); if(!queue.length) return;
+    let i = 0, shown = false, reviewed = 0;
+    const ov = document.createElement('div'); ov.id = 'fc-overlay'; document.body.appendChild(ov);
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); renderStudyHub(course); };
+    const onKey = e => { if(e.key === 'Escape') close(); else if(e.key === ' ' && !shown){ shown = true; draw(); e.preventDefault(); } else if(shown && '1234'.indexOf(e.key) >= 0 && e.key) rate(+e.key - 1); };
+    document.addEventListener('keydown', onKey);
+    async function rate(r){
+      const c = queue[i], n = shNext(c, r); c.ease = n.ease; c.ivl = n.ivl; c.reps = n.reps;
+      c.due = r === 0 ? Date.now() + 10 * 60000 : Date.now() + n.ivl * DAY_MS;
+      const k = ccDateKey(new Date()); shData.log[k] = (shData.log[k] || 0) + 1; reviewed++;
+      await shSave(); i++; shown = false; draw();
+    }
+    function draw(){
+      if(i >= queue.length){
+        ov.innerHTML = '<div class="fc-box" style="text-align:center"><div class="sh-big">All done for today ✓</div><div class="sh-sub">' + reviewed + ' card' + (reviewed === 1 ? '' : 's') + ' reviewed. They’ll come back when it’s time.</div><div style="margin-top:16px"><button class="sh-btn" id="fc-close">Close</button></div></div>';
+        ov.querySelector('#fc-close').onclick = close; return;
+      }
+      const c = queue[i];
+      ov.innerHTML = '<div class="fc-box"><div class="sh-row"><div class="sh-eyebrow sh-grow">Card ' + (i + 1) + ' of ' + queue.length + '</div><button class="sh-btn ghost" id="fc-x">Close</button></div>' +
+        '<div class="fc-face" id="fc-face">' + escapeHtmlHome(shown ? c.a : c.q) + '</div>' +
+        (shown ? '<div class="fc-rate">' + ['Again','Hard','Good','Easy'].map((l, r) => '<button data-r="' + r + '">' + l + '<small>' + shIvlLabel(shNext(c, r).ivl) + '</small></button>').join('') + '</div>'
+               : '<div class="sh-sub" style="text-align:center">Tap the card to show the answer</div>') + '</div>';
+      ov.querySelector('#fc-x').onclick = close;
+      ov.querySelector('#fc-face').onclick = () => { if(!shown){ shown = true; draw(); } };
+      ov.querySelectorAll('.fc-rate button').forEach(b => b.onclick = () => rate(+b.getAttribute('data-r')));
+    }
+    draw();
+  }
+  // Study streak counts any activity (lessons, quizzes, summaries, notes) on any course, plus card reviews.
+  function shStreakAndWeek(days, course){
+    const active = new Set(Object.keys(days).filter(k => (days[k] || []).length)); Object.keys(shData.log).forEach(k => { if(shData.log[k]) active.add(k); });
+    let streak = 0; const cur = new Date(); if(!active.has(ccDateKey(cur))) cur.setDate(cur.getDate() - 1);
+    while(active.has(ccDateKey(cur))){ streak++; cur.setDate(cur.getDate() - 1); }
+    const wk = { days:0, lessons:0, quizzes:0, summaries:0, notes:0, reviews:0 };
+    for(let d = 0; d < 7; d++){
+      const dt = new Date(); dt.setDate(dt.getDate() - d); const k = ccDateKey(dt); let any = false;
+      (days[k] || []).forEach(e => { if((e.subject || 'Unsorted') !== course) return; const f = (CC_KINDS[e.k] || {}).field; if(f){ wk[f]++; any = true; } });
+      if(shData.log[k]){ wk.reviews += shData.log[k]; any = true; }
+      if(any) wk.days++;
+    }
+    return { streak:streak, wk:wk };
+  }
+  function shPlan(daysLeft, st){
+    const phases = daysLeft > 10 ? [['Learn', 'Lessons and summaries'], ['Practise', 'Quizzes'], ['Final review', 'Cards only']] : daysLeft > 3 ? [['Learn', 'Fill any gaps'], ['Practise', 'Quizzes + cards'], ['Final review', 'Cards only']] : [['Learn', 'Skip new material'], ['Practise', 'One quiz'], ['Final review', 'Cards daily']];
+    return { phases:phases, idx:daysLeft <= 3 ? 2 : (daysLeft > 14 ? 0 : (daysLeft > 7 ? (st.lessons + st.summaries < 3 ? 0 : 1) : 1)) };
+  }
+  let shReq = 0;
+  async function renderStudyHub(course, flash){
+    const hub = document.getElementById('study-hub'); if(!hub || !shSub()){ if(hub) hub.innerHTML = ''; return; }
+    const req = ++shReq;
+    await shLoad(); const exams = await shLoadExams(); const days = await ccLoadLog(shSub());
+    if(req !== shReq || openCourseName !== course) return;
+    const mine = shData.cards.filter(c => c.course === course), queue = shQueue(course);
+    const due = mine.filter(c => c.due <= shEndOfToday()).length, mastered = mine.filter(c => (c.ivl || 0) >= 21).length;
+    const stats = currentCourseStats[course] || { lessons:0, quizzes:0, summaries:0, notes:0 };
+    const sw = shStreakAndWeek(days, course), iso = exams[course];
+    let examHtml;
+    if(iso){
+      const left = Math.ceil((new Date(iso + 'T00:00:00').getTime() - new Date().setHours(0,0,0,0)) / DAY_MS);
+      if(left < 0) examHtml = '<div class="sh-eyebrow">Exam date</div><div class="sh-big">This exam has passed</div><div class="sh-row" style="margin-top:10px"><button class="sh-btn ghost" id="sh-exam-clear">Clear date</button></div>';
+      else {
+        const p = shPlan(left, stats);
+        const today = [];
+        if(queue.length) today.push('review ' + queue.length + ' card' + (queue.length === 1 ? '' : 's'));
+        if(p.idx === 0) today.push(stats.lessons + stats.summaries ? 'study one more lesson or summary' : 'start a lesson');
+        if(p.idx === 1) today.push('take a practice quiz');
+        examHtml = '<div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Exam countdown</div><div class="sh-big">' + (left === 0 ? 'Exam day — you’ve got this' : left + ' day' + (left === 1 ? '' : 's') + ' to go') + '</div><div class="sh-sub">' + new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' }) + (today.length ? ' · Today: ' + today.join(', then ') : '') + '</div></div><button class="sh-btn ghost" id="sh-exam-edit">Change</button></div>' +
+          '<div class="sh-phases">' + p.phases.map((ph, i) => '<div class="sh-phase' + (i === p.idx ? ' on' : '') + '"><b>' + ph[0] + '</b>' + ph[1] + '</div>').join('') + '</div>';
+      }
+    } else examHtml = '<div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Exam date</div><div class="sh-sub" style="margin-top:2px">Set one to get a countdown and a simple study plan.</div></div><button class="sh-btn" id="sh-exam-set">Set exam date</button></div>';
+    hub.innerHTML =
+      '<div class="sh-card"><div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Daily review</div><div class="sh-big">' + (queue.length ? queue.length + ' card' + (queue.length === 1 ? '' : 's') + ' due' : (mine.length ? 'You’re caught up' : 'No flashcards yet')) + '</div><div class="sh-sub">' + (flash ? escapeHtmlHome(flash) : (mine.length ? mine.length + ' cards · ' + mastered + ' well known' : 'Turn your lessons and summaries into cards.')) + '</div></div>' +
+        (queue.length ? '<button class="sh-btn" id="sh-review">Start review</button>' : '') + '<button class="sh-btn ghost" id="sh-gen">Make cards from my material</button></div></div>' +
+      '<div class="sh-card" id="sh-exam-card">' + examHtml + '</div>' +
+      '<details class="sh-quiet"><summary>' + (sw.streak ? '🔥 ' + sw.streak + '-day streak' : 'No streak yet — any study today starts one') + ' · Weekly recap ›</summary><div class="sh-recap">Last 7 days on ' + escapeHtmlHome(course) + ': <b>' + sw.wk.days + '</b> active day' + (sw.wk.days === 1 ? '' : 's') + '. ' +
+        sw.wk.lessons + ' lesson' + (sw.wk.lessons === 1 ? '' : 's') + ', ' + sw.wk.quizzes + ' quiz' + (sw.wk.quizzes === 1 ? '' : 'zes') + ', ' + sw.wk.summaries + ' summar' + (sw.wk.summaries === 1 ? 'y' : 'ies') + ', ' + sw.wk.notes + ' note' + (sw.wk.notes === 1 ? '' : 's') + ', ' + sw.wk.reviews + ' card review' + (sw.wk.reviews === 1 ? '' : 's') + '.' +
+        (due ? '<br>' + due + ' card' + (due === 1 ? '' : 's') + ' waiting for you.' : '') + '</div></details>';
+    const $ = id => hub.querySelector(id);
+    if($('#sh-review')) $('#sh-review').onclick = () => shStartReview(course);
+    $('#sh-gen').onclick = e => shGenerate(course, e.target);
+    const askDate = async () => {
+      const card = $('#sh-exam-card');
+      card.innerHTML = '<div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Exam date</div><input type="date" id="sh-date" value="' + (iso || '') + '" min="' + new Date().toISOString().slice(0,10) + '" style="margin-top:6px;padding:8px 10px;border:1px solid rgba(42,36,16,.2);border-radius:10px;font:inherit"></div><button class="sh-btn" id="sh-date-save">Save</button><button class="sh-btn ghost" id="sh-date-cancel">Cancel</button></div>';
+      card.querySelector('#sh-date-cancel').onclick = () => renderStudyHub(course);
+      card.querySelector('#sh-date-save').onclick = async () => { const v = card.querySelector('#sh-date').value; if(!v) return; exams[course] = v; await shSaveExams(exams); renderStudyHub(course); };
+    };
+    ['#sh-exam-set', '#sh-exam-edit'].forEach(s => { if($(s)) $(s).onclick = askDate; });
+    if($('#sh-exam-clear')) $('#sh-exam-clear').onclick = async () => { delete exams[course]; await shSaveExams(exams); renderStudyHub(course); };
+  }
+  window.renderStudyHub = renderStudyHub;
 
   /* ---------------- Course activity calendar ----------------
      Walks every session/quiz/summary/notes record belonging to this
