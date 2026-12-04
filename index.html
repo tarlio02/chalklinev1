@@ -1473,6 +1473,7 @@ body.landing-active #shell-auth{ display:none; }
 <iframe id="frame-summary-history" class="shell-page"></iframe>
 <iframe id="frame-quiz-history" class="shell-page"></iframe>
 <iframe id="frame-notes" class="shell-page"></iframe>
+<iframe id="frame-whiteboard" class="shell-page"></iframe>
 
 <div id="start-modal-overlay">
   <div id="start-modal-card">
@@ -5579,6 +5580,13 @@ html,body{ height:100%; overflow:hidden; }
         <p>Your previous lessons for ${encName}, or start a new one.</p>
         <span class="card-go">→</span>
       </div>
+      <div class="dash-card course-action-card fade-up" style="animation-delay:.24s;--card-a:var(--sage);--card-b:var(--gold-deep);" onclick="startCourseAction('whiteboard');">
+        <span class="card-top-bar"></span><span class="card-dots"></span>
+        <span class="icon-badge">✏️</span>
+        <h2>Whiteboard</h2>
+        <p>Draw and learn with the AI tutor on a shared canvas.</p>
+        <span class="card-go">→</span>
+      </div>
       <div class="dash-card course-action-card fade-up" style="animation-delay:.06s;--card-a:var(--sage);--card-b:var(--emerald);" onclick="startCourseAction('quiz-history');">
         <span class="card-top-bar"></span><span class="card-dots"></span>
         <span class="icon-badge">🧠</span>
@@ -6235,6 +6243,181 @@ html,body{ height:100%; overflow:hidden; }
 
 </body>
 </html>
+</script>
+
+<script type="text/plain" id="src-whiteboard"><!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Chalkline Whiteboard</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+:root{--ink:#1d2b2a;--chalk:#f6f3ea;--accent:#2f7d6d;--line:rgba(255,255,255,.14)}
+html,body,#root{margin:0;height:100%;overflow:hidden;font-family:ui-rounded,"Avenir Next",system-ui,sans-serif}
+#root{position:absolute;inset:0 0 calc(64px + env(safe-area-inset-bottom)) 0}
+#dock{position:absolute;left:0;right:0;bottom:0;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:var(--ink);color:var(--chalk);display:flex;gap:8px;align-items:center;box-sizing:border-box;min-height:64px}
+#dock input{flex:1;min-width:0;background:#2a3b39;border:1px solid var(--line);color:var(--chalk);border-radius:10px;padding:11px 12px;font-size:16px}
+#dock button,.top button,.top select{background:#2a3b39;color:var(--chalk);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:15px}
+#dock button.go{background:var(--accent);border-color:var(--accent)}
+#dock button.on{outline:2px solid #e7c15a}
+.top{position:absolute;top:10px;right:10px;z-index:5;display:flex;gap:6px}
+.top button,.top select{background:#fffdf7;color:var(--ink);border-color:#cfc9b8;padding:7px 10px;font-size:13px}
+#say{position:absolute;left:10px;right:10px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:5;pointer-events:none}
+#say div{display:inline-block;max-width:100%;background:rgba(29,43,42,.92);color:var(--chalk);padding:8px 12px;border-radius:12px;font-size:14px;line-height:1.35}
+#say div:empty{display:none}
+#sel{position:absolute;left:10px;top:10px;z-index:5;max-width:min(320px,60vw);background:#fffdf7;border:1px solid #cfc9b8;border-radius:10px;padding:8px 10px;font-size:13px;color:var(--ink);display:none}
+</style></head>
+<body>
+<div id="root"></div>
+<div class="top"><select id="boards" aria-label="Board"></select><button id="newb">New board</button><button id="exp">Export</button></div>
+<div id="sel"></div><div id="say"><div id="saytxt"></div></div>
+<div id="dock"><button id="mic" title="Speak">🎤</button><input id="q" placeholder="Ask the tutor to draw or explain…" enterkeyhint="send"><button id="voice" class="on" title="Tutor voice">🔊</button><button id="send" class="go">Ask</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"><\/script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"><\/script>
+<script>window.EXCALIDRAW_ASSET_PATH="https://cdn.jsdelivr.net/npm/@excalidraw/excalidraw@0.17.6/dist/";<\/script>
+<script src="https://cdn.jsdelivr.net/npm/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"><\/script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"><\/script>
+<script>
+(function(){
+'use strict';
+const WORKER_URL="https://api.takundamambudzi02.workers.dev", L=window.ExcalidrawLib, E=React.createElement;
+const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slice(2,9), sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null;
+window.addEventListener('message',e=>{if(e.data&&e.data.presetSubject)course=e.data.presetSubject;});
+
+/* ============ 1. COMMAND LAYER (pure data, no rendering) ============ */
+// Command: {op:'create'|'modify'|'delete'|'clear', id?, type?, x?, y?, props?, say?}
+// Types: text equation shape arrow graph table diagram flashcard
+/* ============ 2. RENDERERS: object spec -> Excalidraw skeletons ============ */
+const INK="#1d2b2a", COL=["#c2410c","#1d4ed8","#15803d","#7e22ce"];
+const T=(x,y,text,o)=>Object.assign({type:"text",x,y,text,fontSize:20,strokeColor:INK},o||{});
+const R={
+ text:(p,x,y)=>[T(x,y,p.text||"",{fontSize:p.size||24})],
+ equation:(p,x,y)=>[T(x,y,p.latex||"",{fontSize:28,fontFamily:3,strokeColor:"#1d4ed8"})],
+ shape:(p,x,y)=>[{type:p.shape||"rectangle",x,y,width:p.w||160,height:p.h||90,backgroundColor:p.fill||"transparent",strokeColor:p.color||INK,label:p.text?{text:p.text,fontSize:20}:undefined}],
+ arrow:(p,x,y)=>[{type:"arrow",x,y,points:[[0,0],[p.dx==null?140:p.dx,p.dy||0]],strokeColor:p.color||INK,label:p.text?{text:p.text}:undefined}],
+ flashcard:(p,x,y)=>[{type:"rectangle",x,y,width:300,height:180,backgroundColor:"#fff7d6",roundness:{type:3},label:{text:(p.front||"")+"\n— — —\n"+(p.back||""),fontSize:20}}],
+ table:(p,x,y)=>{const rows=p.rows||[],cw=p.cw||120,ch=40,out=[];
+  rows.forEach((r,i)=>r.forEach((c,j)=>out.push({type:"rectangle",x:x+j*cw,y:y+i*ch,width:cw,height:ch,backgroundColor:i==0&&p.header!==false?"#e8e2cf":"transparent",label:{text:String(c),fontSize:16}})));return out;},
+ diagram:(p,x,y)=>{const n=p.nodes||[],out=[],w=150,g=70;
+  n.forEach((t,i)=>out.push({type:"rectangle",x:x+i*(w+g),y,width:w,height:70,roundness:{type:3},label:{text:t,fontSize:18}}));
+  n.slice(1).forEach((_,i)=>out.push({type:"arrow",x:x+i*(w+g)+w,y:y+35,points:[[0,0],[g,0]]}));return out;},
+ graph:(p,x,y)=>{const W=420,H=300,ox=x+60,oy=y+H+20,pt=(u,v)=>[ox+u*W,oy-v*H],out=[];
+  out.push({type:"arrow",x:ox,y:oy,points:[[0,0],[W+20,0]]},{type:"arrow",x:ox,y:oy,points:[[0,0],[0,-H-20]]});
+  out.push(T(ox+W/2-40,oy+14,p.xLabel||"Quantity"),T(ox-56,oy-H-40,p.yLabel||"Price"));
+  if(p.title)out.push(T(ox,oy-H-70,p.title,{fontSize:22}));
+  const cs=(p.curves||[]).map((c,i)=>{const s=(p.shift&&p.shift[c.name])||0;return{c,i,a:[c.p[0][0]+s,c.p[0][1]],b:[c.p[1][0]+s,c.p[1][1]]};});
+  cs.forEach(({c,i,a,b})=>{const A=pt(...a),B=pt(...b);out.push({type:"line",x:A[0],y:A[1],points:[[0,0],[B[0]-A[0],B[1]-A[1]]],strokeColor:COL[i%4],strokeWidth:3},T(B[0]+6,B[1]-10,c.name,{strokeColor:COL[i%4]}));});
+  if(cs.length>1){const [m,n]=cs,s1=(m.b[1]-m.a[1])/(m.b[0]-m.a[0]),s2=(n.b[1]-n.a[1])/(n.b[0]-n.a[0]);
+   if(s1!==s2){const u=(n.a[1]-m.a[1]+s1*m.a[0]-s2*n.a[0])/(s1-s2),v=m.a[1]+s1*(u-m.a[0]);
+    if(u>0&&u<1.1&&v>0&&v<1.1){const P=pt(u,v);out.push({type:"ellipse",x:P[0]-6,y:P[1]-6,width:12,height:12,backgroundColor:INK,strokeColor:INK},
+     {type:"line",x:P[0],y:P[1],points:[[0,0],[0,oy-P[1]]],strokeStyle:"dashed",strokeColor:"#888"},{type:"line",x:ox,y:P[1],points:[[0,0],[P[0]-ox,0]],strokeStyle:"dashed",strokeColor:"#888"},T(P[0]+10,P[1]+6,"Equilibrium",{fontSize:16}));}}}
+  return out;}
+};
+const PRESET={"supply-demand":{title:"Supply and demand",xLabel:"Quantity",yLabel:"Price",curves:[{name:"Demand",p:[[.1,.9],[.9,.1]]},{name:"Supply",p:[[.1,.1],[.9,.9]]}]}};
+
+/* ============ 3. EXECUTOR: applies commands to the scene (one undo step per command) ============ */
+const live=()=>api.getSceneElements();
+const chalk=el=>el.customData&&el.customData.chalk;
+function objects(){const m={};live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted)m[c.id]=c;});return Object.values(m);}
+function freeX(){const els=live().filter(e=>!e.isDeleted);return els.length?Math.max(...els.map(e=>e.x+(e.width||0)))+80:0;}
+function build(id,type,props,x,y,owner,hist){
+  if(type==="graph"&&props.preset&&PRESET[props.preset])props=Object.assign({},PRESET[props.preset],props);
+  if(!R[type])throw new Error("unknown type "+type);
+  const sk=R[type](props,x,y).filter(Boolean), els=L.convertToExcalidrawElements(sk), g=[id];
+  const meta={chalk:{id,type,owner,props,x,y,history:(hist||[]).concat([{by:owner,at:Date.now()}]).slice(-20)}};
+  return els.map(e=>Object.assign({},e,{groupIds:g,customData:meta}));
+}
+async function exec(cmd,progressive){
+  const cur=live();
+  if(cmd.op==="clear"){api.updateScene({elements:cur.map(e=>Object.assign({},e,{isDeleted:true})),commitToHistory:true});return;}
+  const id=cmd.id||uid(), old=cur.filter(e=>chalk(e)&&chalk(e).id===id&&!e.isDeleted);
+  const kill=e=>Object.assign({},e,{isDeleted:true});
+  if(cmd.op==="delete"){api.updateScene({elements:cur.map(e=>old.includes(e)?kill(e):e),commitToHistory:true});return;}
+  let type=cmd.type,props=cmd.props||{},x=cmd.x,y=cmd.y,hist=[];
+  if(cmd.op==="modify"){
+    if(!old.length)throw new Error("no object "+id);
+    const c=chalk(old[0]);type=c.type;hist=c.history;x=c.x;y=c.y;
+    props=Object.assign({},c.props,cmd.props,{shift:Object.assign({},c.props.shift,(cmd.props||{}).shift)});
+  }
+  if(x==null)x=freeX();if(y==null)y=0;
+  const fresh=build(id,type,props,x,y,"ai",hist);
+  const base=cur.map(e=>old.includes(e)?kill(e):e);
+  if(!progressive){api.updateScene({elements:base.concat(fresh),commitToHistory:true});return;}
+  for(let i=0;i<fresh.length;i++){ // draw piece by piece; only the last step is committed to history
+    api.updateScene({elements:base.concat(fresh.slice(0,i+1)),commitToHistory:i===fresh.length-1});await sleep(160);}
+}
+
+/* ============ 4. VOICE ============ */
+function say(t){$("saytxt").textContent=t||"";if(!t||!voiceOn||!window.speechSynthesis)return Promise.resolve();
+  return new Promise(res=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;u.onend=u.onerror=res;speechSynthesis.speak(u);setTimeout(res,Math.min(30000,t.length*90+1500));});}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+$("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser.");return;}
+  const r=new SR();r.lang="en-US";r.onresult=e=>{$("q").value=e.results[0][0].transcript;ask();};r.start();};
+$("voice").onclick=()=>{voiceOn=!voiceOn;$("voice").classList.toggle("on",voiceOn);if(!voiceOn)speechSynthesis.cancel();};
+
+/* ============ 5. AI TUTOR (existing Chalkline worker /gemini) ============ */
+const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"steps":[{"say":"short spoken explanation","cmd":{...}}]}.
+cmd is one of: {"op":"create","type":T,"id":"short-id","props":{...}} | {"op":"modify","id":"existing-id","props":{...}} | {"op":"delete","id":...} | {"op":"clear"}. Omit cmd for explanation-only steps.
+Types/props: text{text,size} equation{latex} shape{shape:rectangle|ellipse|diamond,text,w,h,fill} arrow{dx,dy,text} flashcard{front,back} table{rows:[[..]],header} diagram{nodes:[..]} graph{preset:"supply-demand"} or graph{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]} with u,v in 0..1. To move a graph curve use modify props {shift:{"Demand":0.15}} (shift right = increase).
+Build lessons progressively in several small steps; each "say" explains what was just drawn. Never describe images; always create editable objects. Modify existing objects (by id) instead of redrawing them.`;
+async function askModel(prompt){
+  const s=JSON.parse(localStorage.getItem("chalkline_session")||"null"), h={"Content-Type":"application/json"};
+  if(s&&s.token)h.Authorization="Bearer "+s.token;
+  const r=await fetch(WORKER_URL+"/gemini",{method:"POST",headers:h,body:JSON.stringify({system_instruction:{parts:[{text:SYS}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:3000,responseMimeType:"application/json"}})});
+  const d=await r.json(),p=r.ok&&d.candidates&&d.candidates[0].content.parts;
+  if(!p)throw new Error("tutor unavailable ("+r.status+")");
+  const t=p.map(x=>x.text||"").join("").replace(/^```(?:json)?|```$/g,"").trim();return JSON.parse(t);
+}
+function selectionContext(){const ids=api.getAppState().selectedElementIds,sel=live().filter(e=>ids[e.id]),o={};
+  sel.forEach(e=>{const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,type:c.type,props:c.props}:{native:e.type,text:e.text||""};});return Object.values(o);}
+async function ask(){
+  const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;$("saytxt").textContent="Thinking…";
+  try{
+    const prompt=(course?"Course: "+course+"\n":"")+"Board objects: "+JSON.stringify(objects().map(c=>({id:c.id,type:c.type,props:c.props})))+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
+    const plan=await askModel(prompt);
+    for(const st of plan.steps||[]){
+      const work=st.cmd?exec(st.cmd,true).catch(e=>console.warn("cmd failed",e)):Promise.resolve();
+      await Promise.all([work,say(st.say)]);
+    }
+  }catch(e){$("saytxt").textContent="Sorry — "+e.message;}
+  busy=false;$("send").disabled=false;
+}
+$("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
+
+/* ============ 6. BOARDS, AUTOSAVE, EXPORT (local; cloud sync is the next step) ============ */
+const IDX="chalkline:wb:index", KEY=id=>"chalkline:wb:board:"+id;
+const idx=()=>{try{return JSON.parse(localStorage.getItem(IDX))||[];}catch(e){return[];}};
+function refreshBoards(){const b=idx();$("boards").innerHTML=b.map(x=>`<option value="${x.id}">${x.name}</option>`).join("");$("boards").value=boardId;}
+function saveNow(){if(!api||!boardId)return;try{localStorage.setItem(KEY(boardId),JSON.stringify({elements:live().filter(e=>!e.isDeleted)}));}catch(e){console.warn("autosave failed",e);}}
+function openBoard(id){saveNow();boardId=id;let els=[];try{els=JSON.parse(localStorage.getItem(KEY(id))).elements;}catch(e){}
+  api.updateScene({elements:els});api.history.clear();api.scrollToContent(els,{fitToContent:true});refreshBoards();}
+$("boards").onchange=e=>openBoard(e.target.value);
+$("newb").onclick=()=>{const b=idx(),id=uid();b.push({id,name:"Board "+(b.length+1)});localStorage.setItem(IDX,JSON.stringify(b));openBoard(id);};
+$("exp").onclick=async()=>{const blob=await L.exportToBlob({elements:live().filter(e=>!e.isDeleted),appState:{exportBackground:true},files:api.getFiles(),mimeType:"image/png"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="chalkline-board.png";a.click();};
+
+/* ============ 7. SELECTION PANEL (KaTeX preview for equations) ============ */
+function onChange(){
+  clearTimeout(saveT);saveT=setTimeout(saveNow,800);
+  const s=selectionContext()[0],p=$("sel");
+  if(!s||!s.type){p.style.display="none";return;}
+  p.style.display="block";
+  p.innerHTML="<b>"+s.type+"</b> · "+s.id+(s.type==="equation"&&window.katex?"<div>"+katex.renderToString(s.props.latex||"",{throwOnError:false})+"</div>":"")+"<div style='opacity:.6;margin-top:4px'>Ask the tutor about this</div>";
+}
+
+/* ============ 8. MOUNT EXCALIDRAW ============ */
+let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(IDX,JSON.stringify(b));}
+boardId=b[0].id;
+let init=[];try{init=JSON.parse(localStorage.getItem(KEY(boardId))).elements;}catch(e){}
+ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
+  excalidrawAPI:a=>{api=a;refreshBoards();},
+  initialData:{elements:init,scrollToContent:true,appState:{currentItemFontFamily:1}},
+  onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
+window.addEventListener("pagehide",saveNow);
+window.chalkWB={exec,objects}; // console/testing hook
+})();
+<\/script>
+</body></html>
 </script>
 
 <script type="text/plain" id="src-tutor"><!DOCTYPE html>
@@ -13871,9 +14054,10 @@ const frames = {
   quiz: document.getElementById('frame-quiz'),
   'summary-history': document.getElementById('frame-summary-history'),
   'quiz-history': document.getElementById('frame-quiz-history'),
-  notes: document.getElementById('frame-notes')
+  notes: document.getElementById('frame-notes'),
+  whiteboard: document.getElementById('frame-whiteboard')
 };
-const loaded = { home:false, tutor:false, summary:false, quiz:false, 'summary-history':false, 'quiz-history':false, notes:false };
+const loaded = { home:false, tutor:false, summary:false, quiz:false, 'summary-history':false, 'quiz-history':false, notes:false, whiteboard:false };
 let current = 'home';
 
 // A page frame can only hear messages once its own script has run. The shell used to guess how long
