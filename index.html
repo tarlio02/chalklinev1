@@ -6274,7 +6274,7 @@ body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,
 .chip{position:absolute;right:20px;z-index:6;background:rgba(255,255,255,.8);border-radius:999px;padding:8px 14px;font:13px var(--mono);color:#2f7d5d;border:0}
 #voice{top:calc(30px + env(safe-area-inset-top));right:190px}
 #bar{position:absolute;z-index:6;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;align-items:flex-start;justify-content:center;gap:14px;padding:0 14px;box-sizing:border-box}
-#pill{flex:1;max-width:1030px;display:flex;align-items:center;gap:8px;background:#fff;border:2px solid var(--deep);border-radius:999px;padding:8px;height:clamp(38px,5vw,46px);box-sizing:border-box;margin-top:4px}
+#pill{flex:1;max-width:520px;display:flex;align-items:center;gap:8px;background:#fff;border:2px solid var(--deep);border-radius:999px;padding:8px;height:clamp(38px,5vw,46px);box-sizing:border-box;margin-top:4px}
 #pill input{flex:1;min-width:0;border:0;outline:0;font:18px "Source Serif 4",Georgia,serif;background:transparent;color:var(--ink)}
 #pill .circ{width:30px;height:30px;font-size:14px}
 #scan{position:absolute;z-index:6;right:20px;bottom:calc(16px + env(safe-area-inset-bottom));width:46px;height:46px;border-radius:14px;background:rgba(150,150,155,.8);border:0;font-size:22px;color:#fff;display:none}
@@ -6437,13 +6437,18 @@ const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"turn_id
 Every command has "op" and a short unique "id" (letters, digits, - or _). Ops:
 add_node{id,label,right_of?|below?} add_text{id,text,right_of?|below?} add_equation{id,latex,below?} connect{id,from,to,label?} add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1) update{id,label|text|latex|props} move{id,right_of|below} delete{id} highlight{id,on?}.
 Rules: NEVER give coordinates; place with right_of/below. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it.`;
+const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
+// Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
+async function callLLM(system,prompt,max){
+  try{const r=await fetch(WORKER_URL+"/gemini",{method:"POST",headers:authH(),body:JSON.stringify({system_instruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:max}})});
+    const d=await r.json(),p=r.ok&&d.candidates&&d.candidates[0].content.parts,t=p&&p.map(x=>x.text||"").join("").trim();if(t)return t;}catch(e){console.warn("Gemini failed",e);}
+  try{const r=await fetch(WORKER_URL+"/groq",{method:"POST",headers:authH(),body:JSON.stringify({model:"openai/gpt-oss-120b",max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]})});
+    const d=await r.json(),t=r.ok&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;if(t)return String(t).trim();}catch(e){console.warn("Groq failed",e);}
+  throw new Error("tutor unavailable");
+}
 async function askModel(prompt){
-  const s=JSON.parse(localStorage.getItem("chalkline_session")||"null"),hd={"Content-Type":"application/json"};
-  if(s&&s.token)hd.Authorization="Bearer "+s.token;
-  const r=await fetch(WORKER_URL+"/gemini",{method:"POST",headers:hd,body:JSON.stringify({system_instruction:{parts:[{text:SYS}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:3000,responseMimeType:"application/json"}})});
-  const d=await r.json(),p=r.ok&&d.candidates&&d.candidates[0].content.parts;
-  if(!p)throw new Error("tutor unavailable ("+r.status+")");
-  return JSON.parse(p.map(x=>x.text||"").join("").replace(/^```(?:json)?|```$/g,"").trim());
+  const t=await callLLM(SYS,prompt,3000),i=t.indexOf("{"),j=t.lastIndexOf("}");
+  if(i<0||j<i)throw new Error("tutor sent no commands");return JSON.parse(t.slice(i,j+1));
 }
 const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,label:String(s.label||s.text||s.latex||(s.props&&s.props.title)||"").slice(0,60)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
@@ -6458,6 +6463,13 @@ async function ask(){
     await playTurn(plan,res);
   }catch(e){logAdd("tutor","Sorry — "+e.message);}
   busy=false;$("send").disabled=false;stat("idle");
+}
+let greeted=false,me="";
+async function greet(){
+  const hr=new Date().getHours(),tod=hr<12?"morning":hr<18?"afternoon":"evening";let txt="";
+  try{txt=await callLLM("You are Chalkline, a warm AI tutor on a shared whiteboard. Reply with one or two short spoken sentences, plain text only.","The student"+(me?" "+me:"")+" just walked into the classroom"+(course?" for "+course:"")+". It is "+tod+". Greet them by name and ask what they would like to learn.",200);}catch(e){}
+  if(!txt||txt[0]==="{")txt="Good "+tod+(me?", "+me:"")+"! Welcome to your classroom"+(course?" for "+course:"")+". What would you like to learn today?";
+  logAdd("tutor",txt);lastPlan={steps:[{say:txt}]};$("log").style.display="block";await say(txt);setTimeout(()=>{$("log").style.display="none";},6000);
 }
 $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 
@@ -6511,11 +6523,11 @@ function mount(){
   let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(K("index"),JSON.stringify(b));}
   boardId=b[0].id;const r=rec(boardId);turns=r.turns||[];
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();loadFiles(r);},
+    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();if(!greeted){greeted=true;setTimeout(greet,1400);}loadFiles(r);},
     initialData:{elements:r.elements||[],scrollToContent:true,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent"}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
-new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";res();}});setTimeout(res,900);}).then(mount);
+new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";me=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";res();}});setTimeout(res,900);}).then(mount);
 window.addEventListener("pagehide",saveNow);
 window.chalkWB={localTurn,specs};
 
