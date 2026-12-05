@@ -2116,7 +2116,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -6277,7 +6277,7 @@ body{background:linear-gradient(135deg,#e9eff8 0%,#f8f9fd 50%,#eef2fa 100%);font
 <div class="ui" id="pdfb"><button class="circ" id="exp" aria-label="Export PDF">📄</button><small>Export PDF</small></div>
 <button id="exit">🚪 Exit Lesson</button>
 <button class="chip" id="voice">🔊 Browser voice</button><div class="chip" id="stat">idle</div>
-<div class="pop" id="menu"><select id="boards" aria-label="Board"></select><button id="newb">New board</button></div>
+<div class="pop" id="menu"><select id="boards" aria-label="Board"></select><button id="newb">New board</button><button id="eqb">Insert equation</button><button id="pngb">Export PNG</button><button id="svgb">Export SVG</button></div>
 <div id="sel"></div>
 <div class="pop" id="log"></div>
 <div id="bar">
@@ -6335,37 +6335,78 @@ const R={
 };
 const PRESET={"supply-demand":{title:"Supply and demand",xLabel:"Quantity",yLabel:"Price",curves:[{name:"Demand",p:[[.1,.9],[.9,.1]]},{name:"Supply",p:[[.1,.1],[.9,.9]]}]}};
 
-/* ============ 3. EXECUTOR: applies commands to the scene (one undo step per command) ============ */
-const live=()=>api.getSceneElements();
-const chalk=el=>el.customData&&el.customData.chalk;
-function objects(){const m={};live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted)m[c.id]=c;});return Object.values(m);}
+/* ============ 3. EXECUTOR: validate commands, then draw by id ============ */
+const live=()=>api.getSceneElements(), chalk=e=>e.customData&&e.customData.chalk, kill=e=>Object.assign({},e,{isDeleted:true});
 function freeX(){const els=live().filter(e=>!e.isDeleted);return els.length?Math.max(...els.map(e=>e.x+(e.width||0)))+80:0;}
-function build(id,type,props,x,y,owner,hist){
-  if(type==="graph"&&props.preset&&PRESET[props.preset])props=Object.assign({},PRESET[props.preset],props);
-  if(!R[type])throw new Error("unknown type "+type);
-  const sk=R[type](props,x,y).filter(Boolean), els=L.convertToExcalidrawElements(sk), g=[id];
-  const meta={chalk:{id,type,owner,props,x,y,history:(hist||[]).concat([{by:owner,at:Date.now()}]).slice(-20)}};
-  return els.map(e=>Object.assign({},e,{groupIds:g,customData:meta}));
+function specs(){const m=new Map();live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;}
+const HL="#dc2626";
+const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?[Math.max(40,(s.text||"").length*11),34]:s.kind==="equation"?[(s.latex||"").length*16+10,40]:s.kind==="graph"?[540,400]:[0,0];
+function build(sp,S){
+  const hl=sp.hl,col=hl?HL:INK;let sk=[];
+  if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:sp.label,fontSize:18}}];
+  else if(sp.kind==="text")sk=R.text({text:sp.text,size:sp.size},sp.x,sp.y);
+  else if(sp.kind==="equation")sk=R.equation({latex:sp.latex},sp.x,sp.y);
+  else if(sp.kind==="graph")sk=R.graph(sp.props,sp.x,sp.y);
+  else if(sp.kind==="edge"){const A=S.get(sp.from),B=S.get(sp.to);if(!A||!B)return[];
+    const ax=A.x+A.w/2,ay=A.y+A.h/2,bx=B.x+B.w/2,by=B.y+B.h/2,dx=bx-ax,dy=by-ay,hz=Math.abs(dx)>=Math.abs(dy);
+    const s=hz?[dx>0?A.x+A.w:A.x,ay]:[ax,dy>0?A.y+A.h:A.y],t=hz?[dx>0?B.x:B.x+B.w,by]:[bx,dy>0?B.y:B.y+B.h];
+    sk=[{type:"arrow",x:s[0],y:s[1],points:[[0,0],[t[0]-s[0],t[1]-s[1]]],strokeColor:col,label:sp.label?{text:sp.label,fontSize:16}:undefined}];}
+  if(hl&&(sp.kind==="text"||sp.kind==="equation"||sp.kind==="graph"))sk.forEach(e=>{e.strokeColor=HL;});
+  return L.convertToExcalidrawElements(sk.filter(Boolean)).map(e=>Object.assign({},e,{groupIds:[sp.id],customData:{chalk:sp}}));
 }
-async function exec(cmd,progressive){
-  const cur=live();
-  if(cmd.op==="clear"){api.updateScene({elements:cur.map(e=>Object.assign({},e,{isDeleted:true})),commitToHistory:true});return;}
-  const id=cmd.id||uid(), old=cur.filter(e=>chalk(e)&&chalk(e).id===id&&!e.isDeleted);
-  const kill=e=>Object.assign({},e,{isDeleted:true});
-  if(cmd.op==="delete"){api.updateScene({elements:cur.map(e=>old.includes(e)?kill(e):e),commitToHistory:true});return;}
-  let type=cmd.type,props=cmd.props||{},x=cmd.x,y=cmd.y,hist=[];
-  if(cmd.op==="modify"){
-    if(!old.length)throw new Error("no object "+id);
-    const c=chalk(old[0]);type=c.type;hist=c.history;x=c.x;y=c.y;
-    props=Object.assign({},c.props,cmd.props,{shift:Object.assign({},c.props.shift,(cmd.props||{}).shift)});
+// Relationships, not coordinates: right_of / below, then push clear of anything it overlaps.
+function place(S,sp,c,mv){
+  const ref=S.get(c.right_of||c.below);
+  if(c.right_of&&ref&&ref!==sp){sp.x=ref.x+ref.w+90;sp.y=ref.y;}
+  else if(c.below&&ref&&ref!==sp){sp.x=ref.x;sp.y=ref.y+ref.h+70;}
+  else if(c.x!=null&&c.y!=null){sp.x=+c.x;sp.y=+c.y;}
+  else if(mv)return;
+  else{let mx=-1e9,my=0;S.forEach(s=>{if(s.kind!=="edge"&&s.x+s.w>mx){mx=s.x+s.w;my=s.y;}});sp.x=mx<-1e8?0:mx+90;sp.y=my;}
+  for(let n=0;n<30;n++){const hit=[...S.values()].find(o=>o.id!==sp.id&&o.kind!=="edge"&&sp.x<o.x+o.w+20&&o.x<sp.x+sp.w+20&&sp.y<o.y+o.h+20&&o.y<sp.y+sp.h+20);if(!hit)break;sp.y=hit.y+hit.h+40;}
+}
+function op(c,S,ch,del){
+  if(!c||typeof c.op!=="string")throw new Error("missing op");
+  const id=c.id;if(typeof id!=="string"||!/^[\w-]{1,40}$/.test(id))throw new Error("bad or missing id");
+  const need=k=>{if(!S.has(k))throw new Error("unknown id "+k);return S.get(k);};
+  const add=sp=>{if(S.has(id))throw new Error("id already exists");sp.id=id;sp.owner="ai";const d=sz(sp);sp.w=d[0];sp.h=d[1];place(S,sp,c);S.set(id,sp);ch.add(id);};
+  switch(c.op){
+    case"add_node":if(!c.label)throw new Error("label required");add({kind:"node",label:String(c.label).slice(0,80)});break;
+    case"add_text":add({kind:"text",text:String(c.text||c.label||"").slice(0,300),size:c.size});break;
+    case"add_equation":if(!c.latex)throw new Error("latex required");add({kind:"equation",latex:String(c.latex).slice(0,200)});break;
+    case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
+    case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
+    case"update":{const s=Object.assign({},need(id));["label","text","latex"].forEach(k=>{if(c[k]!=null&&((k in s)||(k==="label"&&s.kind==="edge")))s[k]=String(c[k]);});
+      if(c.props&&s.props)s.props=Object.assign({},s.props,c.props,{shift:Object.assign({},s.props.shift,c.props.shift)});
+      if(s.kind!=="edge"){const d=sz(s);s.w=d[0];s.h=d[1];}S.set(id,s);ch.add(id);break;}
+    case"move":{const s=Object.assign({},need(id));place(S,s,c,true);S.set(id,s);ch.add(id);break;}
+    case"delete":need(id);S.delete(id);del.add(id);ch.delete(id);S.forEach((e,k)=>{if(e.kind==="edge"&&(e.from===id||e.to===id)){S.delete(k);del.add(k);ch.delete(k);}});break;
+    case"highlight":S.set(id,Object.assign({},need(id),{hl:c.on!==false}));ch.add(id);break;
+    default:throw new Error("unknown op "+c.op);
   }
-  if(x==null)x=freeX();if(y==null)y=0;
-  const fresh=build(id,type,props,x,y,"ai",hist);
-  const base=cur.map(e=>old.includes(e)?kill(e):e);
-  if(!progressive){api.updateScene({elements:base.concat(fresh),commitToHistory:true});return;}
-  for(let i=0;i<fresh.length;i++){ // draw piece by piece; only the last step is committed to history
-    api.updateScene({elements:base.concat(fresh.slice(0,i+1)),commitToHistory:i===fresh.length-1});await sleep(160);}
+  S.forEach((e,k)=>{if(e.kind==="edge"&&(ch.has(e.from)||ch.has(e.to)))ch.add(k);});
 }
+function runTurn(plan){
+  if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
+  const S=specs(),errs=[],per=[],off=new Set();
+  S.forEach((s,k)=>{if(s.hl){S.set(k,Object.assign({},s,{hl:false}));off.add(k);}});
+  plan.steps.forEach((st,i)=>{const ch=new Set(i===0?off:[]),del=new Set();
+    (st.commands||[]).forEach(c=>{try{op(c,S,ch,del);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});per.push({changed:ch,deleted:del});});
+  return{S,per,errs};
+}
+// One turn = one undo step: intermediate frames are not committed to history, only the last is.
+async function playTurn(plan,res){
+  const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
+  const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
+  const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
+  for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
+    p.deleted.forEach(x=>shown.delete(x));
+    const nw=[...p.changed].flatMap(own),prior=[...shown].filter(x=>!p.changed.has(x)).flatMap(own);
+    p.changed.forEach(x=>{if(res.S.has(x))shown.add(x);});
+    const reveal=(async()=>{for(let k=0;k<=nw.length;k++){api.updateScene({elements:keep().concat(prior,nw.slice(0,k)),commitToHistory:false});if(k<nw.length)await sleep(110);}})();
+    await Promise.all([reveal,say(plan.steps[i].say)]);}
+  api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
+}
+async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
 /* ============ 4. VOICE ============ */
 function say(t){$("saytxt").textContent=t||"";if(!t||!voiceOn||!window.speechSynthesis)return Promise.resolve();
@@ -6375,44 +6416,58 @@ $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser."
   const r=new SR();stat("listening");r.onend=()=>stat("idle");r.lang="en-US";r.onresult=e=>{$("q").value=e.results[0][0].transcript;ask();};r.start();};
 $("voice").onclick=()=>{voiceOn=!voiceOn;$("voice").textContent=voiceOn?"🔊 Browser voice":"🔇 Voice off";if(!voiceOn)speechSynthesis.cancel();};
 
-/* ============ 5. AI TUTOR (existing Chalkline worker /gemini) ============ */
-const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"steps":[{"say":"short spoken explanation","cmd":{...}}]}.
-cmd is one of: {"op":"create","type":T,"id":"short-id","props":{...}} | {"op":"modify","id":"existing-id","props":{...}} | {"op":"delete","id":...} | {"op":"clear"}. Omit cmd for explanation-only steps.
-Types/props: text{text,size} equation{latex} shape{shape:rectangle|ellipse|diamond,text,w,h,fill} arrow{dx,dy,text} flashcard{front,back} table{rows:[[..]],header} diagram{nodes:[..]} graph{preset:"supply-demand"} or graph{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]} with u,v in 0..1. To move a graph curve use modify props {shift:{"Demand":0.15}} (shift right = increase).
-Build lessons progressively in several small steps; each "say" explains what was just drawn. Never describe images; always create editable objects. Modify existing objects (by id) instead of redrawing them.`;
+/* ============ 5. AI TUTOR (/gemini today; swap in /tutor/chat when the Worker route exists) ============ */
+const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step draws","commands":[...]}]}.
+Every command has "op" and a short unique "id" (letters, digits, - or _). Ops:
+add_node{id,label,right_of?|below?} add_text{id,text,right_of?|below?} add_equation{id,latex,below?} connect{id,from,to,label?} add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1) update{id,label|text|latex|props} move{id,right_of|below} delete{id} highlight{id,on?}.
+Rules: NEVER give coordinates; place with right_of/below. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it.`;
 async function askModel(prompt){
-  const s=JSON.parse(localStorage.getItem("chalkline_session")||"null"), h={"Content-Type":"application/json"};
-  if(s&&s.token)h.Authorization="Bearer "+s.token;
-  const r=await fetch(WORKER_URL+"/gemini",{method:"POST",headers:h,body:JSON.stringify({system_instruction:{parts:[{text:SYS}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:3000,responseMimeType:"application/json"}})});
+  const s=JSON.parse(localStorage.getItem("chalkline_session")||"null"),hd={"Content-Type":"application/json"};
+  if(s&&s.token)hd.Authorization="Bearer "+s.token;
+  const r=await fetch(WORKER_URL+"/gemini",{method:"POST",headers:hd,body:JSON.stringify({system_instruction:{parts:[{text:SYS}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:3000,responseMimeType:"application/json"}})});
   const d=await r.json(),p=r.ok&&d.candidates&&d.candidates[0].content.parts;
   if(!p)throw new Error("tutor unavailable ("+r.status+")");
-  const t=p.map(x=>x.text||"").join("").replace(/^```(?:json)?|```$/g,"").trim();return JSON.parse(t);
+  return JSON.parse(p.map(x=>x.text||"").join("").replace(/^```(?:json)?|```$/g,"").trim());
 }
-function selectionContext(){const ids=api.getAppState().selectedElementIds,sel=live().filter(e=>ids[e.id]),o={};
-  sel.forEach(e=>{const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,type:c.type,props:c.props}:{native:e.type,text:e.text||""};});return Object.values(o);}
+const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,label:String(s.label||s.text||s.latex||(s.props&&s.props.title)||"").slice(0,60)});
+function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
-    const prompt=(course?"Course: "+course+"\n":"")+"Board objects: "+JSON.stringify(objects().map(c=>({id:c.id,type:c.type,props:c.props})))+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
-    const plan=await askModel(prompt);lastPlan=plan;
-    for(const st of plan.steps||[]){
-      const work=st.cmd?exec(st.cmd,true).catch(e=>console.warn("cmd failed",e)):Promise.resolve();
-      if(st.say)logAdd("tutor",st.say);await Promise.all([work,say(st.say)]);
-    }
-  }catch(e){logAdd("tutor","Sorry — "+e.message);}stat("idle");
-  busy=false;$("send").disabled=false;
+    const prompt=(course?"Course: "+course+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
+    let plan,res,hint="";
+    for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
+    lastPlan=plan;snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
+    plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
+    await playTurn(plan,res);
+  }catch(e){logAdd("tutor","Sorry — "+e.message);}
+  busy=false;$("send").disabled=false;stat("idle");
 }
 $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 
-/* ============ 6. BOARDS, AUTOSAVE, EXPORT (local; cloud sync is the next step) ============ */
-const IDX="chalkline:wb:index", KEY=id=>"chalkline:wb:board:"+id;
-const idx=()=>{try{return JSON.parse(localStorage.getItem(IDX))||[];}catch(e){return[];}};
-function refreshBoards(){const b=idx();$("boards").innerHTML=b.map(x=>`<option value="${x.id}">${x.name}</option>`).join("");$("boards").value=boardId;}
-function saveNow(){if(!api||!boardId)return;try{localStorage.setItem(KEY(boardId),JSON.stringify({elements:live().filter(e=>!e.isDeleted)}));}catch(e){console.warn("autosave failed",e);}}
-function openBoard(id){saveNow();boardId=id;let els=[];try{els=JSON.parse(localStorage.getItem(KEY(id))).elements;}catch(e){}
-  api.updateScene({elements:els});api.history.clear();api.scrollToContent(els,{fitToContent:true});refreshBoards();}
+/* ============ 6. SCENES: key chalkline:scene:<sub>:<id>, images and versions under their own keys ============ */
+let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set();
+const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
+const idx=()=>{try{return JSON.parse(localStorage.getItem(K("index")))||[];}catch(e){return[];}};
+const rec=id=>{try{return JSON.parse(localStorage.getItem(K(id)))||{};}catch(e){return{};}};
+function refreshBoards(){$("boards").innerHTML=idx().map(x=>`<option value="${x.id}">${x.name}</option>`).join("");$("boards").value=boardId;}
+function saveNow(){if(!api||!boardId)return;dirty=false;try{
+  const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
+  els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){localStorage.setItem(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
+  localStorage.setItem(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course}));}catch(e){console.warn("autosave failed",e);}}
+function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
+document.addEventListener("pointerdown",()=>{down=true;},true);
+document.addEventListener("pointerup",()=>{down=false;},true);
+function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getItem(k)||"[]");v.push({at:Date.now(),elements:live().filter(e=>!e.isDeleted)});localStorage.setItem(k,JSON.stringify(v.slice(-3)));}catch(e){}}
+function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(localStorage.getItem(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
+function openBoard(id){saveNow();boardId=id;const r=rec(id);turns=r.turns||[];api.updateScene({elements:r.elements||[]});loadFiles(r);api.history.clear();api.scrollToContent(r.elements||[],{fitToContent:true});refreshBoards();}
 $("boards").onchange=e=>openBoard(e.target.value);
-$("newb").onclick=()=>{const b=idx(),id=uid();b.push({id,name:"Board "+(b.length+1)});localStorage.setItem(IDX,JSON.stringify(b));openBoard(id);};
+$("newb").onclick=()=>{const b=idx(),id=uid();b.push({id,name:"Board "+(b.length+1)});localStorage.setItem(K("index"),JSON.stringify(b));openBoard(id);};
+const dl=(blob,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=n;a.click();};
+const xs=()=>({elements:live().filter(e=>!e.isDeleted),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
+$("pngb").onclick=async()=>dl(await L.exportToBlob(Object.assign(xs(),{mimeType:"image/png"})),"chalkline-board.png");
+$("svgb").onclick=async()=>dl(new Blob([(await L.exportToSvg(xs())).outerHTML],{type:"image/svg+xml"}),"chalkline-board.svg");
+$("eqb").onclick=()=>{const l=prompt("LaTeX, e.g. E=mc^2");if(l)localTurn([{op:"add_equation",id:"eq-"+uid(),latex:l}]);};
 $("exp").onclick=async()=>{const cv=await L.exportToCanvas({elements:live().filter(e=>!e.isDeleted),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
   const J=window.jspdf.jsPDF,w=cv.width,hh=cv.height,d=new J({orientation:w>hh?"l":"p",unit:"px",format:[w,hh]});d.addImage(cv.toDataURL("image/png"),"PNG",0,0,w,hh);d.save("chalkline-board.pdf");};
 $("menubtn").onclick=()=>{const m=$("menu");m.style.display=m.style.display=="flex"?"none":"flex";};
@@ -6425,25 +6480,24 @@ $("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new 
   const el=L.convertToExcalidrawElements([{type:"image",fileId:id,x:freeX(),y:0,width:im.width*k,height:im.height*k}]);
   api.updateScene({elements:live().concat(el),commitToHistory:true});};im.src=r.result;};r.readAsDataURL(f);e.target.value="";};
 
-/* ============ 7. SELECTION PANEL (KaTeX preview for equations) ============ */
-function onChange(){
-  clearTimeout(saveT);saveT=setTimeout(saveNow,800);
-  const s=selectionContext()[0],p=$("sel");
-  if(!s||!s.type){p.style.display="none";return;}
-  p.style.display="block";
-  p.innerHTML="<b>"+s.type+"</b> · "+s.id+(s.type==="equation"&&window.katex?"<div>"+katex.renderToString(s.props.latex||"",{throwOnError:false})+"</div>":"")+"<div style='opacity:.6;margin-top:4px'>Ask the tutor about this</div>";
-}
+/* ============ 7. SELECTION PANEL ============ */
+function onChange(){schedule();const s=selectionContext()[0],p=$("sel");
+  if(!s||!s.kind){p.style.display="none";return;}p.style.display="block";
+  p.innerHTML="<b>"+s.kind+"</b> · "+s.id+(s.kind==="equation"&&window.katex?"<div>"+katex.renderToString(s.label||"",{throwOnError:false})+"</div>":"")+"<div style='opacity:.6;margin-top:4px'>Ask the tutor about this</div>";}
 
-/* ============ 8. MOUNT EXCALIDRAW ============ */
-let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(IDX,JSON.stringify(b));}
-boardId=b[0].id;
-let init=[];try{init=JSON.parse(localStorage.getItem(KEY(boardId))).elements;}catch(e){}
-ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-  excalidrawAPI:a=>{api=a;refreshBoards();},
-  initialData:{elements:init,scrollToContent:true,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent"}},
-  onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
+/* ============ 8. MOUNT (after the shell tells us who is signed in, so scenes are per-user) ============ */
+function mount(){
+  let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(K("index"),JSON.stringify(b));}
+  boardId=b[0].id;const r=rec(boardId);turns=r.turns||[];
+  ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
+    excalidrawAPI:a=>{api=a;refreshBoards();loadFiles(r);},
+    initialData:{elements:r.elements||[],scrollToContent:true,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent"}},
+    onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
+}
+new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";res();}});setTimeout(res,900);}).then(mount);
 window.addEventListener("pagehide",saveNow);
-window.chalkWB={exec,objects}; // console/testing hook
+window.chalkWB={localTurn,specs};
+
 })();
 <\/script>
 </body></html>
