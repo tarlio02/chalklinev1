@@ -6285,6 +6285,7 @@ body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,
 #log p{margin:0 0 8px;line-height:1.4}#log b{color:var(--deep)}
 .pop button,.pop select{font:13px var(--mono);padding:8px;border-radius:10px;border:1px solid #ccd;background:#f6f6fb}
 #sel{position:absolute;left:34px;top:calc(132px + env(safe-area-inset-top));z-index:5;max-width:min(300px,60vw);background:#fff;border:2px solid var(--ring);border-radius:12px;padding:8px 10px;font-size:12px;color:var(--ink);display:none}
+#pencil{position:fixed;left:0;top:0;width:34px;height:34px;pointer-events:none;z-index:60;display:none;transition:transform .07s linear;filter:drop-shadow(1px 2px 1.5px rgba(0,0,0,.35))}
 </style></head>
 <body>
 <div id="frame"><div id="surface"><div id="root"></div></div>
@@ -6304,6 +6305,7 @@ body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,
 <button id="scan" aria-label="Scan">⛶</button>
 <input type="file" id="file" accept="image/*" hidden>
 <div id="say" hidden><div id="saytxt"></div></div>
+<div id="pencil"><svg viewBox="0 0 34 34" width="34" height="34"><path d="M3 31 L6 21 L24 3 L31 10 L13 28 Z" fill="#f7c948" stroke="#7a5a00" stroke-width="1.4" stroke-linejoin="round"/><path d="M3 31 L6 21 L13 28 Z" fill="#f3d9b1" stroke="#7a5a00" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 31 L4.6 26.6 L7.4 29.4 Z" fill="#334155"/><path d="M24 3 L31 10 L28.6 12.4 L21.6 5.4 Z" fill="#f4a3a3" stroke="#7a5a00" stroke-width="1.2" stroke-linejoin="round"/></svg></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"><\/script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"><\/script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"><\/script>
@@ -6758,7 +6760,7 @@ const eqFit=s=>{if(typeof s==="string")s={latex:s};for(let f=34;f>=14;f-=2){if(l
 const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
 // A hand-drawn red circle around one word/number inside an object (part), or a box around the whole object.
 function ringOf(sp){
-  const red={strokeColor:HL,backgroundColor:"transparent",fillStyle:"solid",strokeWidth:3,roughness:2,opacity:100};
+  const red={id:"ring-"+sp.id,strokeColor:HL,backgroundColor:"transparent",fillStyle:"solid",strokeWidth:3,roughness:2,opacity:100};
   const part=typeof sp.ring==="string"?sp.ring.trim():"";
   if(part&&NEWK.has(sp.kind)){try{
     const want=part.toLowerCase().replace(/\s+/g,""),flat=s=>String(s).replace(/\s+/g,"");
@@ -6790,6 +6792,27 @@ function build(sp,S){
   if(sp.ring&&sp.kind!=="edge"){const rg=ringOf(sp);if(rg)sk.push(rg);}
   return L.convertToExcalidrawElements(sk.filter(Boolean)).map(e=>Object.assign({},e,{groupIds:[sp.id],customData:{chalk:sp}}));
 }
+// Where an item goes when the tutor gives no position. Reading order is kept, but empty space is used:
+//  - a graph (or a short callout marked side:true) sits in the right-hand column beside the section it illustrates, if it fits there
+//  - section breaks (titles, headings, dividers) start below everything
+//  - everything else flows down the left column and may tuck in beside a diagram instead of dropping below it
+function flowSlot(obs,sp,c){
+  const o=obs.filter(q=>q.id!==sp.id&&q.kind!=="edge");
+  if(!o.length)return{x:M,y:M};
+  if(sp.kind==="graph"||(sp.kind==="callout"&&c&&c.side)){
+    const prev=o[o.length-1];let head=null;for(let k=o.length-1;k>=0;k--)if(o[k].kind==="heading"){head=o[k];break;}
+    for(const a of[head,prev]){
+      if(!a||a.kind==="rule"||a.lvl==="title")continue;
+      const x=Math.max(a.x+a.w+GX*1.5,SW-M-sp.w),y=a.y;
+      if(x+sp.w<=SW-M&&!overlap(o,sp.id,x,y,sp.w,sp.h))return{x,y};
+    }
+  }
+  if(sp.kind==="heading"||sp.kind==="rule")return tailOf(obs,sp.id,gapOf(sp)[0]);
+  let last=null;
+  o.forEach(q=>{if(q.x<M+sp.w+GX&&q.x+q.w>M){if(!last||q.y+q.h>=last.y+last.h)last=q;}});
+  if(!last)return tailOf(obs,sp.id,gapOf(sp)[0]);
+  return{x:M,y:last.y+last.h+Math.max(gapOf(last)[1],gapOf(sp)[0])};
+}
 // Relationships, not coordinates: right_of / below, then push clear of anything it overlaps.
 function place(S,sp,c,mv){
   const ref=S.get(c.right_of||c.below),obs=[...S.values()].filter(o=>o.kind!=="edge");
@@ -6798,7 +6821,7 @@ function place(S,sp,c,mv){
   else if(c.below&&ref&&ref!==sp){x=ref.x;y=ref.y+ref.h+Math.max(gapOf(ref)[1],gapOf(sp)[0]);}
   else if(c.x!=null&&c.y!=null){x=+c.x;y=+c.y;}
   else if(mv)return;
-  else{const t=tailOf(obs,sp.id,gapOf(sp)[0]);x=t.x;y=t.y;}
+  else{const t=flowSlot(obs,sp,c);x=t.x;y=t.y;}
   const sl=findSlot(obs,sp.id,sp.w,sp.h,x,y,wrap);
   if(!sl)throw new Error(sp.w>CW?"too wide for the board: shorten it or split it":"the board is full: delete something first");
   sp.x=sl.x;sp.y=sl.y;
@@ -6856,7 +6879,41 @@ function runTurn(plan){
 function focus(els){els=els.filter(e=>e&&!e.isDeleted);if(!els.length)return;try{
   const x1=Math.min(...els.map(e=>e.x)),y1=Math.min(...els.map(e=>e.y)),x2=Math.max(...els.map(e=>e.x+(e.width||0))),y2=Math.max(...els.map(e=>e.y+(e.height||0)));
   reach=Math.max(reach,y2);camFocus(x1,y1,x2,y2);}catch(e){console.warn("focus failed",e);}}
-async function playTurn(plan,res){
+/* ---- the pencil: follows the writing and the drawing ---- */
+const pen={el:null,
+  at(x,y){try{const el=this.el||(this.el=document.getElementById("pencil"));if(!el||!api)return;const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value;
+    el.style.display="block";el.style.transform="translate("+(r.left+(x+a.scrollX)*z-3)+"px,"+(r.top+(y+a.scrollY)*z-31)+"px)";}catch(e){}},
+  hide(){const el=this.el||(this.el=document.getElementById("pencil"));if(el)el.style.display="none";}};
+const isRingEl=e=>String((e&&e.id)||"").indexOf("ring-")===0;
+function strokePts(e){
+  if(e.type==="line"||e.type==="arrow")return e.points;
+  const w=e.width,h=e.height;
+  if(e.type==="rectangle")return[[0,0],[w,0],[w,h],[0,h],[0,0]];
+  if(e.type==="diamond")return[[w/2,0],[w,h/2],[w/2,h],[0,h/2],[w/2,0]];
+  if(e.type==="ellipse"){const n=48,q=[];for(let k=0;k<=n;k++){const t=-Math.PI/2+k/n*2*Math.PI;q.push([w/2+w/2*Math.cos(t),h/2+h/2*Math.sin(t)]);}return q;}
+  return null;
+}
+// Draws a line / arrow / outline progressively with the pencil riding its tip. Resolves false for things too small to bother animating.
+async function drawEl(e,paint,mode){
+  const raw=strokePts(e);
+  if(!raw||raw.length<2||(e.type!=="line"&&e.type!=="arrow"&&Math.max(e.width,e.height)<40))return false;
+  const p0=raw[0],pts=raw.map(q=>[q[0]-p0[0],q[1]-p0[1]]),ox=e.x+p0[0],oy=e.y+p0[1],seg=[0];
+  for(let k=1;k<pts.length;k++)seg.push(seg[k-1]+Math.hypot(pts[k][0]-pts[k-1][0],pts[k][1]-pts[k-1][1]));
+  const L=seg[seg.length-1];if(L<2)return false;
+  const sp=mode==="slow"?[300,380,2600]:mode==="ring"?[650,420,900]:[900,110,800],dur=Math.max(sp[1],Math.min(sp[2],L/sp[0]*1000));
+  const base=Object.assign({},e,{type:"line",x:ox,y:oy,boundElements:null,backgroundColor:"transparent",roundness:null,startArrowhead:null,endArrowhead:null});
+  const t0=performance.now();
+  await new Promise(res=>{const step=now=>{
+    const k=Math.min(1,(now-t0)/dur),d=k*L;let i=1;while(i<seg.length-1&&seg[i]<d)i++;
+    const f=Math.min(1,(d-seg[i-1])/Math.max(1e-6,seg[i]-seg[i-1])),q=pts.slice(0,i),A=pts[i-1],B=pts[i];
+    q.push([A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f]);
+    paint(Object.assign({},base,{points:q,width:Math.max(...q.map(r=>Math.abs(r[0]))),height:Math.max(...q.map(r=>Math.abs(r[1])))}));
+    pen.at(ox+q[q.length-1][0],oy+q[q.length-1][1]);
+    if(k<1)requestAnimationFrame(step);else res();};requestAnimationFrame(step);});
+  return true;
+}
+async function playTurn(plan,res){try{await playTurn0(plan,res);}finally{pen.hide();}}
+async function playTurn0(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
@@ -6866,16 +6923,20 @@ async function playTurn(plan,res){
   focus([...foc].filter(id=>res.S.has(id)).flatMap(own));
   for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
     p.deleted.forEach(x=>shown.delete(x));
-    const qs=[...p.changed].filter(x=>quiet.has(x)&&res.S.has(x)),nw=[...p.changed].filter(x=>!quiet.has(x)).flatMap(own),prior=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(own);
+    const qs=[...p.changed].filter(x=>quiet.has(x)&&res.S.has(x)),nw0=[...p.changed].filter(x=>!quiet.has(x)).flatMap(own),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(own),ringIds=new Set(qs.map(x=>"ring-"+x)),prior=priorAll.filter(e=>!ringIds.has(e.id)),nw=nw0.concat(priorAll.filter(e=>ringIds.has(e.id)));
     p.changed.forEach(x=>{if(res.S.has(x))shown.add(x);});
     const reveal=(async()=>{ api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1,total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
-      for(let k=0;k<nw.length;k++){const e=nw[k];
+      for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;
         if(typed(e)){const full=e.text,ch=Math.max(1,Math.round(full.length/60));
-          for(let n=ch;n<full.length;n+=ch){api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});await sleep(cd*ch);}}
-        api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(60);}
+          for(let n=ch;n<full.length;n+=ch){api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});pen.at(e.x+e.width*n/full.length,e.y+e.height*.8);await sleep(cd*ch);}
+          pen.at(e.x+e.width,e.y+e.height*.8);}
+        else{const ck=e.customData&&e.customData.chalk,kd=ck&&ck.kind,mode=isRingEl(e)?"ring":(kd==="graph"||kd==="node"||kd==="edge")?"slow":"fast";
+          did=await drawEl(e,pe=>api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[pe]),commitToHistory:false}),mode);
+          if(!did)pen.at(e.x+e.width/2,e.y+e.height/2);}
+        api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
     })();
     await Promise.all([reveal,say(plan.steps[i].say)]);}
   if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
@@ -6933,7 +6994,7 @@ $("voice").onclick=()=>{if(!TTS||performance.now()-lastFlush<500)return;voiceOn=
 const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled boxes, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _).
 
-OPS. The board lays everything out for you in reading order, so NEVER give coordinates and leave out right_of/below: each item lands directly under the previous one, aligned at the left margin.
+OPS. The board lays everything out for you, so NEVER give coordinates and leave out right_of/below. Items run down the left column in reading order. A graph automatically sits in the RIGHT column beside the section it illustrates when there is room, so write the section heading and its short note or equation first, then the add_graph straight after. Later items fill the free space under the left column instead of dropping below the diagram. Add "side":true to a short add_callout to place it beside the previous item rather than under it. Use this to keep the board full and tidy, not one long stack.
 add_title{id,text}: the lesson title, underlined. Once, at the very top of a new board.
 add_heading{id,text,num?}: an underlined section heading under 6 words. Give num (1, 2, 3...) for the steps of a method and it gets a numbered badge.
 add_text{id,text,size?}: one or two short sentences.
