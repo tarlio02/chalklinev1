@@ -6262,7 +6262,6 @@ body{background:linear-gradient(135deg,#e9eff8 0%,#f8f9fd 50%,#eef2fa 100%);font
 #tray{flex:none;height:22px;margin:0 calc(-1 * var(--pad));padding:0 16px;display:flex;align-items:center;border-radius:0 0 10px 10px;background:linear-gradient(#b4bac1,#8d949c 65%,#7a8189);box-shadow:inset 0 1px 0 rgba(255,255,255,.75),inset 0 3px 4px rgba(0,0,0,.28)}
 #stat{margin-left:auto;font:10px var(--mono);background:#e9ecef;border-radius:5px;padding:1px 7px;color:#556;box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
 .excalidraw .zoom-actions,.excalidraw .reset-zoom-button{display:none!important}
-#voice{display:none!important}
 #menu>:not(#toolb){display:none!important}
 .excalidraw .main-menu-trigger,.excalidraw .layer-ui__wrapper__top-right{display:none!important}
 body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,body.notools .excalidraw .selected-shape-actions{display:none!important}
@@ -6273,7 +6272,7 @@ body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,
 #menub{top:calc(8px + env(safe-area-inset-top));left:12px}#pdfb{top:calc(8px + env(safe-area-inset-top));left:calc(12px + var(--c) + 14px)}
 #exit{position:absolute;z-index:6;top:calc(12px + env(safe-area-inset-top));right:14px;background:#e0413f;color:#fff;border:0;border-radius:999px;padding:8px 16px;font:600 13px var(--mono);box-shadow:0 4px 12px rgba(224,65,63,.3)}
 .chip{position:absolute;right:20px;z-index:6;background:rgba(255,255,255,.8);border-radius:999px;padding:8px 14px;font:13px var(--mono);color:#2f7d5d;border:0}
-#voice{top:calc(30px + env(safe-area-inset-top));right:190px}
+#voice{top:calc(50px + env(safe-area-inset-top));right:14px;padding:5px 11px;font-size:12px;cursor:pointer}
 #bar{position:absolute;z-index:6;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;align-items:flex-start;justify-content:center;gap:14px;padding:0 14px;box-sizing:border-box}
 #pill{flex:1;max-width:520px;display:flex;align-items:center;gap:8px;background:#fff;border:2px solid var(--deep);border-radius:999px;padding:8px;height:clamp(38px,5vw,46px);box-sizing:border-box;margin-top:4px}
 #pill input{flex:1;min-width:0;border:0;outline:0;font:18px "Source Serif 4",Georgia,serif;background:transparent;color:var(--ink)}
@@ -6559,28 +6558,50 @@ async function playTurn(plan,res){
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
 /* ============ 4. VOICE ============ */
-let voice=null,unlocked=false,pending="";
-const pickVoice=()=>{const v=speechSynthesis.getVoices();voice=v.find(x=>/^en[-_](US|GB)/i.test(x.lang)&&/natural|google|samantha|aria|female/i.test(x.name))||v.find(x=>/^en/i.test(x.lang))||null;};
-if(window.speechSynthesis){pickVoice();speechSynthesis.onvoiceschanged=pickVoice;}
-function unlock(){if(unlocked||!window.speechSynthesis)return;unlocked=true;try{const u=new SpeechSynthesisUtterance(" ");u.volume=0;speechSynthesis.speak(u);}catch(e){}if(pending){const t=pending;pending="";setTimeout(()=>say(t),80);}}
-document.addEventListener("pointerdown",unlock,true);document.addEventListener("keydown",unlock,true);
+const TTS=window.speechSynthesis;
+let voice=null,blockedText="",primed=false,speakTok=0,lastFlush=0;
+const pickVoice=()=>{if(!TTS)return;const v=TTS.getVoices();if(!v.length)return;
+  voice=v.find(x=>/^en[-_](US|GB)/i.test(x.lang)&&/natural|google|samantha|aria|jenny|zira|female/i.test(x.name))||v.find(x=>/^en[-_](US|GB)/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null;};
+if(TTS){pickVoice();TTS.onvoiceschanged=pickVoice;}   // voices arrive late in Chrome
+function setBtn(){const b=$("voice");if(b)b.textContent=!TTS?"🔇 No voice here":!voiceOn?"🔇 Voice off":blockedText?"🔈 Tap to hear":"🔊 Voice on";}
+// Browsers only allow speech after a tap in the page. Every tap retries whatever was blocked (the old code only ever tried on the very first tap).
+function gesture(){
+  if(!TTS)return;
+  if(blockedText&&voiceOn){const t=blockedText;blockedText="";lastFlush=performance.now();setBtn();setTimeout(()=>say(t),50);return;}
+  if(!primed){primed=true;try{const u=new SpeechSynthesisUtterance(" ");u.volume=0;TTS.speak(u);}catch(e){}}
+}
+["pointerdown","touchend","keydown","click"].forEach(t=>{document.addEventListener(t,gesture,true);try{parent.document.addEventListener(t,gesture,true);}catch(e){}});
+// Speaks sentence by sentence (Chrome silently drops long utterances). Resolves when finished, or at once if the browser blocks audio.
 function say(t){
   $("saytxt").textContent=t||"";
-  if(!t||!voiceOn||!window.speechSynthesis)return Promise.resolve();
+  if(!t||!voiceOn||!TTS)return Promise.resolve();
+  const tok=++speakTok;
   return new Promise(res=>{
-    let started=false,done=false;const fin=()=>{if(done)return;done=true;stat("idle");res();};
-    try{speechSynthesis.cancel();speechSynthesis.resume();}catch(e){}
-    const u=new SpeechSynthesisUtterance(t);u.lang="en-US";if(voice)u.voice=voice;u.rate=1;
-    u.onstart=()=>{started=true;stat("speaking");};u.onend=u.onerror=fin;
-    setTimeout(()=>{try{speechSynthesis.speak(u);}catch(e){fin();}},60);
-    setTimeout(()=>{if(!started&&!done){pending=t;fin();stat("tap to hear");}},1800); // browser blocked audio: say it on the next tap
-    setTimeout(fin,Math.min(40000,t.length*95+3000));
+    const parts=String(t).replace(/([.!?])\s+/g,"$1\u0001").split("\u0001").map(x=>x.trim()).filter(Boolean);
+    let i=0,done=false,started=false,gt=0;
+    const fin=()=>{if(done)return;done=true;clearTimeout(gt);if(tok===speakTok)stat("idle");res();};
+    const block=()=>{try{TTS.cancel();}catch(e){}if(tok===speakTok){blockedText=String(t);setBtn();stat("tap to hear");}fin();};
+    const next=()=>{
+      if(done||tok!==speakTok||i>=parts.length)return fin();
+      const u=new SpeechSynthesisUtterance(parts[i++]);
+      u.lang=(voice&&voice.lang)||"en-US";if(voice)u.voice=voice;u.rate=1;u.pitch=1;u.volume=1;
+      u.onstart=()=>{started=true;clearTimeout(gt);stat("speaking");};
+      u.onend=next;
+      u.onerror=e=>{const er=e&&e.error;if(er==="not-allowed")block();else if(er==="canceled"||er==="interrupted")fin();else next();};
+      try{TTS.speak(u);}catch(err){block();return;}
+      if(!started&&i===1)gt=setTimeout(()=>{if(!started&&!done)block();},4000);   // nothing started: audio is blocked until the next tap
+    };
+    const busy=TTS.speaking||TTS.pending;
+    try{if(busy)TTS.cancel();TTS.resume();}catch(e){}
+    blockedText="";setBtn();
+    setTimeout(next,busy?120:0);   // Chrome drops a speak() issued straight after cancel()
   });
 }
+setBtn();
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser.");return;}
   const r=new SR();stat("listening");r.onend=()=>stat("idle");r.lang="en-US";r.onresult=e=>{$("q").value=e.results[0][0].transcript;ask();};r.start();};
-$("voice").onclick=()=>{voiceOn=!voiceOn;$("voice").textContent=voiceOn?"🔊 Browser voice":"🔇 Voice off";if(!voiceOn)speechSynthesis.cancel();};
+$("voice").onclick=()=>{if(!TTS||performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){speakTok++;try{TTS.cancel();}catch(e){}stat("idle");}else say("Voice is on.");};
 
 /* ============ 5. AI TUTOR (/gemini today; swap in /tutor/chat when the Worker route exists) ============ */
 const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step draws","commands":[...]}]}.
