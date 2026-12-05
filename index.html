@@ -6361,21 +6361,20 @@ const PRESET={"supply-demand":{title:"Supply and demand",xLabel:"Quantity",yLabe
 
 /* ============ 3. EXECUTOR: validate commands, then draw by id ============ */
 const live=()=>api.getSceneElements(), chalk=e=>e.customData&&e.customData.chalk, kill=e=>Object.assign({},e,{isDeleted:true});
-/* ============ 2b. TWO-PAGE CANVAS: A4 geometry, bounded camera, page-aware layout ============ */
-// Scene units: 1 mm = 4 units, so one A4 page is 840 x 1188. Two pages sit side by side with a small gap.
+/* ============ 2b. ONE ENDLESS SHEET: bounded camera + top-to-bottom layout ============ */
+// One continuous sheet, edge to edge (1600 units wide) that grows downward as the tutor writes.
+// The camera can never leave the sheet sideways, above its top, or below the written area plus some blank room.
 /*==PAGES-START==*/
-const PW=840,PH=1188,GAP=40,SW=PW*2+GAP,SH=PH,M=64,GX=36,GY=32,BG=44,CW=PW-2*M,CH=PH-2*M,MAXZ=3;
-const px=pg=>pg*(PW+GAP), pageOf=(x,w)=>(x+(w||0)/2)>=PW+GAP/2?1:0;
-const minZoom=(vw,vh)=>Math.min(vw/SW,vh/SH);
-// The one clamp every camera move goes through: you can never scroll or zoom past the two pages.
-// When the screen is bigger than the pages (zoomed all the way out) the pages are centred instead.
-function clampCam(c,vw,vh){
-  const mz=minZoom(vw,vh),z=Math.min(Math.max(MAXZ,mz),Math.max(mz,c.z)),w=vw/z,h=vh/z;
+const SW=1600,TW=960,M=64,GX=36,GY=32,BG=44,CW=SW-2*M,MAXZ=3,SHEET_H=100000,EXTRA=900;
+const minZoom=vw=>vw/SW;
+// The one clamp every camera move goes through. bot = bottom of the written area.
+function clampCam(c,vw,vh,bot){
+  const mz=minZoom(vw),z=Math.min(Math.max(MAXZ,mz),Math.max(mz,c.z)),w=vw/z,h=vh/z,SH=Math.min(SHEET_H,Math.max((bot||0)+EXTRA,vh/mz));
   return{z,x:w>=SW?(w-SW)/2:Math.min(0,Math.max(w-SW,c.x)),y:h>=SH?(h-SH)/2:Math.min(0,Math.max(h-SH,c.y))};
 }
-// Word-wrap so a line of writing never runs off the page.
+// Word-wrap writing to a readable column so a line never runs off the sheet.
 function wrapText(t,fs){
-  const max=Math.max(8,Math.floor((CW-10)/(fs*.55))),out=[];
+  const max=Math.max(8,Math.floor((TW-10)/(fs*.55))),out=[];
   String(t==null?"":t).split("\n").forEach(line=>{
     let cur="";
     line.split(" ").forEach(w=>{
@@ -6387,40 +6386,31 @@ function wrapText(t,fs){
   return out.join("\n");
 }
 const overlap=(obs,id,x,y,w,h)=>obs.find(o=>o.id!==id&&x<o.x+o.w+GX&&o.x<x+w+GX&&y<o.y+o.h+GY&&o.y<y+h+GY);
-// First free spot inside a page margin for a w x h box, starting from the preferred x,y on page pg0.
-// wrap: if it does not fit to the right, start a new row at the left margin. Returns null when both pages are full.
-function findSlot(obs,id,w,h,x,y,wrap,pg0){
-  if(w>CW||h>CH)return null;
-  let first=true;
-  for(let pg=pg0||0;pg<2;pg++){
-    const L0=px(pg)+M,R0=px(pg)+PW-M,B0=PH-M;
-    let cx,cy;
-    if(first){cx=(wrap&&x+w>R0)?L0:Math.min(Math.max(x,L0),R0-w);cy=Math.max(y,M);}else{cx=L0;cy=M;}
-    first=false;
-    for(let n=0;n<80&&cy+h<=B0;n++){
-      const hit=overlap(obs,id,cx,cy,w,h);
-      if(!hit)return{x:cx,y:cy};
-      cy=hit.y+hit.h+GY;
-    }
+// First free spot for a w x h box, starting from the preferred x,y. wrap: if it does not fit to the right, start a new row at the left margin.
+function findSlot(obs,id,w,h,x,y,wrap){
+  if(w>CW)return null;
+  const L0=M,R0=SW-M;
+  const cx=(wrap&&x+w>R0)?L0:Math.min(Math.max(x,L0),R0-w);let cy=Math.max(y,M);
+  for(let n=0;n<400&&cy+h<=SHEET_H-M;n++){
+    const hit=overlap(obs,id,cx,cy,w,h);
+    if(!hit)return{x:cx,y:cy};
+    cy=hit.y+hit.h+GY;
   }
   return null;
 }
-// Where the next unrelated item goes: left margin, just below everything on the furthest page in use.
-function tailOf(obs,id){
-  const o=obs.filter(s=>s.id!==id),pg=o.some(s=>pageOf(s.x,s.w)===1)?1:0,on=o.filter(s=>pageOf(s.x,s.w)===pg);
-  return{pg,x:px(pg)+M,y:on.length?Math.max(...on.map(s=>s.y+s.h))+BG:M};
-}
+// Where the next unrelated item goes: left margin, just below everything written so far.
+function tailOf(obs,id){const o=obs.filter(s=>s.id!==id);return{x:M,y:o.length?Math.max(...o.map(s=>s.y+s.h))+BG:M};}
 /*==PAGES-END==*/
-const rectsOfLive=()=>live().filter(e=>!e.isDeleted&&!(e.customData&&e.customData.page)&&!(chalk(e)&&chalk(e).kind==="edge")).map(e=>({id:e.id,x:e.x,y:e.y,w:e.width||0,h:e.height||0}));
-function pageEls(){
-  const mk=(id,x)=>({type:"rectangle",id,x,y:0,width:PW,height:PH,backgroundColor:"#fffefa",fillStyle:"solid",strokeColor:"#aab2bf",strokeWidth:1,roughness:0,roundness:null});
-  return L.convertToExcalidrawElements([mk("page-l",0),mk("page-r",PW+GAP)]).map((e,i)=>Object.assign({},e,{locked:true,customData:{page:i?"r":"l"}}));
-}
 const isPage=e=>!!(e&&e.customData&&e.customData.page);
+const rectsOfLive=()=>live().filter(e=>!e.isDeleted&&!isPage(e)&&!(chalk(e)&&chalk(e).kind==="edge")).map(e=>({id:e.id,x:e.x,y:e.y,w:e.width||0,h:e.height||0}));
+const bottomOf=els=>(els||[]).reduce((m,e)=>{if(!e||e.isDeleted||isPage(e))return m;const c=e.customData&&e.customData.chalk;return c&&c.kind==="edge"?m:Math.max(m,e.y+(e.height||0));},0);
+function pageEls(){
+  return L.convertToExcalidrawElements([{type:"rectangle",id:"sheet",x:0,y:0,width:SW,height:SHEET_H,backgroundColor:"#fffefa",fillStyle:"solid",strokeColor:"#aab2bf",strokeWidth:1,roughness:0,roundness:null}]).map(e=>Object.assign({},e,{locked:true,customData:{page:"s"}}));
+}
 const withPages=els=>pageEls().concat((els||[]).filter(e=>e&&!isPage(e)));
 function boardBox(els){let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;els.forEach(e=>{x1=Math.min(x1,e.x);y1=Math.min(y1,e.y);x2=Math.max(x2,e.x+(e.width||0));y2=Math.max(y2,e.y+(e.height||0));});return[x1,y1,x2,y2];}
-// Boards saved before the two-page canvas were drawn on an infinite board. Bring them onto the pages:
-// AI-written objects are re-flowed down the pages in their old order, anything else is nudged inside.
+// Older boards were drawn on an infinite board or on two pages. Bring them onto the sheet:
+// AI-written objects are re-flowed top to bottom in their old order, anything else is nudged inside.
 function reflow(els){
   const m=new Map();els.forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});
   const S=new Map();
@@ -6435,23 +6425,21 @@ function reflow(els){
   const out=[];S.forEach(sp=>{if(sp.kind!=="edge")build(sp,S).forEach(e=>out.push(e));});
   S.forEach(sp=>{if(sp.kind==="edge")build(sp,S).forEach(e=>out.push(e));});
   const nat=els.filter(e=>!chalk(e)&&!e.isDeleted);
-  if(nat.length){const b=boardBox(nat),dx=b[0]<0||b[2]-b[0]>SW?-b[0]:Math.min(0,SW-b[2]),dy=b[1]<0||b[3]-b[1]>SH?-b[1]:Math.min(0,SH-b[3]);
+  if(nat.length){const b=boardBox(nat),dx=b[0]<0||b[2]-b[0]>SW?-b[0]:Math.min(0,SW-b[2]),dy=b[1]<0?-b[1]:Math.min(0,SHEET_H-b[3]);
     nat.forEach(e=>out.push(Object.assign({},e,{x:e.x+dx,y:e.y+dy})));}
   return out;
 }
 function normalizeBoard(els){
   els=(els||[]).filter(e=>e&&!isPage(e));
   const alive=els.filter(e=>!e.isDeleted);
-  if(alive.length){const b=boardBox(alive);if(b[0]<0||b[1]<0||b[2]>SW||b[3]>SH)els=reflow(els);}
+  if(alive.length){const b=boardBox(alive);if(b[0]<0||b[1]<0||b[2]>SW||b[3]>SHEET_H)els=reflow(els);}
   return withPages(els);
 }
-// Rough free-space report so the tutor knows how much page is left.
-function roomInfo(){const o=[...specs().values()].filter(s=>s.kind!=="edge");return[0,1].map(pg=>{const on=o.filter(s=>pageOf(s.x,s.w)===pg),b=on.length?Math.max(...on.map(s=>s.y+s.h)):M;return"page "+(pg+1)+": "+Math.max(0,Math.round((PH-M-b)/CH*100))+"% free";}).join(", ");}
 
 // ---- bounded camera ----
 const camOf=a=>({x:a.scrollX,y:a.scrollY,z:a.zoom.value});
-let camAnim=0,fixRaf=0,pgRaf=0;
-function setCam(c){const a=api.getAppState(),k=clampCam(c,a.width,a.height);api.updateScene({appState:{scrollX:k.x,scrollY:k.y,zoom:{value:k.z}}});}
+let camAnim=0,fixRaf=0,pgRaf=0,reach=0;   // reach: how far down the tutor is about to write, so the camera may follow it before the writing exists
+function setCam(c){const a=api.getAppState(),k=clampCam(c,a.width,a.height,Math.max(bottomOf(live()),reach));api.updateScene({appState:{scrollX:k.x,scrollY:k.y,zoom:{value:k.z}}});}
 function camTo(c,ms){
   cancelAnimationFrame(camAnim);
   if(!ms){setCam(c);return;}
@@ -6460,10 +6448,10 @@ function camTo(c,ms){
     setCam({x:s.x+(c.x-s.x)*e,y:s.y+(c.y-s.y)*e,z:s.z+(c.z-s.z)*e});if(k<1)camAnim=requestAnimationFrame(step);};
   camAnim=requestAnimationFrame(step);
 }
-// Default view: both pages if that is readable, otherwise one page wide starting at the top of page 1.
+// Default view: the whole width of the sheet if that is readable, otherwise the writing column, at the top.
 function goHome(ms){
   const a=api&&api.getAppState();if(!a||!a.width)return false;
-  const mz=minZoom(a.width,a.height);camTo({x:0,y:0,z:mz>=.55?mz:Math.min(MAXZ,a.width/PW)},ms||0);return true;
+  reach=0;camTo({x:0,y:0,z:Math.max(minZoom(a.width),Math.min(.55,a.width/(TW+2*M)))},ms||0);return true;
 }
 function homeSoon(){let n=0;const iv=setInterval(()=>{if((api&&goHome(0))||++n>50)clearInterval(iv);},80);}
 // Bring a region into view (zoom out only if it does not fit), through the clamp.
@@ -6473,16 +6461,16 @@ function camFocus(x1,y1,x2,y2){
   if(z>=c.z-1e-6&&x1>=-c.x+mx&&x2<=-c.x+vw/c.z-mx&&y1>=-c.y+my&&y2<=-c.y+vh/c.z-my)return;   // already comfortably in view
   camTo({z,x:vw/(2*z)-(x1+x2)/2,y:vh/(2*z)-(y1+y2)/2},450);
 }
-// Safety net for every native gesture (pinch, wheel, trackpad, scrollbars): after Excalidraw moves the view, pull it back inside the pages.
+// Safety net for every native gesture (pinch, wheel, trackpad): after Excalidraw moves the view, pull it back inside the sheet.
 function enforce(st,els){
   if(!api||!st||!st.width)return;
-  const k=clampCam({x:st.scrollX,y:st.scrollY,z:st.zoom.value},st.width,st.height);
+  const k=clampCam({x:st.scrollX,y:st.scrollY,z:st.zoom.value},st.width,st.height,Math.max(bottomOf(els),reach));
   if((Math.abs(k.x-st.scrollX)>.01||Math.abs(k.y-st.scrollY)>.01||Math.abs(k.z-st.zoom.value)>1e-4)&&!fixRaf)
     fixRaf=requestAnimationFrame(()=>{fixRaf=0;if(api)setCam(camOf(api.getAppState()));});
-  if(els&&els.filter(e=>isPage(e)&&!e.isDeleted).length<2&&!pgRaf)   // the paper can't be erased
+  if(els&&!els.some(e=>isPage(e)&&!e.isDeleted)&&!pgRaf)   // the sheet can't be erased
     pgRaf=requestAnimationFrame(()=>{pgRaf=0;if(api)api.updateScene({elements:withPages(live())});});
 }
-function onPages(e){const a=api.getAppState(),r=$("surface").getBoundingClientRect(),x=(e.clientX-r.left)/a.zoom.value-a.scrollX,y=(e.clientY-r.top)/a.zoom.value-a.scrollY;return x>=0&&y>=0&&x<=SW&&y<=SH;}
+function onPages(e){const a=api.getAppState(),r=$("surface").getBoundingClientRect(),x=(e.clientX-r.left)/a.zoom.value-a.scrollX,y=(e.clientY-r.top)/a.zoom.value-a.scrollY;return x>=0&&y>=0&&x<=SW&&y<=SHEET_H;}
 function specs(){const m=new Map();live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;}
 const HL="#dc2626";
 const tsz=s=>{const ls=(s.text||"").split("\n"),fs=s.size||24;return[Math.max(40,Math.max(...ls.map(l=>l.length))*fs*.55+10),ls.length*fs*1.3+6];};
@@ -6504,14 +6492,14 @@ function build(sp,S){
 // Relationships, not coordinates: right_of / below, then push clear of anything it overlaps.
 function place(S,sp,c,mv){
   const ref=S.get(c.right_of||c.below),obs=[...S.values()].filter(o=>o.kind!=="edge");
-  let x,y,pg,wrap=false;
-  if(c.right_of&&ref&&ref!==sp){x=ref.x+ref.w+90;y=ref.y;pg=pageOf(ref.x,ref.w);wrap=true;}
-  else if(c.below&&ref&&ref!==sp){x=ref.x;y=ref.y+ref.h+BG;pg=pageOf(ref.x,ref.w);}
-  else if(c.x!=null&&c.y!=null){x=+c.x;y=+c.y;pg=pageOf(x,sp.w);}
+  let x,y,wrap=false;
+  if(c.right_of&&ref&&ref!==sp){x=ref.x+ref.w+90;y=ref.y;wrap=true;}
+  else if(c.below&&ref&&ref!==sp){x=ref.x;y=ref.y+ref.h+BG;}
+  else if(c.x!=null&&c.y!=null){x=+c.x;y=+c.y;}
   else if(mv)return;
-  else{const t=tailOf(obs,sp.id);x=t.x;y=t.y;pg=t.pg;}
-  const sl=findSlot(obs,sp.id,sp.w,sp.h,x,y,wrap,pg);
-  if(!sl)throw new Error(sp.w>CW||sp.h>CH?"too big for a page: shorten it":"board is full, both pages are used: delete or shorten something first (or the student can start a New board)");
+  else{const t=tailOf(obs,sp.id);x=t.x;y=t.y;}
+  const sl=findSlot(obs,sp.id,sp.w,sp.h,x,y,wrap);
+  if(!sl)throw new Error(sp.w>CW?"too wide for the board: shorten it or split it":"the board is full: delete something first");
   sp.x=sl.x;sp.y=sl.y;
 }
 function op(c,S,ch,del){
@@ -6528,7 +6516,7 @@ function op(c,S,ch,del){
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
     case"update":{const s=Object.assign({},need(id));["label","text","latex"].forEach(k=>{if(c[k]!=null&&((k in s)||(k==="label"&&s.kind==="edge")))s[k]=String(c[k]);});
       if(c.props&&s.props)s.props=Object.assign({},s.props,c.props,{shift:Object.assign({},s.props.shift,c.props.shift)});
-      if(s.kind!=="edge"){if(s.kind==="text")s.text=wrapText(s.text,s.size||24);if(s.kind==="equation"){s.size=eqFit(s.latex);if(s.size<12)throw new Error("equation too wide for the page: split it over several lines");}const d=sz(s);s.w=d[0];s.h=d[1];if(s.x+s.w>px(pageOf(s.x,s.w))+PW-M||s.y+s.h>PH-M)place(S,s,{x:s.x,y:s.y},false);}S.set(id,s);ch.add(id);break;}
+      if(s.kind!=="edge"){if(s.kind==="text")s.text=wrapText(s.text,s.size||24);if(s.kind==="equation"){s.size=eqFit(s.latex);if(s.size<12)throw new Error("equation too wide for the page: split it over several lines");}const d=sz(s);s.w=d[0];s.h=d[1];if(s.x+s.w>SW-M)place(S,s,{x:s.x,y:s.y},false);}S.set(id,s);ch.add(id);break;}
     case"move":{const s=Object.assign({},need(id));place(S,s,c,true);S.set(id,s);ch.add(id);break;}
     case"delete":need(id);S.delete(id);del.add(id);ch.delete(id);S.forEach((e,k)=>{if(e.kind==="edge"&&(e.from===id||e.to===id)){S.delete(k);del.add(k);ch.delete(k);}});break;
     case"highlight":S.set(id,Object.assign({},need(id),{hl:c.on!==false}));ch.add(id);break;
@@ -6547,7 +6535,7 @@ function runTurn(plan){
 // One turn = one undo step: intermediate frames are not committed to history, only the last is.
 function focus(els){els=els.filter(e=>e&&!e.isDeleted);if(!els.length)return;try{
   const x1=Math.min(...els.map(e=>e.x)),y1=Math.min(...els.map(e=>e.y)),x2=Math.max(...els.map(e=>e.x+(e.width||0))),y2=Math.max(...els.map(e=>e.y+(e.height||0)));
-  camFocus(x1,y1,x2,y2);}catch(e){console.warn("focus failed",e);}}
+  reach=Math.max(reach,y2);camFocus(x1,y1,x2,y2);}catch(e){console.warn("focus failed",e);}}
 async function playTurn(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
@@ -6566,7 +6554,7 @@ async function playTurn(plan,res){
         api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(60);}
     })();
     await Promise.all([reveal,say(plan.steps[i].say)]);}
-  api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
+  api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});reach=0;
 }
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
@@ -6598,7 +6586,7 @@ $("voice").onclick=()=>{voiceOn=!voiceOn;$("voice").textContent=voiceOn?"🔊 Br
 const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step draws","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _). Ops:
 add_node{id,label,right_of?|below?} add_text{id,text,right_of?|below?} add_note{id,lines:["short line",...],right_of?|below?} add_equation{id,latex,below?} connect{id,from,to,label?} add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1) update{id,label|text|latex|props} move{id,right_of|below} delete{id} highlight{id,on?}.
-Rules: NEVER give coordinates; place with right_of/below, or leave both out to continue in reading order. The board is two A4 pages side by side (page 1 on the left, page 2 on the right): items flow down page 1 and then onto page 2, so keep writing concise and in short lines. If a command errors with board is full, delete or shorten something. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it. WRITE on the board as you teach: key terms, short notes (add_note, max 6 short lines) and worked steps (one add_equation per line, each below the previous); the text is handwritten live in time with your speech, so keep each step\'s writing short and match it to its say.`;
+Rules: NEVER give coordinates; place with right_of/below, or leave both out to continue below the last item. The board is one endless sheet that grows downward as you write, so there is no page limit: keep writing concise and in short lines, and carry on downward. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it. WRITE on the board as you teach: key terms, short notes (add_note, max 6 short lines) and worked steps (one add_equation per line, each below the previous); the text is handwritten live in time with your speech, so keep each step\'s writing short and match it to its say.`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
 // Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
 async function callLLM(system,prompt,max){
@@ -6612,12 +6600,12 @@ async function askModel(prompt){
   const t=await callLLM(SYS,prompt,3000),i=t.indexOf("{"),j=t.lastIndexOf("}");
   if(i<0||j<i)throw new Error("tutor sent no commands");return JSON.parse(t.slice(i,j+1));
 }
-const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,page:pageOf(s.x,s.w)+1,label:String(s.label||s.text||s.latex||(s.props&&s.props.title)||"").slice(0,60)});
+const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,label:String(s.label||s.text||s.latex||(s.props&&s.props.title)||"").slice(0,60)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
-    const prompt=(course?"Course: "+course+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSpace left: "+roomInfo()+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
+    const prompt=(course?"Course: "+course+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
     lastPlan=plan;snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
@@ -6673,18 +6661,18 @@ document.querySelectorAll("#tray [data-c]").forEach(b=>b.onclick=()=>{if(!api)re
 $("boards").onchange=e=>openBoard(e.target.value);
 $("newb").onclick=()=>{const b=idx(),id=uid();b.push({id,name:"Board "+(b.length+1)});localStorage.setItem(K("index"),JSON.stringify(b));openBoard(id);};
 const dl=(blob,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=n;a.click();};
-const xs=()=>({elements:live().filter(e=>!e.isDeleted),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
+const xs=()=>({elements:live().filter(e=>!e.isDeleted&&!isPage(e)),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
 $("pngb").onclick=async()=>dl(await L.exportToBlob(Object.assign(xs(),{mimeType:"image/png"})),"chalkline-board.png");
 $("svgb").onclick=async()=>dl(new Blob([(await L.exportToSvg(xs())).outerHTML],{type:"image/svg+xml"}),"chalkline-board.svg");
 $("eqb").onclick=()=>{const l=prompt("LaTeX, e.g. E=mc^2");if(l)localTurn([{op:"add_equation",id:"eq-"+uid(),latex:l}]);};
-$("exp").onclick=async()=>{const cv=await L.exportToCanvas({elements:live().filter(e=>!e.isDeleted),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
+$("exp").onclick=async()=>{const cv=await L.exportToCanvas({elements:live().filter(e=>!e.isDeleted&&!isPage(e)),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
   const J=window.jspdf.jsPDF,w=cv.width,hh=cv.height,d=new J({orientation:w>hh?"l":"p",unit:"px",format:[w,hh]});d.addImage(cv.toDataURL("image/png"),"PNG",0,0,w,hh);d.save("chalkline-board.pdf");};
 $("menubtn").onclick=()=>{const m=$("menu");m.style.display=m.style.display=="flex"?"none":"flex";};
 $("tr").onclick=()=>{const m=$("log");m.style.display=m.style.display=="block"?"none":"block";};
 $("exit").onclick=()=>{saveNow();parent.postMessage({nav:"home",openCourse:course||undefined},"*");};
 $("replay").onclick=async()=>{if(!lastPlan||busy)return;busy=true;for(const st of lastPlan.steps||[])await say(st.say);busy=false;};
 $("attach").onclick=$("scan").onclick=()=>$("file").click();
-$("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const id=uid()+uid(),k=Math.min(1,500/im.width,600/im.height),ob=rectsOfLive(),tl=tailOf(ob,""),sl=findSlot(ob,"",im.width*k,im.height*k,tl.x,tl.y,false,tl.pg);if(!sl){logAdd("tutor","The board is full, so there is no room for that image. Start a New board.");return;}
+$("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const id=uid()+uid(),k=Math.min(1,500/im.width,600/im.height),ob=rectsOfLive(),tl=tailOf(ob,""),sl=findSlot(ob,"",im.width*k,im.height*k,tl.x,tl.y,false);if(!sl){logAdd("tutor","The board is full, so there is no room for that image.");return;}
   api.addFiles([{id,dataURL:r.result,mimeType:f.type,created:Date.now()}]);
   const el=L.convertToExcalidrawElements([{type:"image",fileId:id,x:sl.x,y:sl.y,width:im.width*k,height:im.height*k}]);
   api.updateScene({elements:live().concat(el),commitToHistory:true});};im.src=r.result;};r.readAsDataURL(f);e.target.value="";};
