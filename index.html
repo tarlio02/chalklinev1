@@ -7037,12 +7037,28 @@ EXPLAIN, DON'T RUSH. In a full lesson (mode D) teach like a patient tutor, never
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
 // Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
-async function callLLM(system,prompt,max){
-  try{const r=await fetch(WORKER_URL+"/gemini",{method:"POST",headers:authH(),body:JSON.stringify({system_instruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:max}})});
-    const d=await r.json(),p=r.ok&&d.candidates&&d.candidates[0].content.parts,t=p&&p.map(x=>x.text||"").join("").trim();if(t)return t;}catch(e){console.warn("Gemini failed",e);}
-  try{const r=await fetch(WORKER_URL+"/groq",{method:"POST",headers:authH(),body:JSON.stringify({model:"openai/gpt-oss-120b",max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]})});
-    const d=await r.json(),t=r.ok&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;if(t)return String(t).trim();}catch(e){console.warn("Groq failed",e);}
-  throw new Error("tutor unavailable");
+// Gemini and Groq are asked at the same time; the first one to return a usable answer wins.
+// If both fail, the error names each provider and what it said, so nothing is hidden behind a generic message.
+function errText(d,raw){const e=d&&(d.error!==undefined?d.error:d.message);const m=e&&typeof e==="object"?(e.message||JSON.stringify(e)):e;return String(m||raw||"empty response").replace(/\s+/g," ").slice(0,300);}
+async function viaProvider(name,path,body,pick,validate){
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);let r,raw="",d=null;
+  try{r=await fetch(WORKER_URL+path,{method:"POST",headers:authH(),body:JSON.stringify(body),signal:ac.signal});raw=await r.text();}
+  catch(e){throw new Error(name+": "+(e&&e.name==="AbortError"?"timed out after 90s":"network error ("+((e&&e.message)||e)+")"));}
+  finally{clearTimeout(to);}
+  try{d=JSON.parse(raw);}catch(e){}
+  if(!r.ok)throw new Error(name+" HTTP "+r.status+": "+errText(d,raw));
+  const t=String(pick(d)||"").trim();
+  if(!t){const fr=d&&d.candidates&&d.candidates[0]&&d.candidates[0].finishReason,pf=d&&d.promptFeedback&&d.promptFeedback.blockReason;throw new Error(name+": no text in reply"+(fr?" (finishReason "+fr+")":"")+(pf?" (blocked: "+pf+")":"")+" - "+errText(d,raw));}
+  if(validate){try{return validate(t);}catch(e){throw new Error(name+": unusable reply - "+e.message);}}
+  return t;
+}
+async function callLLM(system,prompt,max,validate){
+  const gem=viaProvider("Gemini","/gemini",{system_instruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:max}},
+    d=>d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&(d.candidates[0].content.parts||[]).map(x=>x.text||"").join(""),validate);
+  const grq=viaProvider("Groq","/groq",{model:"openai/gpt-oss-120b",max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]},
+    d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content,validate);
+  try{return await Promise.any([gem,grq]);}
+  catch(e){const list=(e&&e.errors)||[e];const msg=list.map(x=>(x&&x.message)||String(x)).join("  |  ");console.error("tutor: both providers failed",list);throw new Error(msg);}
 }
 function parsePlan(t){
   let o;try{o=JSON.parse(t);}catch(e){o=JSON.parse(t.replace(/\\(?![\\"\/bfnrt]|u[0-9a-fA-F]{4})/g,"\\\\"));}
@@ -7050,8 +7066,9 @@ function parsePlan(t){
   return fix(o);
 }
 async function askModel(prompt){
-  const t=await callLLM(SYS,prompt,7000),i=t.indexOf("{"),j=t.lastIndexOf("}");
-  if(i<0||j<i)throw new Error("tutor sent no commands");return parsePlan(t.slice(i,j+1));
+  const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
+    const pl=parsePlan(t.slice(i,j+1));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
+  return await callLLM(SYS,prompt,7000,parse);
 }
 const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
@@ -7065,7 +7082,7 @@ async function ask(){
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     await playTurn(plan,res);
-  }catch(e){logAdd("tutor","Sorry — "+e.message);}
+  }catch(e){console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   busy=false;$("send").disabled=false;stat("idle");
 }
 let greeted=false,me="";
