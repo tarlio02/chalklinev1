@@ -6356,7 +6356,8 @@ const live=()=>api.getSceneElements(), chalk=e=>e.customData&&e.customData.chalk
 function freeX(){const els=live().filter(e=>!e.isDeleted);return els.length?Math.max(...els.map(e=>e.x+(e.width||0)))+80:0;}
 function specs(){const m=new Map();live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;}
 const HL="#dc2626";
-const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?[Math.max(40,(s.text||"").length*11),34]:s.kind==="equation"?[(s.latex||"").length*16+10,40]:s.kind==="graph"?[540,400]:[0,0];
+const tsz=s=>{const ls=(s.text||"").split("\n"),fs=s.size||24;return[Math.max(40,Math.max(...ls.map(l=>l.length))*fs*.5+10),ls.length*fs*1.3+6];};
+const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="equation"?[(s.latex||"").length*16+10,40]:s.kind==="graph"?[540,400]:[0,0];
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
   if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:sp.label,fontSize:18}}];
@@ -6388,6 +6389,7 @@ function op(c,S,ch,del){
   switch(c.op){
     case"add_node":if(!c.label)throw new Error("label required");add({kind:"node",label:String(c.label).slice(0,80)});break;
     case"add_text":add({kind:"text",text:String(c.text||c.label||"").slice(0,300),size:c.size});break;
+    case"add_note":{const ls=(Array.isArray(c.lines)?c.lines:String(c.text||"").split("\n")).slice(0,12).map(x=>String(x).slice(0,90));if(!ls.length)throw new Error("lines required");add({kind:"text",text:ls.join("\n").slice(0,700),size:c.size||22});break;}
     case"add_equation":if(!c.latex)throw new Error("latex required");add({kind:"equation",latex:String(c.latex).slice(0,200)});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
@@ -6418,7 +6420,14 @@ async function playTurn(plan,res){
     p.deleted.forEach(x=>shown.delete(x));
     const nw=[...p.changed].flatMap(own),prior=[...shown].filter(x=>!p.changed.has(x)).flatMap(own);
     p.changed.forEach(x=>{if(res.S.has(x))shown.add(x);});
-    const reveal=(async()=>{for(let k=0;k<=nw.length;k++){api.updateScene({elements:keep().concat(prior,nw.slice(0,k)),commitToHistory:false});if(k<nw.length)await sleep(110);}})();
+    const reveal=(async()=>{ // shapes pop in; free text is handwritten character by character, paced to the speech
+      const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1,total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
+      const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
+      for(let k=0;k<nw.length;k++){const e=nw[k];
+        if(typed(e)){const full=e.text,ch=Math.max(1,Math.round(full.length/60));
+          for(let n=ch;n<full.length;n+=ch){api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});await sleep(cd*ch);}}
+        api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(60);}
+    })();
     await Promise.all([reveal,say(plan.steps[i].say)]);}
   api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
 }
@@ -6435,8 +6444,8 @@ $("voice").onclick=()=>{voiceOn=!voiceOn;$("voice").textContent=voiceOn?"🔊 Br
 /* ============ 5. AI TUTOR (/gemini today; swap in /tutor/chat when the Worker route exists) ============ */
 const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step draws","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _). Ops:
-add_node{id,label,right_of?|below?} add_text{id,text,right_of?|below?} add_equation{id,latex,below?} connect{id,from,to,label?} add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1) update{id,label|text|latex|props} move{id,right_of|below} delete{id} highlight{id,on?}.
-Rules: NEVER give coordinates; place with right_of/below. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it.`;
+add_node{id,label,right_of?|below?} add_text{id,text,right_of?|below?} add_note{id,lines:["short line",...],right_of?|below?} add_equation{id,latex,below?} connect{id,from,to,label?} add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1) update{id,label|text|latex|props} move{id,right_of|below} delete{id} highlight{id,on?}.
+Rules: NEVER give coordinates; place with right_of/below. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it. WRITE on the board as you teach: key terms, short notes (add_note, max 6 short lines) and worked steps (one add_equation per line, each below the previous); the text is handwritten live in time with your speech, so keep each step\'s writing short and match it to its say.`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
 // Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
 async function callLLM(system,prompt,max){
