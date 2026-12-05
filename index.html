@@ -6756,6 +6756,26 @@ const SIDE=new Set(["node","graph","callout"]);
 
 const eqFit=s=>{if(typeof s==="string")s={latex:s};for(let f=34;f>=14;f-=2){if(lay(Object.assign({},s,{kind:"equation",size:f})).w<=CW-10)return f;}return 0;};
 const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
+// A hand-drawn red circle around one word/number inside an object (part), or a box around the whole object.
+function ringOf(sp){
+  const red={strokeColor:HL,backgroundColor:"transparent",fillStyle:"solid",strokeWidth:3,roughness:2,opacity:100};
+  const part=typeof sp.ring==="string"?sp.ring.trim():"";
+  if(part&&NEWK.has(sp.kind)){try{
+    const want=part.toLowerCase().replace(/\s+/g,""),flat=s=>String(s).replace(/\s+/g,"");
+    const ts=lay(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
+    ts.forEach(i=>{const r=rows.find(r=>Math.abs(r.y-i.y)<i.fs*.3);if(r)r.t.push(i);else rows.push({y:i.y,t:[i]});});
+    for(const r of rows){r.t.sort((a,b)=>a.x-b.x);
+      let cat="";const map=[];r.t.forEach((i,ti)=>{const f=flat(i.s);for(let k=0;k<f.length;k++)map.push([ti,k]);cat+=f.toLowerCase();});
+      const at=cat.indexOf(want);if(at<0)continue;
+      const a=map[at],b=map[at+want.length-1],ta=r.t[a[0]],tb=r.t[b[0]];
+      const x0=ta.x+tw(flat(ta.s).slice(0,a[1]),ta.fs),x1=tb.x+tw(flat(tb.s).slice(0,b[1]+1),tb.fs);
+      const top=Math.min(ta.y-ASC*ta.fs,tb.y-ASC*tb.fs),bot=Math.max(ta.y+(LH-ASC)*ta.fs,tb.y+(LH-ASC)*tb.fs),fs=Math.max(ta.fs,tb.fs);
+      const w=(x1-x0)*1.15+fs*1.1,h=(bot-top)*1.2+fs*.7,cx=sp.x+(x0+x1)/2,cy=sp.y+(top+bot)/2;
+      return Object.assign({type:"ellipse",x:cx-w/2,y:cy-h/2,width:w,height:h},red);
+    }
+  }catch(e){console.warn("ring failed",e);}}
+  const p=14;return Object.assign({type:"rectangle",x:sp.x-p,y:sp.y-p,width:sp.w+2*p,height:sp.h+2*p,roundness:{type:3}},red);
+}
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
   if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
@@ -6767,6 +6787,7 @@ function build(sp,S){
     const s=hz?[dx>0?A.x+A.w:A.x,ay]:[ax,dy>0?A.y+A.h:A.y],t=hz?[dx>0?B.x:B.x+B.w,by]:[bx,dy>0?B.y:B.y+B.h];
     sk=[{type:"arrow",x:s[0],y:s[1],points:[[0,0],[t[0]-s[0],t[1]-s[1]]],strokeColor:col,label:sp.label?{text:deTeX(sp.label),fontSize:16}:undefined}];}
   if(hl&&(sp.kind==="text"||sp.kind==="graph"))sk.forEach(e=>{e.strokeColor=HL;});
+  if(sp.ring&&sp.kind!=="edge"){const rg=ringOf(sp);if(rg)sk.push(rg);}
   return L.convertToExcalidrawElements(sk.filter(Boolean)).map(e=>Object.assign({},e,{groupIds:[sp.id],customData:{chalk:sp}}));
 }
 // Relationships, not coordinates: right_of / below, then push clear of anything it overlaps.
@@ -6782,7 +6803,7 @@ function place(S,sp,c,mv){
   if(!sl)throw new Error(sp.w>CW?"too wide for the board: shorten it or split it":"the board is full: delete something first");
   sp.x=sl.x;sp.y=sl.y;
 }
-function op(c,S,ch,del){
+function op(c,S,ch,del,tc){
   if(!c||typeof c.op!=="string")throw new Error("missing op");
   const id=c.id;if(typeof id!=="string"||!/^[\w-]{1,40}$/.test(id))throw new Error("bad or missing id");
   const need=k=>{if(!S.has(k))throw new Error("unknown id "+k);return S.get(k);};
@@ -6816,6 +6837,8 @@ function op(c,S,ch,del){
     case"move":{const s=Object.assign({},need(id));place(S,s,c,true);S.set(id,s);ch.add(id);break;}
     case"delete":need(id);S.delete(id);del.add(id);ch.delete(id);S.forEach((e,k)=>{if(e.kind==="edge"&&(e.from===id||e.to===id)){S.delete(k);del.add(k);ch.delete(k);}});break;
     case"highlight":S.set(id,Object.assign({},need(id),{hl:c.on!==false}));ch.add(id);break;
+    case"circle":{const s=Object.assign({},need(id));if(s.kind==="edge")throw new Error("cannot circle a connector");const pt=c.part!=null?String(c.part).trim().slice(0,40):"";s.ring=pt||true;S.set(id,s);ch.add(id);break;}
+    case"focus":need(id);if(tc)tc.add(id);break;
     default:throw new Error("unknown op "+c.op);
   }
   S.forEach((e,k)=>{if(e.kind==="edge"&&(ch.has(e.from)||ch.has(e.to)))ch.add(k);});
@@ -6823,9 +6846,10 @@ function op(c,S,ch,del){
 function runTurn(plan){
   if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
   const S=specs(),errs=[],per=[],off=new Set();
-  S.forEach((s,k)=>{if(s.hl){S.set(k,Object.assign({},s,{hl:false}));off.add(k);}});
-  plan.steps.forEach((st,i)=>{const ch=new Set(i===0?off:[]),del=new Set();
-    (st.commands||[]).forEach(c=>{try{op(c,S,ch,del);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});per.push({changed:ch,deleted:del});});
+  S.forEach((s,k)=>{if(s.hl||s.ring){S.set(k,Object.assign({},s,{hl:false,ring:null}));off.add(k);}});
+  plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();
+    (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
+    const touched=new Set([...ch,...tc]);if(i===0)off.forEach(k=>{if(S.has(k))ch.add(k);});per.push({changed:ch,deleted:del,touched});});
   return{S,per,errs};
 }
 // One turn = one undo step: intermediate frames are not committed to history, only the last is.
@@ -6836,12 +6860,16 @@ async function playTurn(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
-  focus([...aff].filter(id=>res.S.has(id)).flatMap(own));
+  const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;return JSON.stringify(o);};
+  const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
+  const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));
+  focus([...foc].filter(id=>res.S.has(id)).flatMap(own));
   for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
     p.deleted.forEach(x=>shown.delete(x));
-    const nw=[...p.changed].flatMap(own),prior=[...shown].filter(x=>!p.changed.has(x)).flatMap(own);
+    const qs=[...p.changed].filter(x=>quiet.has(x)&&res.S.has(x)),nw=[...p.changed].filter(x=>!quiet.has(x)).flatMap(own),prior=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(own);
     p.changed.forEach(x=>{if(res.S.has(x))shown.add(x);});
-    const reveal=(async()=>{ // shapes pop in; free text is handwritten character by character, paced to the speech
+    const reveal=(async()=>{ api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
+      // shapes pop in; free text is handwritten character by character, paced to the speech
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1,total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
       for(let k=0;k<nw.length;k++){const e=nw[k];
@@ -6850,7 +6878,8 @@ async function playTurn(plan,res){
         api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(60);}
     })();
     await Promise.all([reveal,say(plan.steps[i].say)]);}
-  api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});reach=0;
+  if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
+  reach=0;
 }
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
@@ -6901,7 +6930,7 @@ $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser."
 $("voice").onclick=()=>{if(!TTS||performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){speakTok++;try{TTS.cancel();}catch(e){}stat("idle");}else say("Voice is on.");};
 
 /* ============ 5. AI TUTOR (/gemini today; swap in /tutor/chat when the Worker route exists) ============ */
-const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled boxes, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step writes","commands":[...]}]}.
+const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled boxes, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _).
 
 OPS. The board lays everything out for you in reading order, so NEVER give coordinates and leave out right_of/below: each item lands directly under the previous one, aligned at the left margin.
@@ -6915,19 +6944,30 @@ add_divider{id}: a thin rule between two big sections.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
 add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}.
+circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
+focus{id}: just scroll back to an existing object without marking it.
 
 MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\boxed{x=3}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON.
 Several lines of working go in ONE add_equation using aligned rows: "3x+2&=11 \\\\\\\\ 3x&=9 \\\\\\\\ x&=3" (& marks the column the = signs line up on, a doubled \\\\\\\\ starts a new row). Use one add_equation per idea, not per line of the same derivation.
 EMPHASIS. Wrap a key term as **term** (coloured and underlined) and anything else to underline as __like this__. Use this on the important word in every definition and note.
 
-HOW TO TEACH. Structure every lesson in this order:
+WHEN TO WRITE. Decide this first, every turn. A good teacher does not write on the board for every sentence. Pick ONE mode:
+A) TALK ONLY: a quick question, a yes/no, a clarification, a why, a request to repeat or simplify, a reaction or chat, or anything you can answer in a sentence or two. Reply with steps that have a "say" and NO commands, for example {"turn_id":"t2","steps":[{"say":"Yes, because the denominators match."}]}. Never add a heading, callout or note just to repeat what you say.
+B) POINT: the student asks about something already on the board ("what was the percentage?", "where did the 4 come from?", "which one is the formula?"). Find it in Scene (and the recent conversation), then use circle{id,part} (or highlight{id}) on it and answer in a sentence or two in "say". Write nothing new. Example: {"turn_id":"t3","steps":[{"say":"It was 24 percent, circled here.","commands":[{"op":"circle","id":"c2","part":"24%"}]}]}.
+C) SMALL ADD: one short new fact, step or example that belongs with the existing work. Add 1 to 3 objects below it and never redraw or repeat what is already there.
+D) FULL LESSON: only for a NEW topic or NEW problem, or when the student asks you to teach, explain in full, work through, derive or solve something. Follow HOW TO TEACH below.
+If the answer fits in one or two spoken sentences, use A or B. Prefer B over rewriting. When unsure whether to write, do not write.
+
+HOW TO TEACH (mode D only; modes A, B and C never need this full structure). Structure every lesson in this order:
 1. New board: add_title.
 2. Setup: add_callout "given" for the numbers in the problem, or "definition" for the main concept.
 3. Method: one add_heading with num per step (1, 2, 3...), each directly followed by its working: add_equation (with tag/note) or add_note.
 4. Result: add_callout "answer", or an add_equation using $\\\\boxed{...}$.
 5. Close with add_callout "key", and when useful a "check" question.
-One idea per heading. Nothing floats: everything sits under a heading, in teaching order. Keep it short: note lines under 12 words, at most 3 to 4 commands per step. Build the lesson in 3-6 steps, each with its own say that matches what is written (it is handwritten live in time with your speech). Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up question add a new heading under the existing work instead of rewriting it.
-Example step: {"say":"First we add the two parts.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
+One idea per heading. Nothing floats: everything sits under a heading, in teaching order. Keep the WRITING brief: note lines under 12 words, at most 3 to 4 commands per step. The board holds the key points; your VOICE carries the explanation.
+
+EXPLAIN, DON'T RUSH. In a full lesson (mode D) teach like a patient tutor, never a summary. Each step's say is 3 to 5 spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move per step. Start from what a beginner already knows. Build a full lesson in 6 to 10 steps: the idea in plain words, the definition, why it works, a worked example, a common mistake, then a check question. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
+Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
 // Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
 async function callLLM(system,prompt,max){
@@ -6943,18 +6983,19 @@ function parsePlan(t){
   return fix(o);
 }
 async function askModel(prompt){
-  const t=await callLLM(SYS,prompt,3500),i=t.indexOf("{"),j=t.lastIndexOf("}");
+  const t=await callLLM(SYS,prompt,7000),i=t.indexOf("{"),j=t.lastIndexOf("}");
   if(i<0||j<i)throw new Error("tutor sent no commands");return parsePlan(t.slice(i,j+1));
 }
-const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,60)});
+const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
-    const prompt=(course?"Course: "+course+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
+    const hist=LOG.slice(-9,-1).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,240)).join("\n");
+    const prompt=(course?"Course: "+course+"\n":"")+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
-    lastPlan=plan;snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
+    lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     await playTurn(plan,res);
   }catch(e){logAdd("tutor","Sorry — "+e.message);}
