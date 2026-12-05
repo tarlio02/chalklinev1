@@ -6364,7 +6364,7 @@ const live=()=>api.getSceneElements(), chalk=e=>e.customData&&e.customData.chalk
 // One continuous sheet, edge to edge (1600 units wide) that grows downward as the tutor writes.
 // The camera can never leave the sheet sideways, above its top, or below the written area plus some blank room.
 /*==PAGES-START==*/
-const SW=1600,TW=960,M=64,GX=36,GY=32,BG=44,CW=SW-2*M,MAXZ=3,SHEET_H=100000,EXTRA=900;
+const SW=1600,TW=960,M=64,GX=36,GY=8,BG=44,CW=SW-2*M,MAXZ=3,SHEET_H=100000,EXTRA=900;
 const minZoom=vw=>vw/SW;
 // The one clamp every camera move goes through. bot = bottom of the written area.
 function clampCam(c,vw,vh,bot){
@@ -6398,7 +6398,7 @@ function findSlot(obs,id,w,h,x,y,wrap){
   return null;
 }
 // Where the next unrelated item goes: left margin, just below everything written so far.
-function tailOf(obs,id){const o=obs.filter(s=>s.id!==id);return{x:M,y:o.length?Math.max(...o.map(s=>s.y+s.h))+BG:M};}
+function tailOf(obs,id,gb){const o=obs.filter(s=>s.id!==id);if(!o.length)return{x:M,y:M};let last=o[0];o.forEach(s=>{if(s.y+s.h>=last.y+last.h)last=s;});return{x:M,y:last.y+last.h+Math.max(gapOf(last)[1],gb==null?BG:gb)};}
 /*==PAGES-END==*/
 const isPage=e=>!!(e&&e.customData&&e.customData.page);
 const rectsOfLive=()=>live().filter(e=>!e.isDeleted&&!isPage(e)&&!(chalk(e)&&chalk(e).kind==="edge")).map(e=>({id:e.id,x:e.x,y:e.y,w:e.width||0,h:e.height||0}));
@@ -6416,7 +6416,7 @@ function reflow(els){
   m.forEach((sp,id)=>{
     if(sp.kind==="edge"){S.set(id,sp);return;}
     if(sp.kind==="text")sp.text=wrapText(sp.text,sp.size||24);
-    if(sp.kind==="equation")sp.size=Math.max(12,eqFit(sp.latex));
+    if(sp.kind==="equation")sp.size=Math.max(12,eqFit(sp));
     const d=sz(sp);sp.w=d[0];sp.h=d[1];
     try{place(S,sp,{},false);}catch(e){sp.x=M;sp.y=M;}
     S.set(id,sp);
@@ -6473,30 +6473,311 @@ function onPages(e){const a=api.getAppState(),r=$("surface").getBoundingClientRe
 function specs(){const m=new Map();live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;}
 const HL="#dc2626";
 const tsz=s=>{const ls=(s.text||"").split("\n"),fs=s.size||24;return[Math.max(40,Math.max(...ls.map(l=>l.length))*fs*.55+10),ls.length*fs*1.3+6];};
-const eqFit=l=>Math.min(28,Math.floor((CW-10)/(Math.max(1,(l||"").length)*.571)));
-const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="equation"?[(s.latex||"").length*(s.size||28)*.571+10,(s.size||28)*1.43]:s.kind==="graph"?[540,420]:[0,0];
+/* ============ 2c. MATH + RICH WRITING: real stacked maths, underlines, labelled boxes, ordered layout ============ */
+const MC="#1d4ed8",ASC=.92,LH=1.25;
+const mcache=new Map(),lcache=new Map();
+try{document.fonts.load("20px Virgil");document.fonts.addEventListener("loadingdone",()=>{mcache.clear();lcache.clear();});}catch(e){}
+// measured width of a word in the board's handwriting font
+function tw(s,fs){
+  if(!s)return 0;const k=fs+"|"+s;let w=mcache.get(k);if(w!=null)return w;
+  try{w=L.convertToExcalidrawElements([{type:"text",x:0,y:0,text:s,fontSize:fs}])[0].width;}catch(e){w=0;}
+  if(!(w>0))w=s.length*fs*.56;mcache.set(k,w);return w;
+}
+// a Box is {w,a,d,it}: width, height above and below the baseline, and items placed relative to that baseline
+const mk=(w,a,d,it)=>({w,a,d,it:it||[]});
+function mv(it,dx,dy){return it.map(i=>{const c=Object.assign({},i);if(c.pts)c.pts=c.pts.map(p=>[p[0]+dx,p[1]+dy]);else{c.x+=dx;c.y+=dy;}return c;});}
+function row(parts,fs){let x=0,a=(fs||0)*ASC,d=(fs||0)*(LH-ASC),it=[];
+  parts.forEach(p=>{if(typeof p==="number"){x+=p;return;}it=it.concat(mv(p.it,x,0));x+=p.w;a=Math.max(a,p.a);d=Math.max(d,p.d);});
+  return mk(x,a,d,it);}
+function stack(bs,gap){let y=0,it=[],w=0,a=0,d=0;
+  bs.forEach((b,k)=>{if(k===0){a=b.a;y=0;}else y+=bs[k-1].d+gap+b.a;it=it.concat(mv(b.it,0,y));w=Math.max(w,b.w);d=y+b.d;});
+  return mk(w,a,d,it);}
+const frame=b=>({w:b.w,h:b.a+b.d,it:mv(b.it,0,b.a)});
+function txt(s,fs,c,u){const w=tw(s,fs),it=[{k:"t",x:0,y:0,s,fs,c}];if(u)it.push({k:"l",ul:1,pts:[[0,fs*.16],[w,fs*.16]],c,w:1.8});return mk(w,ASC*fs,(LH-ASC)*fs,it);}
+
+const SYM={alpha:"α",beta:"β",gamma:"γ",delta:"δ",epsilon:"ε",varepsilon:"ε",zeta:"ζ",eta:"η",theta:"θ",vartheta:"ϑ",iota:"ι",kappa:"κ",lambda:"λ",mu:"μ",nu:"ν",xi:"ξ",pi:"π",rho:"ρ",sigma:"σ",tau:"τ",upsilon:"υ",phi:"φ",varphi:"φ",chi:"χ",psi:"ψ",omega:"ω",Gamma:"Γ",Delta:"Δ",Theta:"Θ",Lambda:"Λ",Xi:"Ξ",Pi:"Π",Sigma:"Σ",Phi:"Φ",Psi:"Ψ",Omega:"Ω",infty:"∞",partial:"∂",nabla:"∇",degree:"°",circ:"∘",prime:"′",ldots:"…",dots:"…",cdots:"⋯",bullet:"•",ast:"∗",star:"★",angle:"∠",triangle:"△",therefore:"∴",because:"∵",forall:"∀",exists:"∃","in":"∈",notin:"∉",subset:"⊂",supset:"⊃",subseteq:"⊆",cup:"∪",cap:"∩",emptyset:"∅",perp:"⊥",parallel:"∥",mid:"|",checkmark:"✓",neg:"¬",land:"∧",lor:"∨",hbar:"ℏ",ell:"ℓ",aleph:"ℵ",sum:"∑",prod:"∏",int:"∫",oint:"∮"};
+const REL={leq:"≤",le:"≤",geq:"≥",ge:"≥",neq:"≠",ne:"≠",approx:"≈",equiv:"≡",sim:"∼",propto:"∝",to:"→",rightarrow:"→",leftarrow:"←",Rightarrow:"⇒",Leftarrow:"⇐",implies:"⇒",leftrightarrow:"↔",Leftrightarrow:"⇔",iff:"⇔",mapsto:"↦",gets:"←",ll:"≪",gg:"≫",cong:"≅"};
+const BINC={pm:"±",mp:"∓",times:"×",cdot:"·",div:"÷",oplus:"⊕",otimes:"⊗"};
+const FNS=new Set(["sin","cos","tan","cot","sec","csc","arcsin","arccos","arctan","sinh","cosh","tanh","log","ln","lg","exp","lim","max","min","sup","inf","det","gcd","deg","dim","ker","arg","mod","Pr"]);
+const SKIP=new Set(["displaystyle","textstyle","scriptstyle","big","Big","bigg","Bigg","bigl","bigr","Bigl","Bigr","limits","nolimits","nonumber","notag","middle","strut","relax"]);
+
+function parseTeX(src){
+  const s=String(src);let i=0;
+  const ws=()=>{while(i<s.length&&/\s/.test(s[i]))i++;};
+  function cmdName(){const j=i+1;if(/[A-Za-z]/.test(s[j]||"")){let k=j;while(/[A-Za-z]/.test(s[k]||""))k++;const n=s.slice(j,k);i=k;return n;}const n=s[j]||"";i=j+1;return n;}
+  function group(){const out=[];while(i<s.length&&s[i]!=="}"){const n=atom();if(n)out.push(n);}return out;}
+  function arg(){ws();if(i>=s.length)return[];if(s[i]==="{"){i++;const g=group();if(s[i]==="}")i++;return g;}const n=atom0();return n?[n]:[];}
+  function rawArg(){ws();let out="";if(s[i]==="{"){i++;let dep=1;while(i<s.length){const ch=s[i++];if(ch==="{")dep++;else if(ch==="}"){if(--dep===0)break;}out+=ch;}}else if(i<s.length)out=s[i++];return out;}
+  function delim(){ws();if(s[i]==="\\"){const n=cmdName();return n==="{"||n==="lbrace"?"{":n==="}"||n==="rbrace"?"}":n==="|"?"|":n==="langle"?"⟨":n==="rangle"?"⟩":n==="lfloor"?"⌊":n==="rfloor"?"⌋":n==="lceil"?"⌈":n==="rceil"?"⌉":n;}const ch=s[i++]||"";return ch==="."?"":ch;}
+  function command(){
+    const n=cmdName();
+    switch(n){
+      case"frac":case"dfrac":case"tfrac":{const a=arg(),b=arg();return{t:"frac",n:a,d:b};}
+      case"sqrt":{ws();let idx=null;if(s[i]==="["){const j=s.indexOf("]",i);if(j>0){idx=parseTeX(s.slice(i+1,j));i=j+1;}}return{t:"sqrt",b:arg(),idx};}
+      case"text":case"textbf":case"textit":case"textrm":case"mathrm":case"mathbf":case"mathit":case"mathsf":case"operatorname":case"mbox":return{t:"text",v:rawArg()};
+      case"boxed":case"fbox":return{t:"boxed",c:arg()};
+      case"overline":case"bar":return{t:"over",c:arg()};
+      case"underline":return{t:"under",c:arg()};
+      case"vec":return{t:"vec",c:arg()};
+      case"cancel":case"phantom":case"hphantom":case"vphantom":case"mathcal":case"mathbb":case"hat":case"tilde":case"widehat":return{t:"grp",c:arg()};
+      case"left":{const l=delim(),c=[];while(i<s.length&&!s.startsWith("\\right",i)&&s[i]!=="}"){const a=atom();if(a)c.push(a);}let r="";if(s.startsWith("\\right",i)){i+=6;r=delim();}return{t:"paren",l,r,c};}
+      case"right":{delim();return{t:"grp",c:[]};}
+      case"begin":case"end":{rawArg();return{t:"grp",c:[]};}
+      case"\\":case"cr":return{t:"br"};
+      case",":return{t:"sp",w:.17};case":":case";":return{t:"sp",w:.28};case"!":return{t:"sp",w:0};case" ":return{t:"sp",w:.3};
+      case"quad":return{t:"sp",w:1};case"qquad":return{t:"sp",w:2};
+      case"%":case"$":case"#":case"&":case"_":case"{":case"}":return{t:"txt",v:n};
+      case"|":return{t:"txt",v:"‖"};
+    }
+    if(SKIP.has(n))return{t:"grp",c:[]};
+    if(FNS.has(n))return{t:"fn",v:n==="Pr"?"Pr":n};
+    if(SYM[n]!=null)return/^(sum|prod|int|oint)$/.test(n)?{t:"big",v:SYM[n],lim:/^(sum|prod)$/.test(n)}:{t:"txt",v:SYM[n]};
+    if(REL[n]!=null)return{t:"op",v:REL[n],rel:1};
+    if(BINC[n]!=null)return{t:"op",v:BINC[n]};
+    return{t:"txt",v:n};
+  }
+  function base(){
+    const ch=s[i];
+    if(ch==="{"){i++;const g=group();if(s[i]==="}")i++;return{t:"grp",c:g};}
+    if(ch==="\\")return command();
+    if(ch==="^"||ch==="_")return{t:"grp",c:[]};
+    if(ch==="&"){i++;return{t:"amp"};}
+    if(ch==="$"){i++;return{t:"grp",c:[]};}
+    if(/[0-9]/.test(ch)){let v="";while(i<s.length&&(/[0-9]/.test(s[i])||((s[i]==="."||s[i]===",")&&/[0-9]/.test(s[i+1]||""))))v+=s[i++];return{t:"txt",v};}
+    if(/[A-Za-z]/.test(ch)){let v="";while(i<s.length&&/[A-Za-z]/.test(s[i]))v+=s[i++];if(v.length>1&&(s[i]==="^"||s[i]==="_")){i--;v=v.slice(0,-1);}return{t:"txt",v};}
+    i++;
+    if(ch==="+"||ch==="-")return{t:"op",v:ch};
+    if(ch==="="||ch==="<"||ch===">")return{t:"op",v:ch,rel:1};
+    if(ch==="*")return{t:"op",v:"∗"};
+    if(ch==="'")return{t:"txt",v:"′"};
+    return{t:"txt",v:ch};
+  }
+  function atom0(){ws();if(i>=s.length)return null;return base();}
+  function atom(){
+    ws();if(i>=s.length)return null;
+    let n=base(),sup=null,sub=null;
+    for(;;){ws();const ch=s[i];if(ch==="^"){i++;sup=arg();}else if(ch==="_"){i++;sub=arg();}else break;}
+    if(sup||sub)n={t:"sc",b:n,sup,sub};
+    return n;
+  }
+  const out=[];while(i<s.length){if(s[i]==="}"){i++;continue;}const n=atom();if(n)out.push(n);}
+  return out;
+}
+
+function layNode(n,fs,c,o){
+  const sm=Math.max(12,fs*.86);
+  switch(n.t){
+    case"txt":return txt(n.v,fs,c);
+    case"sp":return mk(n.w*fs,0,0);
+    case"amp":case"br":return mk(0,0,0);
+    case"grp":return layRow(n.c,fs,c,o);
+    case"fn":return row([txt(n.v,fs,c),.18*fs],fs);
+    case"big":return txt(n.v,fs*1.3,c);
+    case"op":return txt(n.v,fs,c);
+    case"text":{const ws=String(n.v).split(/\s+/).filter(Boolean),p=[];ws.forEach((w,k)=>{if(k)p.push(.3*fs);p.push(txt(w,fs,c));});return row(p,fs);}
+    case"frac":{
+      const N=layRow(n.n,sm,c,o),D=layRow(n.d,sm,c,o),pad=.16*fs,w=Math.max(N.w,D.w)+2*pad,ax=-.3*fs,gap=.14*fs;
+      const ny=ax-gap-N.d,dy=ax+gap+D.a;
+      return mk(w,N.a-ny,dy+D.d,mv(N.it,(w-N.w)/2,ny).concat(mv(D.it,(w-D.w)/2,dy),[{k:"l",pts:[[.02*fs,ax],[w-.02*fs,ax]],c,w:2}]));}
+    case"sqrt":{
+      const B=layRow(n.b,fs,c,o),top=-(B.a+.2*fs),bot=B.d,H=bot-top,rw=.5*fs,w=rw+.06*fs+B.w+.2*fs;
+      let it=[{k:"l",pts:[[0,bot-H*.42],[.1*fs,bot-H*.5],[.26*fs,bot],[rw,top],[w,top]],c,w:2}].concat(mv(B.it,rw+.06*fs,0)),ex=0;
+      if(n.idx){const I=layRow(n.idx,Math.max(11,fs*.5),c,o);ex=Math.max(0,I.w-.12*fs);it=mv(it,ex,0).concat(mv(I.it,0,bot-H*.55-I.d));}
+      return mk(w+ex,-top,bot,it);}
+    case"sc":{
+      const g=Math.max(11,fs*.64),B=layNode(n.b,fs,c,o),S=n.sup?layRow(n.sup,g,c,o):null,U=n.sub?layRow(n.sub,g,c,o):null;
+      if(n.b.t==="big"&&n.b.lim||(n.b.t==="fn"&&n.b.v==="lim")){
+        const w=Math.max(B.w,S?S.w:0,U?U.w:0);let it=mv(B.it,(w-B.w)/2,0),a=B.a,d=B.d;
+        if(S){const y=-(B.a+S.d+.1*fs);it=it.concat(mv(S.it,(w-S.w)/2,y));a=-y+S.a;}
+        if(U){const y=B.d+U.a+.08*fs;it=it.concat(mv(U.it,(w-U.w)/2,y));d=y+U.d;}
+        return mk(w,a,d,it);}
+      const sy=-Math.max(.4*fs,B.a*.55),uy=Math.max(.22*fs,B.d*.6);let it=B.it.slice(),a=B.a,d=B.d,sw=0;
+      if(S){it=it.concat(mv(S.it,B.w+.03*fs,sy));a=Math.max(a,-sy+S.a);sw=Math.max(sw,S.w);}
+      if(U){it=it.concat(mv(U.it,B.w+.03*fs,uy));d=Math.max(d,uy+U.d);sw=Math.max(sw,U.w);}
+      return mk(B.w+sw+.05*fs,a,d,it);}
+    case"paren":{
+      const B=layRow(n.c,fs,c,o),h=B.a+B.d;
+      if(h<=(LH+.25)*fs)return row([txt(n.l,fs,c),B,txt(n.r,fs,c)],fs);
+      const top=-(B.a+.08*fs),bot=B.d+.08*fs,dw=.26*fs;
+      const dl=(ch,left)=>{if(!ch)return mk(0,0,0);let pts;
+        if(ch==="("||ch==="{"||ch===")"||ch==="}"){pts=[];for(let k=0;k<=8;k++){const t=k/8,y=top+(bot-top)*t,sn=Math.sin(Math.PI*t);pts.push([ch==="("||ch==="{"?dw*(1-.9*sn):dw*(.1+.9*sn),y]);}}
+        else if(ch==="[")pts=[[dw,top],[0,top],[0,bot],[dw,bot]];else if(ch==="]")pts=[[0,top],[dw,top],[dw,bot],[0,bot]];
+        else pts=[[dw/2,top],[dw/2,bot]];
+        return mk(dw+.08*fs,-top,bot,[{k:"l",pts:pts.map(p=>[p[0]+(left?0:.08*fs),p[1]]),c,w:2}]);};
+      return row([dl(n.l,1),B,dl(n.r,0)],fs);}
+    case"boxed":{const B=layRow(n.c,fs,c,o),p=.22*fs,w=B.w+2*p,top=-(B.a+p*.8),bot=B.d+p*.8;
+      return mk(w,-top,bot,[{k:"l",pts:[[0,top],[w,top],[w,bot],[0,bot],[0,top]],c:"#15803d",w:2.6}].concat(mv(B.it,p,0)));}
+    case"over":case"vec":{const B=layRow(n.c,fs,c,o),y=-(B.a+.06*fs),pts=[[0,y],[B.w,y]];
+      const it=B.it.concat([{k:"l",pts,c,w:1.8}]);if(n.t==="vec")it.push({k:"l",pts:[[B.w-.14*fs,y-.09*fs],[B.w,y],[B.w-.14*fs,y+.09*fs]],c,w:1.8});
+      return mk(B.w,B.a+.16*fs,B.d,it);}
+    case"under":{const B=layRow(n.c,fs,c,o),y=B.d+.04*fs;return mk(B.w,B.a,B.d+.12*fs,B.it.concat([{k:"l",pts:[[0,y],[B.w,y]],c,w:1.8}]));}
+  }
+  return mk(0,0,0);
+}
+// one line of maths: binary operators and relations get breathing room, a leading sign does not
+function layRow(ns,fs,c,o){
+  o=o||{};const p=[];let prevOp=true;
+  ns.forEach((n,k)=>{
+    if(n.t==="op"){
+      const unary=!n.rel&&prevOp&&!(o.padFirst&&k===0),first=k===0&&!o.padFirst;
+      const l=n.rel?(first?0:.32):(unary?0:.26),r=n.rel?.32:(unary?0:.26);
+      p.push(l*fs,txt(n.v,fs,c),r*fs);prevOp=true;return;}
+    if(n.t==="sp"){p.push(layNode(n,fs,c,o));return;}
+    p.push(layNode(n,fs,c,o));
+    if(n.t==="txt"&&(n.v===","||n.v===";"))p.push(.2*fs);
+    prevOp=n.t==="txt"&&/^[(\[,;{|]$/.test(n.v);
+  });
+  return row(p,fs);
+}
+// display maths: rows split by \\ ; the first & in a row is the column the rows line up on
+function layMath(tex,fs,c){
+  const ns=parseTeX(tex),rows=[[]];
+  ns.forEach(n=>{if(n.t==="br")rows.push([]);else rows[rows.length-1].push(n);});
+  const parts=rows.filter(r=>r.length).map(r=>{const k=r.findIndex(n=>n.t==="amp");return k<0?{L:null,R:r}:{L:r.slice(0,k),R:r.slice(k+1).filter(n=>n.t!=="amp")};});
+  if(!parts.length)return mk(0,ASC*fs,(LH-ASC)*fs);
+  const amp=parts.some(p=>p.L);
+  const bs=parts.map(p=>({L:p.L?layRow(p.L,fs,c):null,R:layRow(p.R,fs,c,{padFirst:!!p.L})}));
+  const col=amp?Math.max(...bs.map(b=>b.L?b.L.w:0)):0;
+  const lines=bs.map(b=>amp?row([col-(b.L?b.L.w:0),b.L||mk(0,0,0),b.R],fs):b.R);
+  return lines.length===1?lines[0]:stack(lines,.3*fs);
+}
+// inline writing: words, $maths$, __underline__ and **key term**
+const KEYC="#c2410c";
+function inlineItems(line,fs,c,uAll){
+  const out=[];let u=!!uAll,st=false,sp=false;
+  String(line).split(/(\$\$[^$]+\$\$|\$[^$]+\$)/).forEach(seg=>{
+    if(!seg)return;
+    const m=/^\$\$?([^$]+)\$\$?$/.exec(seg);
+    if(m){out.push({b:layMath(m[1],fs,MC),sb:sp});sp=false;return;}
+    seg.split(/(__|\*\*)/).forEach(tk=>{
+      if(tk==="__"){u=!u;return;}if(tk==="**"){st=!st;return;}
+      tk.split(/(\s+)/).forEach(w=>{if(!w)return;if(/^\s+$/.test(w)){sp=true;return;}
+        out.push({b:txt(w,fs,st?KEYC:c,u||st),sb:sp,u:u||st});sp=false;});
+    });
+  });
+  if(out.length)out[0].sb=false;
+  return out;
+}
+function flowItems(items,maxW,fs){
+  const rows=[];let cur=[],x=0;
+  items.forEach(it=>{const g=cur.length&&it.sb?.3*fs:0;if(cur.length&&x+g+it.b.w>maxW){rows.push(cur);cur=[];x=0;}
+    cur.push({it,g:cur.length&&it.sb?.3*fs:0});x+=(cur.length>1?cur[cur.length-1].g:0)+it.b.w;});
+  if(cur.length)rows.push(cur);
+  return rows.map(r=>{const p=[];r.forEach((e,k)=>{if(e.g)p.push(e.g);
+    const nx=r[k+1],b=e.it.b;
+    if(e.it.u&&nx&&nx.it.u&&nx.g){const bb=Object.assign({},b,{it:b.it.map(i=>i.ul?Object.assign({},i,{pts:[i.pts[0],[i.pts[1][0]+nx.g,i.pts[1][1]]]}):i)});p.push(bb);}else p.push(b);});
+    return row(p,fs);});
+}
+// ordered writing: bullets, numbered lines, wrapped paragraphs
+function layRich(lines,fs,c,maxW,uAll){
+  const out=[];
+  (lines||[]).forEach(raw=>{
+    const line=String(raw);
+    if(!line.trim()){out.push(mk(0,fs*.3,fs*.3));return;}
+    const m=/^\s*(-|•|\*(?!\*)|\d{1,2}[.)])\s+(.*)$/.exec(line);
+    if(m){const mark=/^\d/.test(m[1])?m[1]:"•",mb=txt(mark,fs,KEYC),ind=Math.max(mb.w+.45*fs,1.1*fs);
+      const rs=flowItems(inlineItems(m[2],fs,c,uAll),maxW-ind,fs);
+      rs.forEach((r,k)=>out.push(k===0?row([mb,ind-mb.w,r],fs):row([ind,r],fs)));
+    }else flowItems(inlineItems(line,fs,c,uAll),maxW,fs).forEach(r=>out.push(r));
+  });
+  return stack(out.length?out:[mk(0,ASC*fs,(LH-ASC)*fs)],.12*fs);
+}
+const CK={definition:{c:"#0e7490",bg:"#ecfeff",t:"DEFINITION"},formula:{c:"#4338ca",bg:"#eef2ff",t:"FORMULA"},key:{c:"#b45309",bg:"#fffbeb",t:"KEY IDEA"},example:{c:"#7e22ce",bg:"#faf5ff",t:"EXAMPLE"},given:{c:"#475569",bg:"#f8fafc",t:"GIVEN"},answer:{c:"#15803d",bg:"#f0fdf4",t:"ANSWER"},warning:{c:"#b91c1c",bg:"#fef2f2",t:"WATCH OUT"},check:{c:"#0369a1",bg:"#f0f9ff",t:"TRY IT"}};
+const TITLEC="#3730a3",HEADC="#3730a3";
+function layHeading(s){
+  const fs=s.size||34,title=s.lvl==="title",col=title?TITLEC:HEADC,num=s.num||"";
+  let x=0,it=[];
+  if(num){const D=fs*1.25,cy=-.36*fs,nb=txt(num,fs*.8,col);
+    it.push({k:"e",x:0,y:cy-D/2,w:D,h:D,c:col,bg:"#eef2ff"});it=it.concat(mv(nb.it,(D-nb.w)/2,cy+.295*fs*.8));x=D+.4*fs;}
+  const tb=txt(s.text,fs,col);it=it.concat(mv(tb.it,x,0));
+  const y=.3*fs;it.push({k:"l",pts:[[x,y],[x+tb.w+10,y]],c:col,w:2.4});
+  if(title)it.push({k:"l",pts:[[x+8,y+.14*fs],[x+tb.w*.8,y+.14*fs]],c:col,w:1.8});
+  return mk(x+tb.w+10,Math.max(ASC*fs,num?fs*1.0:0),(title?.58:.44)*fs+ (num?fs*.1:0),it);
+}
+function layCallout(s){
+  const fs=s.size||26,k=CK[s.ck]||CK.key,pad=Math.round(fs*.85),maxW=TW-2*pad;
+  const tag=txt(s.tag||k.t,Math.max(13,fs*.58),"#ffffff");
+  const body=[];
+  if(s.title)body.push(txt(s.title,fs+4,k.c,true));
+  if((s.lines||[]).length)body.push(layRich(s.lines,fs,INK,maxW));
+  const inner=stack(body.length?body:[mk(0,0,0)],.3*fs);
+  const tagH=tag.a+tag.d+8,W=Math.min(CW,Math.max(440,inner.w+2*pad,tag.w+2*pad)),top=tagH/2+pad*.55,H=top+inner.a+inner.d+pad;
+  let it=[{k:"r",x:0,y:tagH/2,w:W,h:H-tagH/2,c:k.c,bg:k.bg}];
+  it.push({k:"r",x:pad*.7,y:0,w:tag.w+22,h:tagH,c:k.c,bg:k.c});
+  it=it.concat(mv(tag.it,pad*.7+11,tag.a+4));
+  it=it.concat(mv(inner.it,pad,top+inner.a));
+  return mk(W,0,H,it);
+}
+function layEq(s){
+  const fs=s.size||34;let M2=layMath(s.latex,fs,MC);
+  if(s.note){const nb=txt("← "+s.note,Math.max(14,fs*.56),"#6b7280");M2=row([M2,.9*fs,nb],fs);}
+  if(s.tag){const tg=txt(s.tag,Math.max(13,fs*.5),"#b45309",true);return stack([tg,M2],.1*fs);}
+  return M2;
+}
+function layRule(){return mk(CW,0,4,[{k:"l",pts:[[0,2],[CW,2]],c:"#cbd5e1",w:1.5}]);}
+const NEWK=new Set(["equation","rich","callout","heading","rule"]);
+function lay(s){
+  const key=JSON.stringify([s.kind,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl]);
+  let f=lcache.get(key);if(f)return f;
+  let b;
+  if(s.kind==="equation")b=layEq(s);
+  else if(s.kind==="rich")b=layRich(s.lines,s.size||26,s.color||INK,TW,s.u);
+  else if(s.kind==="callout")b=layCallout(s);
+  else if(s.kind==="heading")b=layHeading(s);
+  else b=layRule();
+  f=frame(b);lcache.set(key,f);if(lcache.size>400)lcache.delete(lcache.keys().next().value);return f;
+}
+function emit(sp,col){
+  const f=lay(sp),out=[],hl=!!sp.hl;
+  f.it.forEach(i=>{
+    if(i.k==="t")out.push({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:hl?HL:i.c});
+    else if(i.k==="l"){const p0=i.pts[0];out.push({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:hl?HL:i.c,strokeWidth:i.w||2});}
+    else if(i.k==="r")out.push({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:hl?HL:i.c,backgroundColor:i.bg,fillStyle:"solid",strokeWidth:2,roundness:{type:3}});
+    else if(i.k==="e")out.push({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:hl?HL:i.c,backgroundColor:i.bg,fillStyle:"solid",strokeWidth:2});
+  });
+  return out;
+}
+// plain-text fallback so LaTeX never shows raw in labels, headings and diagram boxes
+const SUPS={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹","n":"ⁿ","+":"⁺","-":"⁻"};
+function deTeX(s){
+  s=String(s==null?"":s);if(!/[\\$^{}]/.test(s))return s;
+  for(let k=0;k<3;k++)s=s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,"$1/$2");
+  s=s.replace(/\\sqrt\s*\{([^{}]*)\}/g,"√($1)").replace(/\\text\w*\s*\{([^{}]*)\}/g,"$1").replace(/\^\{?([0-9n+\-]+)\}?/g,(m,a)=>a.split("").map(x=>SUPS[x]||x).join(""));
+  s=s.replace(/\\([A-Za-z]+)/g,(m,n)=>SYM[n]||REL[n]||BINC[n]||n).replace(/\\([%$&#_{}])/g,"$1").replace(/[${}]/g,"").replace(/\\[,;:! ]/g," ");
+  return s.replace(/\s{2,}/g," ").trim();
+}
+const cleanTeX=l=>String(l==null?"":l).replace(/^\s*(\$\$?|\\\[|\\\()\s*/,"").replace(/\s*(\$\$?|\\\]|\\\))\s*$/,"").slice(0,300);
+const toLines=(v,n,m)=>(Array.isArray(v)?v:String(v==null?"":v).split("\n")).slice(0,n).map(x=>String(x).slice(0,m));
+const INKS={red:"#b91c1c",blue:"#1d4ed8",green:"#15803d",orange:"#c2410c",purple:"#7e22ce"};
+// vertical rhythm: [space before, space after] by kind; the gap between two items is the larger of the two
+const GAPS={heading:[58,16],rich:[14,22],equation:[8,14],callout:[38,38],rule:[28,28],node:[40,40],graph:[40,40]};
+const gapOf=s=>s.lvl==="title"?[0,34]:(GAPS[s.kind]||[BG,BG]);
+const SIDE=new Set(["node","graph","callout"]);
+
+const eqFit=s=>{if(typeof s==="string")s={latex:s};for(let f=34;f>=14;f-=2){if(lay(Object.assign({},s,{kind:"equation",size:f})).w<=CW-10)return f;}return 0;};
+const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
-  if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:sp.label,fontSize:18}}];
+  if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
   else if(sp.kind==="text")sk=R.text({text:sp.text,size:sp.size},sp.x,sp.y);
-  else if(sp.kind==="equation")sk=R.equation({latex:sp.latex,size:sp.size},sp.x,sp.y);
-  else if(sp.kind==="graph")sk=R.graph(sp.props,sp.x,sp.y+50);
+  else if(NEWK.has(sp.kind))sk=emit(sp);
+  else if(sp.kind==="graph")sk=R.graph(Object.assign({},sp.props,{title:deTeX(sp.props.title),xLabel:deTeX(sp.props.xLabel),yLabel:deTeX(sp.props.yLabel)}),sp.x,sp.y+50);
   else if(sp.kind==="edge"){const A=S.get(sp.from),B=S.get(sp.to);if(!A||!B)return[];
     const ax=A.x+A.w/2,ay=A.y+A.h/2,bx=B.x+B.w/2,by=B.y+B.h/2,dx=bx-ax,dy=by-ay,hz=Math.abs(dx)>=Math.abs(dy);
     const s=hz?[dx>0?A.x+A.w:A.x,ay]:[ax,dy>0?A.y+A.h:A.y],t=hz?[dx>0?B.x:B.x+B.w,by]:[bx,dy>0?B.y:B.y+B.h];
-    sk=[{type:"arrow",x:s[0],y:s[1],points:[[0,0],[t[0]-s[0],t[1]-s[1]]],strokeColor:col,label:sp.label?{text:sp.label,fontSize:16}:undefined}];}
-  if(hl&&(sp.kind==="text"||sp.kind==="equation"||sp.kind==="graph"))sk.forEach(e=>{e.strokeColor=HL;});
+    sk=[{type:"arrow",x:s[0],y:s[1],points:[[0,0],[t[0]-s[0],t[1]-s[1]]],strokeColor:col,label:sp.label?{text:deTeX(sp.label),fontSize:16}:undefined}];}
+  if(hl&&(sp.kind==="text"||sp.kind==="graph"))sk.forEach(e=>{e.strokeColor=HL;});
   return L.convertToExcalidrawElements(sk.filter(Boolean)).map(e=>Object.assign({},e,{groupIds:[sp.id],customData:{chalk:sp}}));
 }
 // Relationships, not coordinates: right_of / below, then push clear of anything it overlaps.
 function place(S,sp,c,mv){
   const ref=S.get(c.right_of||c.below),obs=[...S.values()].filter(o=>o.kind!=="edge");
   let x,y,wrap=false;
-  if(c.right_of&&ref&&ref!==sp){x=ref.x+ref.w+90;y=ref.y;wrap=true;}
-  else if(c.below&&ref&&ref!==sp){x=ref.x;y=ref.y+ref.h+BG;}
+  if(c.right_of&&ref&&ref!==sp&&SIDE.has(sp.kind)&&SIDE.has(ref.kind)){x=ref.x+ref.w+60;y=ref.y;wrap=true;}
+  else if(c.below&&ref&&ref!==sp){x=ref.x;y=ref.y+ref.h+Math.max(gapOf(ref)[1],gapOf(sp)[0]);}
   else if(c.x!=null&&c.y!=null){x=+c.x;y=+c.y;}
   else if(mv)return;
-  else{const t=tailOf(obs,sp.id);x=t.x;y=t.y;}
+  else{const t=tailOf(obs,sp.id,gapOf(sp)[0]);x=t.x;y=t.y;}
   const sl=findSlot(obs,sp.id,sp.w,sp.h,x,y,wrap);
   if(!sl)throw new Error(sp.w>CW?"too wide for the board: shorten it or split it":"the board is full: delete something first");
   sp.x=sl.x;sp.y=sl.y;
@@ -6507,15 +6788,31 @@ function op(c,S,ch,del){
   const need=k=>{if(!S.has(k))throw new Error("unknown id "+k);return S.get(k);};
   const add=sp=>{if(S.has(id))throw new Error("id already exists");sp.id=id;sp.owner="ai";const d=sz(sp);sp.w=d[0];sp.h=d[1];place(S,sp,c);S.set(id,sp);ch.add(id);};
   switch(c.op){
-    case"add_node":if(!c.label)throw new Error("label required");add({kind:"node",label:String(c.label).slice(0,80)});break;
-    case"add_text":{const fs=Math.max(14,Math.min(48,+c.size||24));add({kind:"text",text:wrapText(String(c.text||c.label||"").slice(0,300),fs),size:fs});break;}
-    case"add_note":{const ls=(Array.isArray(c.lines)?c.lines:String(c.text||"").split("\n")).slice(0,12).map(x=>String(x).slice(0,90));if(!ls.length)throw new Error("lines required");const fs=Math.max(14,Math.min(48,+c.size||22));add({kind:"text",text:wrapText(ls.join("\n").slice(0,700),fs),size:fs});break;}
-    case"add_equation":{if(!c.latex)throw new Error("latex required");const l=String(c.latex).slice(0,200),fs=eqFit(l);if(fs<12)throw new Error("equation too wide for the page: split it over several add_equation lines");add({kind:"equation",latex:l,size:fs});break;}
+    case"add_node":if(!c.label)throw new Error("label required");add({kind:"node",label:deTeX(String(c.label)).slice(0,80)});break;
+    case"add_title":{const t=deTeX(c.text||c.label||"").slice(0,80);if(!t.trim())throw new Error("text required");add({kind:"heading",lvl:"title",text:t,size:46});break;}
+    case"add_heading":{const t=deTeX(c.text||c.label||"").slice(0,80);if(!t.trim())throw new Error("text required");add({kind:"heading",text:t,num:c.num!=null?String(c.num).trim().slice(0,3):"",size:34});break;}
+    case"add_text":{const fs=Math.max(16,Math.min(56,+c.size||28)),ls=toLines(c.text!=null?c.text:c.label,8,300);if(!ls.join("").trim())throw new Error("text required");add({kind:"rich",lines:ls,size:fs,color:INKS[c.color]||INK,u:!!c.underline});break;}
+    case"add_note":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200);if(!ls.join("").trim())throw new Error("lines required");add({kind:"rich",lines:ls,size:Math.max(16,Math.min(48,+c.size||26))});break;}
+    case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
+    case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
+    case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
-    case"update":{const s=Object.assign({},need(id));["label","text","latex"].forEach(k=>{if(c[k]!=null&&((k in s)||(k==="label"&&s.kind==="edge")))s[k]=String(c[k]);});
-      if(c.props&&s.props)s.props=Object.assign({},s.props,c.props,{shift:Object.assign({},s.props.shift,c.props.shift)});
-      if(s.kind!=="edge"){if(s.kind==="text")s.text=wrapText(s.text,s.size||24);if(s.kind==="equation"){s.size=eqFit(s.latex);if(s.size<12)throw new Error("equation too wide for the page: split it over several lines");}const d=sz(s);s.w=d[0];s.h=d[1];if(s.x+s.w>SW-M)place(S,s,{x:s.x,y:s.y},false);}S.set(id,s);ch.add(id);break;}
+    case"update":{const s=Object.assign({},need(id)),oh=s.h,str=(k,n)=>String(c[k]).slice(0,n||300);
+      if(s.kind==="edge"){if(c.label!=null)s.label=deTeX(str("label",80));}
+      else{
+        if(s.kind==="node"&&c.label!=null)s.label=deTeX(str("label",80));
+        if(s.kind==="text"&&c.text!=null){s.text=wrapText(str("text",300),s.size||24);}
+        if((s.kind==="rich"||s.kind==="callout")&&(c.lines!=null||c.text!=null))s.lines=toLines(c.lines!=null?c.lines:c.text,12,200);
+        if(s.kind==="callout"){if(c.title!=null)s.title=deTeX(str("title",60));if(c.tag!=null)s.tag=deTeX(str("tag",24));}
+        if(s.kind==="heading"){if(c.text!=null||c.label!=null)s.text=deTeX(c.text!=null?str("text",80):str("label",80));if(c.num!=null)s.num=str("num",3).trim();}
+        if(s.kind==="equation"){if(c.latex!=null)s.latex=cleanTeX(c.latex);if(c.tag!=null)s.tag=deTeX(str("tag",30));if(c.note!=null)s.note=deTeX(str("note",50));const fs=eqFit(s);if(!fs)throw new Error("equation too wide for the page: split it over several lines");s.size=fs;}
+        if(c.props&&s.props)s.props=Object.assign({},s.props,c.props,{shift:Object.assign({},s.props.shift,c.props.shift)});
+        const d=sz(s);s.w=d[0];s.h=d[1];if(s.x+s.w>SW-M)place(S,s,{x:s.x,y:s.y},false);
+        const dh=s.h-oh;   // keep the order: everything written below moves down (or up) with it
+        if(Math.abs(dh)>1)S.forEach((o,k)=>{if(k!==id&&o.kind!=="edge"&&o.y>=s.y+oh-1){S.set(k,Object.assign({},o,{y:o.y+dh}));ch.add(k);}});
+      }
+      S.set(id,s);ch.add(id);break;}
     case"move":{const s=Object.assign({},need(id));place(S,s,c,true);S.set(id,s);ch.add(id);break;}
     case"delete":need(id);S.delete(id);del.add(id);ch.delete(id);S.forEach((e,k)=>{if(e.kind==="edge"&&(e.from===id||e.to===id)){S.delete(k);del.add(k);ch.delete(k);}});break;
     case"highlight":S.set(id,Object.assign({},need(id),{hl:c.on!==false}));ch.add(id);break;
@@ -6604,10 +6901,33 @@ $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser."
 $("voice").onclick=()=>{if(!TTS||performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){speakTok++;try{TTS.cancel();}catch(e){}stat("idle");}else say("Voice is on.");};
 
 /* ============ 5. AI TUTOR (/gemini today; swap in /tutor/chat when the Worker route exists) ============ */
-const SYS=`You are Chalkline's whiteboard tutor. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step draws","commands":[...]}]}.
-Every command has "op" and a short unique "id" (letters, digits, - or _). Ops:
-add_node{id,label,right_of?|below?} add_text{id,text,right_of?|below?} add_note{id,lines:["short line",...],right_of?|below?} add_equation{id,latex,below?} connect{id,from,to,label?} add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1) update{id,label|text|latex|props} move{id,right_of|below} delete{id} highlight{id,on?}.
-Rules: NEVER give coordinates; place with right_of/below, or leave both out to continue below the last item. The board is one endless sheet that grows downward as you write, so there is no page limit: keep writing concise and in short lines, and carry on downward. Edit existing objects by id instead of redrawing. To shift a graph curve use update props {shift:{"Demand":0.15}}. Build lessons in 3-6 small steps, each with its own say. Use highlight to point at an object while explaining it. WRITE on the board as you teach: key terms, short notes (add_note, max 6 short lines) and worked steps (one add_equation per line, each below the previous); the text is handwritten live in time with your speech, so keep each step\'s writing short and match it to its say.`;
+const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled boxes, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"short spoken explanation of what this step writes","commands":[...]}]}.
+Every command has "op" and a short unique "id" (letters, digits, - or _).
+
+OPS. The board lays everything out for you in reading order, so NEVER give coordinates and leave out right_of/below: each item lands directly under the previous one, aligned at the left margin.
+add_title{id,text}: the lesson title, underlined. Once, at the very top of a new board.
+add_heading{id,text,num?}: an underlined section heading under 6 words. Give num (1, 2, 3...) for the steps of a method and it gets a numbered badge.
+add_text{id,text,size?}: one or two short sentences.
+add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line.
+add_callout{id,kind,title?,tag?,lines:[...]}: a labelled box. kind is one of: given (the problem data), definition, formula, example, key (the one thing to remember), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
+add_equation{id,latex,tag?,note?}: one displayed maths expression. tag = a tiny label above it ("Formula", "Substitute", "Simplify"). note = a short remark beside it ("common denominator").
+add_divider{id}: a thin rule between two big sections.
+add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
+add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
+update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}.
+
+MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\boxed{x=3}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON.
+Several lines of working go in ONE add_equation using aligned rows: "3x+2&=11 \\\\\\\\ 3x&=9 \\\\\\\\ x&=3" (& marks the column the = signs line up on, a doubled \\\\\\\\ starts a new row). Use one add_equation per idea, not per line of the same derivation.
+EMPHASIS. Wrap a key term as **term** (coloured and underlined) and anything else to underline as __like this__. Use this on the important word in every definition and note.
+
+HOW TO TEACH. Structure every lesson in this order:
+1. New board: add_title.
+2. Setup: add_callout "given" for the numbers in the problem, or "definition" for the main concept.
+3. Method: one add_heading with num per step (1, 2, 3...), each directly followed by its working: add_equation (with tag/note) or add_note.
+4. Result: add_callout "answer", or an add_equation using $\\\\boxed{...}$.
+5. Close with add_callout "key", and when useful a "check" question.
+One idea per heading. Nothing floats: everything sits under a heading, in teaching order. Keep it short: note lines under 12 words, at most 3 to 4 commands per step. Build the lesson in 3-6 steps, each with its own say that matches what is written (it is handwritten live in time with your speech). Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up question add a new heading under the existing work instead of rewriting it.
+Example step: {"say":"First we add the two parts.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
 // Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
 async function callLLM(system,prompt,max){
@@ -6617,12 +6937,17 @@ async function callLLM(system,prompt,max){
     const d=await r.json(),t=r.ok&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;if(t)return String(t).trim();}catch(e){console.warn("Groq failed",e);}
   throw new Error("tutor unavailable");
 }
-async function askModel(prompt){
-  const t=await callLLM(SYS,prompt,3000),i=t.indexOf("{"),j=t.lastIndexOf("}");
-  if(i<0||j<i)throw new Error("tutor sent no commands");return JSON.parse(t.slice(i,j+1));
+function parsePlan(t){
+  let o;try{o=JSON.parse(t);}catch(e){o=JSON.parse(t.replace(/\\(?![\\"\/bfnrt]|u[0-9a-fA-F]{4})/g,"\\\\"));}
+  const fix=v=>typeof v==="string"?v.replace(/\f/g,"\\f").replace(/\t/g,"\\t").replace(/\x08/g,"\\b").replace(/\r/g,"\\r").replace(/\n(?=(eq|abla|otin|ot\b|u\b))/g,"\\n"):Array.isArray(v)?v.map(fix):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(e=>[e[0],fix(e[1])])):v;
+  return fix(o);
 }
-const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,label:String(s.label||s.text||s.latex||(s.props&&s.props.title)||"").slice(0,60)});
-function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
+async function askModel(prompt){
+  const t=await callLLM(SYS,prompt,3500),i=t.indexOf("{"),j=t.lastIndexOf("}");
+  if(i<0||j<i)throw new Error("tutor sent no commands");return parsePlan(t.slice(i,j+1));
+}
+const summary=()=>[...specs()].slice(0,60).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,60)});
+function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
@@ -6642,7 +6967,7 @@ async function greet(){
   if(!txt||txt[0]==="{")txt="Good "+tod+(me?", "+me:"")+"! Welcome to your classroom"+(course?" for "+course:"")+". What would you like to learn today?";
   logAdd("tutor",txt);$("log").style.display="block";
   try{const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
-    const plan={steps:[{say:txt,commands:empty?[{op:"add_text",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!",size:36},{op:"add_text",id:"topic",below:"welcome",text:String(course||"What shall we learn today?").slice(0,60),size:26}]:[]}]};
+    const plan={steps:[{say:txt,commands:empty?[{op:"add_title",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!"},{op:"add_text",id:"topic",text:String(course||"What shall we learn today?").slice(0,60),size:30}]:[]}]};
     lastPlan=plan;await playTurn(plan,runTurn(plan));}catch(e){console.warn("greet failed",e);await say(txt);}setTimeout(()=>{$("log").style.display="none";},6000);
 }
 $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
