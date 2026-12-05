@@ -6412,10 +6412,15 @@ function runTurn(plan){
   return{S,per,errs};
 }
 // One turn = one undo step: intermediate frames are not committed to history, only the last is.
+function focus(els){els=els.filter(e=>e&&!e.isDeleted);if(!els.length)return;try{
+  const x1=Math.min(...els.map(e=>e.x)),y1=Math.min(...els.map(e=>e.y)),x2=Math.max(...els.map(e=>e.x+(e.width||0))),y2=Math.max(...els.map(e=>e.y+(e.height||0)));
+  const a=api.getAppState(),z=a.zoom.value,fits=(x2-x1)<a.width/z*.9&&(y2-y1)<a.height/z*.9;
+  api.scrollToContent(els,{fitToContent:!fits,animate:true,duration:400});}catch(e){console.warn("focus failed",e);}}
 async function playTurn(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
+  focus([...aff].filter(id=>res.S.has(id)).flatMap(own));
   for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
     p.deleted.forEach(x=>shown.delete(x));
     const nw=[...p.changed].flatMap(own),prior=[...shown].filter(x=>!p.changed.has(x)).flatMap(own);
@@ -6434,8 +6439,24 @@ async function playTurn(plan,res){
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
 /* ============ 4. VOICE ============ */
-function say(t){$("saytxt").textContent=t||"";if(!t||!voiceOn||!window.speechSynthesis)return Promise.resolve();
-  stat("speaking");return new Promise(res=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1;u.onend=u.onerror=()=>{stat("idle");res();};speechSynthesis.speak(u);setTimeout(res,Math.min(30000,t.length*90+1500));});}
+let voice=null,unlocked=false,pending="";
+const pickVoice=()=>{const v=speechSynthesis.getVoices();voice=v.find(x=>/^en[-_](US|GB)/i.test(x.lang)&&/natural|google|samantha|aria|female/i.test(x.name))||v.find(x=>/^en/i.test(x.lang))||null;};
+if(window.speechSynthesis){pickVoice();speechSynthesis.onvoiceschanged=pickVoice;}
+function unlock(){if(unlocked||!window.speechSynthesis)return;unlocked=true;try{const u=new SpeechSynthesisUtterance(" ");u.volume=0;speechSynthesis.speak(u);}catch(e){}if(pending){const t=pending;pending="";setTimeout(()=>say(t),80);}}
+document.addEventListener("pointerdown",unlock,true);document.addEventListener("keydown",unlock,true);
+function say(t){
+  $("saytxt").textContent=t||"";
+  if(!t||!voiceOn||!window.speechSynthesis)return Promise.resolve();
+  return new Promise(res=>{
+    let started=false,done=false;const fin=()=>{if(done)return;done=true;stat("idle");res();};
+    try{speechSynthesis.cancel();speechSynthesis.resume();}catch(e){}
+    const u=new SpeechSynthesisUtterance(t);u.lang="en-US";if(voice)u.voice=voice;u.rate=1;
+    u.onstart=()=>{started=true;stat("speaking");};u.onend=u.onerror=fin;
+    setTimeout(()=>{try{speechSynthesis.speak(u);}catch(e){fin();}},60);
+    setTimeout(()=>{if(!started&&!done){pending=t;fin();stat("tap to hear");}},1800); // browser blocked audio: say it on the next tap
+    setTimeout(fin,Math.min(40000,t.length*95+3000));
+  });
+}
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser.");return;}
   const r=new SR();stat("listening");r.onend=()=>stat("idle");r.lang="en-US";r.onresult=e=>{$("q").value=e.results[0][0].transcript;ask();};r.start();};
@@ -6478,7 +6499,10 @@ async function greet(){
   const hr=new Date().getHours(),tod=hr<12?"morning":hr<18?"afternoon":"evening";let txt="";
   try{txt=await callLLM("You are Chalkline, a warm AI tutor on a shared whiteboard. Reply with one or two short spoken sentences, plain text only.","The student"+(me?" "+me:"")+" just walked into the classroom"+(course?" for "+course:"")+". It is "+tod+". Greet them by name and ask what they would like to learn.",200);}catch(e){}
   if(!txt||txt[0]==="{")txt="Good "+tod+(me?", "+me:"")+"! Welcome to your classroom"+(course?" for "+course:"")+". What would you like to learn today?";
-  logAdd("tutor",txt);lastPlan={steps:[{say:txt}]};$("log").style.display="block";await say(txt);setTimeout(()=>{$("log").style.display="none";},6000);
+  logAdd("tutor",txt);$("log").style.display="block";
+  try{const empty=!live().some(e=>!e.isDeleted);
+    const plan={steps:[{say:txt,commands:empty?[{op:"add_text",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!",size:36},{op:"add_text",id:"topic",below:"welcome",text:String(course||"What shall we learn today?").slice(0,60),size:26}]:[]}]};
+    lastPlan=plan;await playTurn(plan,runTurn(plan));}catch(e){console.warn("greet failed",e);await say(txt);}setTimeout(()=>{$("log").style.display="none";},6000);
 }
 $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 
@@ -6500,7 +6524,7 @@ function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.p
 function openBoard(id){saveNow();boardId=id;const r=rec(id);turns=r.turns||[];api.updateScene({elements:r.elements||[]});loadFiles(r);api.history.clear();api.scrollToContent(r.elements||[],{fitToContent:true});refreshBoards();}
 let tools=false;try{tools=localStorage.getItem("chalkline:wb:tools")==="1";}catch(e){}
 function applyTools(){document.body.classList.toggle("notools",!tools);$("toolb").textContent="✏️ Drawing tools: "+(tools?"on":"off");
-  if(api)api.setActiveTool({type:"selection"});try{localStorage.setItem("chalkline:wb:tools",tools?"1":"0");}catch(e){}}
+  if(api)api.setActiveTool({type:tools?"selection":"hand"});try{localStorage.setItem("chalkline:wb:tools",tools?"1":"0");}catch(e){}}
 $("toolb").onclick=()=>{tools=!tools;applyTools();};applyTools();
 document.querySelectorAll("#tray [data-c]").forEach(b=>b.onclick=()=>{if(!api)return;api.updateScene({appState:{currentItemStrokeColor:b.dataset.c}});api.setActiveTool({type:"freedraw"});});
 $("boards").onchange=e=>openBoard(e.target.value);
