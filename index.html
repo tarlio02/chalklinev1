@@ -8449,6 +8449,7 @@ function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getI
 function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(lget(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
 function applyNav(initial){
   const n=pendingNav;if(!n||!api||!boardId)return false;pendingNav=null;
+  if(n.newLesson&&n.preMade){return"new";}
   if(n.newLesson){const bx=idx(),id=uid(),pl=n.planId&&n.lessonId?planLesson(n.planId,n.lessonId):null;
     bx.push({id,name:pl?("L"+pl.lesson.n+" · "+pl.lesson.title).slice(0,60):"Lesson "+(bx.length+1),course:n.course||""});lset(K("index"),JSON.stringify(bx));
     openBoard(id,n.course||"");
@@ -8729,11 +8730,21 @@ function mount(){
   let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];lset(K("index"),JSON.stringify(b));}
   let last=null;try{last=localStorage.getItem("chalkline:wb:last:"+sub);}catch(e){}
   boardId=(b.find(x=>x.id===last)||b.slice().sort((x,y)=>(rec(y.id).opened||0)-(rec(x.id).opened||0))[0]||b[0]).id;
+  /* A "start new lesson" / "open this lesson" request that arrived before the board mounted: go straight to that board,
+     instead of mounting the most recent one and switching afterwards (the switch could be overwritten by the first scene load). */
+  let madeNew=null;
+  if(pendingNav&&pendingNav.newLesson){
+    const pl0=pendingNav.planId&&pendingNav.lessonId?planLesson(pendingNav.planId,pendingNav.lessonId):null,nid=uid();
+    b.push({id:nid,name:pl0?("L"+pl0.lesson.n+" · "+pl0.lesson.title).slice(0,60):"Lesson "+(b.length+1),course:pendingNav.course||""});lset(K("index"),JSON.stringify(b));
+    boardId=nid;madeNew={pl:!!pl0,planId:pendingNav.planId,lessonId:pendingNav.lessonId,course:pendingNav.course||""};pendingNav.preMade=nid;
+  }else if(pendingNav&&pendingNav.openBoard&&b.some(x=>x.id===pendingNav.openBoard)){boardId=pendingNav.openBoard;}
   const r=rec(boardId);turns=r.turns||[];rememberBoard();
   if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
+  if(madeNew){lessonLink=null;turns=[];if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
   if(!course&&r.course)course=r.course;
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new"||(!nv&&!had&&!sw))setTimeout(greetOrStart,1400);else if(nv==="open"||(had&&lessonLink&&!lessonLink.fresh))setTimeout(welcomeBack,1400);}},
+    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new"||(!nv&&!had&&!sw))setTimeout(greetOrStart,1400);else if(nv==="open"||(had&&lessonLink&&!lessonLink.fresh))setTimeout(welcomeBack,1400);
+      if(nv){const bid=boardId;[250,700].forEach(ms=>setTimeout(()=>{try{if(!api||boardId!==bid)return;const want=normalizeBoard(rec(bid).elements),cnt=l=>l.filter(e=>!e.isDeleted&&!isPage(e)).length;if(cnt(live())!==cnt(want))api.updateScene({elements:want});}catch(e){}},ms));}}},
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
