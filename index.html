@@ -35,6 +35,29 @@
   /* The outgoing page stays visible (z-index below the incoming one)
      just long enough to crossfade out, instead of vanishing instantly. */
   .shell-page.leaving{ opacity:0; visibility:visible; pointer-events:none; z-index:1; }
+  /* ---- Page transitions: the new page slides/lifts in while the old one slides/lifts out.
+     fwd = going deeper (Dashboard -> a page), back = returning (to the Dashboard / browser back), up = sideways. ---- */
+  @keyframes plIn-fwd  { from{ opacity:0; transform:translate3d(48px,0,0) scale(.985); }  to{ opacity:1; transform:translate3d(0,0,0) scale(1); } }
+  @keyframes plIn-back { from{ opacity:0; transform:translate3d(-48px,0,0) scale(.985); } to{ opacity:1; transform:translate3d(0,0,0) scale(1); } }
+  @keyframes plIn-up   { from{ opacity:0; transform:translate3d(0,28px,0) scale(.99); }   to{ opacity:1; transform:translate3d(0,0,0) scale(1); } }
+  @keyframes plOut-fwd { from{ opacity:1; transform:translate3d(0,0,0) scale(1); } to{ opacity:0; transform:translate3d(-48px,0,0) scale(.985); } }
+  @keyframes plOut-back{ from{ opacity:1; transform:translate3d(0,0,0) scale(1); } to{ opacity:0; transform:translate3d(48px,0,0) scale(.985); } }
+  @keyframes plOut-up  { from{ opacity:1; transform:translate3d(0,0,0) scale(1); } to{ opacity:0; transform:translate3d(0,-16px,0) scale(.99); } }
+  @keyframes plFade    { from{ opacity:0; } to{ opacity:1; } }
+  @keyframes plFadeOut { from{ opacity:1; } to{ opacity:0; } }
+  .shell-page.t-in-fwd  { animation:plIn-fwd  .46s cubic-bezier(.22,.8,.24,1) backwards; transition:none; }
+  .shell-page.t-in-back { animation:plIn-back .46s cubic-bezier(.22,.8,.24,1) backwards; transition:none; }
+  .shell-page.t-in-up   { animation:plIn-up   .42s cubic-bezier(.22,.8,.24,1) backwards; transition:none; }
+  .shell-page.leaving.t-out-fwd  { animation:plOut-fwd  .3s cubic-bezier(.4,0,.9,.5) forwards; transition:none; }
+  .shell-page.leaving.t-out-back { animation:plOut-back .3s cubic-bezier(.4,0,.9,.5) forwards; transition:none; }
+  .shell-page.leaving.t-out-up   { animation:plOut-up   .26s cubic-bezier(.4,0,.9,.5) forwards; transition:none; }
+  /* A page that is opening for the first time waits (paused on its first frame) until its document has parsed,
+     so the slide plays smoothly instead of being eaten by the parse. */
+  .shell-page.t-hold{ animation-play-state:paused !important; }
+  @media (prefers-reduced-motion: reduce){
+    .shell-page[class*="t-in-"]  { animation:plFade .16s linear backwards; }
+    .shell-page.leaving[class*="t-out-"] { animation:plFadeOut .16s linear forwards; }
+  }
   /* VISIBLE-HEIGHT FIX (not fullscreen): on phones/tablets the browser's own toolbar/address bar takes
      space, and `height:100%` on a fixed element can resolve to the FULL screen height, so the bottom of
      every page ended up hidden behind that bar. --shell-h is the real visible height (window.innerHeight),
@@ -5651,7 +5674,14 @@ html,body{ height:100%; overflow:hidden; }
   const dashCourseView = document.getElementById('dash-course-view');
   let openCourseName = null;
 
-  function openCourseDetail(name){
+  function viewFx(el, dir){
+    try{
+      if(!el || !el.animate || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+      const x = dir === 'fwd' ? 30 : dir === 'back' ? -30 : 0, y = x ? 0 : 16;
+      el.animate([{ opacity:0, transform:'translate3d(' + x + 'px,' + y + 'px,0)' }, { opacity:1, transform:'translate3d(0,0,0)' }], { duration:340, easing:'cubic-bezier(.22,.8,.24,1)' });
+    }catch(e){}
+  }
+  function openCourseDetail(name, noFx){
     openCourseName = name;
     document.getElementById('course-detail-title').textContent = name;
     // Match the color this course already has on its dashboard card, so the hero
@@ -5724,6 +5754,7 @@ html,body{ height:100%; overflow:hidden; }
 
     dashListView.style.display = 'none';
     dashCourseView.style.display = 'block';
+    if(!noFx) viewFx(dashCourseView, 'fwd');
     loadCourseCalendar(name);
     ccFillPlanCard(name);
   }
@@ -6260,21 +6291,23 @@ html,body{ height:100%; overflow:hidden; }
   }
   window.startCourseAssistant = startCourseAssistant;
 
-  function backToCourseList(){
+  function backToCourseList(noFx){
+    const wasCourse = dashCourseView.style.display === 'block';
     dashCourseView.style.display = 'none';
     dashListView.style.display = 'block';
     openCourseName = null;
+    if(wasCourse && !noFx) viewFx(dashListView, 'back');
   }
-  document.getElementById('course-back-btn').addEventListener('click', backToCourseList);
+  document.getElementById('course-back-btn').addEventListener('click', () => backToCourseList());
 
   // Returning to Dashboard from elsewhere in the app (sidebar / brand
   // click) should land on the course list, not leave you stuck on
   // whichever course you last had open — this frame isn't torn down
   // and reloaded on re-entry the way tutor/summary are.
   window.addEventListener('message', (e)=>{
-    if(e.data && e.data.chalklineShowHome) backToCourseList();
-    if(e.data && e.data.openCourse) openCourseDetail(e.data.openCourse);
-    if(e.data && e.data.addCourse){ try{ backToCourseList(); }catch(_){} try{ openAddCourseModal(); }catch(_){} }
+    if(e.data && e.data.chalklineShowHome) backToCourseList(true);
+    if(e.data && e.data.openCourse) openCourseDetail(e.data.openCourse, true);
+    if(e.data && e.data.addCourse){ try{ backToCourseList(true); }catch(_){} try{ openAddCourseModal(); }catch(_){} }
   });
 
   /* ---------------- Course info / delete modal ----------------
@@ -9436,7 +9469,29 @@ function fillOpenSections(){
   });
 }
 
+/* ---- view-change animation: a slide when going deeper / back, a lift when moving sideways ---- */
+const FX_DEPTH = { list:0, new:1, busy:1, plan:1, material:2 };
+function viewFx(el, dir){
+  try{
+    if(!el || !el.animate || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    const x = dir === 'fwd' ? 30 : dir === 'back' ? -30 : 0, y = x ? 0 : 16;
+    el.animate([{ opacity:0, transform:'translate3d(' + x + 'px,' + y + 'px,0)' }, { opacity:1, transform:'translate3d(0,0,0)' }], { duration:340, easing:'cubic-bezier(.22,.8,.24,1)' });
+  }catch(e){}
+}
+function fxKey(){ return S.view + (S.view === 'list' ? ':' + S.tab : '') + (S.view === 'plan' ? ':' + S.planId : '') + (S.view === 'material' ? ':' + S.matId : ''); }
 function render(){
+  const key = S.authSeen && sub ? fxKey() : null, prevKey = S.fxKey, prevView = S.fxView;
+  renderNow();
+  if(key !== null){
+    if(prevKey && prevKey !== key && !S.fxSkip){
+      const a = FX_DEPTH[prevView], b = FX_DEPTH[S.view];
+      viewFx($('pl-content'), b > a ? 'fwd' : b < a ? 'back' : 'up');
+    }
+    S.fxKey = key; S.fxView = S.view;
+  } else { S.fxKey = null; }
+  S.fxSkip = false;
+}
+function renderNow(){
   const c = $('pl-content'), acts = $('pl-actions'), h1 = $('pl-title'), sb = $('pl-sub');
   acts.innerHTML = '';
   if(!S.authSeen){ c.innerHTML = '<div class="empty-hint">Loading…</div>'; return; }
@@ -9710,16 +9765,16 @@ window.addEventListener('message', async e => {
   if(d.chalklineAuth){
     const nu = d.signedIn && d.user ? d.user : null, ns = nu ? nu.sub : null, firstSeen = !S.authSeen;
     S.authSeen = true;
-    if(ns !== sub){ user = nu; sub = ns; S.plans = []; S.mats = []; S.view = 'list'; S.planId = null; await loadAll(); render(); return; }
+    if(ns !== sub){ user = nu; sub = ns; S.plans = []; S.mats = []; S.view = 'list'; S.planId = null; await loadAll(); S.fxSkip = true; render(); return; }
     user = nu;
-    if(firstSeen){ await loadAll(); render(); } else await softRefresh();
+    if(firstSeen){ await loadAll(); S.fxSkip = true; render(); } else await softRefresh();
     return;
   }
-  if(d.chalklineClearSubject){ S.subject = ''; S.view = 'list'; S.tab = 'plans'; S.editing = null; remember(); await softRefresh(); render(); return; }
+  if(d.chalklineClearSubject){ S.subject = ''; S.view = 'list'; S.tab = 'plans'; S.editing = null; remember(); S.fxSkip = true; await softRefresh(); S.fxSkip = true; render(); return; }
   if(d.presetSubject !== undefined || d.openPlan){
     S.subject = d.presetSubject || ''; S.editing = null; S.resched = false;
     if(d.openPlan){ S.planId = d.openPlan; S.view = 'plan'; } else { S.view = 'list'; S.tab = 'plans'; }
-    remember(); if(sub){ await loadAll(); } render();
+    remember(); if(sub){ await loadAll(); } S.fxSkip = true; render();
   }
 });
 let storageTimer = null;
@@ -16760,10 +16815,16 @@ let examTimerId = null;
 let examEndAt = null;
 let currentWritten = [];       // parallel array: student's typed text per question (written type only)
 
+let qzScreenShown = 'qz-setup';
 function showScreen(name){
   ['qz-setup','qz-loading','qz-error','qz-cover','qz-play','qz-results'].forEach(id=>{
     document.getElementById(id).style.display = (id===name) ? '' : 'none';
   });
+  const el = document.getElementById(name);
+  if(el && qzScreenShown && qzScreenShown !== name && el.animate && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)){
+    try{ el.animate([{ opacity:0, transform:'translate3d(0,18px,0)' }, { opacity:1, transform:'translate3d(0,0,0)' }], { duration:360, easing:'cubic-bezier(.22,.8,.24,1)' }); }catch(e){}
+  }
+  qzScreenShown = name;
 }
 
 /* ---------------- course list / setup screen ---------------- */
@@ -17468,6 +17529,43 @@ const HISTORY_PAGES = { 'summary-history':true, 'quiz-history':true, plan:true }
 // takes part in navTo/history like every other page.
 const ASSISTANT_PAGE_KEY = 'assistant';
 function assistantPageEl(){ return document.getElementById('page-assistant'); }
+/* ---- Page transitions (CSS keyframes live next to .shell-page) ---- */
+let navSeq = 0, navPos = 0, navDirHint = null;      // history position, so the browser's back/forward buttons slide the right way
+function pageTransitionDir(prev, page){
+  if(navDirHint){ const d = navDirHint; navDirHint = null; return d; }
+  if(page === 'home' && prev !== 'home') return 'back';
+  if(prev === 'home' && page !== 'home') return 'fwd';
+  return 'up';
+}
+function pageFxClear(el){
+  ['t-in-fwd','t-in-back','t-in-up','t-out-fwd','t-out-back','t-out-up','t-hold'].forEach(c => el.classList.remove(c));
+  clearTimeout(el.__fxT);
+  if(el.__fxEnd){ el.removeEventListener('animationend', el.__fxEnd); el.__fxEnd = null; }
+}
+function pageFxLeave(el, dir, hold){
+  pageFxClear(el);
+  el.classList.remove('active');
+  el.classList.add('leaving');
+  void el.offsetWidth;                                  // restart the animation if this page was mid-transition
+  el.classList.add('t-out-' + dir);
+  if(hold) el.classList.add('t-hold');
+  const done = () => { el.classList.remove('leaving'); pageFxClear(el); };
+  el.__fxEnd = e => { if(e.target === el) done(); };
+  el.addEventListener('animationend', el.__fxEnd);
+  el.__fxT = setTimeout(done, hold ? 2600 : 700);
+}
+function pageFxEnter(el, dir, hold){
+  pageFxClear(el);
+  el.classList.remove('leaving');
+  void el.offsetWidth;
+  el.classList.add('t-in-' + dir);
+  if(hold) el.classList.add('t-hold');
+  const done = () => pageFxClear(el);
+  el.__fxEnd = e => { if(e.target === el) done(); };
+  el.addEventListener('animationend', el.__fxEnd);
+  el.__fxT = setTimeout(done, hold ? 2600 : 800);
+}
+let pageFxTok = 0;
 function navTo(page, pushHistory, navPayload, isInitialLoad){
   if(page !== ASSISTANT_PAGE_KEY && !frames[page]) page = 'home';
   // Coming back to the Dashboard (sidebar/brand click, or "home" with no
@@ -17502,20 +17600,27 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   // the new page appears — that's what made switches feel like a hard
   // cut rather than a transition. Works the same for the assistant's
   // page div as it does for the iframes.
+  const tdir = pageTransitionDir(previous, page);
+  const fxHold = !wasLoaded && !isInitialLoad && page !== ASSISTANT_PAGE_KEY;   // first open of a page: let it parse, then play
+  let leavingEl = null;
   if(previous && previous !== page){
     const leavingFrame = previous === ASSISTANT_PAGE_KEY ? assistantPageEl() : frames[previous];
-    if(leavingFrame){
-      leavingFrame.classList.remove('active');
-      leavingFrame.classList.add('leaving');
-      setTimeout(()=>{ leavingFrame.classList.remove('leaving'); }, 240);
-    }
+    if(leavingFrame){ leavingEl = leavingFrame; pageFxLeave(leavingFrame, tdir, fxHold); }
   }
   Object.keys(frames).forEach(k => frames[k].classList.toggle('active', k === page));
   const asEl = assistantPageEl(); if(asEl) asEl.classList.toggle('active', page === ASSISTANT_PAGE_KEY);
+  const enteringEl = page === ASSISTANT_PAGE_KEY ? asEl : frames[page];
+  if(enteringEl) pageFxEnter(enteringEl, previous === page ? 'up' : tdir, fxHold);
+  if(fxHold && enteringEl){
+    const tok = ++pageFxTok;
+    const release = () => { if(tok !== pageFxTok) return; enteringEl.classList.remove('t-hold'); if(leavingEl) leavingEl.classList.remove('t-hold'); };
+    onFrameReady(page, release);
+    setTimeout(release, 900);
+  } else { pageFxTok++; }
   current = page;
   updateAccountChip(page);
   if(pushHistory !== false){
-    history.pushState({page}, '', '#' + page);
+    navPos = ++navSeq; history.pushState({page, i:navPos}, '', '#' + page);
   }
   // Forward any extra nav payload (e.g. which saved session to open)
   // into the target frame. A just-created srcdoc iframe needs a beat
@@ -18045,11 +18150,15 @@ window.addEventListener('message', (e)=>{
 
 window.addEventListener('popstate', (e)=>{
   const page = (e.state && e.state.page) || (location.hash ? location.hash.slice(1) : 'home');
+  const hi = e.state && typeof e.state.i === 'number' ? e.state.i : null;
+  navDirHint = hi !== null && hi > navPos ? 'fwd' : 'back';
+  if(hi !== null) navPos = hi;
   navTo(page, false);
+  navDirHint = null;
 });
 
 const initial = location.hash ? location.hash.slice(1) : 'home';
-history.replaceState({page: initial}, '', '#' + initial);
+history.replaceState({page: initial, i:0}, '', '#' + initial);
 // On a real page refresh landing directly on tutor/summary (URL hash
 // already says so), try to resume whatever session was open before the
 // refresh — using the shell's own localStorage record, not anything the
