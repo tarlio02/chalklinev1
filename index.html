@@ -7544,7 +7544,7 @@ function switchToCourse(c){
 }
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
-  if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};applyNav(false);}
+  if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};lastNavReq=Object.assign({},pendingNav);applyNav(false);}
   else if(d.presetSubject){if(api&&boardId)switchToCourse(d.presetSubject);else course=d.presetSubject;}});
 // Fit to the height that is really visible (browser toolbars can make innerHeight too tall when not fullscreen).
 (function(){function fit(){const c=[innerHeight,document.documentElement.clientHeight];
@@ -8680,7 +8680,7 @@ function ovPut(k,v){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readw
 function lget(k){const v=localStorage.getItem(k);return v!==null?v:(OVC[k]!==undefined?OVC[k]:null);}
 function lset(k,v){try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];}}catch(e){OVC[k]=v;ovPut(k,v);}}
 /* ============ 6. SCENES: key chalkline:scene:<sub>:<id>, images and versions under their own keys ============ */
-let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set();
+let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set(),lastSaved=0,mounted=false,lastNavReq=null;
 const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
 const idx=()=>{try{return JSON.parse(lget(K("index")))||[];}catch(e){return[];}};
 const rec=id=>{try{return JSON.parse(lget(K(id)))||{};}catch(e){return{};}};
@@ -8692,7 +8692,7 @@ function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);re
 function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
+  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:(lastSaved=Date.now()),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
@@ -8710,7 +8710,7 @@ function applyNav(initial){
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}hideResume();if(!initial)setTimeout(welcomeBack,700);return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();hideResume();boardId=id;rememberBoard();const r=rec(id);turns=r.turns||[];lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();hideResume();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -8873,7 +8873,7 @@ $("exp").onclick=async()=>{const cv=await L.exportToCanvas({elements:live().filt
   const J=window.jspdf.jsPDF,w=cv.width,hh=cv.height,d=new J({orientation:w>hh?"l":"p",unit:"px",format:[w,hh]});d.addImage(cv.toDataURL("image/png"),"PNG",0,0,w,hh);d.save("chalkline-board.pdf");};
 $("menubtn").onclick=()=>{const m=$("menu");m.style.display=m.style.display=="flex"?"none":"flex";if(m.style.display=="flex"&&window.closeDrawPop)window.closeDrawPop();};
 $("tr").onclick=()=>{const m=$("log");m.style.display=m.style.display=="block"?"none":"block";};
-$("exit").onclick=()=>{saveNow();parent.postMessage({nav:"home",openCourse:course||undefined},"*");};
+$("exit").onclick=()=>{saveNow();cloudSoon(true);parent.postMessage({nav:"home",openCourse:course||undefined},"*");};
 $("replay").onclick=async()=>{if(!lastPlan||busy)return;busy=true;for(const st of lastPlan.steps||[])await say(st.say);busy=false;};
 $("attach").onclick=$("scan").onclick=()=>$("file").click();
 $("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const id=uid()+uid(),k=Math.min(1,500/im.width,600/im.height),ob=rectsOfLive(),tl=tailOf(ob,""),sl=findSlot(ob,"",im.width*k,im.height*k,tl.x,tl.y,false);if(!sl){logAdd("tutor","The board is full, so there is no room for that image.");return;}
@@ -8989,7 +8989,7 @@ function mount(){
     b.push({id:nid,name:pl0?("L"+pl0.lesson.n+" · "+pl0.lesson.title).slice(0,60):"Lesson "+(b.length+1),course:pendingNav.course||""});lset(K("index"),JSON.stringify(b));
     boardId=nid;madeNew={pl:!!pl0,planId:pendingNav.planId,lessonId:pendingNav.lessonId,course:pendingNav.course||""};pendingNav.preMade=nid;
   }else if(pendingNav&&pendingNav.openBoard&&b.some(x=>x.id===pendingNav.openBoard)){boardId=pendingNav.openBoard;}
-  const r=rec(boardId);turns=r.turns||[];rememberBoard();
+  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];rememberBoard();
   if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
   if(madeNew){lessonLink=null;turns=[];if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
   if(!course&&r.course)course=r.course;
@@ -8999,7 +8999,37 @@ function mount(){
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
-new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";me=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";res();}});setTimeout(res,900);}).then(hydrateScenes).then(mount);
+/* The shell tells this page who is signed in. That can take longer than a second (the board libraries load first). Boards are stored per
+   account, so if we gave up waiting and saved under "anon", a lesson's whiteboard would be invisible when the lesson is continued.
+   So: wait up to 8s, and if the sign-in still arrives late, move anything saved meanwhile to the real account and reopen the right lesson. */
+function adoptSub(ns,nm){
+  if(nm)me=nm;
+  if(!ns||ns===sub){   // same account: a cloud sync may have brought a newer copy of this board from another device
+    try{if(api&&boardId&&!dirty&&!busy&&!down){const r=rec(boardId);if(r.opened&&r.opened>lastSaved+500){lastSaved=r.opened;turns=r.turns||turns;api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);}}}catch(e){}
+    return;}
+  const old=sub;
+  if(old==="anon"){
+    try{const op="chalkline:scene:anon:",np="chalkline:scene:"+ns+":",ks=[];
+      for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf(op)===0)ks.push(k);}
+      let ni=[];try{ni=JSON.parse(localStorage.getItem(np+"index")||"[]")||[];}catch(e){}
+      ks.forEach(k=>{const rest=k.slice(op.length),v=localStorage.getItem(k);
+        if(rest==="index"){try{(JSON.parse(v)||[]).forEach(b=>{if(!ni.some(x=>x.id===b.id))ni.push(b);});}catch(e){}return;}
+        if(localStorage.getItem(np+rest)===null)localStorage.setItem(np+rest,v);});
+      localStorage.setItem(np+"index",JSON.stringify(ni));
+    }catch(e){console.warn("scene migrate failed",e);}
+  }
+  sub=ns;
+  hydrateScenes().then(()=>{
+    if(!api)return;
+    const n=lastNavReq;
+    if(n&&n.openBoard&&n.openBoard!==boardId&&idx().some(x=>x.id===n.openBoard)){pendingNav=Object.assign({},n);applyNav(false);return;}
+    if(boardId&&!idx().some(x=>x.id===boardId)){const bx=idx();bx.push({id:boardId,name:"Board "+(bx.length+1),course});lset(K("index"),JSON.stringify(bx));}
+    saveNow();cloudSoon(true);
+  });
+}
+new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(!d||!d.chalklineAuth)return;
+  const ns=(d.user&&d.user.sub)||"anon",nm=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";
+  if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount);
 window.addEventListener("pagehide",()=>{saveNow();cloudSoon(true);});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
 window.chalkWB={localTurn,specs};
 
