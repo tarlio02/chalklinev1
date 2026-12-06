@@ -6982,10 +6982,20 @@ function lessonSys(){return lessonLink?"\n\nSTUDY PLAN MODE. You are the student
 function greetOrStart(){if(lessonLink&&lessonLink.fresh){lessonLink.fresh=false;return startPlanLesson();}return greet();}
 async function startPlanLesson(){saveLessonState({outlined:false,checking:null,checkQ:"",taughtN:{}});const c=await lessonCtx();if(!c)return greet();$("q").value="Start lesson: "+c.les.title;await ask();}
 
+function switchToCourse(c){
+  if(!c||!api||!boardId)return false;
+  const cur=boardCourse(boardId);
+  if(cur===c){course=c;return false;}
+  const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
+  if(!cur&&empty&&!lessonLink){course=c;const bx=idx(),x=bx.find(b=>b.id===boardId);if(x){x.course=c;localStorage.setItem(K("index"),JSON.stringify(bx));}refreshBoards();return false;}
+  const mine=idx().filter(b=>boardCourse(b.id)===c).sort((a,b)=>(rec(b.id).opened||0)-(rec(a.id).opened||0));
+  if(mine.length){openBoard(mine[0].id,c);return true;}
+  const bx=idx(),id=uid();bx.push({id,name:"Board "+(bx.length+1),course:c});localStorage.setItem(K("index"),JSON.stringify(bx));openBoard(id,c);return true;
+}
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
   if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};applyNav(false);}
-  else if(d.presetSubject)course=d.presetSubject;});
+  else if(d.presetSubject){if(api&&boardId)switchToCourse(d.presetSubject);else course=d.presetSubject;}});
 // Fit to the height that is really visible (browser toolbars can make innerHeight too tall when not fullscreen).
 (function(){function fit(){const c=[innerHeight,document.documentElement.clientHeight];
     try{c.push(parent.innerHeight,parent.visualViewport&&parent.visualViewport.height);}catch(e){}
@@ -7786,11 +7796,15 @@ let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set();
 const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
 const idx=()=>{try{return JSON.parse(localStorage.getItem(K("index")))||[];}catch(e){return[];}};
 const rec=id=>{try{return JSON.parse(localStorage.getItem(K(id)))||{};}catch(e){return{};}};
-function refreshBoards(){const h=v=>String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;");$("boards").innerHTML=idx().map(x=>`<option value="${x.id}">${h(x.name||"Board")}${x.course?" · "+h(x.course):""}</option>`).join("");$("boards").value=boardId;}
-function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;try{
+function refreshBoards(){const h=v=>String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;");$("boards").innerHTML=idx().filter(x=>!course||boardCourse(x.id)===course||x.id===boardId).map(x=>`<option value="${x.id}">${h(x.name||"Board")}${x.course?" · "+h(x.course):""}</option>`).join("");$("boards").value=boardId;}
+let syncT=0;
+function cloudSoon(now){try{if(now){clearTimeout(syncT);syncT=0;parent.postMessage({syncSoon:true},"*");return;}if(!syncT)syncT=setTimeout(()=>{syncT=0;try{parent.postMessage({syncSoon:true},"*");}catch(e){}},5000);}catch(e){}}
+function rememberBoard(){try{localStorage.setItem("chalkline:wb:last:"+sub,boardId);}catch(e){}}
+function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);return(r.course!=null&&r.course!==""?r.course:x.course)||"";}
+function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){localStorage.setItem(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  localStorage.setItem(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));}catch(e){console.warn("autosave failed",e);}}
+  localStorage.setItem(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
@@ -7807,7 +7821,7 @@ function applyNav(initial){
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();boardId=id;const r=rec(id);turns=r.turns||[];lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();boardId=id;rememberBoard();const r=rec(id);turns=r.turns||[];lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -8076,14 +8090,18 @@ function onChange(els,st){enforce(st,els);schedule();if(mode==="auto"&&!penId&&s
 /* ============ 8. MOUNT (after the shell tells us who is signed in, so scenes are per-user) ============ */
 function mount(){
   let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(K("index"),JSON.stringify(b));}
-  boardId=b[0].id;const r=rec(boardId);turns=r.turns||[];
+  let last=null;try{last=localStorage.getItem("chalkline:wb:last:"+sub);}catch(e){}
+  boardId=(b.find(x=>x.id===last)||b.slice().sort((x,y)=>(rec(y.id).opened||0)-(rec(x.id).opened||0))[0]||b[0]).id;
+  const r=rec(boardId);turns=r.turns||[];rememberBoard();
+  if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
+  if(!course&&r.course)course=r.course;
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);if(!greeted){greeted=true;if(nv!=="open")setTimeout(greetOrStart,1400);}},
+    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new"||(!nv&&!had&&!sw))setTimeout(greetOrStart,1400);}},
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
 new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";me=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";res();}});setTimeout(res,900);}).then(mount);
-window.addEventListener("pagehide",saveNow);
+window.addEventListener("pagehide",()=>{saveNow();cloudSoon(true);});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
 window.chalkWB={localTurn,specs};
 
 })();
