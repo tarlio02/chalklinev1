@@ -4581,6 +4581,21 @@ body{
 .sh-phases{ display:flex; gap:6px; margin-top:12px; }
 .sh-phase{ flex:1; padding:8px 10px; border-radius:10px; background:rgba(42,36,16,0.05); font-size:11.5px; color:rgba(42,36,16,0.6); }
 .sh-phase.on{ background:var(--ochre); color:#fff; }
+.sh-phase-go{ border:0; text-align:left; font-family:inherit; cursor:pointer; }
+.sh-phase-go:not(.on):hover{ background:rgba(42,36,16,0.11); }
+#fcp-overlay{ position:fixed; inset:0; z-index:9990; background:var(--cream, #FDFBF6); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+.fcp-page{ max-width:760px; margin:0 auto; padding:calc(18px + env(safe-area-inset-top,0px)) 18px 60px; }
+.fcp-h{ font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:30px; margin:14px 0 4px; }
+.fcp-sub{ color:rgba(42,36,16,0.6); margin:0 0 16px; font-size:14px; }
+.fcp-actions{ display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; }
+.fcp-list{ display:grid; gap:10px; }
+.fcp-card{ position:relative; background:var(--paper, #fff); border:1px solid rgba(42,36,16,0.10); border-radius:14px; padding:14px 40px 14px 16px; cursor:pointer; box-shadow:0 2px 8px rgba(42,36,16,0.04); }
+.fcp-q{ font-weight:600; }
+.fcp-a{ margin-top:8px; padding-top:8px; border-top:1px dashed rgba(42,36,16,0.2); }
+.fcp-hint{ margin-top:6px; font-size:11.5px; color:rgba(42,36,16,0.45); }
+.fcp-del{ position:absolute; top:8px; right:8px; border:0; background:transparent; font-size:14px; color:rgba(42,36,16,0.4); cursor:pointer; padding:6px; }
+.fcp-empty{ padding:28px 16px; text-align:center; color:rgba(42,36,16,0.6); background:rgba(42,36,16,0.04); border-radius:14px; }
+
 .sh-phase b{ display:block; font-size:12.5px; }
 .sh-quiet{ font-size:12px; color:rgba(42,36,16,0.6); padding:0 4px; }
 .sh-quiet summary{ cursor:pointer; list-style:none; }
@@ -6528,7 +6543,7 @@ body{background:radial-gradient(520px 320px at 8% 0,rgba(240,185,77,.30),transpa
   async function shGenerate(course, btn){
     btn.disabled = true; btn.textContent = 'Reading your material…';
     const srcs = await shGatherNewSources(course);
-    if(!srcs.length){ btn.textContent = 'Nothing new to turn into cards'; setTimeout(() => renderStudyHub(course), 2200); return; }
+    if(!srcs.length){ btn.textContent = 'Nothing new to turn into cards'; setTimeout(() => { if(window.__fcpRefresh) window.__fcpRefresh('Nothing new to turn into cards yet.'); else renderStudyHub(course); }, 2200); return; }
     let added = 0;
     for(const s of srcs.slice(0, 6)){
       btn.textContent = 'Making cards… (' + (srcs.indexOf(s) + 1) + '/' + Math.min(srcs.length, 6) + ')';
@@ -6545,13 +6560,14 @@ body{background:radial-gradient(520px 320px at 8% 0,rgba(240,185,77,.30),transpa
       shData.done.push(s.id);
     }
     await shSave();
-    renderStudyHub(course, added ? ('Added ' + added + ' cards') : 'Could not make cards just now — try again');
+    const gmsg = added ? ('Added ' + added + ' cards') : 'Could not make cards just now — try again';
+    if(window.__fcpRefresh) window.__fcpRefresh(gmsg); else renderStudyHub(course, gmsg);
   }
   function shStartReview(course){
     const queue = shQueue(course); if(!queue.length) return;
     let i = 0, shown = false, reviewed = 0;
     const ov = document.createElement('div'); ov.id = 'fc-overlay'; document.body.appendChild(ov);
-    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); renderStudyHub(course); };
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); if(window.__fcpRefresh) window.__fcpRefresh(); else renderStudyHub(course); };
     const onKey = e => { if(e.key === 'Escape') close(); else if(e.key === ' ' && !shown){ shown = true; draw(); e.preventDefault(); } else if(shown && '1234'.indexOf(e.key) >= 0 && e.key) rate(+e.key - 1); };
     document.addEventListener('keydown', onKey);
     async function rate(r){
@@ -6594,6 +6610,37 @@ body{background:radial-gradient(520px 320px at 8% 0,rgba(240,185,77,.30),transpa
     const phases = daysLeft > 10 ? [['Learn', 'Lessons and summaries'], ['Practise', 'Quizzes'], ['Final review', 'Cards only']] : daysLeft > 3 ? [['Learn', 'Fill any gaps'], ['Practise', 'Quizzes + cards'], ['Final review', 'Cards only']] : [['Learn', 'Skip new material'], ['Practise', 'One quiz'], ['Final review', 'Cards daily']];
     return { phases:phases, idx:daysLeft <= 3 ? 2 : (daysLeft > 14 ? 0 : (daysLeft > 7 ? (st.lessons + st.summaries < 3 ? 0 : 1) : 1)) };
   }
+
+  /* ---------------- Flashcards page (opened from "Final review" on the exam countdown) ---------------- */
+  function shOpenFlashcards(course){
+    if(document.getElementById('fcp-overlay')) return;
+    const ov = document.createElement('div'); ov.id = 'fcp-overlay'; document.body.appendChild(ov);
+    const h = escapeHtmlHome;
+    const close = () => { ov.remove(); window.__fcpRefresh = null; document.removeEventListener('keydown', onKey); renderStudyHub(course); };
+    const onKey = e => { if(e.key === 'Escape' && !document.getElementById('fc-overlay')) close(); };
+    document.addEventListener('keydown', onKey);
+    async function draw(msg){
+      await shLoad();
+      const mine = shData.cards.filter(c => c.course === course).sort((a, b) => a.due - b.due);
+      const queue = shQueue(course), due = mine.filter(c => c.due <= shEndOfToday()).length, mastered = mine.filter(c => (c.ivl || 0) >= 21).length;
+      ov.innerHTML = '<div class="fcp-page"><div class="fcp-top"><button type="button" class="sh-btn ghost" id="fcp-back">← Back to ' + h(course) + '</button></div>' +
+        '<h1 class="fcp-h">🃏 Flashcards</h1><p class="fcp-sub">' + h(course) + ' · ' + (msg ? h(msg) : (mine.length ? mine.length + ' card' + (mine.length === 1 ? '' : 's') + ' · ' + due + ' due · ' + mastered + ' well known' : 'Turn your lessons and summaries into cards.')) + '</p>' +
+        '<div class="fcp-actions">' + (queue.length ? '<button type="button" class="sh-btn" id="fcp-review">Start review (' + queue.length + ')</button>' : '') +
+        '<button type="button" class="sh-btn' + (queue.length ? ' ghost' : '') + '" id="fcp-gen">✨ Make cards from my material</button></div>' +
+        (mine.length ? '<div class="fcp-list">' + mine.map(c => '<div class="fcp-card" data-id="' + h(c.id) + '"><button type="button" class="fcp-del" aria-label="Delete card" title="Delete card">✕</button><div class="fcp-q">' + h(c.q) + '</div><div class="fcp-a" style="display:none">' + h(c.a) + '</div><div class="fcp-hint">Tap to show the answer</div></div>').join('') + '</div>'
+                     : '<div class="fcp-empty">No flashcards yet. Tap “Make cards from my material” and the AI will build them from this course’s lessons and summaries.</div>') + '</div>';
+      ov.querySelector('#fcp-back').onclick = close;
+      const rv = ov.querySelector('#fcp-review'); if(rv) rv.onclick = () => shStartReview(course);
+      ov.querySelector('#fcp-gen').onclick = e => shGenerate(course, e.target);
+      ov.querySelectorAll('.fcp-card').forEach(el => {
+        el.onclick = () => { const a = el.querySelector('.fcp-a'), hnt = el.querySelector('.fcp-hint'), on = a.style.display === 'none'; a.style.display = on ? 'block' : 'none'; hnt.style.display = on ? 'none' : 'block'; };
+        el.querySelector('.fcp-del').onclick = async ev => { ev.stopPropagation(); const id = el.getAttribute('data-id'); shData.cards = shData.cards.filter(c => c.id !== id); await shSave(); draw(); };
+      });
+    }
+    window.__fcpRefresh = draw;
+    draw();
+  }
+  window.shOpenFlashcards = shOpenFlashcards;
   let shReq = 0;
   async function renderStudyHub(course, flash){
     const hub = document.getElementById('study-hub'); if(!hub || !shSub()){ if(hub) hub.innerHTML = ''; return; }
@@ -6618,19 +6665,19 @@ body{background:radial-gradient(520px 320px at 8% 0,rgba(240,185,77,.30),transpa
         if(p.idx === 0) today.push(stats.lessons + stats.summaries ? 'study one more lesson or summary' : 'start a lesson');
         if(p.idx === 1) today.push('take a practice quiz');
         examHtml = '<div class="sh-row">' + ring + '<div class="sh-grow"><div class="sh-eyebrow">Exam countdown</div><div class="sh-big">' + (left === 0 ? 'Exam day — you’ve got this' : new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' })) + '</div>' + (today.length ? '<div class="sh-sub">Today: ' + today.join(', then ') + '</div>' : '') + '</div><button class="sh-btn ghost" id="sh-exam-edit">Change</button></div>' +
-          '<div class="sh-phases">' + p.phases.map((ph, i) => '<div class="sh-phase' + (i === p.idx ? ' on' : '') + '"><b>' + ph[0] + '</b>' + ph[1] + '</div>').join('') + '</div>';
+          '<div class="sh-phases">' + p.phases.map((ph, i) => i === 0 ? '<div class="sh-phase' + (p.idx === 0 ? ' on' : '') + '"><b>' + ph[0] + '</b>' + ph[1] + '</div>' : '<button type="button" class="sh-phase sh-phase-go' + (i === p.idx ? ' on' : '') + '" data-go="' + (i === 1 ? 'quiz' : 'cards') + '" title="' + (i === 1 ? 'Open Tests &amp; Quizzes' : 'Open your flashcards') + '"><b>' + ph[0] + ' ›</b>' + ph[1] + '</button>').join('') + '</div>';
       }
     } else examHtml = '<div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Exam date</div><div class="sh-sub" style="margin-top:2px">Set one to get a countdown and a simple study plan.</div></div><button class="sh-btn" id="sh-exam-set">Set exam date</button></div>';
     hub.innerHTML =
-      '<div class="sh-card"><div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Daily review</div><div class="sh-big">' + (queue.length ? queue.length + ' card' + (queue.length === 1 ? '' : 's') + ' due' : (mine.length ? 'You’re caught up' : 'No flashcards yet')) + '</div><div class="sh-sub">' + (flash ? escapeHtmlHome(flash) : (mine.length ? mine.length + ' cards · ' + mastered + ' well known' : 'Turn your lessons and summaries into cards.')) + '</div></div>' +
-        (queue.length ? '<button class="sh-btn" id="sh-review">Start review</button>' : '') + '<button class="sh-btn ghost" id="sh-gen">Make cards from my material</button></div></div>' +
       '<div class="sh-card" id="sh-exam-card">' + examHtml + '</div>' +
       '<details class="sh-quiet"><summary>' + (sw.streak ? '🔥 ' + sw.streak + '-day streak' : 'No streak yet — any study today starts one') + ' · Weekly recap ›</summary><div class="sh-recap">Last 7 days on ' + escapeHtmlHome(course) + ': <b>' + sw.wk.days + '</b> active day' + (sw.wk.days === 1 ? '' : 's') + '. ' +
         sw.wk.lessons + ' lesson' + (sw.wk.lessons === 1 ? '' : 's') + ', ' + sw.wk.quizzes + ' quiz' + (sw.wk.quizzes === 1 ? '' : 'zes') + ', ' + sw.wk.summaries + ' summar' + (sw.wk.summaries === 1 ? 'y' : 'ies') + ', ' + sw.wk.notes + ' note' + (sw.wk.notes === 1 ? '' : 's') + ', ' + sw.wk.reviews + ' card review' + (sw.wk.reviews === 1 ? '' : 's') + '.' +
         (due ? '<br>' + due + ' card' + (due === 1 ? '' : 's') + ' waiting for you.' : '') + '</div></details>';
     const $ = id => hub.querySelector(id);
-    if($('#sh-review')) $('#sh-review').onclick = () => shStartReview(course);
-    $('#sh-gen').onclick = e => shGenerate(course, e.target);
+    hub.querySelectorAll('.sh-phase-go').forEach(b => b.onclick = () => {
+      if(b.getAttribute('data-go') === 'quiz') parent.postMessage({ nav:'quiz', presetSubject:course }, '*');
+      else shOpenFlashcards(course);
+    });
     const askDate = async () => {
       const card = $('#sh-exam-card');
       card.innerHTML = '<div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Exam date</div><input type="date" id="sh-date" value="' + (iso || '') + '" min="' + new Date().toISOString().slice(0,10) + '" style="margin-top:6px;padding:8px 10px;border:1px solid rgba(42,36,16,.2);border-radius:10px;font:inherit"></div><button class="sh-btn" id="sh-date-save">Save</button><button class="sh-btn ghost" id="sh-date-cancel">Cancel</button></div>';
