@@ -6951,6 +6951,10 @@ function markCovered(ids){
   else if(l.covered.length)l.status="doing";
   writePlan(o.plan);
 }
+function saveLessonState(u){
+  if(!lessonLink)return;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return;
+  Object.keys(u).forEach(k=>{o.lesson[k]=u[k];});writePlan(o.plan);
+}
 async function lessonCtx(){
   if(!lessonLink)return null;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return null;
   const p=o.plan,l=o.lesson,s=l.sources&&l.sources[0];let src="",mt="";
@@ -6961,14 +6965,21 @@ async function lessonCtx(){
       lessonSrc={k:ck,t:src,m:mt};}}
   const done=new Set(l.covered||[]),objs=(l.objectives||[]).map(x=>"- "+x.id+(done.has(x.id)?" [already covered]":"")+": "+x.text).join("\n");
   const outline=(p.lessons||[]).map(x=>x.n+". "+x.title+(x.id===l.id?" <- THIS LESSON":"")+(x.status==="done"?" (done)":"")).join("; ");
+  const subs=l.subtopics||{},subTxt=(l.objectives||[]).filter(x=>subs[x.id]&&subs[x.id].length).map(x=>"- "+x.id+": "+subs[x.id].join(" | ")).join("\n");
+  const left=(l.objectives||[]).filter(x=>!done.has(x.id)),nextO=left[0];
+  let state;
+  if(!left.length)state="STATE: every objective is covered. Give the closing recap (one line per objective) and congratulate the student.";
+  else if(!l.outlined)state="STATE: the lesson outline is not on the board yet. Do stage 1 (OUTLINE) now.";
+  else if(l.checking)state="STATE: you taught objective "+l.checking+" and asked this check question: \""+(l.checkQ||"(see recent conversation)")+"\". You are WAITING for the student's answer. Treat their next message as that answer (stage 3 CHECK) unless it is clearly something else.";
+  else state="STATE: outline is written. The next objective to teach is "+nextO.id+": "+nextO.text+" (stage 2 TEACH).";
   const text="LESSON PLAN CONTEXT (from the student's own study plan \""+p.title+"\""+(p.subject?" for "+p.subject:"")+"). This board is lesson "+l.n+" of "+(p.lessons||[]).length+".\n"+
-    "Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\nPlan outline: "+outline+"\n"+
+    "Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\n"+(subTxt?"Subtopics you wrote for each objective:\n"+subTxt+"\n":"")+"Plan outline: "+outline+"\n"+state+"\n"+
     (src?"SOURCE MATERIAL for this lesson (the student's upload \""+mt+"\"):\n\"\"\"\n"+src+"\n\"\"\"\n":(p.brief?"What the student said they want to learn: "+p.brief+"\n":""));
   return {text,les:l,plan:p};
 }
-function lessonSys(){return lessonLink?"\n\nSTUDY PLAN MODE. The student is working through one lesson of their own study plan; every prompt carries a LESSON PLAN CONTEXT block with that lesson's objectives and, when there is one, their own source material. Teach the lesson objective by objective, in order, using the source material for terms, examples, numbers and emphasis. Teach ONE objective per turn in full (mode D, a heading for the objective, then the teaching), end by checking understanding or asking if they are ready, and wait. When the student says next, continue, go on or ready, teach the next objective that is not yet covered, on the same board under a new heading, without repeating earlier work. A student message that begins \"Start lesson\" means: put the lesson title as the heading and teach only the first uncovered objective. If the student asks something outside the lesson, answer briefly (mode A or C) and steer back. Never contradict the source material; if it is silent on a point, say so and use standard knowledge. When you have fully taught an objective in this reply, add a top-level array \"covered\" with its id, for example {\"turn_id\":\"t4\",\"covered\":[\"l3o1\"],\"steps\":[...]}. Only use ids listed in the objectives.":"";}
+function lessonSys(){return lessonLink?"\n\nSTUDY PLAN MODE. You are the student's own lecturer for ONE lesson of their study plan. Every prompt carries a LESSON PLAN CONTEXT block: the lesson title, its objectives (with ids), the subtopics you wrote under each objective, the student's source material and a STATE line. That block is your brief. You always know what this lesson is and what you must teach, so NEVER ask the student what they want to learn or what the topic is. Use the source material for terms, examples, numbers and emphasis; never contradict it, and if it is silent say so and use standard knowledge.\n\nTHE LESSON RUNS IN THREE STAGES (the STATE line says which one you are in).\n\nSTAGE 1 - OUTLINE. A student message that begins \"Start lesson\" means: write the lesson plan on the board and do NOT teach yet. Put the lesson title as the heading, then a clean numbered list of the objectives in order (tick the ones marked [already covered] and skip them later). Under EACH objective write 3 to 5 short subtopics you will teach; add the subtopics the objective really needs even when the plan did not list them, drawing on the source material. Keep the layout roomy with no overlapping text. Say aloud, in two warm sentences, what the lesson covers and that you will check understanding after every objective. Add the top-level fields \"subtopics\" (an object mapping EVERY objective id to its array of subtopic strings) and \"advance\":true, for example {\"turn_id\":\"t1\",\"subtopics\":{\"l3o1\":[\"first\",\"second\"]},\"advance\":true,\"steps\":[...]}.\n\nSTAGE 2 - TEACH. Teach exactly ONE objective per turn, the next uncovered one, on the same board under a new heading with its number and text (mode D). Walk through its subtopics in order, layered: intuition, concept, logic, diagram or table where it helps, a worked example with stated assumptions, then how it is examined. Do not repeat earlier work. End with ONE specific check question that tests the objective itself (a small calculation, an explain-why or a which-would-you-choose question), never just \"does that make sense?\". Say the question aloud and write it on the board. Add the top-level fields \"checking\":\"<objective id>\" and \"checkQuestion\":\"<the exact question>\". Do NOT add \"covered\" yet. Then wait.\n\nSTAGE 3 - CHECK. When the STATE says you are waiting for an answer, judge the student's message as that answer, honestly and kindly. If it is correct: say so in one line, name exactly what they got right, add \"covered\":[\"<objective id>\"], \"checking\":null and \"advance\":true (the next objective then starts by itself, so do not ask if they are ready). If it is partly right or wrong: say what is right, explain the gap a different way on the board (a new example or diagram, not a repeat), ask a NEW and different check question, keep \"checking\" the same, update \"checkQuestion\", and add no \"covered\". If they say they do not understand or ask a question: answer it properly, then ask the check question again or a simpler version. If they ask to move on without answering, move on but do not add \"covered\". When the last objective is covered, write a closing recap with one line per objective on the board and congratulate them; do not add \"advance\".\n\nIf the student asks something outside the lesson, answer briefly (mode A or C) and steer back to where you were. Only use ids listed in the objectives.":""}
 function greetOrStart(){if(lessonLink&&lessonLink.fresh){lessonLink.fresh=false;return startPlanLesson();}return greet();}
-async function startPlanLesson(){const c=await lessonCtx();if(!c)return greet();$("q").value="Start lesson: "+c.les.title;await ask();}
+async function startPlanLesson(){saveLessonState({outlined:false,checking:null,checkQ:""});const c=await lessonCtx();if(!c)return greet();$("q").value="Start lesson: "+c.les.title;await ask();}
 
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
@@ -7733,20 +7744,28 @@ async function askModel(prompt){
 }
 const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
+let autoNext=false,viaAuto=false;
 async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
-    const hist=LOG.slice(-9,-1).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,240)).join("\n");
+    const hist=LOG.slice(-9,-1).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
     const lc=await lessonCtx();
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
+    if(lessonLink){const st={};
+      if(plan.subtopics&&typeof plan.subtopics==="object"){st.subtopics=plan.subtopics;st.outlined=true;}
+      if("checking" in plan){st.checking=plan.checking||null;st.checkQ=plan.checking?String(plan.checkQuestion||"").slice(0,400):"";}
+      if(Object.keys(st).length)saveLessonState(st);}
     if(plan.covered)markCovered(plan.covered);
     await playTurn(plan,res);
+    if(plan.advance&&lessonLink&&!viaAuto)autoNext=true;
   }catch(e){console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   busy=false;$("send").disabled=false;stat("idle");
+  if(autoNext){autoNext=false;const c2=await lessonCtx();
+    if(c2&&(c2.les.objectives||[]).some(x=>!(c2.les.covered||[]).includes(x.id))){viaAuto=true;$("q").value="Continue: teach the next uncovered objective now.";try{await ask();}finally{viaAuto=false;}}}
 }
 let greeted=false,me="";
 async function greet(){
