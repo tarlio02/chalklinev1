@@ -9116,8 +9116,8 @@ function buildPlanPrompt(mat, ctx){
   const who = [];
   if(user){ if(user.eduLevel) who.push(user.eduLevel); if(user.grade) who.push('grade/year ' + user.grade); if(user.major) who.push('studying ' + user.major); }
   const T = targetLessons(mat, ctx.depth);
-  let p = 'Course: ' + ctx.subject + '\nPlan title: ' + ctx.title + '\n' + (who.length ? 'Student: ' + who.join(', ') + '\n' : '') + 'Lesson length: about ' + ctx.minutes + ' minutes each.\n\n';
-  const shape = '{"title":"short plan title","goal":"one sentence: what the student will be able to do at the end","objectives":["3 to 6 course-level objectives"],"lessons":[{"title":"max 8 words","summary":"one sentence","objectives":["2 to 4 objectives"],"minutes":45' + (mat.kind === 'topic' ? '' : ',"from":1,"to":3') + '}]}';
+  let p = 'Course: ' + ctx.subject + '\nPlan title: ' + ctx.title + '\n' + (who.length ? 'Student: ' + who.join(', ') + '\n' : '') + 'Lesson length: do not use a fixed length. For each lesson, estimate the study time in minutes (between 15 and 180) from how complex and dense that lesson is: how many ideas it introduces, how hard they are, how much worked practice they need, and how much source material it covers. Light, simple lessons get less time and difficult, heavy ones get more, so lessons will usually differ.\n\n';
+  const shape = '{"title":"short plan title","goal":"one sentence: what the student will be able to do at the end","objectives":["3 to 6 course-level objectives"],"lessons":[{"title":"max 8 words","summary":"one sentence","objectives":["2 to 4 objectives"],"minutes":<estimated minutes for this lesson, an integer>' + (mat.kind === 'topic' ? '' : ',"from":1,"to":3') + '}]}';
   const rules = '- Every objective is concrete and testable and starts with a verb (Define, Explain, Calculate, Compare, Apply, Solve, Identify, Derive, Interpret, Describe).\n- Lessons are in teaching order and build on each other.\n';
   if(mat.kind === 'topic'){
     p += 'There is no source document. The student described what they want to learn:\n"""\n' + mat.chunks[0].text.slice(0, 3000) + '\n"""\n\nDesign about ' + T + ' lessons that take them from the right starting point to the goal.\nRules:\n' + rules + '- Teach standard, accurate content for this topic; match the level the student describes.\n\nJSON shape:\n' + shape;
@@ -9127,6 +9127,14 @@ function buildPlanPrompt(mat, ctx){
   return p;
 }
 const arr = v => Array.isArray(v) ? v : (typeof v === 'string' && v.trim() ? [v] : []);
+function estMinutes(mat, from, to, nObjs){
+  // Used only when the AI gives no estimate: scale with the amount of source text and number of objectives.
+  let chars = 0;
+  if(mat && mat.kind !== 'topic' && from && to){ for(let c = from; c <= to; c++){ const ch = mat.chunks[c - 1]; if(ch) chars += (ch.text || '').length; } }
+  const byText = chars ? chars / 90 : 0;               // ~ minutes to study dense text
+  const m = Math.round((20 + byText * 0.5 + (nObjs || 3) * 4) / 5) * 5;
+  return Math.max(20, Math.min(120, m));
+}
 function normalizePlan(raw, mat, ctx){
   const N = mat && mat.kind !== 'topic' ? mat.chunks.length : 0;
   let L = arr(raw && raw.lessons).filter(x => x && (x.title || x.name)).map(x => ({
@@ -9173,7 +9181,7 @@ function normalizePlan(raw, mat, ctx){
     return {
       id, n:i + 1, title:l.title, summary:l.summary, objectives:objs,
       sources:N ? [{ materialId:mat.id, from:l.from, to:l.to }] : [],
-      minutes:Math.max(15, Math.min(180, l.minutes || ctx.minutes)), date:'', time:'18:00',
+      minutes:Math.max(15, Math.min(180, l.minutes || estMinutes(mat, l.from, l.to, l.objs.length))), date:'', time:'18:00',
       status:'todo', covered:[], boardId:null, doneAt:null
     };
   });
@@ -9189,7 +9197,7 @@ function fallbackPlan(mat, ctx){
     const heads = []; for(let c = a; c <= b; c++) (mat.chunks[c - 1].heads || []).forEach(h => { if(heads.indexOf(h) < 0) heads.push(h); });
     const title = heads[0] || (mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label.replace(/^Pages? /, '') : ''));
     L.push({ title:clip(title, 80), summary:'Covers ' + mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label : '') + '.',
-      objectives:(heads.length ? heads.slice(0, 3).map(h => 'Explain the key ideas of: ' + h) : ['Read and summarise ' + mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label : '')]), from:a, to:b, minutes:ctx.minutes });
+      objectives:(heads.length ? heads.slice(0, 3).map(h => 'Explain the key ideas of: ' + h) : ['Read and summarise ' + mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label : '')]), from:a, to:b });
   }
   return normalizePlan({ title:ctx.title, goal:'Work through "' + mat.title + '" from start to finish.', objectives:[], lessons:L }, mat, ctx);
 }
@@ -9384,17 +9392,16 @@ function srcHTML(){
 }
 function viewNew(){
   const courses = S.courses.slice().sort((a, b) => a.localeCompare(b));
-  const sel = S.subject || (courses.length ? courses[0] : '__new');
+  const sel = S.subject || (courses.length ? courses[0] : '');
   const st = { startDate:todayStr(), time:'18:00', days:[1, 2, 3, 4, 5], perDay:1 };
   return '<div class="pl-card"><h2>1 · What are you learning from?</h2><p class="hint">Chalkline reads it, saves it to your course, and plans the lessons from it.</p>' +
     '<div class="seg" id="np-seg">' + [['pdf', '📄 Upload PDF'], ['text', '📋 Paste text'], ['topic', '💡 Describe a topic'], ['saved', '🗂 Saved material']].map(x => '<button type="button" data-act="src" data-src="' + x[0] + '" class="' + (S.src === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
     '<div id="np-src">' + srcHTML() + '</div></div>' +
     '<div class="pl-card"><h2>2 · Course and plan</h2>' +
-    '<label class="fld"><span>Course</span><select id="np-course">' + courses.map(c => '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '<option value="__new"' + (sel === '__new' ? ' selected' : '') + '>＋ New course…</option></select></label>' +
-    '<label class="fld" id="np-newcourse-wrap"' + (sel === '__new' ? '' : ' hidden') + '><span>New course name</span><input type="text" id="np-newcourse" placeholder="e.g. Managerial Accounting" autocomplete="off"></label>' +
+    (courses.length ? '<label class="fld"><span>Course</span><select id="np-course">' + courses.map(c => '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' : '<div class="pl-note">You have no courses yet. Add a course from the Dashboard first, then come back to make a lesson plan.</div><input type="hidden" id="np-course" value="">') +
     '<label class="fld"><span>Plan title (optional)</span><input type="text" id="np-title" placeholder="e.g. Chapter 3: Cost behaviour" autocomplete="off"></label>' +
     '<div class="grid2"><label class="fld"><span>How detailed</span><select id="np-depth"><option value="quick">Quick: fewer, broader lessons</option><option value="standard" selected>Standard</option><option value="thorough">Thorough: more, smaller lessons</option></select></label>' +
-    '<label class="fld"><span>Minutes per lesson</span><select id="np-min"><option>30</option><option selected>45</option><option>60</option><option>90</option></select></label></div></div>' +
+    '</div></div>' +
     '<div class="pl-card"><h2>3 · Schedule</h2><p class="hint">Lessons are spread over the days you choose and appear in your course calendar.</p>' + settingsFields('np', st) + '</div>' +
     '<div class="pl-card"><button class="btn-primary" id="np-go" data-act="create">✨ Create my plan</button><div class="prog" id="np-prog" hidden><div class="bar"><i></i></div><div class="msg"></div><div class="fail"></div></div></div>';
 }
@@ -9566,8 +9573,8 @@ function validateNew(f){
 function readNew(){
   const sel = $('np-course').value;
   return {
-    src:S.src, subject:sel === '__new' ? $('np-newcourse').value.trim() : sel, title:$('np-title').value.trim(),
-    depth:$('np-depth').value, minutes:toInt($('np-min').value) || 45, sched:readSettings('np'),
+    src:S.src, subject:sel, title:$('np-title').value.trim(),
+    depth:$('np-depth').value, sched:readSettings('np'),
     text:S.textVal || '', topic:S.topicVal || ''
   };
 }
@@ -9607,7 +9614,7 @@ async function onCreate(){
 async function runPlanStage(useAI){
   const pend = S.pending; if(!pend) return;
   const f = pend.f, mat = pend.mat;
-  const ctx = { subject:f.subject, title:f.title || mat.title, depth:f.depth, minutes:f.minutes };
+  const ctx = { subject:f.subject, title:f.title || mat.title, depth:f.depth };
   showProg(useAI ? 'Planning your lessons… this can take up to a minute.' : 'Building a simple plan…', 55);
   let norm;
   try{ norm = useAI ? await aiPlan(mat, ctx) : fallbackPlan(mat, ctx); }
@@ -9620,7 +9627,7 @@ async function runPlanStage(useAI){
   const plan = {
     v:1, id:pend.replaceId || rid('plan'), subject:f.subject, title:norm.title || ctx.title, goal:norm.goal, objectives:norm.objectives,
     materialId:mat.id, materialTitle:mat.title, kind:mat.kind, brief:mat.kind === 'topic' ? clip(mat.chunks[0].text, 800) : '',
-    lessons:norm.lessons, settings:f.sched, opts:{ depth:f.depth, minutes:f.minutes }, createdAt:old ? old.createdAt : Date.now()
+    lessons:norm.lessons, settings:f.sched, opts:{ depth:f.depth }, createdAt:old ? old.createdAt : Date.now()
   };
   scheduleLessons(plan.lessons, f.sched);
   await savePlan(plan);
@@ -9679,7 +9686,7 @@ async function onAct(act, t, ev){
       const mat = S.mats.find(m => m.id === p.materialId);
       if(!mat){ alert('The saved material for this plan is gone, so it cannot be re-planned.'); break; }
       if(!confirm('Rebuild the lessons from the same material? Your progress on this plan will be reset.')) break;
-      S.pending = { f:{ src:'saved', subject:p.subject, title:p.title, depth:(p.opts && p.opts.depth) || 'standard', minutes:(p.opts && p.opts.minutes) || 45, sched:Object.assign({}, p.settings || {}, { startDate:todayStr() }) }, mat, replaceId:p.id };
+      S.pending = { f:{ src:'saved', subject:p.subject, title:p.title, depth:(p.opts && p.opts.depth) || 'standard', sched:Object.assign({}, p.settings || {}, { startDate:todayStr() }) }, mat, replaceId:p.id };
       S.view = 'busy'; S.busyTitle = 'Rebuilding your plan'; render();
       S.busy = true; try{ await runPlanStage(true); } finally{ S.busy = false; }
       break;
@@ -9732,7 +9739,7 @@ $('pl-actions').addEventListener('click', onDelegatedClick);
 content.addEventListener('change', async e => {
   const t = e.target;
   if(t.matches && t.matches('.days input')){ t.parentElement.classList.toggle('on', t.checked); return; }
-  if(t.id === 'np-course'){ const w = $('np-newcourse-wrap'); if(w) w.hidden = t.value !== '__new'; return; }
+  if(t.id === 'np-course') return;
   if(t.name === 'np-mat'){ S.pickMat = t.value; document.querySelectorAll('.pick label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); return; }
   const p = curPlan(); if(!p) return;
   const les = p.lessons.find(x => x.id === t.dataset.lid); if(!les) return;
