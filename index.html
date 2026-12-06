@@ -9016,6 +9016,41 @@ html,body{ height:100%; overflow:hidden; }
 .app-shell .sidebar .sidebar-toggle .arrow{ font-size:15px; }
 .app-shell .sidebar .sidebar-toggle:hover{ transform:translateX(3px); box-shadow:0 1px 0 #fff inset, 3px 0 0 rgba(160,120,40,0.22), 12px 8px 16px -6px rgba(90,65,10,0.45); }
 .app-shell .sidebar .sidebar-toggle:active{ transform:translateX(1px) scale(0.96); }
+
+/* ---- Immersive Classroom sections: planned lessons + other lessons ---- */
+.cl-sec{ margin:0 0 30px; }
+.cl-sec-head{ display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin:0 2px 4px; }
+.cl-sec-head h2{ font-size:21px; margin:0; font-weight:600; }
+.cl-count{ font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--ink); background:rgba(240,185,77,0.20); padding:2px 9px; border-radius:999px; }
+.cl-sec-sub{ font-size:13.5px; color:var(--muted); margin:0 2px 12px; line-height:1.5; }
+.cl-plan-head{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:16px 2px 8px; font-family:'JetBrains Mono', monospace; font-size:12px; color:var(--ink); }
+.cl-plan-head:first-of-type{ margin-top:4px; }
+.cl-plan-head b{ font-weight:700; }
+.cl-plan-head .cl-prog{ color:var(--muted); }
+.cl-bar{ flex:1; min-width:60px; max-width:160px; height:6px; border-radius:99px; background:rgba(120,90,20,0.12); overflow:hidden; }
+.cl-bar i{ display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,#6C5CE7,#2E7DBE); }
+.list.plan::before{ background:linear-gradient(180deg,#6C5CE7,#2E7DBE)!important; }
+.summary-row .r-icon.pl{ background:linear-gradient(140deg,#6C5CE7,#2E7DBE)!important; color:#fff; font-family:'JetBrains Mono', monospace; font-weight:700; font-size:14px; }
+.summary-row .r-icon.pl.done{ background:linear-gradient(140deg,#2F9E6B,#3E8FA6)!important; }
+.summary-row .r-icon.pl.doing{ background:linear-gradient(140deg,#F0B94D,#F0603A)!important; }
+.summary-row .r-date.plan{ background:rgba(108,92,231,0.12); }
+.summary-row .r-go{
+  font-family:'Source Serif 4', serif; font-size:13px; font-weight:600; flex-shrink:0; cursor:pointer;
+  background:#fff; color:var(--ink); border:1.5px solid var(--gold-deep); border-radius:999px; padding:6px 15px;
+  transition:background .15s ease, transform .15s ease;
+}
+.summary-row .r-go:hover{ background:#FFF7E0; transform:translateY(-1px); }
+.summary-row .r-go.primary{ background:linear-gradient(100deg,#F0B94D,#F5D48A); border-color:transparent; }
+.cl-empty-mini{
+  background:linear-gradient(160deg,#FFFFFF 0%,#FFF7E0 100%); border:1px dashed rgba(120,90,20,0.28); border-radius:16px;
+  padding:22px 22px; text-align:center; color:var(--muted); font-size:14px; line-height:1.55;
+}
+.cl-empty-mini .btn-secondary{ margin-top:12px; padding:9px 20px; font-size:13.5px; }
+@media (max-width:520px){
+  .summary-row .r-go{ order:2; margin-left:auto; }
+  .summary-row .r-icon.pl{ order:0; }
+  .cl-sec-head h2{ font-size:19px; }
+}
 </style>
 <style id="cl-theme">@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,ital,wght@9..144,0,500;9..144,0,600;9..144,1,500&display=swap');
 body::before{content:'';position:fixed;top:0;left:0;right:0;height:4px;z-index:9;background:linear-gradient(90deg,#F0B94D,#E8577A,#8B5CF6,#2E7DBE,#2FA88A);pointer-events:none}
@@ -9122,7 +9157,7 @@ function loadLessons(){
       id: b.id, course: (r.course != null ? r.course : b.course) || '',
       title: clip(title || (turns[0] && turns[0].q) || b.name || 'Untitled lesson', 70),
       topics: heads.filter(x => x.lvl !== 'title').map(x => clip(x.text, 26)).filter((t, i, a) => a.indexOf(t) === i).slice(0, 2),
-      asked: turns.length, opened: r.opened || 0, fileIds: r.fileIds || [],
+      asked: turns.length, opened: r.opened || 0, fileIds: r.fileIds || [], plan: (r.lesson && r.lesson.planId) ? r.lesson : null,
       real: turns.length > 0 || heads.length > 0
     };
   }).filter(l => l.real).sort((a, b) => b.opened - a.opened);
@@ -9132,8 +9167,8 @@ function applyScope(){
   const scoped = !!subject;
   document.getElementById('cl-title').textContent = scoped ? '🎓 Lessons' : '🎓 Immersive Classroom';
   document.getElementById('cl-sub').textContent = scoped
-    ? 'Your previous lessons for ' + subject + '. Pick one to reopen it, or start a new lesson.'
-    : "Every lesson you've had in the Immersive Classroom.";
+    ? 'Your planned lessons and individual lessons for ' + subject + '. Pick one to open it, or start a new lesson.'
+    : "Your planned lessons and every individual lesson you've had in the Immersive Classroom.";
   document.getElementById('cl-back-name').textContent = scoped ? subject : 'Dashboard';
 }
 function startNewLesson(){ parent.postMessage({ nav:'whiteboard', presetSubject: subject || '', newLesson:true }, '*'); }
@@ -9141,47 +9176,173 @@ function goBack(){ parent.postMessage(subject ? { nav:'home', openCourse: subjec
 document.getElementById('cl-new-btn').addEventListener('click', startNewLesson);
 document.getElementById('cl-back').addEventListener('click', (ev) => { ev.preventDefault(); goBack(); });
 
-function refreshLessons(){
+/* ---- Planned lessons come from the Lesson plans page (same storage keys + overflow store the shell syncs) ---- */
+const NSP = 'chalkline:';
+function ovOpen(){
+  return new Promise((res) => {
+    try{
+      const r = indexedDB.open('chalkline_overflow', 1);
+      r.onupgradeneeded = () => { try{ r.result.createObjectStore('kv'); }catch(e){} };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    }catch(e){ res(null); }
+  });
+}
+function ovRead(db, mode, fn){
+  return new Promise((res) => {
+    try{
+      const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+      t.oncomplete = () => res(q.result); t.onerror = () => res(null); t.onabort = () => res(null);
+    }catch(e){ res(null); }
+  });
+}
+async function loadPlans(){
+  const prefix = NSP + 'plan:' + sub + ':', keys = new Set(), out = [];
+  try{ for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k && k.indexOf(prefix) === 0) keys.add(k); } }catch(e){}
+  let db = null;
+  try{
+    db = await ovOpen();
+    if(db){ const ks = await ovRead(db, 'readonly', s => s.getAllKeys()); (ks || []).forEach(k => { if(typeof k === 'string' && k.indexOf(prefix) === 0) keys.add(k); }); }
+  }catch(e){}
+  for(const k of keys){
+    let raw = null;
+    try{ raw = localStorage.getItem(k); }catch(e){}
+    if(raw === null && db){ const v = await ovRead(db, 'readonly', s => s.get(k)); raw = (v === undefined) ? null : v; }
+    const o = raw ? (() => { try{ return JSON.parse(raw); }catch(e){ return null; } })() : null;
+    if(o && o.id) out.push(o);
+  }
+  out.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  return out;
+}
+function fmtPlanDate(d){
+  const x = String(d || '').split('-').map(Number);
+  if(x.length !== 3 || !x[0]) return '';
+  return new Date(x[0], x[1] - 1, x[2]).toLocaleDateString(undefined, { month:'short', day:'numeric' });
+}
+function startPlanned(p, l){
+  let valid = false;
+  try{ valid = !!l.boardId && (jget(K('index')) || []).some(b => b.id === l.boardId); }catch(e){}
+  const course = p.subject || subject || '';
+  if(valid) parent.postMessage({ nav:'whiteboard', presetSubject:course, openBoard:l.boardId, planId:p.id, lessonId:l.id }, '*');
+  else parent.postMessage({ nav:'whiteboard', presetSubject:course, newLesson:true, planId:p.id, lessonId:l.id }, '*');
+}
+function secHead(icon, title, count, sub){
+  return '<div class="cl-sec-head"><h2>' + icon + ' ' + esc(title) + '</h2>' + (count != null ? '<span class="cl-count">' + count + '</span>' : '') + '</div>' +
+    '<p class="cl-sec-sub">' + esc(sub) + '</p>';
+}
+
+let refreshSeq = 0;
+async function refreshLessons(){
+  const seq = ++refreshSeq;
   const content = document.getElementById('cl-content');
   const all = loadLessons();
   const items = subject ? all.filter(l => l.course === subject) : all;
-  if(items.length === 0){
-    content.innerHTML = '<div class="empty-state">' + (subject
-      ? 'No lessons for ' + esc(subject) + ' yet — start a new lesson and it will show up here.'
-      : 'No lessons yet — start a new lesson and it will show up here.') + '</div>';
-    return;
-  }
-  const list = document.createElement('div');
-  list.className = 'list';
-  items.forEach(l => {
-    const row = document.createElement('div');
-    row.className = 'summary-row';
-    const bits = [];
-    if(!subject && l.course) bits.push(l.course);
-    bits.push(l.asked + (l.asked === 1 ? ' question' : ' questions'));
-    if(l.topics.length) bits.push(l.topics.join(', '));
-    row.innerHTML = `
-      <div class="r-icon">🎓</div>
-      <span class="r-name">${esc(l.title)}</span>
-      <span class="r-file">${esc(bits.join(' · '))}</span>
-      <span class="r-date">${l.opened ? new Date(l.opened).toLocaleDateString() : ''}</span>
-      <button type="button" class="r-delete" title="Delete">✕</button>
-    `;
-    row.addEventListener('click', () => parent.postMessage({ nav:'whiteboard', presetSubject: l.course || subject || '', openBoard: l.id }, '*'));
-    row.querySelector('.r-delete').addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      if(!confirm('Delete this lesson? This can\'t be undone.')) return;
-      try{
-        localStorage.setItem(K('index'), JSON.stringify((jget(K('index')) || []).filter(x => x.id !== l.id)));
-        localStorage.removeItem(K(l.id)); localStorage.removeItem(K(l.id, 'v'));
-        l.fileIds.forEach(f => localStorage.removeItem(K(l.id, 'img', f)));
-      }catch(err){ console.error('Delete lesson failed:', err); }
-      refreshLessons();
-    });
-    list.appendChild(row);
-  });
+  let plans = [];
+  try{ plans = (await loadPlans()).filter(p => !subject || (p.subject || 'Unsorted') === subject); }catch(e){ console.warn('Loading plans failed', e); }
+  if(seq !== refreshSeq) return;   // a newer refresh is already running
+
+  // Boards that belong to a plan's lesson are shown under Planned lessons, not again under Other lessons.
+  const planIds = new Set(plans.map(p => p.id)), linked = new Set();
+  plans.forEach(p => (p.lessons || []).forEach(l => { if(l.boardId) linked.add(l.boardId); }));
+  items.forEach(l => { if(l.plan && planIds.has(l.plan.planId)) linked.add(l.id); });
+  const others = items.filter(l => !linked.has(l.id));
+
   content.innerHTML = '';
-  content.appendChild(list);
+
+  /* ---------- Section 1: planned lessons ---------- */
+  const planSec = document.createElement('section');
+  planSec.className = 'cl-sec'; planSec.id = 'cl-planned';
+  const plannedCount = plans.reduce((n, p) => n + (p.lessons || []).length, 0);
+  planSec.innerHTML = secHead('📅', 'Planned lessons', plannedCount || null,
+    subject ? 'The lessons in your study plan for ' + subject + ', in order.' : 'Lessons from your study plans, in order.');
+  if(!plannedCount){
+    const box = document.createElement('div');
+    box.className = 'cl-empty-mini';
+    box.innerHTML = 'No planned lessons yet — upload a syllabus or notes and Chalkline will lay out a lesson schedule for you.<br>';
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'btn-secondary'; btn.textContent = '📅 Plan my lessons';
+    btn.addEventListener('click', () => parent.postMessage({ nav:'plan', presetSubject: subject || '' }, '*'));
+    box.appendChild(btn); planSec.appendChild(box);
+  } else {
+    plans.forEach(p => {
+      const ls = (p.lessons || []).slice().sort((a, b) => (a.n || 0) - (b.n || 0));
+      if(!ls.length) return;
+      const done = ls.filter(l => l.status === 'done').length;
+      const head = document.createElement('div');
+      head.className = 'cl-plan-head';
+      head.innerHTML = '<b>' + esc(clip(p.title || 'Study plan', 50)) + '</b>' + ((!subject && p.subject) ? '<span class="cl-prog">· ' + esc(p.subject) + '</span>' : '') +
+        '<span class="cl-bar"><i style="width:' + Math.round(100 * done / ls.length) + '%"></i></span><span class="cl-prog">' + done + ' of ' + ls.length + ' done</span>';
+      planSec.appendChild(head);
+      const list = document.createElement('div');
+      list.className = 'list plan';
+      ls.forEach(l => {
+        const st = l.status === 'done' ? 'done' : (l.status === 'doing' ? 'doing' : 'todo');
+        const row = document.createElement('div');
+        row.className = 'summary-row';
+        const bits = ['Lesson ' + (l.n || '?') + ' of ' + ls.length];
+        if(l.minutes) bits.push(l.minutes + ' min');
+        const dt = fmtPlanDate(l.date);
+        row.innerHTML = `
+          <div class="r-icon pl ${st}">${st === 'done' ? '✓' : esc(l.n || '•')}</div>
+          <span class="r-name">${esc(clip(l.title || 'Untitled lesson', 70))}</span>
+          <span class="r-file">${esc(bits.join(' · '))}</span>
+          ${dt ? `<span class="r-date plan">${esc(dt)}${l.time ? ' · ' + esc(l.time) : ''}</span>` : ''}
+          <button type="button" class="r-go${st === 'done' ? '' : ' primary'}">${st === 'done' ? 'Review' : (st === 'doing' ? 'Continue' : 'Start')}</button>
+        `;
+        row.addEventListener('click', () => startPlanned(p, l));
+        row.querySelector('.r-go').addEventListener('click', (ev) => { ev.stopPropagation(); startPlanned(p, l); });
+        list.appendChild(row);
+      });
+      planSec.appendChild(list);
+    });
+  }
+  content.appendChild(planSec);
+
+  /* ---------- Section 2: other individual lessons ---------- */
+  const otherSec = document.createElement('section');
+  otherSec.className = 'cl-sec'; otherSec.id = 'cl-other';
+  otherSec.innerHTML = secHead('🎓', 'Other lessons', others.length || null,
+    subject ? 'Individual lessons you started on your own in ' + subject + '.' : 'Individual lessons you started on your own, outside a study plan.');
+  if(others.length === 0){
+    const e = document.createElement('div');
+    e.className = 'empty-state';
+    e.textContent = subject
+      ? 'No other lessons for ' + subject + ' yet — start a new lesson and it will show up here.'
+      : 'No other lessons yet — start a new lesson and it will show up here.';
+    otherSec.appendChild(e);
+  } else {
+    const list = document.createElement('div');
+    list.className = 'list';
+    others.forEach(l => {
+      const row = document.createElement('div');
+      row.className = 'summary-row';
+      const bits = [];
+      if(!subject && l.course) bits.push(l.course);
+      bits.push(l.asked + (l.asked === 1 ? ' question' : ' questions'));
+      if(l.topics.length) bits.push(l.topics.join(', '));
+      row.innerHTML = `
+        <div class="r-icon">🎓</div>
+        <span class="r-name">${esc(l.title)}</span>
+        <span class="r-file">${esc(bits.join(' · '))}</span>
+        <span class="r-date">${l.opened ? new Date(l.opened).toLocaleDateString() : ''}</span>
+        <button type="button" class="r-delete" title="Delete">✕</button>
+      `;
+      row.addEventListener('click', () => parent.postMessage({ nav:'whiteboard', presetSubject: l.course || subject || '', openBoard: l.id }, '*'));
+      row.querySelector('.r-delete').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if(!confirm('Delete this lesson? This can\'t be undone.')) return;
+        try{
+          localStorage.setItem(K('index'), JSON.stringify((jget(K('index')) || []).filter(x => x.id !== l.id)));
+          localStorage.removeItem(K(l.id)); localStorage.removeItem(K(l.id, 'v'));
+          l.fileIds.forEach(f => localStorage.removeItem(K(l.id, 'img', f)));
+        }catch(err){ console.error('Delete lesson failed:', err); }
+        refreshLessons();
+      });
+      list.appendChild(row);
+    });
+    otherSec.appendChild(list);
+  }
+  content.appendChild(otherSec);
 }
 
 window.addEventListener('message', (e) => {
