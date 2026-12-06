@@ -1476,6 +1476,7 @@ body.landing-active #shell-auth{ display:none; }
 <iframe id="frame-quiz-history" class="shell-page"></iframe>
 <iframe id="frame-notes" class="shell-page"></iframe>
 <iframe id="frame-whiteboard" class="shell-page"></iframe>
+<iframe id="frame-plan" class="shell-page"></iframe>
 
 <div id="start-modal-overlay">
   <div id="start-modal-card">
@@ -2086,7 +2087,7 @@ const clOv = (function(){
 async function lsGet(k){ const v = localStorage.getItem(k); return v !== null ? v : await clOv.get(k); }
 // Save a synced item locally; if localStorage is full, keep it in the overflow store instead.
 async function lsSet(k, v){
-  if(/^chalkline:(?:session|summary|quiz|notes):/.test(k) || (typeof v === 'string' && v.length > 200000)){
+  if(/^chalkline:(?:session|summary|quiz|notes|material):/.test(k) || (typeof v === 'string' && v.length > 200000)){
     if(await clOv.set(k, v)){ try{ localStorage.removeItem(k); }catch(_){} return true; }
   }
   try{ localStorage.setItem(k, v); clOv.del(k); return true; }
@@ -2101,7 +2102,7 @@ try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persis
 window.__ovSubjects = {};
 (async function migrateBigKeysToIndexedDb(){
   try{
-    const re = /^chalkline:(?:session|summary|quiz|notes):/;
+    const re = /^chalkline:(?:session|summary|quiz|notes|material):/;
     const keys = [];
     for(let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if(k && re.test(k)) keys.push(k); }
     for(const k of keys){
@@ -2119,7 +2120,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|planmat):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -3050,23 +3051,94 @@ function assistantSystemPrompt(){
   if(assistantCourseContextFor === assistantCourse && assistantCourseContext){
     p += "\n\nHere is what the student has already covered in this course, gathered from their saved lessons, summaries, notes and quizzes (may be partial or slightly out of date):\n---\n" + assistantCourseContext + "\n---\nUse this to know what they've already learned: don't re-teach it from scratch, build on it, and reference specific topics/lessons by name when it helps. If a question falls outside this material, just answer it normally.";
   }
+  if(assistantPlanContextFor === assistantCourse && assistantPlanContext){
+    p += "\n\nThe student's study plan(s) for this course, with each lesson's objectives, status and date:\n---\n" + assistantPlanContext + "\n---\nUse this to answer questions about what is coming up, what they have covered and how to prepare; refer to lessons by number and title.";
+  }
+  if(assistantRetrieved){
+    p += "\n\nExcerpts from the student's own saved study material that may help with their latest question:\n---\n" + assistantRetrieved + "\n---\nPrefer these excerpts for course-specific facts and say which part of their material you used; if they do not cover the question, answer from general knowledge and say so.";
+  }
   return p;
 }
 let assistantCourse = null;     // course/subject this open chat is scoped to, or null for the general bucket
 let assistantCourseContext = '';      // cached digest of what's been covered in assistantCourse, for the system prompt
 let assistantCourseContextFor = null; // which course assistantCourseContext was built for (avoids using stale/mismatched context)
+
+// ---- Study plans + the student's saved material, for the assistant ----
+// (The shell has no window.storage of its own, so the assistant reads the same synced keys directly.)
+const shStore = {
+  async list(prefix){
+    const full = 'chalkline:' + prefix, out = new Set();
+    for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k && k.indexOf(full) === 0) out.add(k.slice(10)); }
+    try{ for(const k of await clOv.keys()){ if(typeof k === 'string' && k.indexOf(full) === 0) out.add(k.slice(10)); } }catch(e){}
+    return { keys: Array.from(out) };
+  },
+  async get(key){ const v = await lsGet('chalkline:' + key); return v == null ? null : { key: key, value: v }; }
+};
+let assistantPlanContext = '';        // outline of this course's study plans (lessons, objectives, status, dates)
+let assistantPlanContextFor = null;   // course that outline was built for
+let assistantMaterials = [];          // [{id,title,chunks}] saved for this course, searched per question
+let assistantPlansList = [];
+let assistantRetrieved = '';          // excerpts of saved material relevant to the question being asked
+async function assistantLoadPlanContext(course){
+  const uid = assistantUid(); let ctx = '', mats = [], plans = [];
+  if(course && uid && uid !== 'guest'){
+    const pl = await shStore.list('plan:' + uid + ':');
+    for(const key of pl.keys){
+      try{ const rec = await shStore.get(key); if(!rec) continue; const p = JSON.parse(rec.value); if((p.subject || 'Unsorted') === course) plans.push(p); }catch(e){}
+    }
+    plans.slice(0, 4).forEach(p => {
+      ctx += 'Plan "' + p.title + '"' + (p.goal ? ' (goal: ' + p.goal + ')' : '') + ':\n';
+      (p.lessons || []).forEach(l => {
+        ctx += '  ' + l.n + '. ' + l.title + ' [' + (l.status === 'done' ? 'done' : l.status === 'doing' ? 'in progress' : (l.date ? 'planned ' + l.date : 'planned')) + '] objectives: ' + (l.objectives || []).map(o => o.text).join('; ') + '\n';
+      });
+    });
+    ctx = ctx.slice(0, 5000);
+    const ml = await shStore.list('material:' + uid + ':');
+    for(const key of ml.keys){
+      try{ const rec = await shStore.get(key); if(!rec) continue; const m = JSON.parse(rec.value); if((m.subject || 'Unsorted') === course) mats.push({ id:m.id, title:m.title, chunks:m.chunks || [] }); }catch(e){}
+    }
+  }
+  if(assistantCourse === course){ assistantPlanContext = ctx; assistantPlanContextFor = course; assistantMaterials = mats; assistantPlansList = plans; }
+}
+const ASSISTANT_STOP = new Set('the and for with that this what why how when where which who are was were you your can could would should does did not have has had from into about than then them they their its our out any all one two but also just like more most some such only over under very will shall may might must been being there these those please explain tell give show make need want help'.split(' '));
+function assistantRetrieve(question){
+  if(!assistantCourse || assistantPlanContextFor !== assistantCourse || !assistantMaterials.length) return '';
+  const out = [];
+  const lm = /lesson\s*(?:no\.?|number|#)?\s*(\d{1,2})/i.exec(question || '');
+  if(lm){
+    const n = +lm[1];
+    assistantPlansList.forEach(p => {
+      const l = (p.lessons || []).find(x => x.n === n); if(!l || !l.sources || !l.sources[0]) return;
+      const s = l.sources[0], m = assistantMaterials.find(x => x.id === s.materialId); if(!m) return;
+      const t = m.chunks.filter(c => c.n >= s.from && c.n <= s.to).map(c => '[' + m.title + ' - ' + c.label + '] ' + c.text).join('\n').slice(0, 3500);
+      if(t) out.push('Source for lesson ' + n + ' (' + l.title + '):\n' + t);
+    });
+  }
+  const terms = Array.from(new Set(((question || '').toLowerCase().match(/[a-z0-9][a-z0-9'-]{2,}/g) || []).filter(w => !ASSISTANT_STOP.has(w))));
+  if(terms.length){
+    const scored = [];
+    assistantMaterials.forEach(m => m.chunks.forEach(c => {
+      const low = String(c.text || '').toLowerCase(); let sc = 0;
+      terms.forEach(w => { let i = low.indexOf(w), n = 0; while(i !== -1 && n < 20){ n++; i = low.indexOf(w, i + w.length); } if(n) sc += (1 + Math.log(n)) * Math.min(3, w.length / 4); });
+      if(sc >= 1.5) scored.push({ sc: sc, m: m, c: c });
+    }));
+    scored.sort((a, b) => b.sc - a.sc);
+    scored.slice(0, 3).forEach(x => out.push('[' + x.m.title + ' - ' + x.c.label + '] ' + String(x.c.text).slice(0, 1800)));
+  }
+  return out.join('\n\n').slice(0, 7000);
+}
 // Pulls together everything saved for this course — lesson transcripts, summaries, notes, quiz titles —
 // into one text blob the assistant's system prompt can use, mirroring the quiz generator's gatherMaterialForSubject().
 async function assistantGatherCourseContext(course){
   if(!course) return '';
   const uid = assistantUid();
-  if(!uid || uid === 'guest' || !window.storage) return '';
+  if(!uid || uid === 'guest') return '';
   const parts = [];
   try{
-    const sess = await window.storage.list('session:' + uid + ':', false);
+    const sess = await shStore.list('session:' + uid + ':', false);
     for(const key of (sess.keys || [])){
       try{
-        const rec = await window.storage.get(key, false); if(!rec) continue;
+        const rec = await shStore.get(key, false); if(!rec) continue;
         const item = JSON.parse(rec.value);
         if((item.subject || 'Unsorted') !== course) continue;
         let snippet = (item.title ? item.title + '. ' : '') + (item.currentTopicLabel ? item.currentTopicLabel + '. ' : '');
@@ -3080,10 +3152,10 @@ async function assistantGatherCourseContext(course){
     }
   } catch(e){ console.warn('Assistant: gathering lessons failed', e); }
   try{
-    const sums = await window.storage.list('summary:' + uid + ':', false);
+    const sums = await shStore.list('summary:' + uid + ':', false);
     for(const key of (sums.keys || [])){
       try{
-        const rec = await window.storage.get(key, false); if(!rec) continue;
+        const rec = await shStore.get(key, false); if(!rec) continue;
         const item = JSON.parse(rec.value);
         if((item.subject || 'Unsorted') !== course) continue;
         const div = document.createElement('div'); div.innerHTML = item.html || '';
@@ -3093,10 +3165,10 @@ async function assistantGatherCourseContext(course){
     }
   } catch(e){ console.warn('Assistant: gathering summaries failed', e); }
   try{
-    const notes = await window.storage.list('notes:' + uid + ':', false);
+    const notes = await shStore.list('notes:' + uid + ':', false);
     for(const key of (notes.keys || [])){
       try{
-        const rec = await window.storage.get(key, false); if(!rec) continue;
+        const rec = await shStore.get(key, false); if(!rec) continue;
         const item = JSON.parse(rec.value);
         if((item.subject || 'Unsorted') !== course) continue;
         const div = document.createElement('div'); div.innerHTML = item.html || item.content || '';
@@ -3106,10 +3178,10 @@ async function assistantGatherCourseContext(course){
     }
   } catch(e){ console.warn('Assistant: gathering notes failed', e); }
   try{
-    const quiz = await window.storage.list('quiz:' + uid + ':', false);
+    const quiz = await shStore.list('quiz:' + uid + ':', false);
     for(const key of (quiz.keys || [])){
       try{
-        const rec = await window.storage.get(key, false); if(!rec) continue;
+        const rec = await shStore.get(key, false); if(!rec) continue;
         const item = JSON.parse(rec.value);
         if((item.subject || 'Unsorted') !== course) continue;
         if(item.title) parts.push('[Quiz taken] ' + item.title);
@@ -3125,8 +3197,9 @@ async function assistantGatherCourseContext(course){
 // their first message; assistantSend doesn't block on it.
 async function assistantRefreshCourseContext(){
   const course = assistantCourse;
-  if(!course){ assistantCourseContext = ''; assistantCourseContextFor = null; return; }
+  if(!course){ assistantCourseContext = ''; assistantCourseContextFor = null; assistantPlanContext = ''; assistantPlanContextFor = null; assistantMaterials = []; assistantPlansList = []; return; }
   try{
+    try{ await assistantLoadPlanContext(course); }catch(e){ console.warn('Assistant: loading study plans failed', e); }
     const ctx = await assistantGatherCourseContext(course);
     if(assistantCourse === course){ assistantCourseContext = ctx; assistantCourseContextFor = course; }
   } catch(e){ console.warn('Assistant: refreshing course context failed', e); }
@@ -3358,6 +3431,7 @@ async function assistantSend(text){
   const typing = document.createElement('div'); typing.className = 'as-msg bot';
   typing.innerHTML = '<span class="as-typing"><i></i><i></i><i></i></span>';
   box.appendChild(typing); assistantScrollDown();
+  try{ assistantRetrieved = assistantRetrieve(text); }catch(e){ assistantRetrieved = ''; }
   const reply = await assistantAsk(conv.msgs.slice(-20));
   typing.remove();
   if(reply){
@@ -4533,6 +4607,11 @@ body{
 .cc-weekdays{ font-size:clamp(10px,2.4cqw,14px); }
 .cc-day{ font-size:clamp(12px,3.4cqw,20px); }
 .cc-day .cc-dot{ width:clamp(5px,1.1cqw,8px); height:clamp(5px,1.1cqw,8px); }
+.cc-dot.plan{ background:transparent !important; border:1.6px solid var(--d); box-sizing:border-box; }
+.cc-day.has-plan:not(.has-activity){ background:rgba(108,92,231,0.08); }
+.cc-dd-sub{ font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:600; letter-spacing:0.4px; text-transform:uppercase; color:#6C5CE7; margin:8px 0 2px; }
+.cc-dd-go{ font:600 11.5px 'Source Serif 4',Georgia,serif; border:1.5px solid rgba(108,92,231,0.45); color:#4834B0; background:#fff; border-radius:999px; padding:4px 12px; cursor:pointer; white-space:nowrap; }
+.cc-dd-go:hover{ background:#EFEBFF; }
 .cc-day .cc-count{ min-width:clamp(15px,2.8cqw,20px); height:clamp(15px,2.8cqw,20px); font-size:clamp(9px,1.9cqw,12px); }
 @container cc (min-width:720px){
   .cc-body{ display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:26px; align-items:start; }
@@ -4541,42 +4620,6 @@ body{
 @container cc (min-width:1100px){
   .cc-body{ grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); }
 }
-
-/* ---------- AI course planner ---------- */
-.pl-card{ background:var(--paper,#fffdf6); border:1.5px solid rgba(42,36,16,.12); border-radius:18px; padding:16px 18px; margin:0 0 18px; box-sizing:border-box; }
-.pl-row{ display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
-.pl-row h3{ margin:0 0 3px; font-size:17px; } .pl-row p{ margin:0; font-size:13px; color:rgba(42,36,16,.62); max-width:560px; line-height:1.45; }
-.pl-btn{ border:0; border-radius:999px; padding:10px 18px; font:700 13.5px inherit; font-family:inherit; cursor:pointer; color:#fff; background:linear-gradient(135deg,var(--ochre,#c47a1e),var(--gold-deep,#a86512)); box-shadow:0 3px 10px rgba(168,101,18,.28); }
-.pl-btn:disabled{ opacity:.45; cursor:default; } .pl-ghost{ border:1.5px solid rgba(42,36,16,.2); background:transparent; border-radius:999px; padding:8px 14px; font:600 13px inherit; font-family:inherit; cursor:pointer; color:inherit; }
-.pl-mini{ border:1.5px solid var(--ochre,#c47a1e); background:#fff; color:var(--gold-deep,#a86512); border-radius:999px; padding:4px 11px; font:700 12px inherit; font-family:inherit; cursor:pointer; flex:none; }
-.pl-donechip{ font-weight:700; color:var(--sage,#4d7c5a); }
-.pl-bar{ height:7px; border-radius:99px; background:rgba(42,36,16,.1); margin:12px 0 10px; overflow:hidden; } .pl-bar i{ display:block; height:100%; background:var(--sage,#4d7c5a); border-radius:99px; transition:width .4s; }
-.pl-next{ display:flex; flex-direction:column; gap:2px; font-size:13px; } .pl-next span{ color:rgba(42,36,16,.65); } .pl-next em{ font-style:normal; color:var(--gold-deep,#a86512); font-weight:600; }
-.pl-det{ margin-top:10px; } .pl-det summary{ cursor:pointer; font-weight:600; font-size:13px; color:rgba(42,36,16,.7); }
-.pl-obj{ margin:8px 0; padding-left:20px; font-size:13px; line-height:1.5; }
-.pl-list{ list-style:none; margin:8px 0; padding:0; display:flex; flex-direction:column; gap:6px; }
-.pl-list li{ display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:12px; background:rgba(42,36,16,.04); font-size:13px; } .pl-list li.done{ opacity:.6; }
-.pl-ic{ width:18px; text-align:center; color:var(--sage,#4d7c5a); font-weight:700; } .pl-t{ flex:1; min-width:0; display:flex; flex-direction:column; } .pl-t small{ color:rgba(42,36,16,.55); font-size:11.5px; }
-.pl-foot{ display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
-.cc-dot.cc-plan{ background:transparent !important; box-shadow:inset 0 0 0 1.5px var(--ochre,#c47a1e); }
-.pl-dd{ margin-top:12px; padding-top:10px; border-top:1px dashed rgba(42,36,16,.2); } .pl-dd-h{ font-size:11.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:rgba(42,36,16,.55); margin-bottom:6px; }
-.pl-dd-i{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 0; } .pl-dd-i div{ display:flex; flex-direction:column; min-width:0; } .pl-dd-i small{ color:rgba(42,36,16,.6); font-size:12px; }
-.pl-modal{ position:fixed; inset:0; z-index:200; display:none; align-items:center; justify-content:center; padding:14px; box-sizing:border-box; } .pl-modal.open{ display:flex; }
-.pl-scrim{ position:absolute; inset:0; background:rgba(30,24,10,.5); }
-.pl-sheet{ position:relative; width:min(640px,100%); max-height:92%; overflow-y:auto; background:#fffdf6; border-radius:20px; padding:22px 22px 18px; box-shadow:0 20px 60px rgba(0,0,0,.35); box-sizing:border-box; }
-.pl-x{ position:absolute; top:10px; right:12px; border:0; background:transparent; font-size:18px; cursor:pointer; color:rgba(42,36,16,.55); }
-.pl-sheet h2{ margin:0 28px 6px 0; font-size:20px; } .pl-sub{ margin:0 0 12px; font-size:13.5px; line-height:1.5; color:rgba(42,36,16,.68); }
-.pl-sheet textarea,.pl-sheet input[type=date],.pl-ti{ width:100%; box-sizing:border-box; border:1.5px solid rgba(42,36,16,.2); border-radius:12px; padding:10px 12px; font:14px inherit; font-family:inherit; background:#fff; }
-.pl-file{ display:flex; align-items:center; gap:10px; margin:10px 0; flex-wrap:wrap; font-size:12.5px; color:rgba(42,36,16,.65); }
-.pl-actions{ display:flex; justify-content:flex-end; gap:10px; margin-top:16px; flex-wrap:wrap; } .pl-err{ color:#a33; font-size:13px; margin:8px 0; } .pl-note{ color:var(--sage,#4d7c5a); font-size:13px; margin:8px 0; font-weight:600; }
-.pl-chs{ display:flex; flex-direction:column; gap:6px; max-height:46vh; overflow-y:auto; } .pl-ch{ display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:12px; background:rgba(42,36,16,.05); font-size:13.5px; cursor:pointer; } .pl-ch span{ flex:1; min-width:0; } .pl-ch small{ color:rgba(42,36,16,.55); }
-.pl-lab{ font-size:12px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:rgba(42,36,16,.55); margin:10px 0 6px; display:block; } .pl-chips{ display:flex; gap:8px; flex-wrap:wrap; }
-.pl-chip{ border:1.5px solid rgba(42,36,16,.2); background:#fff; border-radius:999px; padding:8px 14px; font:600 13px inherit; font-family:inherit; cursor:pointer; } .pl-chip.on{ background:var(--ochre,#c47a1e); border-color:var(--ochre,#c47a1e); color:#fff; }
-.pl-two{ display:grid; grid-template-columns:1fr 1fr; gap:12px; } .pl-two label{ display:block; }
-.pl-rv{ list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; } .pl-rv>li{ border:1.5px solid rgba(42,36,16,.12); border-radius:14px; padding:10px 12px; background:#fff; }
-.pl-rv-h{ display:flex; gap:8px; align-items:center; } .pl-ti{ font-weight:700; padding:6px 10px; } .pl-mv{ display:flex; gap:4px; flex:none; } .pl-mv button{ border:1.5px solid rgba(42,36,16,.18); background:#fff; border-radius:8px; width:28px; height:28px; cursor:pointer; font-size:11px; }
-.pl-rv-m{ font-size:12px; color:var(--gold-deep,#a86512); font-weight:600; margin-top:5px; } .pl-rv-g{ font-size:13px; margin:3px 0; } .pl-rv details{ font-size:12.5px; color:rgba(42,36,16,.7); } .pl-rv details ul{ margin:4px 0 0; padding-left:18px; }
-.pl-busy{ text-align:center; padding:26px 8px; } .pl-spin{ width:38px; height:38px; margin:0 auto 14px; border-radius:50%; border:4px solid rgba(42,36,16,.12); border-top-color:var(--ochre,#c47a1e); animation:plspin 1s linear infinite; } @keyframes plspin{ to{ transform:rotate(360deg); } }
 
 /* ---------- Add-course modal (same visual language as the tutor
    page's subject-name modal, duplicated here since this page is a
@@ -4931,15 +4974,14 @@ html,body{ height:100%; overflow:hidden; }
 
       <div class="dash-grid" id="course-action-grid"></div>
 
-      <div class="pl-card" id="pl-card"></div>
-<!-- ---------- Course activity calendar ---------- -->
+      <!-- ---------- Course activity calendar ---------- -->
       <div class="course-calendar-wrap fade-up">
         <div class="cc-head">
           <div class="cc-head-left">
             <span class="cc-head-icon">🗓️</span>
             <div>
               <h3 id="cc-month-label">Month Year</h3>
-              <p>Tap a day to see the work you did</p>
+              <p>Tap a day to see your work and planned lessons</p>
             </div>
           </div>
           <div class="cc-nav">
@@ -4955,11 +4997,12 @@ html,body{ height:100%; overflow:hidden; }
         </div>
         <div class="cc-side">
         <div class="cc-detail" id="cc-day-detail" aria-live="polite"></div>
-        <div class="cc-legend"><span><i class="cc-dot cc-plan"></i>Planned</span>
+        <div class="cc-legend">
           <span><i class="cc-dot" style="--d:var(--ochre)"></i>Lesson</span>
           <span><i class="cc-dot" style="--d:var(--sage)"></i>Quiz</span>
           <span><i class="cc-dot" style="--d:var(--gold-deep)"></i>Summary</span>
           <span><i class="cc-dot" style="--d:var(--brick)"></i>Note</span>
+          <span><i class="cc-dot plan" style="--d:#6C5CE7"></i>Planned</span>
         </div>
         <div class="cc-widgets" id="cc-widgets"></div>
         </div>
@@ -4969,7 +5012,6 @@ html,body{ height:100%; overflow:hidden; }
   </div>
 </div>
 
-<div class="pl-modal" id="pl-modal"><div class="pl-scrim" onclick="plClose()"></div><div class="pl-sheet"><button type="button" class="pl-x" onclick="plClose()" aria-label="Close">✕</button><div id="pl-body"></div></div></div>
 <!-- ---------- Add course modal ---------- -->
 <div class="subject-modal" id="add-course-modal">
   <div class="sm-scrim" onclick="closeAddCourseModal();"></div>
@@ -5481,6 +5523,7 @@ html,body{ height:100%; overflow:hidden; }
   window.addEventListener('storage', (e) => {
     if(!e.key || e.key.indexOf('chalkline:') !== 0 || !homeShellUser) return;
     // lessons / quizzes / summaries / notes changed elsewhere: refresh the counts (debounced)
+    if(e.key.indexOf('chalkline:plan:') === 0){ clearTimeout(window.__planRefreshT); window.__planRefreshT = setTimeout(() => { ccRefreshPlanned(); }, 500); }
     clearTimeout(window.__tutRefreshT);
     window.__tutRefreshT = setTimeout(() => { loadCourses(); }, 1200);
   });
@@ -5664,6 +5707,13 @@ html,body{ height:100%; overflow:hidden; }
         <p>Open notes saved under ${encName}.</p>
         <span class="card-go">→</span>
       </div>
+      <div class="dash-card course-action-card fade-up" style="animation-delay:.21s;--card-a:#2F9E6B;--card-b:#3E8FA6;" onclick="startCourseAction('plan');">
+        <span class="card-top-bar"></span><span class="card-dots"></span>
+        <span class="icon-badge">📅</span>
+        <h2>Lesson plan</h2>
+        <p id="plan-card-sub">Upload your material and get objectives and lessons for ${encName}, scheduled in your calendar.</p>
+        <span class="card-go">→</span>
+      </div>
       <div class="dash-card course-action-card fade-up" style="animation-delay:.24s;--card-a:#6C5CE7;--card-b:#4834B0;" onclick="startCourseAssistant();">
         <span class="card-top-bar"></span><span class="card-dots"></span>
         <span class="icon-badge">💬</span>
@@ -5675,6 +5725,7 @@ html,body{ height:100%; overflow:hidden; }
     dashListView.style.display = 'none';
     dashCourseView.style.display = 'block';
     loadCourseCalendar(name);
+    ccFillPlanCard(name);
   }
   window.openCourseDetail = openCourseDetail;
 
@@ -5862,6 +5913,82 @@ html,body{ height:100%; overflow:hidden; }
      day) plus a row of small stat widgets underneath. */
   let ccActivity = {};        // 'YYYY-M-D' -> {lessons,quizzes,summaries,notes} for the open course
   let ccDetails = {};         // 'YYYY-M-D' -> [{k,id,title,subject,at}] newest first, for the open course
+  /* ---- Planned lessons (from the Lesson plan page) shown on the course calendar ---- */
+  let ccPlanned = {};         // 'YYYY-M-D' -> [{planId,lessonId,n,total,title,status,time,boardId,...}] for the open course
+  function ccKeyNum(dk){ const p = String(dk).split('-').map(Number); return p[0]*10000 + p[1]*100 + p[2]; }
+  async function ccLoadPlanned(sub, name){
+    const out = {};
+    try{
+      const res = await window.storage.list('plan:' + sub + ':', false);
+      for(const key of (res.keys || [])){
+        try{
+          const rec = await window.storage.get(key, false); if(!rec) continue;
+          const p = JSON.parse(rec.value);
+          if(!p || (p.subject || 'Unsorted') !== name) continue;
+          const total = (p.lessons || []).length;
+          (p.lessons || []).forEach(l => {
+            const dt = String(l.date || '').split('-').map(Number);
+            if(dt.length !== 3 || !dt[0]) return;
+            const dk = dt[0] + '-' + dt[1] + '-' + dt[2];
+            (out[dk] = out[dk] || []).push({ planId:p.id, planTitle:p.title, lessonId:l.id, n:l.n, total, title:l.title, status:l.status || 'todo', time:l.time || '', minutes:l.minutes || 0, boardId:l.boardId || null });
+          });
+        } catch(e){}
+      }
+    } catch(e){}
+    Object.keys(out).forEach(dk => out[dk].sort((a, b) => String(a.time).localeCompare(String(b.time)) || a.n - b.n));
+    return out;
+  }
+  function ccPlannedHtml(list){
+    return '<div class="cc-dd-sub">Planned lessons</div><ul class="cc-dd-list cc-dd-plan">' + list.map(e => {
+      const done = e.status === 'done';
+      return '<li><i class="cc-dot' + (done ? '' : ' plan') + '" style="--d:' + (done ? '#2F9E6B' : '#6C5CE7') + '"></i><span class="cc-dd-kind">' + (done ? 'Done' : 'Lesson ' + e.n) + '</span>' +
+        '<span class="cc-dd-title">' + escapeHtmlHome(e.title) + (e.time ? ' <small style="opacity:.55">' + escapeHtmlHome(e.time) + '</small>' : '') + '</span>' +
+        '<button type="button" class="cc-dd-go" data-plan="' + escapeHtmlHome(e.planId) + '" data-lesson="' + escapeHtmlHome(e.lessonId) + '" data-board="' + escapeHtmlHome(e.boardId || '') + '">' + (done ? 'Review' : (e.status === 'doing' ? 'Continue' : 'Start')) + '</button></li>';
+    }).join('') + '</ul>';
+  }
+  function ccStartPlanned(planId, lessonId, boardId){
+    let valid = false;
+    try{ const idx = JSON.parse(localStorage.getItem('chalkline:scene:' + homeShellUser.sub + ':index') || '[]'); valid = !!boardId && idx.some(b => b.id === boardId); }catch(e){}
+    if(valid) parent.postMessage({ nav:'whiteboard', presetSubject:openCourseName, openBoard:boardId, planId, lessonId }, '*');
+    else parent.postMessage({ nav:'whiteboard', presetSubject:openCourseName, newLesson:true, planId, lessonId }, '*');
+  }
+  (function(){
+    const box = document.getElementById('cc-day-detail');
+    if(box) box.addEventListener('click', e => {
+      const t = e.target.closest ? e.target.closest('.cc-dd-go') : null;
+      if(t) ccStartPlanned(t.getAttribute('data-plan'), t.getAttribute('data-lesson'), t.getAttribute('data-board'));
+    });
+  })();
+  async function ccRefreshPlanned(){
+    if(!homeShellUser || !openCourseName) return;
+    const name = openCourseName;
+    const pl = await ccLoadPlanned(homeShellUser.sub, name);
+    if(name !== openCourseName) return;
+    ccPlanned = pl; ccRenderAll(); ccFillPlanCard(name);
+  }
+  // The "Lesson plan" card on the course page: progress at a glance.
+  async function ccFillPlanCard(name){
+    const el = document.getElementById('plan-card-sub');
+    if(!el || !homeShellUser) return;
+    try{
+      const res = await window.storage.list('plan:' + homeShellUser.sub + ':', false);
+      let total = 0, done = 0, next = null, n = 0;
+      for(const key of (res.keys || [])){
+        try{
+          const rec = await window.storage.get(key, false); if(!rec) continue;
+          const p = JSON.parse(rec.value);
+          if((p.subject || 'Unsorted') !== name) continue;
+          n++;
+          (p.lessons || []).forEach(l => { total++; if(l.status === 'done') done++; else if(l.date && (!next || l.date < next.date)) next = l; });
+        } catch(e){}
+      }
+      if(openCourseName !== name || !n) return;
+      let t = done + ' of ' + total + (total === 1 ? ' lesson' : ' lessons') + ' done';
+      if(next){ const d = next.date.split('-').map(Number); t += ' · next ' + new Date(d[0], d[1]-1, d[2]).toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' }); }
+      el.textContent = t;
+    } catch(e){}
+  }
+
   let ccViewDate = new Date(); // month currently shown
   let ccSelectedKey = null;    // day whose work is listed under the grid
   let ccUserPicked = false;    // true once the person taps a day themselves (so a refresh never moves it)
@@ -5969,9 +6096,13 @@ html,body{ height:100%; overflow:hidden; }
   function ccPickDefaultDay(){
     if(ccSelectedKey) return;
     const todayKey = ccDateKey(new Date());
-    if(ccDetails[todayKey] || plByDay[todayKey]){ ccSelectedKey = todayKey; return; }
+    if(ccDetails[todayKey] || ccPlanned[todayKey]){ ccSelectedKey = todayKey; return; }
     let best = null, bestAt = 0;
     Object.keys(ccDetails).forEach(dk => { const t = ccDetails[dk][0].at || 0; if(t > bestAt){ bestAt = t; best = dk; } });
+    if(!best){
+      const up = Object.keys(ccPlanned).filter(dk => ccPlanned[dk].some(e => e.status !== 'done')).sort((a, b) => ccKeyNum(a) - ccKeyNum(b));
+      const nowN = ccKeyNum(todayKey); best = up.find(dk => ccKeyNum(dk) >= nowN) || up[up.length - 1] || null;
+    }
     ccSelectedKey = best || todayKey;
   }
   async function ccPurgeSubject(sub, name){
@@ -5989,14 +6120,14 @@ html,body{ height:100%; overflow:hidden; }
 
   async function loadCourseCalendar(name){
     const myReq = ++ccReq;
-    ccActivity = {}; ccDetails = {}; ccSelectedKey = null; ccUserPicked = false;
+    ccActivity = {}; ccDetails = {}; ccPlanned = {}; ccSelectedKey = null; ccUserPicked = false;
     ccViewDate = new Date();
     const grid = document.getElementById('cc-grid');
     if(grid) grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:20px;font-size:12.5px;color:rgba(42,36,16,0.5);">Loading…</div>';
     if(!homeShellUser){ ccRenderAll(); return; }
     const sub = homeShellUser.sub;
-    await plLoad(name);
     const days = await ccLoadLog(sub);
+    try{ ccPlanned = await ccLoadPlanned(sub, name); }catch(e){ ccPlanned = {}; }
     if(myReq !== ccReq || openCourseName !== name) return;
     ccBuild(days, name); ccPickDefaultDay(); ccRenderAll();      // the saved history shows straight away
     const recs = await ccScanRecords(sub);
@@ -6038,8 +6169,15 @@ html,body{ height:100%; overflow:hidden; }
         if(act.notes) parts.push(ccWord(act.notes,'note','notes'));
         titleAttr = ` title="${parts.join(', ')}"`;
       }
-      const pl = plByDay[key];
-      if(pl){ cls += ' has-plan'; dots += '<i class="cc-dot cc-plan"></i>'; titleAttr = ' title="' + (titleAttr ? titleAttr.slice(8, -1) + ', ' : '') + pl.length + ' planned"'; if(!act && pl.length > 1) countBadge = `<span class="cc-count">${pl.length}</span>`; }
+      const pl = ccPlanned[key];
+      if(pl && pl.length){
+        const openN = pl.filter(e => e.status !== 'done').length, finN = pl.length - openN;
+        if(openN) dots += '<i class="cc-dot plan" style="--d:#6C5CE7"></i>';
+        if(finN) dots += '<i class="cc-dot" style="--d:#2F9E6B"></i>';
+        cls += ' has-plan';
+        const planTxt = openN ? ccWord(openN, 'lesson planned', 'lessons planned') : ccWord(finN, 'planned lesson done', 'planned lessons done');
+        titleAttr = titleAttr ? titleAttr.replace(/"$/, ', ' + planTxt + '"') : ' title="' + planTxt + '"';
+      }
       html += `<div class="${cls}" data-key="${key}" role="button" tabindex="0"${titleAttr}><span>${day}</span><span class="cc-dots-row">${dots}</span>${countBadge}</div>`;
     }
     grid.innerHTML = html;
@@ -6053,10 +6191,12 @@ html,body{ height:100%; overflow:hidden; }
     const p = ccSelectedKey.split('-').map(Number);
     const d = new Date(p[0], p[1]-1, p[2]);
     const items = ccDetails[ccSelectedKey] || [];
+    const planned = ccPlanned[ccSelectedKey] || [];
     let html = '<div class="cc-dd-head"><span>' + escapeHtmlHome(d.toLocaleDateString(undefined, { weekday:'long', day:'numeric', month:'long', year:'numeric' })) + '</span>' +
-      '<span class="cc-dd-count">' + (items.length ? ccWord(items.length, 'item', 'items') : '') + '</span></div>';
+      '<span class="cc-dd-count">' + ((items.length + planned.length) ? ccWord(items.length + planned.length, 'item', 'items') : '') + '</span></div>';
+    if(planned.length) html += ccPlannedHtml(planned);
     if(!items.length){
-      html += (plByDay[ccSelectedKey] ? '' : '<p class="cc-dd-empty">No work saved on this day.</p>');
+      if(!planned.length) html += '<p class="cc-dd-empty">No work saved on this day.</p>';
     } else {
       html += '<ul class="cc-dd-list">' + items.map(e => {
         const kind = CC_KINDS[e.k];
@@ -6064,10 +6204,6 @@ html,body{ height:100%; overflow:hidden; }
         return '<li><i class="cc-dot" style="--d:' + kind.color + '"></i><span class="cc-dd-kind">' + kind.label + '</span>' +
           '<span class="cc-dd-title">' + escapeHtmlHome(e.title || kind.fallback) + '</span><span class="cc-dd-time">' + escapeHtmlHome(time) + '</span></li>';
       }).join('') + '</ul>';
-    }
-    const pls = plByDay[ccSelectedKey] || [];
-    if(pls.length){
-      html += '<div class="pl-dd"><div class="pl-dd-h">Planned lessons</div>' + pls.map(l => '<div class="pl-dd-i"><div><b>' + plEsc(l.title) + '</b><small>' + l.minutes + ' min · ' + plEsc(l.goal) + '</small></div><button type="button" class="pl-mini" onclick="plStartLesson(\'' + l.id + '\')">' + (l.status === 'doing' ? 'Continue' : 'Start') + '</button></div>').join('') + '</div>';
     }
     box.innerHTML = html;
   }
@@ -6111,296 +6247,6 @@ html,body{ height:100%; overflow:hidden; }
     g.addEventListener('click', pick);
     g.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && pick(e)) e.preventDefault(); });
   })();
-
-/* ================= AI course planner =================
-   Plan = objectives + lessons (each with targets, concepts, material sections, minutes, a calendar date), saved per course
-   under "plan:<sub>:<course>"; the uploaded material is stored in sections under "planmat:<sub>:<course>". */
-var plPlan = null, plByDay = {}, plSt = null;
-const PL_CHUNK = 3500, PL_MAXCHARS = 400000;
-function plSlug(n){ return String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'course'; }
-function plKey(n){ return 'plan:' + shSub() + ':' + plSlug(n); }
-function plMatKey(n){ return 'planmat:' + shSub() + ':' + plSlug(n); }
-function plParse(iso){ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
-function plISO(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-function plDayLabel(key){
-  const p = String(key).split('-').map(Number); const d = new Date(p[0], p[1] - 1, p[2]);
-  const t = new Date(); t.setHours(0, 0, 0, 0); const diff = Math.round((d - t) / 86400000);
-  if(diff === 0) return 'Today'; if(diff === 1) return 'Tomorrow';
-  return d.toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' });
-}
-function plEsc(s){ return escapeHtmlHome(String(s == null ? '' : s)); }
-function plIndex(){
-  plByDay = {};
-  if(!plPlan) return;
-  (plPlan.lessons || []).forEach(l => { if(l.status !== 'done' && l.date) (plByDay[l.date] = plByDay[l.date] || []).push(l); });
-}
-async function plLoad(name){
-  plPlan = null;
-  if(homeShellUser){ try{ const r = await window.storage.get(plKey(name), false); if(r) plPlan = JSON.parse(r.value); }catch(e){} }
-  plIndex(); plRenderCard();
-}
-async function plSave(){
-  try{ await window.storage.set(plKey(openCourseName), JSON.stringify(plPlan), false); parent.postMessage({ syncSoon:true }, '*'); }
-  catch(e){ console.error('Saving plan failed:', e); }
-}
-window.addEventListener('storage', e => {
-  if(openCourseName && homeShellUser && e.key === 'chalkline:' + plKey(openCourseName)){
-    plLoad(openCourseName).then(() => { renderCourseCalendar(); renderDayDetail(); });
-  }
-});
-
-window.plStartLesson = function(id){
-  const l = plPlan && (plPlan.lessons || []).find(x => x.id === id); if(!l) return;
-  const msg = { nav:'whiteboard', presetSubject:openCourseName, planLesson:id };
-  if(l.board) msg.openBoard = l.board; else msg.newLesson = true;
-  parent.postMessage(msg, '*');
-};
-window.plRemove = async function(btn){
-  if(btn.dataset.sure !== '1'){ btn.dataset.sure = '1'; btn.textContent = 'Tap again to remove the plan'; return; }
-  try{ await window.storage.delete(plKey(openCourseName), false); await window.storage.delete(plMatKey(openCourseName), false); parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
-  plPlan = null; plIndex(); plRenderCard(); renderCourseCalendar(); renderDayDetail();
-};
-
-function plRenderCard(){
-  const el = document.getElementById('pl-card'); if(!el) return;
-  if(!homeShellUser){ el.innerHTML = ''; return; }
-  const ls = (plPlan && plPlan.lessons) || [];
-  if(!ls.length){
-    el.innerHTML = '<div class="pl-row"><div><h3>🧭 Plan this course</h3><p>Upload your material or describe a topic. The AI sets your objectives, splits everything into lessons that cover all of it, and puts them on your calendar.</p></div><button type="button" class="pl-btn" onclick="plOpen()">✨ Plan this course</button></div>';
-    return;
-  }
-  const done = ls.filter(l => l.status === 'done').length, next = ls.find(l => l.status !== 'done');
-  const totalMin = ls.reduce((a, l) => a + (l.minutes || 0), 0);
-  let h = '<div class="pl-row"><div><h3>🧭 Course plan</h3><p>' + done + ' of ' + ls.length + ' lessons complete · about ' + Math.round(totalMin / 6) / 10 + ' h in total' + (plPlan.exam ? ' · exam ' + plEsc(plDayLabel(plISO(plParse(plPlan.exam) || new Date()))) : '') + '</p></div>' +
-    (next ? '<button type="button" class="pl-btn" onclick="plStartLesson(\'' + next.id + '\')">' + (next.status === 'doing' ? '▶ Continue' : '▶ Start') + ' lesson</button>' : '<span class="pl-donechip">🎉 All lessons complete</span>') + '</div>' +
-    '<div class="pl-bar"><i style="width:' + Math.round(done / ls.length * 100) + '%"></i></div>';
-  if(next) h += '<div class="pl-next"><b>Next: ' + plEsc(next.title) + '</b><span>' + plEsc(next.goal) + '</span><em>' + plEsc(plDayLabel(next.date)) + ' · ' + next.minutes + ' min</em></div>';
-  h += '<details class="pl-det"><summary>Objectives and all lessons</summary>';
-  if((plPlan.objectives || []).length) h += '<ul class="pl-obj">' + plPlan.objectives.map(o => '<li>' + plEsc(o) + '</li>').join('') + '</ul>';
-  h += '<ol class="pl-list">' + ls.map(l => '<li class="' + (l.status === 'done' ? 'done' : '') + '"><span class="pl-ic">' + (l.status === 'done' ? '✓' : l.status === 'doing' ? '◐' : '○') + '</span><span class="pl-t">' + plEsc(l.title) + '<small>' + plEsc(plDayLabel(l.date)) + ' · ' + l.minutes + ' min</small></span>' +
-    '<button type="button" class="pl-mini" onclick="plStartLesson(\'' + l.id + '\')">' + (l.status === 'done' ? 'Redo' : l.status === 'doing' ? 'Continue' : 'Start') + '</button></li>').join('') + '</ol>' +
-    '<div class="pl-foot"><button type="button" class="pl-ghost" onclick="plOpen()">Re-plan</button><button type="button" class="pl-ghost" onclick="plRemove(this)">Remove plan</button></div></details>';
-  el.innerHTML = h;
-}
-
-/* ---------- AI + material helpers ---------- */
-async function plAsk(prompt, maxTok){
-  const headers = Object.assign({ 'Content-Type':'application/json' }, shAuth());
-  try{
-    const r = await fetch(SH_WORKER + '/gemini', { method:'POST', headers, body: JSON.stringify({ contents:[{ role:'user', parts:[{ text:prompt }] }], generationConfig:{ maxOutputTokens:maxTok, thinkingConfig:{ thinkingLevel:'low' } } }) });
-    const d = await r.json(); const p = r.ok && d.candidates && d.candidates[0].content.parts;
-    if(p){ const t = p.map(x => x.text || '').join('').trim(); if(t) return t; }
-  }catch(e){}
-  try{
-    const r = await fetch(SH_WORKER + '/groq', { method:'POST', headers, body: JSON.stringify({ model:'openai/gpt-oss-120b', max_tokens:Math.min(maxTok, 8000), messages:[{ role:'user', content:prompt }] }) });
-    const d = await r.json(); const t = r.ok && d.choices && d.choices[0].message.content; if(t) return String(t).trim();
-  }catch(e){}
-  return null;
-}
-function plJSON(raw){ const i = raw.indexOf('{'), j = raw.lastIndexOf('}'); if(i < 0 || j < i) throw new Error('no json'); return JSON.parse(raw.slice(i, j + 1)); }
-function plDetectChapters(text){
-  const strong = /^(?:#{1,2}\s+.{2,90}|(?:chapter|unit|module|part|week|topic)\s+(?:\d+|[ivxlc]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.{0,90}|\d{1,2}\s+[A-Z][^.\n]{2,80})$/i;
-  const heads = []; let pos = 0;
-  text.split('\n').forEach(ln => { const t = ln.trim(); if(t.length >= 3 && t.length <= 100 && strong.test(t) && !/^\d{1,2}\s+[a-z]/.test(t)) heads.push({ title:t.replace(/^#+\s*/, ''), at:pos }); pos += ln.length + 1; });
-  const keep = []; heads.forEach(h => { if(!keep.length || h.at - keep[keep.length - 1].at > 1500) keep.push(h); });
-  let chapters = [];
-  if(keep.length >= 2){
-    if(keep[0].at > 800) chapters.push({ title:'Introduction', start:0, end:keep[0].at });
-    keep.forEach((h, i) => chapters.push({ title:h.title, start:h.at, end:i + 1 < keep.length ? keep[i + 1].at : text.length }));
-  } else if(text.length > 60000){
-    const n = Math.ceil(text.length / 35000);
-    for(let i = 0; i < n; i++) chapters.push({ title:'Part ' + (i + 1) + ' of ' + n, start:Math.floor(text.length * i / n), end:Math.floor(text.length * (i + 1) / n) });
-  }
-  chapters.forEach(c => c.len = c.end - c.start);
-  return chapters.length >= 2 ? chapters.slice(0, 60) : [];
-}
-function plChunk(text){
-  const out = []; let cur = '';
-  text.split(/\n{2,}/).forEach(p => {
-    p = p.trim(); if(!p) return;
-    if(p.length > PL_CHUNK + 800){ if(cur){ out.push(cur); cur = ''; } for(let i = 0; i < p.length; i += PL_CHUNK) out.push(p.slice(i, i + PL_CHUNK)); return; }
-    if(cur && cur.length + p.length > PL_CHUNK){ out.push(cur); cur = ''; }
-    cur += (cur ? '\n\n' : '') + p;
-  });
-  if(cur) out.push(cur);
-  return out;
-}
-function plLoadPdfJs(){
-  return new Promise((res, rej) => {
-    if(window.pdfjsLib) return res();
-    const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-    s.onload = () => { try{ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; }catch(e){} res(); };
-    s.onerror = () => rej(new Error('pdf engine')); document.head.appendChild(s);
-  });
-}
-async function plReadFile(file, onProg){
-  if(/\.pdf$/i.test(file.name) || file.type === 'application/pdf'){
-    await plLoadPdfJs();
-    const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; let out = '';
-    for(let i = 1; i <= pdf.numPages; i++){
-      onProg && onProg('Reading page ' + i + ' of ' + pdf.numPages + '…');
-      const tc = await (await pdf.getPage(i)).getTextContent();
-      out += tc.items.map(it => it.str + (it.hasEOL ? '\n' : ' ')).join('') + '\n\n';
-    }
-    return out;
-  }
-  return await file.text();
-}
-function plMaterial(){ const s = plSt; return (s.text + (s.topic.length > 600 ? '\n\n' + s.topic : '')).trim(); }
-function plNote(){ return plSt.topic.length <= 600 ? plSt.topic.trim() : ''; }
-
-/* ---------- scheduling ---------- */
-function plSchedule(lessons, perWeek, startISO, examISO){
-  const days = { 1:[3], 2:[2, 5], 3:[1, 3, 5], 4:[1, 2, 4, 5], 5:[1, 2, 3, 4, 5], 6:[1, 2, 3, 4, 5, 6], 7:[0, 1, 2, 3, 4, 5, 6] }[perWeek] || [1, 3, 5];
-  const start = plParse(startISO) || new Date(); start.setHours(0, 0, 0, 0);
-  let exam = examISO ? plParse(examISO) : null; let warn = '';
-  if(exam && exam <= start){ warn = 'Your exam date is before the start date, so it was ignored.'; exam = null; }
-  const lastOk = exam ? new Date(exam.getTime() - 86400000) : null;
-  const normal = lessons.filter(l => !l.review), review = lessons.filter(l => l.review);
-  const nextStudy = d => { while(days.indexOf(d.getDay()) < 0) d.setDate(d.getDate() + 1); return d; };
-  const place = cap => {
-    const d = nextStudy(new Date(start)); let used = 0; const res = [];
-    normal.forEach(l => { if(used > 0 && used + l.minutes > cap){ d.setDate(d.getDate() + 1); nextStudy(d); used = 0; } res.push(plISO(d)); used += l.minutes; });
-    return { res, last:new Date(d) };
-  };
-  let pick = null;
-  for(const cap of [60, 90, 150, 100000]){ pick = place(cap); if(!lastOk || pick.last <= lastOk) break; }
-  if(lastOk && pick.last > lastOk) warn = 'There are not enough days before your exam, so the lessons were packed together. Consider adding study days.';
-  const key = iso => { const d = plParse(iso); return d ? ccDateKey(d) : ''; };
-  normal.forEach((l, i) => l.date = key(pick.res[i]));
-  review.forEach(l => { let d = lastOk && lastOk >= pick.last ? lastOk : pick.last; l.date = ccDateKey(d); });
-  return warn;
-}
-
-/* ---------- the wizard ---------- */
-function plToday(){ return plISO(new Date()); }
-window.plOpen = function(){
-  if(!homeShellUser || !openCourseName) return;
-  plSt = { step:'input', topic:'', text:'', fname:'', chapters:[], sel:{}, perWeek:3, start:plToday(), exam:'', plan:null, chunks:[], err:'', trimmed:false, warn:'', auto:0 };
-  document.getElementById('pl-modal').classList.add('open'); plRender();
-};
-window.plClose = function(){ document.getElementById('pl-modal').classList.remove('open'); plSt = null; };
-function plBack(to){ plSt.step = to; plRender(); }
-function plRender(){
-  const b = document.getElementById('pl-body'); if(!b || !plSt) return; const s = plSt;
-  const err = s.err ? '<p class="pl-err">' + plEsc(s.err) + '</p>' : '';
-  if(s.step === 'input'){
-    b.innerHTML = '<h2>🧭 Plan “' + plEsc(openCourseName) + '”</h2><p class="pl-sub">Describe what you need to learn, upload your material, or both. The AI will write the objectives and split everything into lessons.' + (plPlan && (plPlan.lessons || []).length ? ' <b>This replaces your current plan.</b>' : '') + '</p>' +
-      '<textarea id="pl-topic" rows="5" placeholder="e.g. Managerial accounting: cost behaviour, CVP analysis and budgeting for my exam in January. (Or paste your notes here.)">' + plEsc(s.topic) + '</textarea>' +
-      '<div class="pl-file"><label class="pl-ghost">📎 Upload PDF, TXT or MD<input type="file" id="pl-file" accept=".pdf,.txt,.md,application/pdf,text/plain" hidden></label><span id="pl-fname">' + (s.fname ? plEsc(s.fname) + ' · ' + Math.round(s.text.length / 1000) + 'k characters' : '') + '</span></div>' + err +
-      '<div class="pl-actions"><button type="button" class="pl-btn" id="pl-next">Next →</button></div>';
-    document.getElementById('pl-file').onchange = async e => {
-      const f = e.target.files[0]; if(!f) return; const lab = document.getElementById('pl-fname'); lab.textContent = 'Reading…';
-      try{ s.text = await plReadFile(f, t => { lab.textContent = t; }); s.fname = f.name; s.err = ''; if(s.text.trim().length < 200) s.err = 'That file has hardly any readable text (scanned pages are not supported yet).'; }
-      catch(er){ s.err = 'Could not read that file.'; s.text = ''; s.fname = ''; }
-      s.topic = document.getElementById('pl-topic').value; plRender();
-    };
-    document.getElementById('pl-next').onclick = () => {
-      s.topic = document.getElementById('pl-topic').value;
-      const mat = plMaterial();
-      if(mat.length < 200 && s.topic.trim().length < 3){ s.err = 'Describe your topic or upload some material first.'; return plRender(); }
-      s.err = '';
-      s.chapters = mat.length >= 12000 ? plDetectChapters(mat) : [];
-      s.sel = {}; s.chapters.forEach((c, i) => s.sel[i] = true);
-      s.step = s.chapters.length ? 'chapters' : 'schedule'; plRender();
-    };
-  } else if(s.step === 'chapters'){
-    const selLen = () => s.chapters.reduce((a, c, i) => a + (s.sel[i] ? c.len : 0), 0);
-    b.innerHTML = '<h2>Which chapters should we cover?</h2><p class="pl-sub">Your material is long, so pick the chapters for this plan. You can plan the rest afterwards.</p><div class="pl-chs">' +
-      s.chapters.map((c, i) => '<label class="pl-ch"><input type="checkbox" data-i="' + i + '"' + (s.sel[i] ? ' checked' : '') + '><span>' + plEsc(c.title) + '</span><small>about ' + Math.max(1, Math.round(c.len / 2500)) + ' pages</small></label>').join('') + '</div>' +
-      '<p class="pl-sub" id="pl-chinfo"></p><div class="pl-actions"><button type="button" class="pl-ghost" id="pl-all">Select all</button><button type="button" class="pl-ghost" id="pl-back">← Back</button><button type="button" class="pl-btn" id="pl-next">Next →</button></div>';
-    const upd = () => { const n = selLen(), over = n > PL_MAXCHARS; document.getElementById('pl-chinfo').textContent = Math.round(n / 2500) + ' pages selected' + (over ? ' — too much for one plan, please untick some.' : ''); document.getElementById('pl-next').disabled = over || n < 200; };
-    b.querySelectorAll('input[data-i]').forEach(cb => cb.onchange = () => { s.sel[cb.dataset.i] = cb.checked; upd(); });
-    document.getElementById('pl-all').onclick = () => { const all = s.chapters.some((c, i) => !s.sel[i]); s.chapters.forEach((c, i) => s.sel[i] = all); plRender(); };
-    document.getElementById('pl-back').onclick = () => plBack('input');
-    document.getElementById('pl-next').onclick = () => plBack('schedule'); upd();
-  } else if(s.step === 'schedule'){
-    b.innerHTML = '<h2>When will you study?</h2><p class="pl-sub">Lessons are spread over your study days, with harder lessons given more time.</p>' +
-      '<div class="pl-lab">Study days per week</div><div class="pl-chips">' + [2, 3, 4, 5, 7].map(n => '<button type="button" class="pl-chip' + (s.perWeek === n ? ' on' : '') + '" data-n="' + n + '">' + (n === 7 ? 'Every day' : n + ' days') + '</button>').join('') + '</div>' +
-      '<div class="pl-two"><label><span class="pl-lab">Start on</span><input type="date" id="pl-start" value="' + plEsc(s.start) + '"></label><label><span class="pl-lab">Exam date (optional)</span><input type="date" id="pl-exam" value="' + plEsc(s.exam) + '"></label></div>' + err +
-      '<div class="pl-actions"><button type="button" class="pl-ghost" id="pl-back">← Back</button><button type="button" class="pl-btn" id="pl-go">Build my plan ✨</button></div>';
-    b.querySelectorAll('.pl-chip').forEach(c => c.onclick = () => { s.perWeek = +c.dataset.n; b.querySelectorAll('.pl-chip').forEach(x => x.classList.toggle('on', x === c)); });
-    document.getElementById('pl-back').onclick = () => { s.start = document.getElementById('pl-start').value; s.exam = document.getElementById('pl-exam').value; plBack(s.chapters.length ? 'chapters' : 'input'); };
-    document.getElementById('pl-go').onclick = () => { s.start = document.getElementById('pl-start').value || plToday(); s.exam = document.getElementById('pl-exam').value; plBuild(); };
-  } else if(s.step === 'building'){
-    b.innerHTML = '<div class="pl-busy"><div class="pl-spin"></div><h2>Designing your lessons…</h2><p class="pl-sub">' + plEsc(s.msg || 'Reading your material and mapping it to lessons.') + '</p></div>';
-  } else if(s.step === 'review'){
-    const ls = s.plan.lessons, tot = ls.reduce((a, l) => a + l.minutes, 0);
-    b.innerHTML = '<h2>Your course plan</h2><p class="pl-sub">' + ls.length + ' lessons · about ' + Math.round(tot / 6) / 10 + ' h in total. Rename, reorder or remove lessons, then add them to your calendar.</p>' +
-      '<div class="pl-lab">Objectives</div><ul class="pl-obj">' + s.plan.objectives.map(o => '<li>' + plEsc(o) + '</li>').join('') + '</ul>' +
-      (s.auto ? '<p class="pl-note">✓ ' + s.auto + ' section' + (s.auto > 1 ? 's' : '') + ' the AI left out ' + (s.auto > 1 ? 'were' : 'was') + ' added to the closest lesson, so all of your material is covered.</p>' : (s.chunks.length ? '<p class="pl-note">✓ Every section of your material is covered by a lesson.</p>' : '')) +
-      (s.warn ? '<p class="pl-err">' + plEsc(s.warn) + '</p>' : '') +
-      '<ol class="pl-rv">' + ls.map((l, i) => '<li><div class="pl-rv-h"><input class="pl-ti" data-i="' + i + '" value="' + plEsc(l.title) + '" aria-label="Lesson title"><span class="pl-mv"><button type="button" data-mv="' + i + ':-1" aria-label="Move up">▲</button><button type="button" data-mv="' + i + ':1" aria-label="Move down">▼</button><button type="button" data-del="' + i + '" aria-label="Remove">✕</button></span></div>' +
-      '<div class="pl-rv-m">' + plEsc(plDayLabel(l.date)) + ' · ' + l.minutes + ' min · ' + plEsc(l.difficulty) + '</div><div class="pl-rv-g">' + plEsc(l.goal) + '</div>' +
-      '<details><summary>' + l.targets.length + ' targets to master</summary><ul>' + l.targets.map(t => '<li>' + plEsc(t) + '</li>').join('') + '</ul></details></li>').join('') + '</ol>' + err +
-      '<div class="pl-actions"><button type="button" class="pl-ghost" id="pl-back">← Back</button><button type="button" class="pl-btn" id="pl-save">Add to calendar 🗓️</button></div>';
-    b.querySelectorAll('.pl-ti').forEach(inp => inp.onchange = () => { ls[+inp.dataset.i].title = inp.value.trim() || ls[+inp.dataset.i].title; });
-    b.querySelectorAll('[data-mv]').forEach(btn => btn.onclick = () => { const [i, d] = btn.dataset.mv.split(':').map(Number), j = i + d; if(j < 0 || j >= ls.length) return; const t = ls[i]; ls[i] = ls[j]; ls[j] = t; s.warn = plSchedule(ls, s.perWeek, s.start, s.exam); plRender(); });
-    b.querySelectorAll('[data-del]').forEach(btn => btn.onclick = () => { if(ls.length <= 1) return; ls.splice(+btn.dataset.del, 1); s.warn = plSchedule(ls, s.perWeek, s.start, s.exam); plRender(); });
-    document.getElementById('pl-back').onclick = () => plBack('schedule');
-    document.getElementById('pl-save').onclick = plFinish;
-  } else if(s.step === 'error'){
-    b.innerHTML = '<h2>Something went wrong</h2><p class="pl-err">' + plEsc(s.err) + '</p><div class="pl-actions"><button type="button" class="pl-ghost" id="pl-back">← Back</button><button type="button" class="pl-btn" id="pl-retry">Try again</button></div>';
-    document.getElementById('pl-back').onclick = () => plBack('schedule'); document.getElementById('pl-retry').onclick = plBuild;
-  }
-}
-
-async function plBuild(){
-  const s = plSt; s.step = 'building'; s.err = ''; s.msg = ''; plRender();
-  let mat = plMaterial();
-  if(s.chapters.length){ const parts = []; s.chapters.forEach((c, i) => { if(s.sel[i]) parts.push(mat.slice(c.start, c.end)); }); mat = parts.join('\n\n'); }
-  s.chunks = mat.length >= 200 ? plChunk(mat.slice(0, PL_MAXCHARS)) : [];
-  const note = plNote(), has = s.chunks.length > 0;
-  let prompt = 'You are an expert curriculum designer and teacher. Design a lesson plan for the course "' + openCourseName + '".\n' +
-    'The student must come to FULLY UNDERSTAND the content, not a simplified version of it. Never drop, shrink or water down content. Lessons go at the real depth of the material.\n' +
-    'Return ONLY JSON: {"objectives":["3 to 6 course objectives, each starting with a verb"],"lessons":[{"title":"","goal":"one sentence","targets":["3 to 6 concrete, checkable abilities, each starting with You can"],"concepts":["key terms and ideas"],' + (has ? '"chunks":[section numbers],' : '"chunks":[],') + '"minutes":30,"difficulty":"easy|medium|hard"}]}\n' +
-    'Rules: order lessons so prerequisites come first. Group closely related ideas into one lesson and split dense or difficult material into Part 1 and Part 2. "minutes" is a realistic time to teach the lesson AND check understanding (10 to 90): short for easy material, longer for hard or dense material. ' +
-    (has ? 'EVERY numbered section below must appear in at least one lesson\'s "chunks"; a lesson usually covers 1 to 3 consecutive sections.\n' : 'There is no uploaded material, so plan 5 to 12 lessons that cover the topic completely at university level.\n') +
-    (note ? 'The student\'s request: ' + note + '\n' : '') +
-    (has ? 'SECTIONS (number. start of the section):\n' + s.chunks.map((c, i) => (i + 1) + '. ' + c.replace(/\s+/g, ' ').slice(0, 110)).join('\n') : '');
-  s.msg = has ? 'Mapping ' + s.chunks.length + ' sections of your material to lessons.' : 'Planning lessons for your topic.';
-  plRender();
-  let data = null;
-  for(let a = 0; a < 2 && !data; a++){
-    const raw = await plAsk(prompt + (a ? '\nYour previous reply was not valid JSON. Reply with the JSON object only.' : ''), 9000);
-    if(!raw) continue;
-    try{ const o = plJSON(raw); if(o && Array.isArray(o.lessons) && o.lessons.length) data = o; }catch(e){}
-  }
-  if(!plSt) return;
-  if(!data){ s.step = 'error'; s.err = 'The AI could not build a plan this time. Check your connection and try again.'; return plRender(); }
-  const n = s.chunks.length;
-  let lessons = data.lessons.slice(0, 40).map((l, i) => ({
-    id:'L' + (i + 1), title:String(l.title || 'Lesson ' + (i + 1)).slice(0, 90), goal:String(l.goal || '').slice(0, 220),
-    targets:(Array.isArray(l.targets) ? l.targets : []).map(String).filter(Boolean).slice(0, 8), concepts:(Array.isArray(l.concepts) ? l.concepts : []).map(String).slice(0, 12),
-    chunks:(Array.isArray(l.chunks) ? l.chunks : []).map(Number).filter(x => x >= 1 && x <= n).sort((x, y) => x - y),
-    minutes:Math.max(10, Math.min(120, Math.round(+l.minutes || 30))), difficulty:/^(easy|medium|hard)$/.test(l.difficulty) ? l.difficulty : 'medium', status:'todo'
-  }));
-  lessons.forEach(l => { if(!l.targets.length) l.targets = ['You can explain and apply the key ideas of: ' + l.title]; });
-  s.auto = 0;
-  if(has){
-    const covered = new Set(); lessons.forEach(l => l.chunks.forEach(c => covered.add(c)));
-    for(let c = 1; c <= n; c++){
-      if(covered.has(c)) continue;
-      let best = lessons[0], bd = 1e9; lessons.forEach(l => l.chunks.forEach(x => { if(Math.abs(x - c) < bd){ bd = Math.abs(x - c); best = l; } }));
-      best.chunks.push(c); best.chunks.sort((x, y) => x - y); s.auto++;
-    }
-  }
-  const objectives = (Array.isArray(data.objectives) ? data.objectives : []).map(String).filter(Boolean).slice(0, 8);
-  if(s.exam && plParse(s.exam)) lessons.push({ id:'R1', title:'Final review before your exam', goal:'Check you can still do every objective in the course.', targets:objectives.length ? objectives : ['You can recall and apply everything covered in this course'], concepts:[], chunks:[], minutes:40, difficulty:'medium', status:'todo', review:true });
-  s.plan = { objectives, lessons }; s.warn = plSchedule(lessons, s.perWeek, s.start, s.exam);
-  s.step = 'review'; plRender();
-}
-async function plFinish(){
-  const s = plSt; if(!s || !s.plan) return;
-  plPlan = { v:1, course:openCourseName, createdAt:Date.now(), perWeek:s.perWeek, exam:s.exam || '', objectives:s.plan.objectives, lessons:s.plan.lessons, hasMaterial:s.chunks.length > 0 };
-  try{
-    if(s.chunks.length) await window.storage.set(plMatKey(openCourseName), JSON.stringify({ chunks:s.chunks }), false); else await window.storage.delete(plMatKey(openCourseName), false);
-  }catch(e){ console.error('Saving plan material failed:', e); }
-  await plSave(); plIndex(); plRenderCard();
-  const first = plPlan.lessons[0]; plClose();
-  const p = String(first.date).split('-').map(Number); ccViewDate = new Date(p[0], p[1] - 1, 1); ccSelectedKey = first.date; ccUserPicked = true;
-  renderCourseCalendar(); renderDayDetail();
-}
 
   function startCourseAction(page){
     parent.postMessage({ nav: page, presetSubject: openCourseName }, '*');
@@ -6522,6 +6368,8 @@ async function plFinish(){
       await deleteItemsForSubject('summary:' + sub + ':', name);
       await deleteItemsForSubject('quiz:' + sub + ':', name);
       await deleteItemsForSubject('notes:' + sub + ':', name);
+      await deleteItemsForSubject('plan:' + sub + ':', name);
+      await deleteItemsForSubject('material:' + sub + ':', name);
       await ccPurgeSubject(sub, name);
     } catch(e){
       console.error('Could not delete course:', e);
@@ -6816,9 +6664,45 @@ const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slic
 const LOG=[];let lastPlan=null;const stat=t=>{$("stat").textContent=t;if(window.chalky)window.chalky.state(t);};
 function logAdd(w,t){LOG.push([w,t]);$("log").innerHTML=LOG.map(m=>"<p><b>"+(m[0]=="you"?"You":"Tutor")+":</b> "+m[1].replace(/</g,"&lt;")+"</p>").join("");$("log").scrollTop=1e9;}
 let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null, pendingNav=null;
+/* ===== Study-plan lessons: a board can be linked to one lesson of a plan (objectives + the student's own material) ===== */
+let lessonLink=null,lessonSrc=null;
+const PK=(t,id)=>"chalkline:"+t+":"+sub+":"+id;
+function ovGet(k){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>{try{const q=r.result.transaction("kv","readonly").objectStore("kv").get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>res(null);}catch(e){res(null);}};r.onerror=()=>res(null);}catch(e){res(null);}});}
+async function rdKey(k){const v=localStorage.getItem(k);return v!==null?v:await ovGet(k);}
+function readPlan(pid){try{return JSON.parse(localStorage.getItem(PK("plan",pid)));}catch(e){return null;}}
+function writePlan(p){try{p.updatedAt=Date.now();localStorage.setItem(PK("plan",p.id),JSON.stringify(p));parent.postMessage({syncSoon:true},"*");}catch(e){console.warn("plan save failed",e);}}
+function planLesson(planId,lessonId){const p=readPlan(planId);if(!p)return null;const l=(p.lessons||[]).find(x=>x.id===lessonId);return l?{plan:p,lesson:l}:null;}
+function linkBoardToLesson(id){if(!lessonLink)return;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return;o.lesson.boardId=id;if(o.lesson.status==="todo")o.lesson.status="doing";writePlan(o.plan);}
+function markCovered(ids){
+  if(!lessonLink||!Array.isArray(ids))return;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return;
+  const l=o.lesson,valid=new Set((l.objectives||[]).map(x=>x.id)),cov=new Set(l.covered||[]);
+  ids.forEach(i=>{if(valid.has(i))cov.add(i);});l.covered=[...cov];l.boardId=boardId;
+  if((l.objectives||[]).length&&l.covered.length>=l.objectives.length){if(l.status!=="done")l.doneAt=Date.now();l.status="done";}
+  else if(l.covered.length)l.status="doing";
+  writePlan(o.plan);
+}
+async function lessonCtx(){
+  if(!lessonLink)return null;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return null;
+  const p=o.plan,l=o.lesson,s=l.sources&&l.sources[0];let src="",mt="";
+  if(s){const ck=s.materialId+":"+s.from+":"+s.to;
+    if(lessonSrc&&lessonSrc.k===ck){src=lessonSrc.t;mt=lessonSrc.m;}
+    else{try{const raw=await rdKey(PK("material",s.materialId)),m=raw?JSON.parse(raw):null;
+      if(m&&m.chunks){mt=m.title||"";src=m.chunks.filter(c=>c.n>=s.from&&c.n<=s.to).map(c=>"["+c.label+"]\n"+c.text).join("\n\n").slice(0,15000);}}catch(e){}
+      lessonSrc={k:ck,t:src,m:mt};}}
+  const done=new Set(l.covered||[]),objs=(l.objectives||[]).map(x=>"- "+x.id+(done.has(x.id)?" [already covered]":"")+": "+x.text).join("\n");
+  const outline=(p.lessons||[]).map(x=>x.n+". "+x.title+(x.id===l.id?" <- THIS LESSON":"")+(x.status==="done"?" (done)":"")).join("; ");
+  const text="LESSON PLAN CONTEXT (from the student's own study plan \""+p.title+"\""+(p.subject?" for "+p.subject:"")+"). This board is lesson "+l.n+" of "+(p.lessons||[]).length+".\n"+
+    "Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\nPlan outline: "+outline+"\n"+
+    (src?"SOURCE MATERIAL for this lesson (the student's upload \""+mt+"\"):\n\"\"\"\n"+src+"\n\"\"\"\n":(p.brief?"What the student said they want to learn: "+p.brief+"\n":""));
+  return {text,les:l,plan:p};
+}
+function lessonSys(){return lessonLink?"\n\nSTUDY PLAN MODE. The student is working through one lesson of their own study plan; every prompt carries a LESSON PLAN CONTEXT block with that lesson's objectives and, when there is one, their own source material. Teach the lesson objective by objective, in order, using the source material for terms, examples, numbers and emphasis. Teach ONE objective per turn in full (mode D, a heading for the objective, then the teaching), end by checking understanding or asking if they are ready, and wait. When the student says next, continue, go on or ready, teach the next objective that is not yet covered, on the same board under a new heading, without repeating earlier work. A student message that begins \"Start lesson\" means: put the lesson title as the heading and teach only the first uncovered objective. If the student asks something outside the lesson, answer briefly (mode A or C) and steer back. Never contradict the source material; if it is silent on a point, say so and use standard knowledge. When you have fully taught an objective in this reply, add a top-level array \"covered\" with its id, for example {\"turn_id\":\"t4\",\"covered\":[\"l3o1\"],\"steps\":[...]}. Only use ids listed in the objectives.":"";}
+function greetOrStart(){if(lessonLink&&lessonLink.fresh){lessonLink.fresh=false;return startPlanLesson();}return greet();}
+async function startPlanLesson(){const c=await lessonCtx();if(!c)return greet();$("q").value="Start lesson: "+c.les.title;await ask();}
+
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
-  if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,course:d.presetSubject||"",planLesson:d.planLesson||null};applyNav(false);}
+  if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};applyNav(false);}
   else if(d.presetSubject)course=d.presetSubject;});
 // Fit to the height that is really visible (browser toolbars can make innerHeight too tall when not fullscreen).
 (function(){function fit(){const c=[innerHeight,document.documentElement.clientHeight];
@@ -7575,58 +7459,27 @@ function parsePlan(t){
 async function askModel(prompt){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=parsePlan(t.slice(i,j+1));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
-  return await callLLM(SYS,prompt,7000,parse);
+  return await callLLM(SYS+lessonSys(),prompt,7000,parse);
 }
 const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
-async function ask(o,label){
-  const auto=typeof o==="string";const q=auto?o:$("q").value.trim();if(!q||busy||!api)return;busy=true;if(!auto){$("q").value="";planAnswers++;}$("send").disabled=true;stat("thinking");logAdd("you",auto?(label||"…"):q);
+async function ask(){
+  const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
     const hist=LOG.slice(-9,-1).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,240)).join("\n");
-    const prompt=(course?"Course: "+course+"\n":"")+(hist?"Recent conversation:\n"+hist+"\n":"")+(brief?"LESSON BRIEF:\n"+brief+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
+    const lc=await lessonCtx();
+    const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
-    lastPlan=plan;if(plan.lesson_complete===true&&planRef&&planAnswers>=Math.min(3,planRef.n||3))planDone();if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
+    lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
+    if(plan.covered)markCovered(plan.covered);
     await playTurn(plan,res);
   }catch(e){console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   busy=false;$("send").disabled=false;stat("idle");
 }
 let greeted=false,me="";
-
-/* ============ PLANNED LESSONS: taught from the course plan until the student has shown they understand ============ */
-let brief="",planRef=null,planStartId=null,planAnswers=0;
-const planSlug=n=>String(n||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"course";
-const planKey=()=>"chalkline:plan:"+sub+":"+planSlug(course);
-const planGet=()=>{try{return JSON.parse(localStorage.getItem(planKey()));}catch(e){return null;}};
-const planPut=p=>{try{localStorage.setItem(planKey(),JSON.stringify(p));parent.postMessage({syncSoon:true},"*");}catch(e){}};
-function loadBrief(id){brief="";planRef=null;planAnswers=0;try{brief=localStorage.getItem(K(id,"brief"))||"";planRef=JSON.parse(localStorage.getItem(K(id,"planref"))||"null");}catch(e){}}
-async function readMat(){const k="chalkline:planmat:"+sub+":"+planSlug(course);let raw=null;try{raw=localStorage.getItem(k);}catch(e){}
-  if(raw===null)raw=await new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>{try{const g=r.result.transaction("kv").objectStore("kv").get(k);g.onsuccess=()=>res(g.result==null?null:g.result);g.onerror=()=>res(null);}catch(e){res(null);}};r.onerror=()=>res(null);}catch(e){res(null);}});
-  try{return JSON.parse(raw).chunks||[];}catch(e){return[];}}
-function planDone(){const p=planGet();const l=p&&(p.lessons||[]).find(x=>x.id===planRef.id);if(!l||l.status==="done")return;l.status="done";l.doneAt=Date.now();planPut(p);logAdd("tutor","Lesson complete! It is ticked off on your course plan.");$("log").style.display="block";}
-async function startPlanned(id){
-  const p=planGet();const ls=p&&p.lessons||[];const l=ls.find(x=>x.id===id);if(!l)return false;
-  let src="";
-  if(l.review){src=ls.filter(x=>!x.review).map((x,i)=>(i+1)+". "+x.title+": "+x.targets.join("; ")).join("\n");}
-  else if((l.chunks||[]).length){const ch=await readMat();src=l.chunks.map(i=>ch[i-1]).filter(Boolean).join("\n\n");if(src.length>11000)src=src.slice(0,11000)+"\n[source continues: carry on from the same material as the lesson proceeds]";}
-  const total=ls.filter(x=>!x.review).length,pos=Math.max(1,ls.indexOf(l)+1);
-  brief=["PLANNED LESSON "+pos+" of "+ls.length+" in the course \""+course+"\": "+l.title,
-    "Goal: "+l.goal,
-    "Learning targets (the student must demonstrate EVERY one):\n"+l.targets.map((t,i)=>(i+1)+". "+t).join("\n"),
-    (l.concepts||[]).length?"Key concepts: "+l.concepts.join(", "):"",
-    "TEACHING STANDARD: the student must FULLY understand, not receive a summary. Teach every idea in the source at full depth: the definitions, the reasoning, worked examples and edge cases. Never skip, shrink or dilute material, and build from prerequisites. Work through the targets one at a time, in order. After teaching a target, CHECK it: ask the student to explain it, predict a result or solve a problem, then WAIT for their answer in the next turn. If the answer is wrong or shaky, reteach it a different way and check again before moving on. Only when the student has correctly handled a check for EVERY target, give a short recap and add \"lesson_complete\":true at the top level of your JSON. Never set it earlier.",
-    l.review?"REVIEW LESSON. Quiz the student across the whole course. The lessons and their targets:\n"+src:(src?"SOURCE MATERIAL for this lesson (teach ALL of it faithfully):\n"+src:"There is no uploaded material: teach from your own complete knowledge at university level.")
-  ].filter(Boolean).join("\n\n");
-  planRef={id:l.id,n:l.targets.length};planAnswers=0;
-  try{localStorage.setItem(K(boardId,"brief"),brief);localStorage.setItem(K(boardId,"planref"),JSON.stringify(planRef));}catch(e){}
-  l.board=boardId;if(l.status!=="done")l.status="doing";l.startedAt=l.startedAt||Date.now();planPut(p);
-  try{const bx=idx(),b=bx.find(x=>x.id===boardId);if(b){b.name=l.title.slice(0,40);localStorage.setItem(K("index"),JSON.stringify(bx));refreshBoards();}}catch(e){}
-  await ask("Begin the lesson now. Put the lesson title on the board, then teach the first learning target in full and check it.","Starting: "+l.title);
-  return true;
-}
 async function greet(){
-  if(planStartId){const pid=planStartId;planStartId=null;if(await startPlanned(pid))return;}
   const hr=new Date().getHours(),tod=hr<12?"morning":hr<18?"afternoon":"evening";let txt="";
   stat("thinking");try{txt=await callLLM("You are Chalkline, a warm AI tutor on a shared whiteboard. Reply with one or two short spoken sentences, plain text only.","The student"+(me?" "+me:"")+" just walked into the classroom"+(course?" for "+course:"")+". It is "+tod+". Greet them by name and ask what they would like to learn.",200);}catch(e){}stat("idle");
   if(!txt||txt[0]==="{")txt="Good "+tod+(me?", "+me:"")+"! Welcome to your classroom"+(course?" for "+course:"")+". What would you like to learn today?";
@@ -7646,7 +7499,7 @@ function refreshBoards(){const h=v=>String(v==null?"":v).replace(/&/g,"&amp;").r
 function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){localStorage.setItem(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  localStorage.setItem(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course}));}catch(e){console.warn("autosave failed",e);}}
+  localStorage.setItem(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
@@ -7654,13 +7507,16 @@ function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getI
 function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(localStorage.getItem(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
 function applyNav(initial){
   const n=pendingNav;if(!n||!api||!boardId)return false;pendingNav=null;
-  if(n.openBoard&&n.planLesson&&!idx().some(x=>x.id===n.openBoard))n.newLesson=true;
-  if(n.newLesson){const bx=idx(),id=uid();bx.push({id,name:"Lesson "+(bx.length+1),course:n.course||""});localStorage.setItem(K("index"),JSON.stringify(bx));
-    openBoard(id,n.course||"");planStartId=n.planLesson||null;if(!initial)setTimeout(greet,500);return"new";}
-  if(n.openBoard&&idx().some(x=>x.id===n.openBoard)){if(n.openBoard!==boardId)openBoard(n.openBoard,n.course||"");else if(n.course)course=n.course;return"open";}
+  if(n.newLesson){const bx=idx(),id=uid(),pl=n.planId&&n.lessonId?planLesson(n.planId,n.lessonId):null;
+    bx.push({id,name:pl?("L"+pl.lesson.n+" · "+pl.lesson.title).slice(0,60):"Lesson "+(bx.length+1),course:n.course||""});localStorage.setItem(K("index"),JSON.stringify(bx));
+    openBoard(id,n.course||"");
+    if(pl){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:true};lessonSrc=null;saveNow();linkBoardToLesson(id);}
+    if(!initial)setTimeout(greetOrStart,500);return"new";}
+  if(n.openBoard&&idx().some(x=>x.id===n.openBoard)){if(n.openBoard!==boardId)openBoard(n.openBoard,n.course||"");else if(n.course)course=n.course;
+    if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();boardId=id;loadBrief(id);const r=rec(id);turns=r.turns||[];course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();boardId=id;const r=rec(id);turns=r.turns||[];lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -7929,9 +7785,9 @@ function onChange(els,st){enforce(st,els);schedule();if(mode==="auto"&&!penId&&s
 /* ============ 8. MOUNT (after the shell tells us who is signed in, so scenes are per-user) ============ */
 function mount(){
   let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(K("index"),JSON.stringify(b));}
-  boardId=b[0].id;loadBrief(boardId);const r=rec(boardId);turns=r.turns||[];
+  boardId=b[0].id;const r=rec(boardId);turns=r.turns||[];
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);if(!greeted){greeted=true;if(nv!=="open")setTimeout(greet,1400);}},
+    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);if(!greeted){greeted=true;if(nv!=="open")setTimeout(greetOrStart,1400);}},
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
@@ -8438,6 +8294,1443 @@ applyScope();
 setTimeout(refreshLessons, 900);
 <\/script>
 
+</body>
+</html>
+</script>
+
+<script type="text/plain" id="src-plan"><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Chalkline — Lesson plans</title>
+<style>
+
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap');
+
+:root{
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --board-bg:#FDFBF6;
+  --ink:#2A2410;
+  --ochre:#2E7DBE;
+  --gold:#F0B94D;
+  --gold-deep:#C98A2B;
+  --highlight:#F5E6B8;
+  --sage:#3E8FA6;
+  --brick:#3D6B93;
+  --panel-border:#ECE3C8;
+  --muted:#8A8267;
+  --halo-blue:#F6E2A0;
+  --halo-blue-soft:#FCF3D9;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{
+  font-family:'Source Serif 4', Georgia, serif;
+  color:var(--ink);
+  background:
+    url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAASABIAAD/4QScRXhpZgAATU0AKgAAAAgABgESAAMAAAABAAEAAAEaAAUAAAABAAAAVgEbAAUAAAABAAAAXgEoAAMAAAABAAIAAAITAAMAAAABAAEAAIdpAAQAAAABAAAAZgAAAMAAAABIAAAAAQAAAEgAAAABAAeQAAAHAAAABDAyMjGRAQAHAAAABAECAwCgAAAHAAAABDAxMDCgAQADAAAAAf//AACgAgAEAAAAAQAAAdqgAwAEAAAAAQAAA0qkBgADAAAAAQAAAAAAAAAAAAYBAwADAAAAAQAGAAABGgAFAAAAAQAAAQ4BGwAFAAAAAQAAARYBKAADAAAAAQACAAACAQAEAAAAAQAAAR4CAgAEAAAAAQAAA3QAAAAAAAAASAAAAAEAAABIAAAAAf/Y/9sAhAABAQEBAQECAQECAwICAgMEAwMDAwQFBAQEBAQFBgUFBQUFBQYGBgYGBgYGBwcHBwcHCAgICAgJCQkJCQkJCQkJAQEBAQICAgQCAgQJBgUGCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQn/3QAEAAb/wAARCACgAFoDASIAAhEBAxEB/8QBogAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoLEAACAQMDAgQDBQUEBAAAAX0BAgMABBEFEiExQQYTUWEHInEUMoGRoQgjQrHBFVLR8CQzYnKCCQoWFxgZGiUmJygpKjQ1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4eLj5OXm5+jp6vHy8/T19vf4+foBAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKCxEAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD+/iiiigAooooAKKKKACiiigAooooAKKKKAP/Q/v4ooooAKKKKACiiigAooooAKKKKACiiigD/0f7+KKKKACiiigAooooAKKKKACiiigAooooA/9L+/iiiigAooooAKKKKACiiigAooooAKKKKAP/T/v4ooooAKKKKACiiigAooooAKKKKACiiigD/1P7+KKKKACiiigAooooAKKKKACiiigAooooA/9X+/iiiigAooooAKKKKACiiigAooooAKKKKAP/W/v4ooooAKKKKACiiigAooooAKKKKACiiigD/1/7+KKKKACiiigAooooAKKSloAKKKKACiiigD//Q/v4ooooAKKKKACiiigCNkJYNnp2qSiigSQUUUUDCiiigD//ZAAD/4gIoSUNDX1BST0ZJTEUAAQEAAAIYAAAAAAIQAABtbnRyUkdCIFhZWiAAAAAAAAAAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAAHRyWFlaAAABZAAAABRnWFlaAAABeAAAABRiWFlaAAABjAAAABRyVFJDAAABoAAAAChnVFJDAAABoAAAAChiVFJDAAABoAAAACh3dHB0AAAByAAAABRjcHJ0AAAB3AAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAFgAAAAcAHMAUgBHAEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFhZWiAAAAAAAABvogAAOPUAAAOQWFlaIAAAAAAAAGKZAAC3hQAAGNpYWVogAAAAAAAAJKAAAA+EAAC2z3BhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABYWVogAAAAAAAA9tYAAQAAAADTLW1sdWMAAAAAAAAAAQAAAAxlblVTAAAAIAAAABwARwBvAG8AZwBsAGUAIABJAG4AYwAuACAAMgAwADEANv/tADhQaG90b3Nob3AgMy4wADhCSU0EBAAAAAAAADhCSU0EJQAAAAAAENQdjNmPALIE6YAJmOz4Qn7/wAARCANKAdoDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwACAgICAgIDAgIDBQMDAwUGBQUFBQYIBgYGBgYICggICAgICAoKCgoKCgoKDAwMDAwMDg4ODg4PDw8PDw8PDw8P/9sAQwECAwMEBAQHBAQHEAsJCxAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ/90ABAAe/9oADAMBAAIRAxEAPwD9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//Q/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0f38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9L9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//T/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1P38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9X9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//W/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1/38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9D9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//R/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0v38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9P9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//U/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1f38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9b9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//X/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0P38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9H9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//S/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0/38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9T9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//V/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1v38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9f9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//Q/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0f38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9L9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//T/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1P38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9X9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//W/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1/38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9D9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//R/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0v38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9P9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//U/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1f38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9b9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//X/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0P38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9H9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//S/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0/38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9T9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//V/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/1v38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAE2ijaKhZqSgz5ixRRRQaBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAf/X/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqNm21JRQBnqtWVip9SUGEaXKFFFFBuFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQB//Q/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/0f38ooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD/9L9/KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//T/fyiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/2Q==),
+    radial-gradient(ellipse 900px 500px at 15% -10%, rgba(240,185,77,0.22), transparent 60%),
+    radial-gradient(ellipse 900px 600px at 100% 0%, rgba(46,125,190,0.10), transparent 60%),
+    linear-gradient(165deg, #FFFDF6 0%, #FFF7E0 55%, #FBEFD0 130%);
+  background-size:100% 100%;
+  background-position:center;
+  background-repeat:no-repeat;
+  min-height:100vh; min-height:100dvh; position:relative;
+  overflow-x:hidden;
+}
+.ambient-halo{ position:fixed; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
+.ambient-halo::before,.ambient-halo::after{
+  content:''; position:absolute; width:58vmax;height:58vmax;
+  border-radius:50%; filter:blur(100px); opacity:0.22; mix-blend-mode:multiply;
+}
+.ambient-halo::before{ top:-24%; left:-16%; background:radial-gradient(circle, var(--halo-blue) 0%, rgba(110,168,254,0) 70%); animation:d1 24s ease-in-out infinite; }
+.ambient-halo::after{ bottom:-26%; right:-14%; background:radial-gradient(circle, var(--halo-blue-soft) 0%, rgba(165,200,255,0) 70%); animation:d2 28s ease-in-out infinite; }
+@keyframes d1{0%,100%{transform:translate(0,0) scale(1);}50%{transform:translate(9%,7%) scale(1.13);}}
+@keyframes d2{0%,100%{transform:translate(0,0) scale(1);}50%{transform:translate(-7%,-6%) scale(1.1);}}
+
+.wrap{ position:relative; z-index:1; max-width:820px; margin:0 auto; padding:0 28px 80px; }
+
+nav{ display:flex; align-items:center; justify-content:space-between; padding:26px 0 10px; }
+.brand{ font-family:'Caveat', cursive; font-weight:700; font-size:28px; color:var(--ink); text-decoration:none; display:flex; align-items:center; gap:8px; }
+.brand .dot{ width:9px;height:9px;border-radius:50%; background:linear-gradient(135deg, var(--gold), var(--ochre)); box-shadow:0 0 0 4px rgba(240,185,77,0.30); display:inline-block; }
+.nav-links{ display:flex; gap:26px; font-family:'JetBrains Mono', monospace; font-size:13px; }
+.nav-links a{ color:var(--muted); text-decoration:none; }
+.nav-links a:hover{ color:var(--ink); }
+.nav-links a.active{ color:var(--ink); border-bottom:1.5px solid var(--sage); padding-bottom:2px; }
+
+.page-head{
+  padding:30px 26px 28px; margin:22px 0 26px; display:flex; align-items:flex-start; justify-content:space-between; gap:20px; flex-wrap:wrap;
+  position:relative; overflow:hidden; border-radius:22px;
+  background:linear-gradient(160deg, #FFFFFF 0%, #FFF7E0 100%);
+  border:1px solid rgba(0,0,0,0.05);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.7) inset,
+    0 -18px 30px -18px rgba(120,90,20,0.08) inset,
+    0 14px 0 -6px rgba(120,90,20,0.10),
+    0 22px 34px -14px rgba(120,90,20,0.16);
+}
+.page-head::before{
+  content:''; position:absolute; inset:0; border-radius:22px; padding:1.5px;
+  background:linear-gradient(135deg, var(--gold-deep), var(--gold) 60%, transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor; mask-composite:exclude;
+  opacity:0.6; pointer-events:none;
+}
+.page-head::after{
+  content:''; position:absolute; top:-50%; right:-14%; width:60%; height:170%;
+  background:radial-gradient(circle, var(--gold) 0%, transparent 70%);
+  opacity:0.16; filter:blur(10px); pointer-events:none;
+}
+.page-head > div{ position:relative; z-index:1; }
+.page-head h1{ font-size:32px; margin:0 0 10px; font-weight:600; }
+.page-head p{ font-size:16px; color:#5c5847; margin:0; max-width:480px; line-height:1.55; }
+/* centre the "new" button inside the header card */
+.page-head{ flex-direction:column; align-items:stretch; flex-wrap:nowrap; }
+.head-actions{ display:flex; flex-wrap:wrap; gap:12px; justify-content:center; align-items:center; margin-top:6px; position:relative; z-index:1; }
+#cl-new-btn{ padding:13px 34px; font-size:16px; }
+.btn-secondary{
+  font-family:'Source Serif 4', serif; font-size:14.5px; font-weight:600; background:#fff; color:var(--ink,#2A2410);
+  border:1.5px solid var(--gold-deep); border-radius:999px; padding:12px 26px; cursor:pointer; white-space:nowrap;
+  box-shadow:0 3px 0 rgba(120,90,20,0.16), 0 8px 16px -10px rgba(120,90,20,0.3);
+  transition:transform .18s cubic-bezier(.2,.8,.3,1.1), background .15s ease, box-shadow .18s ease;
+}
+.btn-secondary:hover{ background:#FFF7E0; transform:translateY(-2px) scale(1.03); }
+.btn-primary{
+  font-family:'Source Serif 4', serif; font-size:14.5px; font-weight:600;
+  background:linear-gradient(140deg, var(--gold-deep), var(--gold)); color:#fff; border:none; border-radius:999px;
+  padding:11px 22px; cursor:pointer; white-space:nowrap; position:relative; z-index:1;
+  box-shadow:0 6px 14px -6px rgba(120,90,20,0.35), 0 1px 0 rgba(255,255,255,0.25) inset;
+  transition:transform .18s cubic-bezier(.2,.8,.3,1.1), box-shadow .18s ease;
+}
+.btn-primary:hover{ transform:translateY(-2px) scale(1.03); box-shadow:0 10px 20px -8px rgba(120,90,20,0.42), 0 1px 0 rgba(255,255,255,0.25) inset; }
+
+.back-link{
+  display:inline-flex; align-items:center; gap:8px; margin:0 0 14px;
+  padding:9px 16px 9px 12px; border-radius:999px;
+  background:#fff; color:var(--ink,#2A2410); border:1.5px solid var(--ink,#2A2410);
+  font-family:'JetBrains Mono', monospace; font-size:13px; font-weight:700; line-height:1.2;
+  text-decoration:none; cursor:pointer; -webkit-tap-highlight-color:transparent;
+  box-shadow:0 3px 0 rgba(42,36,16,0.18), 0 8px 16px -8px rgba(42,36,16,0.30);
+  transition:transform .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.back-link svg{ width:15px; height:15px; flex-shrink:0; }
+.back-link .back-arrow{ font-size:16px; line-height:1; }
+.back-link:hover{ background:var(--ink,#2A2410); color:#fff; transform:translateY(-1px); }
+.back-link:active{ transform:translateY(2px); box-shadow:none; }
+
+.signin-note{
+  background:#fff; border:1px solid var(--panel-border); border-radius:14px;
+  padding:26px 28px; font-size:14.5px; color:var(--muted); margin-top:10px;
+}
+.empty-state{
+  background:linear-gradient(160deg, #FFFFFF 0%, #FFF7E0 100%); border:1px dashed rgba(120,90,20,0.28); border-radius:16px;
+  padding:44px 28px; text-align:center; color:var(--muted); font-size:14.5px;
+}
+.empty-state::before{ content:'🎓'; display:block; font-size:26px; margin-bottom:10px; }
+.empty-hint{ font-family:'JetBrains Mono', monospace; font-size:11.5px; color:var(--muted); margin-top:8px; }
+
+.list{
+  background:linear-gradient(160deg, #FFFFFF 0%, #FFFCF3 100%);
+  border:1px solid rgba(0,0,0,0.05); border-radius:16px; overflow:hidden; position:relative;
+  box-shadow:0 1px 0 rgba(255,255,255,0.7) inset, 0 10px 22px -14px rgba(120,90,20,0.20);
+}
+.list::before{
+  content:''; position:absolute; left:0; top:0; bottom:0; width:4px;
+  background:linear-gradient(180deg, var(--gold-deep), var(--gold));
+}
+.summary-row{
+  display:flex; align-items:center; gap:14px;
+  padding:16px 22px; cursor:pointer;
+  border-bottom:1px solid var(--panel-border);
+  transition:background .15s ease;
+}
+.summary-row:last-child{ border-bottom:none; }
+.summary-row:hover{ background:linear-gradient(90deg, rgba(240,185,77,0.10), transparent); }
+.summary-row .r-icon{
+  width:38px; height:38px; border-radius:11px; flex-shrink:0;
+  background:linear-gradient(140deg, var(--gold-deep), var(--gold));
+  box-shadow:0 6px 14px -6px rgba(120,90,20,0.35), 0 1px 0 rgba(255,255,255,0.35) inset;
+  display:flex; align-items:center; justify-content:center; font-size:16px;
+  transition:transform .2s cubic-bezier(.2,.8,.3,1.1);
+}
+.summary-row:hover .r-icon{ transform:rotate(-6deg) scale(1.08); }
+.summary-row .r-name{ font-size:14.5px; font-weight:600; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.summary-row .r-file{ font-size:12.5px; color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.summary-row .r-date{
+  font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--ink); flex-shrink:0;
+  background:rgba(240,185,77,0.16); padding:3px 9px; border-radius:999px;
+}
+.summary-row .r-delete{ border:none; background:none; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 4px; margin-left:6px; flex-shrink:0; border-radius:4px; }
+.summary-row .r-delete:hover{ color:#b3452f; background:#FBEDE9; }
+
+/* Phones: give the title its own line so it isn't squeezed to "Intro to li…";
+   topic/file and date sit underneath, delete stays top-right. */
+@media (max-width:520px){
+  .summary-row{ flex-wrap:wrap; row-gap:4px; padding:14px 16px; }
+  .summary-row .r-name{ order:1; flex:1 1 calc(100% - 44px); white-space:normal; }
+  .summary-row .r-delete{ order:2; margin-left:auto; }
+  .summary-row .r-file{ order:3; flex:1 1 0; }
+  .summary-row .r-date{ order:4; }
+}
+
+.app-shell{ position:relative; z-index:1; display:flex; min-height:100vh; min-height:100dvh; }
+.sidebar{
+  width:230px; flex-shrink:0;
+  height:100vh; height:100dvh; position:fixed; left:0; top:0; z-index:45;
+  display:flex; flex-direction:column;
+  padding:calc(22px + var(--safe-top)) 16px calc(18px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  background:linear-gradient(165deg, #FFFFFF 0%, #FFF7E0 55%, #F5E6B8 130%);
+  backdrop-filter:blur(18px) saturate(160%);
+  -webkit-backdrop-filter:blur(18px) saturate(160%);
+  border-right:1px solid rgba(0,0,0,0.06);
+  box-shadow:3px 0 1px rgba(255,255,255,0.6) inset, 10px 0 24px -8px rgba(120,90,20,0.14), 26px 0 46px -20px rgba(120,90,20,0.10);
+  transform-origin:left center;
+  transform:translateX(0);
+  transition:transform .38s cubic-bezier(.22,.9,.32,1.1), box-shadow .38s ease;
+}
+.app-shell.sidebar-closed .sidebar{ transform:translateX(-104%); box-shadow:none; }
+.sidebar-brand{
+  font-family:'Caveat', cursive; font-weight:700; font-size:26px;
+  color:var(--ink); text-decoration:none; display:flex; align-items:center; gap:8px;
+  padding:2px 6px 18px;
+}
+.sidebar-brand .dot{ width:9px;height:9px;border-radius:50%; background:linear-gradient(135deg, var(--gold), var(--ochre)); display:inline-block; box-shadow:0 0 0 4px rgba(240,185,77,0.30); }
+.sidebar-nav{ display:flex; flex-direction:column; gap:2px; }
+.sidebar-nav a{
+  display:flex; align-items:center; gap:11px;
+  color:rgba(28,22,6,0.95); text-decoration:none; padding:10px 12px; border-radius:10px;
+  font-family:'JetBrains Mono', monospace; font-size:12.5px; font-weight:600;
+  background:rgba(255,255,255,0.6); border:1px solid rgba(120,90,20,0.16);
+  box-shadow:0 1px 2px rgba(120,90,20,0.08);
+  transition:background .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.sidebar-nav a .ic{ font-size:14px; width:24px; height:24px; line-height:24px; text-align:center; flex-shrink:0; border-radius:7px; background:rgba(240,185,77,0.22); }
+.sidebar-nav a:hover{ background:rgba(0,0,0,0.05); color:var(--ink); }
+.sidebar-nav a.active{ background:rgba(255,255,255,0.6); }  /* same look as every other sidebar button, per request */
+.sidebar-divider{ height:1px; background:rgba(0,0,0,0.08); margin:16px 6px; flex-shrink:0; }
+.sidebar-recent{ flex:1; min-height:0; overflow-y:auto; padding:0 2px; }
+.sidebar-recent h4{ font-family:'JetBrains Mono', monospace; font-size:10px; letter-spacing:0.06em; color:rgba(42,36,16,0.5); margin:0 0 10px; padding:0 10px; font-weight:600; }
+.sidebar-recent a{ display:flex; align-items:center; gap:9px; text-decoration:none; color:rgba(42,36,16,0.78); padding:8px 10px; border-radius:9px; font-size:12.5px; transition:background .15s ease; }
+.sidebar-recent a:hover{ background:rgba(0,0,0,0.05); color:var(--ink); }
+.sidebar-recent a .ic{ font-size:13px; flex-shrink:0; }
+.sidebar-recent a .rw-title{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sidebar-footer{ flex-shrink:0; padding-top:12px; margin-top:12px; border-top:1px solid rgba(0,0,0,0.08); }
+.sidebar-footer a{ display:flex; align-items:center; gap:11px; text-decoration:none; color:rgba(28,22,6,0.85); font-family:'JetBrains Mono', monospace; font-size:12.5px; font-weight:600; padding:9px 12px; border-radius:10px; background:rgba(255,255,255,0.6); border:1px solid rgba(120,90,20,0.16); box-shadow:0 1px 2px rgba(120,90,20,0.08); transition:background .15s ease, color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.sidebar-footer a .ic{ font-size:14px; width:24px; height:24px; line-height:24px; text-align:center; flex-shrink:0; border-radius:7px; background:rgba(120,90,20,0.10); }
+.sidebar-footer a:hover{ background:rgba(0,0,0,0.05); color:var(--ink); }
+.sidebar-toggle{
+  position:fixed; top:26px; left:174px; z-index:50;
+  height:34px; padding:0 16px 0 14px; border-radius:999px; border:none; cursor:pointer;
+  background:rgba(255,255,255,0.95);
+  box-shadow:0 3px 10px rgba(120,90,20,0.18), 0 0 0 1px rgba(120,90,20,0.08);
+  font-size:12px; font-family:'JetBrains Mono', monospace; font-weight:600;
+  display:flex; align-items:center; gap:7px; justify-content:center;
+  color:var(--ink); white-space:nowrap;
+  transition:left .38s cubic-bezier(.22,.9,.32,1.1), transform .15s ease, box-shadow .15s ease;
+}
+.sidebar-toggle:hover{ box-shadow:0 5px 16px rgba(120,90,20,0.24), 0 0 0 1px rgba(120,90,20,0.1); }
+.sidebar-toggle:active{ transform:scale(0.94); }
+.app-shell.sidebar-closed .sidebar-toggle{ left:16px; }
+@media (max-width:700px){ .sidebar-toggle{ left:calc(16px + var(--safe-left)); top:calc(16px + var(--safe-top)); } .app-shell.sidebar-closed .sidebar-toggle{ left:calc(16px + var(--safe-left)); } }
+.sidebar-scrim{ display:none; position:fixed; inset:0; background:rgba(42,36,16,0.22); z-index:39; opacity:0; transition:opacity .3s ease; }
+/* Scrim is mobile-only (see the max-width:700px block below). On desktop the sidebar
+   docks and pushes content, so an invisible full-viewport layer here just swallowed
+   the first click on everything while the sidebar was open. */
+.main-area{ flex:1; min-width:0; transition:margin-left .38s cubic-bezier(.22,.9,.32,1.1); margin-left:0; padding:8px 0 0; }
+.app-shell.sidebar-closed .main-area{ margin-left:0; }
+@media (max-width:700px){
+  .main-area{ margin-left:0 !important; padding-top:calc(66px + var(--safe-top)); padding-left:calc(16px + var(--safe-left)); padding-right:calc(16px + var(--safe-right)); }
+  .app-shell:not(.sidebar-closed) .sidebar-scrim{ display:block; opacity:1; }
+  .app-shell.sidebar-closed .sidebar-scrim{ display:none; }
+}
+.main-area .wrap{ margin:0 auto; }
+
+/* Pill rides the sidebar edge: when the sidebar closes it returns to the corner.
+   (The pill sits outside .app-shell, so the rule above could never match it.) */
+body.sb-closed .sidebar-toggle{ left:16px; }
+@media (max-width:700px){ body.sb-closed .sidebar-toggle{ left:calc(16px + var(--safe-left)); } }
+
+/* ---- Independent scrolling ----------------------------------------
+   The page itself never scrolls any more: the shell is exactly one
+   screen tall and only .main-area scrolls inside it. That way the
+   sidebar (and the Menu pill) stay exactly where they are no matter
+   how far down the content goes. */
+html,body{ height:100%; overflow:hidden; }
+.app-shell{ height:100vh; height:100dvh; min-height:0; overflow:hidden; }
+.main-area{
+  height:100vh; height:100dvh;
+  overflow-y:auto; overflow-x:hidden;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;
+}
+
+/* ---- Sidebar (flat, 2D) --------------------------------------------
+   A simple flat panel: no perspective/tilt, no raised-button shadows —
+   just a solid background, a thin border, and flat colour changes on
+   hover/active/current-page state. */
+.app-shell{ perspective:none; }
+.sidebar{
+  transform:translateX(0);
+  background:#FFF9E8;
+  border-right:1px solid rgba(120,90,20,0.16);
+  box-shadow:none;
+}
+.app-shell.sidebar-closed .sidebar{
+  transform:translateX(-104%);
+  box-shadow:none;
+}
+
+.sidebar-account,
+.sidebar-nav a,
+.sidebar-footer a{
+  transition:background .15s ease, color .15s ease;
+}
+.sidebar-account{
+  background:#FFFFFF;
+  border:1px solid rgba(120,90,20,0.14);
+}
+.sidebar-account:hover{ background:#FBF2D8; }
+.sidebar-account:active{ background:#F3E6C0; }
+
+.sidebar-nav{ gap:7px; }
+.sidebar-nav a{
+  background:transparent;
+}
+.sidebar-nav a:hover{
+  background:rgba(120,90,20,0.07);
+}
+.sidebar-nav a:active{ background:rgba(120,90,20,0.13); }
+.sidebar-nav a.active{
+  background:transparent;  /* same as every other sidebar button, per request */
+}
+
+.sidebar-footer a{
+  background:transparent;
+}
+.sidebar-footer a:hover{ background:rgba(120,90,20,0.07); }
+.sidebar-footer a:active{ background:rgba(120,90,20,0.13); }
+.sidebar-footer a.active{
+  background:transparent;  /* same as every other sidebar button, per request */
+}
+.sidebar-recent a:hover{ background:rgba(120,90,20,0.06); }
+.sidebar-recent a{ transition:background .15s ease; }
+
+/* ---- Menu tab ------------------------------------------------------
+   Icon only, hinged onto the sidebar's right edge. It lives inside the
+   sidebar, so it moves, swings and slides with it (and stays visible at
+   the screen edge when the sidebar is closed). */
+.app-shell .sidebar .sidebar-toggle{
+  position:absolute !important; left:auto !important; right:-28px !important;
+  top:calc(20px + var(--safe-top)) !important;
+  z-index:2; width:28px; height:46px; padding:0; gap:0;
+  border:none; border-radius:0 14px 14px 0;
+  background:linear-gradient(100deg, #F3E2B0 0%, #FFFFFF 75%);
+  box-shadow:0 1px 0 #fff inset, 3px 0 0 rgba(160,120,40,0.22), 8px 6px 14px -6px rgba(90,65,10,0.40);
+  color:var(--ink); font-size:15px;
+  display:flex; align-items:center; justify-content:center;
+  transition:transform .16s cubic-bezier(.2,.8,.3,1.1), box-shadow .16s ease;
+}
+.app-shell .sidebar .sidebar-toggle .arrow{ font-size:15px; }
+.app-shell .sidebar .sidebar-toggle:hover{ transform:translateX(3px); box-shadow:0 1px 0 #fff inset, 3px 0 0 rgba(160,120,40,0.22), 12px 8px 16px -6px rgba(90,65,10,0.45); }
+.app-shell .sidebar .sidebar-toggle:active{ transform:translateX(1px) scale(0.96); }
+
+
+/* =================== Lesson plan page =================== */
+:root{ --plan:#6C5CE7; --plan-soft:#EFEBFF; --ok:#2F9E6B; --ok-soft:#E4F5EC; }
+.wrap{ max-width:880px; }
+.page-head{ padding:26px 24px 24px; }
+.page-head h1{ font-size:30px; }
+.head-actions{ justify-content:flex-start; }
+#pl-new-btn{ padding:12px 26px; font-size:15px; }
+
+.pl-tabs{ display:flex; gap:8px; margin:0 0 16px; flex-wrap:wrap; }
+.pl-tab{
+  font-family:'JetBrains Mono',monospace; font-size:12.5px; font-weight:600; padding:9px 16px; border-radius:999px;
+  border:1.5px solid rgba(120,90,20,0.25); background:#fff; color:var(--ink); cursor:pointer;
+}
+.pl-tab.on{ background:linear-gradient(140deg,var(--gold-deep),var(--gold)); color:#fff; border-color:transparent; }
+.pl-tab .ct{ opacity:.75; margin-left:5px; }
+
+.pl-note{
+  background:#fff; border:1px solid var(--panel-border); border-radius:14px; padding:18px 20px; font-size:14.5px; color:var(--muted); margin:0 0 14px;
+}
+.pl-note.warn{ background:#FFF6E3; border-color:#F0D49A; color:#7a5a14; }
+.pl-note.err{ background:#FBEDE9; border-color:#EFC3B8; color:#8c3320; }
+.pl-note button{ margin-left:8px; }
+
+.btn-small{
+  font-family:'Source Serif 4',serif; font-size:13px; font-weight:600; background:#fff; color:var(--ink);
+  border:1.5px solid rgba(120,90,20,0.35); border-radius:999px; padding:7px 14px; cursor:pointer; white-space:nowrap;
+  transition:background .15s ease, transform .15s ease;
+}
+.btn-small:hover{ background:#FFF7E0; transform:translateY(-1px); }
+.btn-small:disabled{ opacity:.5; cursor:default; transform:none; }
+.btn-small.primary{ background:linear-gradient(140deg,var(--gold-deep),var(--gold)); color:#fff; border-color:transparent; }
+.btn-small.danger{ color:#a8402c; border-color:rgba(168,64,44,0.35); }
+.btn-small.danger:hover{ background:#FBEDE9; }
+.btn-small.ghost{ border-color:transparent; background:transparent; text-decoration:underline; padding:7px 8px; }
+
+/* ---------- lists ---------- */
+.summary-row .r-icon.plan{ background:linear-gradient(140deg,#5646d6,#8b7df0); }
+.summary-row .r-icon.mat{ background:linear-gradient(140deg,var(--sage),#6fb7c9); }
+.summary-row .r-date.ok{ background:var(--ok-soft); color:#1c6d49; }
+.summary-row .r-name small{ display:block; font-weight:400; color:var(--muted); font-size:12px; margin-top:2px; overflow:hidden; text-overflow:ellipsis; }
+.row-actions{ display:flex; gap:6px; flex-shrink:0; }
+
+/* ---------- form ---------- */
+.pl-card{
+  background:linear-gradient(160deg,#FFFFFF 0%,#FFFCF3 100%); border:1px solid rgba(0,0,0,0.05); border-radius:16px;
+  padding:20px 22px; margin:0 0 16px; box-shadow:0 1px 0 rgba(255,255,255,0.7) inset, 0 10px 22px -14px rgba(120,90,20,0.20);
+}
+.pl-card h2{ font-size:16px; margin:0 0 4px; }
+.pl-card .hint{ font-size:12.5px; color:var(--muted); margin:0 0 12px; line-height:1.5; }
+.fld{ display:block; margin:0 0 14px; }
+.fld > span{ display:block; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:.04em; color:var(--muted); margin:0 0 6px; text-transform:uppercase; }
+.fld input[type=text], .fld input[type=date], .fld input[type=time], .fld select, .fld textarea{
+  width:100%; font:15px 'Source Serif 4',Georgia,serif; color:var(--ink); background:#fff;
+  border:1.5px solid rgba(120,90,20,0.25); border-radius:12px; padding:10px 12px; outline:none;
+}
+.fld textarea{ min-height:120px; resize:vertical; line-height:1.5; }
+.fld input:focus, .fld select:focus, .fld textarea:focus{ border-color:var(--gold-deep); box-shadow:0 0 0 3px rgba(240,185,77,0.25); }
+.grid2{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+@media (max-width:560px){ .grid2{ grid-template-columns:1fr; } }
+.seg{ display:flex; gap:6px; flex-wrap:wrap; margin:0 0 14px; }
+.seg button{
+  font-family:'JetBrains Mono',monospace; font-size:12px; font-weight:600; padding:8px 13px; border-radius:999px;
+  border:1.5px solid rgba(120,90,20,0.25); background:#fff; color:var(--ink); cursor:pointer;
+}
+.seg button.on{ background:var(--ink); color:#fff; border-color:var(--ink); }
+.days{ display:flex; gap:6px; flex-wrap:wrap; }
+.days label{
+  width:40px; height:40px; border-radius:50%; border:1.5px solid rgba(120,90,20,0.25); background:#fff; display:flex; align-items:center; justify-content:center;
+  font-family:'JetBrains Mono',monospace; font-size:11.5px; font-weight:600; cursor:pointer; user-select:none;
+}
+.days input{ display:none; }
+.days label.on{ background:var(--plan); color:#fff; border-color:var(--plan); }
+.drop{
+  border:2px dashed rgba(120,90,20,0.35); border-radius:14px; padding:26px 16px; text-align:center; color:var(--muted); cursor:pointer; font-size:14px;
+  background:#FFFDF6; transition:background .15s ease, border-color .15s ease;
+}
+.drop:hover, .drop.over{ background:#FFF7E0; border-color:var(--gold-deep); }
+.drop.has{ border-style:solid; color:var(--ink); }
+.drop b{ display:block; font-size:15px; margin-bottom:3px; }
+.pick{ display:flex; flex-direction:column; gap:8px; }
+.pick label{ display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1.5px solid rgba(120,90,20,0.22); border-radius:12px; background:#fff; cursor:pointer; font-size:14px; }
+.pick label.on{ border-color:var(--gold-deep); background:#FFF7E0; }
+.pick small{ display:block; color:var(--muted); font-size:12px; }
+
+.prog{ margin:14px 0 0; }
+.prog .bar{ height:8px; border-radius:99px; background:rgba(120,90,20,0.12); overflow:hidden; }
+.prog .bar i{ display:block; height:100%; width:0; background:linear-gradient(90deg,var(--gold-deep),var(--gold)); transition:width .4s ease; }
+.prog .msg{ font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--muted); margin-top:8px; }
+
+/* ---------- plan detail ---------- */
+.ph-goal{ font-size:15px; line-height:1.55; color:#4c4836; margin:6px 0 10px; }
+.ph-objs{ margin:0 0 12px; padding-left:20px; font-size:14px; line-height:1.55; }
+.ph-stats{ display:flex; gap:10px; flex-wrap:wrap; margin:10px 0 12px; }
+.stat{ background:#FFF7E0; border-radius:12px; padding:8px 12px; font-family:'JetBrains Mono',monospace; font-size:11.5px; color:var(--ink); }
+.stat b{ display:block; font-size:17px; font-family:'Source Serif 4',serif; }
+.meter{ height:10px; border-radius:99px; background:rgba(120,90,20,0.12); overflow:hidden; margin:4px 0 12px; }
+.meter i{ display:block; height:100%; background:linear-gradient(90deg,var(--ok),#6fd1a1); }
+.ph-actions{ display:flex; gap:8px; flex-wrap:wrap; }
+.resched{ margin-top:14px; padding-top:14px; border-top:1px dashed rgba(120,90,20,0.3); }
+
+.ls-card{
+  position:relative; background:#fff; border:1px solid var(--panel-border); border-radius:16px; padding:16px 18px 14px; margin:0 0 12px;
+  box-shadow:0 8px 18px -14px rgba(120,90,20,0.35);
+}
+.ls-card.doing{ border-color:#C9BFFA; }
+.ls-card.done{ background:#F6FBF8; border-color:#BFE3D0; }
+.ls-top{ display:flex; gap:12px; align-items:flex-start; }
+.ls-num{
+  width:34px; height:34px; border-radius:11px; flex-shrink:0; background:linear-gradient(140deg,#5646d6,#8b7df0); color:#fff;
+  display:flex; align-items:center; justify-content:center; font-family:'JetBrains Mono',monospace; font-weight:700; font-size:14px;
+}
+.ls-card.done .ls-num{ background:linear-gradient(140deg,var(--ok),#6fd1a1); }
+.ls-main{ flex:1; min-width:0; }
+.ls-title{ font-size:16.5px; font-weight:600; line-height:1.3; }
+.ls-sum{ font-size:13.5px; color:var(--muted); margin-top:3px; line-height:1.45; }
+.chip{ font-family:'JetBrains Mono',monospace; font-size:10.5px; padding:3px 9px; border-radius:999px; background:rgba(240,185,77,0.18); white-space:nowrap; }
+.chip.doing{ background:var(--plan-soft); color:#4636b8; }
+.chip.done{ background:var(--ok-soft); color:#1c6d49; }
+.ls-objs{ list-style:none; margin:12px 0 10px; padding:0; }
+.ls-objs li{ margin:0 0 6px; }
+.ls-objs label{ display:flex; gap:10px; align-items:flex-start; font-size:14.5px; line-height:1.45; cursor:pointer; }
+.ls-objs input{ margin-top:4px; width:17px; height:17px; accent-color:var(--ok); flex-shrink:0; }
+.ls-objs li.cov label{ color:#1c6d49; }
+.ls-meta{ display:flex; gap:10px 16px; flex-wrap:wrap; align-items:center; font-size:12.5px; color:var(--muted); margin:6px 0 12px; }
+.ls-meta input[type=date]{ font:12.5px 'JetBrains Mono',monospace; border:1.5px solid rgba(120,90,20,0.25); border-radius:9px; padding:4px 8px; background:#fff; color:var(--ink); }
+.ls-meta a{ color:var(--plan); cursor:pointer; text-decoration:underline; }
+.ls-actions{ display:flex; gap:8px; flex-wrap:wrap; }
+.ls-edit .fld{ margin-bottom:10px; }
+
+/* ---------- material viewer ---------- */
+.mv-meta{ font-size:13px; color:var(--muted); margin:0 0 12px; }
+details.mv{ background:#fff; border:1px solid var(--panel-border); border-radius:12px; margin:0 0 8px; overflow:hidden; }
+details.mv.hl{ border-color:#C9BFFA; background:#FBFAFF; }
+details.mv > summary{ cursor:pointer; padding:11px 14px; font-size:13.5px; font-weight:600; list-style:none; display:flex; gap:10px; align-items:baseline; }
+details.mv > summary::-webkit-details-marker{ display:none; }
+details.mv > summary .lb{ font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--plan); flex-shrink:0; }
+details.mv > summary .hd{ font-weight:400; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.mv-text{ padding:2px 16px 14px; font-size:14px; line-height:1.65; white-space:pre-wrap; word-break:break-word; }
+.mv-text .h{ display:block; font-weight:700; margin-top:8px; }
+
+</style>
+</head>
+<body>
+<div class="ambient-halo"></div>
+
+<div class="app-shell" id="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <button class="sidebar-toggle" id="sidebar-toggle" title="Menu" aria-label="Menu"><span class="arrow">☰</span></button>
+    <a class="sidebar-brand" href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><img class="brand-mark" src="%%CL_ICON_SM%%" alt="" aria-hidden="true" draggable="false" style="width:34px;height:34px;flex-shrink:0;display:block;border-radius:8px;">Chalkline</a>
+
+    <nav class="sidebar-nav">
+      <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+    </nav>
+
+    <div class="sidebar-recent" aria-hidden="true"></div>
+
+    <div class="sidebar-footer">
+      <a href="#" onclick="parent.postMessage({openSettings:true},'*');return false;"><span class="ic">⚙️</span>Settings</a>
+    </div>
+  </aside>
+  
+  <div class="sidebar-scrim" id="sidebar-scrim"></div>
+
+  <div class="main-area">
+  <div class="wrap">
+  <div class="page-head">
+    <div>
+      <a href="#" class="back-link" id="pl-back"><span class="back-arrow" aria-hidden="true">&larr;</span> Back to <span id="pl-back-name">Dashboard</span></a>
+      <h1 id="pl-title">📅 Lesson plans</h1>
+      <p id="pl-sub">Upload your material or describe a topic and Chalkline plans the lessons, sets the objectives and puts them in your calendar.</p>
+    </div>
+    <div class="head-actions" id="pl-actions"></div>
+  </div>
+
+  <div id="pl-content"><div class="empty-hint">Loading…</div></div>
+  </div>
+</div>
+</div>
+
+<script>
+/* =====================================================================
+   Chalkline lesson plans
+   Two kinds of record, both synced to the cloud like every other item:
+     material:<sub>:<id>  the text you uploaded / pasted / described, split into numbered sections
+     plan:<sub>:<id>      objectives + ordered lessons (each points at its sections), schedule, progress
+   ===================================================================== */
+const WORKER_URL = "https://api.takundamambudzi02.workers.dev";
+const NS = 'chalkline:';
+const MAX_PAGES = 400, MAX_CHARS = 1200000, CHUNK_TARGET = 3200, LESSON_SRC_MAX = 15000;
+const DAY_LETTERS = ['S','M','T','W','T','F','S'];
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const rid = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const jparse = s => { try{ return JSON.parse(s); }catch(e){ return null; } };
+const toInt = v => { const n = parseInt(v, 10); return isFinite(n) ? n : 0; };
+
+(function(){
+  const shell = $('app-shell'), scrim = $('sidebar-scrim');
+  const close = () => { shell.classList.add('sidebar-closed'); document.body.classList.add('sb-closed'); };
+  const open = () => { shell.classList.remove('sidebar-closed'); document.body.classList.remove('sb-closed'); };
+  $('sidebar-toggle').addEventListener('click', () => shell.classList.contains('sidebar-closed') ? open() : close());
+  scrim.addEventListener('click', close);
+  if(window.innerWidth <= 700) close();
+})();
+
+/* ---------------- storage (same keys + overflow store the shell syncs) ---------------- */
+const ov = (function(){
+  let dbp = null;
+  function db(){ if(!dbp) dbp = new Promise((res, rej) => { try{ const r = indexedDB.open('chalkline_overflow', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }catch(e){ rej(e); } }); return dbp; }
+  function tx(mode, fn){ return db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); })); }
+  return {
+    get: k => tx('readonly', s => s.get(k)).then(v => v === undefined ? null : v).catch(() => null),
+    set: (k, v) => tx('readwrite', s => s.put(v, k)).then(() => true).catch(() => false),
+    del: k => tx('readwrite', s => s.delete(k)).then(() => true).catch(() => false),
+    keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
+  };
+})();
+const store = {
+  async get(key){ const f = NS + key; const v = localStorage.getItem(f); return v !== null ? v : await ov.get(f); },
+  async set(key, val){
+    const f = NS + key;
+    if(/^material:/.test(key) || val.length > 200000){ if(await ov.set(f, val)){ try{ localStorage.removeItem(f); }catch(e){} return true; } }
+    try{ localStorage.setItem(f, val); ov.del(f); return true; }
+    catch(e){ if(await ov.set(f, val)){ try{ localStorage.removeItem(f); }catch(_){} return true; } return false; }
+  },
+  async del(key){ const f = NS + key; try{ localStorage.removeItem(f); }catch(e){} await ov.del(f); },
+  async list(prefix){
+    const f = NS + prefix, out = new Set();
+    for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k && k.startsWith(f)) out.add(k.slice(NS.length)); }
+    for(const k of await ov.keys()){ if(typeof k === 'string' && k.startsWith(f)) out.add(k.slice(NS.length)); }
+    return Array.from(out);
+  }
+};
+function syncSoon(){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
+
+/* ---------------- state ---------------- */
+let user = null, sub = null;
+const S = {
+  view:'list', tab:'plans', subject:'', planId:null, matId:null, range:null,
+  plans:[], mats:[], courses:[], exams:{}, editing:null, resched:false,
+  busy:false, src:'pdf', file:null, pickMat:null, pending:null, loaded:false, authSeen:false
+};
+
+/* ---------------- dates ---------------- */
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+function parseYmd(s){ const p = String(s || '').split('-').map(Number); return p.length === 3 && p[0] ? new Date(p[0], p[1] - 1, p[2]) : null; }
+function fmtDate(s){ const d = parseYmd(s); return d ? d.toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' }) : ''; }
+function todayStr(){ return ymd(new Date()); }
+
+/* ---------------- AI ---------------- */
+function authHeaders(){
+  const h = { 'Content-Type':'application/json' };
+  try{ const s = JSON.parse(localStorage.getItem('chalkline_session') || 'null'); if(s && s.token) h.Authorization = 'Bearer ' + s.token; }catch(e){}
+  return h;
+}
+async function postJSON(path, body){
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 110000);
+  let r, raw = '';
+  try{ r = await fetch(WORKER_URL + path, { method:'POST', headers:authHeaders(), body:JSON.stringify(body), signal:ac.signal }); raw = await r.text(); }
+  catch(e){ throw new Error(e && e.name === 'AbortError' ? 'timed out' : 'network error'); }
+  finally{ clearTimeout(to); }
+  if(r.status === 402){
+    try{ parent.postMessage({ showPaywall:true, reason:'limit' }, '*'); }catch(e){}
+    const er = new Error('You have reached your AI limit on this plan.'); er.paywall = true; throw er;
+  }
+  const d = jparse(raw);
+  if(!r.ok) throw new Error('HTTP ' + r.status + (d && d.error ? ': ' + String(d.error.message || d.error).slice(0, 120) : ''));
+  return d;
+}
+async function callAI(system, user, maxTokens, validate){
+  const errs = [];
+  const pickOA = d => d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+  const providers = [
+    ['Gemini', () => postJSON('/gemini', { system_instruction:{ parts:[{ text:system }] }, contents:[{ role:'user', parts:[{ text:user }] }], generationConfig:{ maxOutputTokens:maxTokens, thinkingConfig:{ thinkingLevel:'low' } } })
+      .then(d => d && d.candidates && d.candidates[0] && d.candidates[0].content && (d.candidates[0].content.parts || []).map(x => x.text || '').join(''))],
+    ['Groq', () => postJSON('/groq', { model:'openai/gpt-oss-120b', max_tokens:maxTokens, messages:[{ role:'system', content:system }, { role:'user', content:user }] }).then(pickOA)],
+    ['Apinex', () => postJSON('/apinex', { max_tokens:maxTokens, messages:[{ role:'system', content:system }, { role:'user', content:user }] }).then(pickOA)]
+  ];
+  for(const p of providers){
+    try{
+      const t = String((await p[1]()) || '').trim();
+      if(!t) throw new Error('empty reply');
+      return validate ? validate(t) : t;
+    }catch(e){
+      if(e && e.paywall) throw e;
+      errs.push(p[0] + ': ' + ((e && e.message) || e));
+    }
+  }
+  throw new Error('The AI could not be reached (' + errs.join(' | ') + ')');
+}
+function extractJSON(t){
+  const i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if(i < 0 || j < i) throw new Error('no JSON in the reply');
+  let s = t.slice(i, j + 1);
+  try{ return JSON.parse(s); }
+  catch(e){ s = s.replace(/,\s*([}\]])/g, '$1'); return JSON.parse(s); }
+}
+
+/* ---------------- reading material ---------------- */
+let pdfLibP = null;
+function loadPdfJs(){
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if(pdfLibP) return pdfLibP;
+  pdfLibP = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => { try{ window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; }catch(e){} res(window.pdfjsLib); };
+    s.onerror = () => { pdfLibP = null; rej(new Error('The PDF reader could not load. Check your connection and try again.')); };
+    document.head.appendChild(s);
+  });
+  return pdfLibP;
+}
+// One PDF page -> text with line breaks; lines set in clearly larger type become "## headings".
+function pageToText(items){
+  const lines = []; let cur = null, lastY = null;
+  const push = () => { if(cur && cur.t.trim()) lines.push({ t:cur.t.replace(/\s+/g, ' ').trim(), s:cur.s }); cur = null; };
+  for(const it of items){
+    if(!it || typeof it.str !== 'string') continue;
+    const y = it.transform ? it.transform[5] : 0, sz = Math.abs(it.height || (it.transform && it.transform[3]) || 0);
+    if(cur && lastY !== null && Math.abs(y - lastY) > Math.max(2, (cur.s || sz) * 0.5)) push();
+    if(!cur) cur = { t:'', s:0 };
+    cur.t += it.str; if(it.str.trim()) cur.s = Math.max(cur.s, sz); lastY = y;
+    if(it.hasEOL) push();
+  }
+  push();
+  const sizes = [];
+  lines.forEach(l => { for(let k = 0; k < Math.min(l.t.length, 200); k += 10) sizes.push(l.s); });
+  sizes.sort((a, b) => a - b);
+  const med = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
+  return lines.map(l => ((med && l.s >= med * 1.18 && l.t.length >= 3 && l.t.length <= 100 && !/^\d+$/.test(l.t)) ? '## ' : '') + l.t).join('\n');
+}
+async function extractPdf(file, onProgress){
+  const lib = await loadPdfJs();
+  const pdf = await lib.getDocument({ data:await file.arrayBuffer() }).promise;
+  const total = Math.min(pdf.numPages, MAX_PAGES), pages = [];
+  let chars = 0, thin = 0, truncated = pdf.numPages > MAX_PAGES;
+  for(let i = 1; i <= total; i++){
+    const page = await pdf.getPage(i);
+    let txt = '';
+    try{ txt = pageToText((await page.getTextContent()).items); }catch(e){}
+    try{ page.cleanup(); }catch(e){}
+    if(chars + txt.length > MAX_CHARS){ txt = txt.slice(0, Math.max(0, MAX_CHARS - chars)); truncated = true; }
+    if(txt.replace(/\s/g, '').length < 40) thin++;
+    chars += txt.length; pages.push(txt);
+    if(onProgress) onProgress(i, total);
+    if(chars >= MAX_CHARS){ truncated = true; break; }
+  }
+  try{ pdf.destroy(); }catch(e){}
+  return { pages, chars, pageCount:pdf.numPages, thin, truncated };
+}
+function hardSplit(line){
+  const out = [];
+  while(line.length > CHUNK_TARGET){
+    let k = line.lastIndexOf(' ', CHUNK_TARGET); if(k < CHUNK_TARGET / 2) k = CHUNK_TARGET;
+    out.push(line.slice(0, k)); line = line.slice(k).trim();
+  }
+  if(line) out.push(line);
+  return out;
+}
+function headsOf(t){
+  const h = [];
+  t.split('\n').forEach(l => { if(l.startsWith('## ')){ const x = clip(l.slice(3), 70); if(x && h.indexOf(x) < 0) h.push(x); } });
+  return h.slice(0, 6);
+}
+function chunksFromPages(pages){
+  const segs = [];
+  pages.forEach((p, i) => {
+    const t = (p || '').trim(); if(!t) return;
+    const pg = i + 1;
+    if(t.length <= CHUNK_TARGET * 1.8){ segs.push({ pg, part:0, text:t }); return; }
+    let acc = '', k = 0;
+    t.split('\n').forEach(l => {
+      hardSplit(l).forEach(piece => {
+        if(acc && acc.length + piece.length > CHUNK_TARGET){ k++; segs.push({ pg, part:k, text:acc }); acc = ''; }
+        acc += (acc ? '\n' : '') + piece;
+      });
+    });
+    if(acc){ k++; segs.push({ pg, part:k, text:acc }); }
+  });
+  const out = []; let buf = [], len = 0;
+  const flush = () => {
+    if(!buf.length) return;
+    const a = buf[0], b = buf[buf.length - 1], text = buf.map(x => x.text).join('\n\n');
+    let label;
+    if(a.pg === b.pg) label = 'Page ' + a.pg + (a.part ? ' (part ' + a.part + (b.part !== a.part ? '–' + b.part : '') + ')' : '');
+    else label = 'Pages ' + a.pg + '–' + b.pg;
+    out.push({ n:out.length + 1, label, text, heads:headsOf(text) });
+    buf = []; len = 0;
+  };
+  segs.forEach(sg => { buf.push(sg); len += sg.text.length; if(len >= CHUNK_TARGET) flush(); });
+  flush();
+  return out;
+}
+function markHeadings(text){
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  return lines.map((raw, i) => {
+    const l = raw.trim();
+    let m = l.match(/^#{1,4}\s+(.+)$/); if(m) return '## ' + m[1].trim();
+    const prevBlank = i === 0 || !lines[i - 1].trim(), nextFull = i + 1 < lines.length && lines[i + 1].trim();
+    if(prevBlank && nextFull && l.length >= 3 && l.length <= 80 && !/[.,;:]$/.test(l)){
+      if(/^(chapter|section|unit|module|lesson|part|topic|week)\b/i.test(l) || /^\d+(\.\d+)*[).]?\s+[A-Z]/.test(l) || (/[A-Z]{4}/.test(l) && l === l.toUpperCase() && !/[a-z]/.test(l))) return '## ' + l;
+    }
+    return raw;
+  }).join('\n');
+}
+function chunksFromText(text){
+  text = markHeadings(String(text || '').slice(0, MAX_CHARS));
+  const paras = text.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
+  const out = []; let buf = [], len = 0;
+  const flush = () => { if(!buf.length) return; const t = buf.join('\n\n'); out.push({ n:out.length + 1, label:'Part ' + (out.length + 1), text:t, heads:headsOf(t) }); buf = []; len = 0; };
+  paras.forEach(p => { hardSplit(p).forEach(piece => { buf.push(piece); len += piece.length; if(len >= CHUNK_TARGET) flush(); }); });
+  flush();
+  return out;
+}
+const matChars = m => (m.chunks || []).reduce((a, c) => a + (c.text || '').length, 0);
+
+/* ---------------- planning ---------------- */
+const DEPTH = { quick:{ per:12000, topic:4 }, standard:{ per:8000, topic:7 }, thorough:{ per:5000, topic:12 } };
+function targetLessons(mat, depth){
+  const d = DEPTH[depth] || DEPTH.standard;
+  if(!mat || mat.kind === 'topic') return d.topic;
+  return Math.max(2, Math.min(30, Math.round(matChars(mat) / d.per)));
+}
+function digest(mat){
+  const N = mat.chunks.length;
+  let per = N <= 40 ? 260 : N <= 100 ? 160 : 90, nh = N <= 100 ? 4 : 2, out = '';
+  for(let tries = 0; tries < 4; tries++){
+    out = mat.chunks.map(c => {
+      const heads = (c.heads || []).slice(0, nh).join(' | ');
+      const lead = c.text.replace(/^## .*$/mg, '').replace(/\s+/g, ' ').trim().slice(0, per);
+      return '[' + c.n + '] ' + c.label + ' (' + c.text.length + ' chars)' + (heads ? ' | headings: ' + heads : '') + ' | starts: "' + lead + '"';
+    }).join('\n');
+    if(out.length <= 60000) break;
+    per = Math.max(30, Math.floor(per / 2)); nh = 1;
+  }
+  return out;
+}
+const PLAN_SYSTEM = "You are Chalkline's curriculum planner. You turn a student's study material, or a topic they describe, into a clear sequence of lessons with concrete learning objectives. Reply with ONLY valid JSON, no markdown fences, no commentary.";
+function buildPlanPrompt(mat, ctx){
+  const who = [];
+  if(user){ if(user.eduLevel) who.push(user.eduLevel); if(user.grade) who.push('grade/year ' + user.grade); if(user.major) who.push('studying ' + user.major); }
+  const T = targetLessons(mat, ctx.depth);
+  let p = 'Course: ' + ctx.subject + '\nPlan title: ' + ctx.title + '\n' + (who.length ? 'Student: ' + who.join(', ') + '\n' : '') + 'Lesson length: about ' + ctx.minutes + ' minutes each.\n\n';
+  const shape = '{"title":"short plan title","goal":"one sentence: what the student will be able to do at the end","objectives":["3 to 6 course-level objectives"],"lessons":[{"title":"max 8 words","summary":"one sentence","objectives":["2 to 4 objectives"],"minutes":45' + (mat.kind === 'topic' ? '' : ',"from":1,"to":3') + '}]}';
+  const rules = '- Every objective is concrete and testable and starts with a verb (Define, Explain, Calculate, Compare, Apply, Solve, Identify, Derive, Interpret, Describe).\n- Lessons are in teaching order and build on each other.\n';
+  if(mat.kind === 'topic'){
+    p += 'There is no source document. The student described what they want to learn:\n"""\n' + mat.chunks[0].text.slice(0, 3000) + '\n"""\n\nDesign about ' + T + ' lessons that take them from the right starting point to the goal.\nRules:\n' + rules + '- Teach standard, accurate content for this topic; match the level the student describes.\n\nJSON shape:\n' + shape;
+  } else {
+    p += 'Source material "' + mat.title + '" has ' + mat.chunks.length + ' numbered sections (about ' + matChars(mat) + ' characters). Digest of every section:\n' + digest(mat) + '\n\nSplit ALL of this material into about ' + T + ' lessons.\nRules:\n- Each lesson covers a contiguous run of sections, "from" to "to" (section numbers). Together the lessons must cover sections 1 to ' + mat.chunks.length + ' exactly once, in order, with no gaps and no overlaps.\n- One lesson should cover no more than about ' + Math.max(2, Math.round(LESSON_SRC_MAX / CHUNK_TARGET)) + ' sections.\n' + rules + '- Base everything on this material; do not add topics that it does not contain. Use its own terms.\n\nJSON shape:\n' + shape;
+  }
+  return p;
+}
+const arr = v => Array.isArray(v) ? v : (typeof v === 'string' && v.trim() ? [v] : []);
+function normalizePlan(raw, mat, ctx){
+  const N = mat && mat.kind !== 'topic' ? mat.chunks.length : 0;
+  let L = arr(raw && raw.lessons).filter(x => x && (x.title || x.name)).map(x => ({
+    title:clip(x.title || x.name, 90), summary:clip(x.summary || '', 240),
+    objs:arr(x.objectives).map(s => clip(typeof s === 'string' ? s : (s && s.text) || '', 200)).filter(Boolean).slice(0, 6),
+    from:toInt(x.from), to:toInt(x.to), minutes:toInt(x.minutes)
+  }));
+  if(!L.length) throw new Error('the AI returned no lessons');
+  if(N){
+    if(L.some(l => !l.from || !l.to)) L.forEach((l, i) => { l.from = Math.floor(i * N / L.length) + 1; l.to = Math.max(l.from, Math.floor((i + 1) * N / L.length)); });
+    L.sort((a, b) => a.from - b.from || a.to - b.to);
+    let next = 1;
+    for(let i = 0; i < L.length; i++){
+      const l = L[i];
+      if(next > N){ L.length = i; break; }
+      l.from = next;
+      let to = Math.max(l.to, l.from);
+      const remaining = L.length - 1 - i, maxTo = N - remaining;
+      if(maxTo >= l.from) to = Math.min(to, maxTo);
+      if(i === L.length - 1) to = N;
+      l.to = Math.min(Math.max(to, l.from), N);
+      next = l.to + 1;
+    }
+    // a lesson whose source is too big for the tutor is split into parts
+    const out = [];
+    L.forEach(l => {
+      const sizes = []; for(let c = l.from; c <= l.to; c++) sizes.push(mat.chunks[c - 1].text.length);
+      const total = sizes.reduce((a, b) => a + b, 0);
+      if(total <= LESSON_SRC_MAX || l.to === l.from){ out.push(l); return; }
+      const k = Math.min(l.to - l.from + 1, Math.ceil(total / LESSON_SRC_MAX));
+      const per = Math.ceil((l.to - l.from + 1) / k);
+      for(let part = 0; part < k; part++){
+        const a = l.from + part * per, b = Math.min(l.to, a + per - 1); if(a > l.to) break;
+        const lo = Math.floor(part * l.objs.length / k), hi = Math.floor((part + 1) * l.objs.length / k);
+        const objs = l.objs.slice(lo, Math.max(hi, lo + 1));
+        out.push({ title:clip(l.title, 78) + ' (part ' + (part + 1) + ')', summary:l.summary, objs:objs.length ? objs : ['Work through ' + mat.chunks[a - 1].label], from:a, to:b, minutes:l.minutes });
+      }
+    });
+    L = out;
+  }
+  const lessons = L.map((l, i) => {
+    const id = 'l' + (i + 1);
+    const objs = (l.objs.length ? l.objs : ['Understand: ' + l.title]).map((t, k) => ({ id:id + 'o' + (k + 1), text:t }));
+    return {
+      id, n:i + 1, title:l.title, summary:l.summary, objectives:objs,
+      sources:N ? [{ materialId:mat.id, from:l.from, to:l.to }] : [],
+      minutes:Math.max(15, Math.min(180, l.minutes || ctx.minutes)), date:'', time:'18:00',
+      status:'todo', covered:[], boardId:null, doneAt:null
+    };
+  });
+  let objectives = arr(raw && raw.objectives).map(s => clip(typeof s === 'string' ? s : (s && s.text) || '', 220)).filter(Boolean).slice(0, 8);
+  if(!objectives.length) objectives = lessons.slice(0, 6).map(l => 'Master: ' + l.title);
+  return { title:clip((raw && raw.title) || ctx.title, 90), goal:clip((raw && raw.goal) || '', 300), objectives, lessons };
+}
+function fallbackPlan(mat, ctx){
+  const N = mat.chunks.length, T = Math.max(1, Math.min(N, targetLessons(mat, ctx.depth)));
+  const L = [];
+  for(let i = 0; i < T; i++){
+    const a = Math.floor(i * N / T) + 1, b = Math.max(a, Math.floor((i + 1) * N / T));
+    const heads = []; for(let c = a; c <= b; c++) (mat.chunks[c - 1].heads || []).forEach(h => { if(heads.indexOf(h) < 0) heads.push(h); });
+    const title = heads[0] || (mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label.replace(/^Pages? /, '') : ''));
+    L.push({ title:clip(title, 80), summary:'Covers ' + mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label : '') + '.',
+      objectives:(heads.length ? heads.slice(0, 3).map(h => 'Explain the key ideas of: ' + h) : ['Read and summarise ' + mat.chunks[a - 1].label + (b > a ? ' to ' + mat.chunks[b - 1].label : '')]), from:a, to:b, minutes:ctx.minutes });
+  }
+  return normalizePlan({ title:ctx.title, goal:'Work through "' + mat.title + '" from start to finish.', objectives:[], lessons:L }, mat, ctx);
+}
+async function aiPlan(mat, ctx){
+  const prompt = buildPlanPrompt(mat, ctx);
+  const raw = await callAI(PLAN_SYSTEM, prompt, 9000, t => { const o = extractJSON(t); if(!o || !Array.isArray(o.lessons) || !o.lessons.length) throw new Error('no lessons in the reply'); return o; });
+  return normalizePlan(raw, mat, ctx);
+}
+
+/* ---------------- scheduling ---------------- */
+function scheduleLessons(list, st){
+  const days = st.days && st.days.length ? st.days : [1, 2, 3, 4, 5], perDay = Math.max(1, st.perDay || 1);
+  const d = parseYmd(st.startDate) || new Date(); d.setHours(0, 0, 0, 0);
+  let used = 0;
+  list.forEach(l => {
+    let g = 0;
+    while((!days.includes(d.getDay()) || used >= perDay) && g++ < 800){ d.setDate(d.getDate() + 1); used = 0; }
+    l.date = ymd(d); l.time = st.time || '18:00'; used++;
+  });
+}
+function lastDate(p){ return (p.lessons || []).filter(l => l.date).map(l => l.date).sort().pop() || ''; }
+
+/* ---------------- calendar file (.ics) ---------------- */
+function icsEsc(s){ return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;'); }
+function icsFold(line){ const out = []; while(line.length > 72){ out.push(line.slice(0, 72)); line = ' ' + line.slice(72); } out.push(line); return out.join('\r\n'); }
+function makeIcs(p){
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Chalkline//Lesson plan//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:' + icsEsc(p.title)];
+  const cursor = {}, now = new Date();
+  const stamp = now.getUTCFullYear() + pad(now.getUTCMonth() + 1) + pad(now.getUTCDate()) + 'T' + pad(now.getUTCHours()) + pad(now.getUTCMinutes()) + pad(now.getUTCSeconds()) + 'Z';
+  const f = x => x.getFullYear() + pad(x.getMonth() + 1) + pad(x.getDate()) + 'T' + pad(x.getHours()) + pad(x.getMinutes()) + '00';
+  (p.lessons || []).forEach(l => {
+    if(!l.date || l.status === 'done') return;
+    const d = parseYmd(l.date); if(!d) return;
+    const tm = String(l.time || '18:00').split(':').map(Number);
+    let start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), tm[0] || 0, tm[1] || 0);
+    if(cursor[l.date]) start = new Date(cursor[l.date]);
+    const end = new Date(start.getTime() + (l.minutes || 45) * 60000);
+    cursor[l.date] = end.getTime() + 10 * 60000;
+    const desc = (l.summary ? l.summary + '\n\n' : '') + 'Objectives:\n' + (l.objectives || []).map(o => '- ' + o.text).join('\n');
+    [ 'BEGIN:VEVENT', 'UID:' + p.id + '-' + l.id + '@chalkline', 'DTSTAMP:' + stamp, 'DTSTART:' + f(start), 'DTEND:' + f(end),
+      'SUMMARY:' + icsEsc('Lesson ' + l.n + ': ' + l.title + ' (' + p.subject + ')'), 'DESCRIPTION:' + icsEsc(desc),
+      'BEGIN:VALARM', 'TRIGGER:-PT10M', 'ACTION:DISPLAY', 'DESCRIPTION:Lesson starting', 'END:VALARM', 'END:VEVENT' ].forEach(x => L.push(x));
+  });
+  L.push('END:VCALENDAR');
+  return L.map(icsFold).join('\r\n');
+}
+function downloadIcs(p){
+  const n = (p.lessons || []).filter(l => l.date && l.status !== 'done').length;
+  if(!n){ alert('There are no unfinished, scheduled lessons to add.'); return; }
+  const blob = new Blob([makeIcs(p)], { type:'text/calendar;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'Chalkline-' + (p.title || 'plan').replace(/[^A-Za-z0-9 _.-]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40) + '.ics';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+
+/* ---------------- data ---------------- */
+async function loadKind(kind){
+  const out = [];
+  for(const k of await store.list(kind + ':' + sub + ':')){
+    const o = jparse(await store.get(k));
+    if(o && o.id) out.push(o);
+  }
+  out.sort((a, b) => (b.updatedAt || b.savedAt || b.createdAt || 0) - (a.updatedAt || a.savedAt || a.createdAt || 0));
+  return out;
+}
+async function loadAll(){
+  if(!sub){ S.plans = []; S.mats = []; S.courses = []; S.exams = {}; return; }
+  S.plans = await loadKind('plan'); S.mats = await loadKind('material');
+  const cs = jparse(await store.get('courses:' + sub));
+  S.courses = Array.isArray(cs) ? cs.filter(x => typeof x === 'string' && x !== 'Unsorted') : [];
+  S.plans.concat(S.mats).forEach(x => { if(x.subject && x.subject !== 'Unsorted' && S.courses.indexOf(x.subject) < 0) S.courses.push(x.subject); });
+  if(S.subject && S.courses.indexOf(S.subject) < 0) S.courses.push(S.subject);
+  S.exams = jparse(await store.get('exam:' + sub)) || {};
+}
+async function savePlan(p){
+  p.updatedAt = Date.now();
+  await store.set('plan:' + sub + ':' + p.id, JSON.stringify(p));
+  const i = S.plans.findIndex(x => x.id === p.id); if(i >= 0) S.plans[i] = p; else S.plans.unshift(p);
+  syncSoon();
+}
+async function saveMat(m){
+  m.savedAt = Date.now();
+  await store.set('material:' + sub + ':' + m.id, JSON.stringify(m));
+  const i = S.mats.findIndex(x => x.id === m.id); if(i >= 0) S.mats[i] = m; else S.mats.unshift(m);
+  syncSoon();
+}
+async function ensureCourse(name){
+  if(!name || name === 'Unsorted') return;
+  const cs = jparse(await store.get('courses:' + sub));
+  const list = Array.isArray(cs) ? cs : [];
+  if(list.indexOf(name) < 0){ list.push(name); await store.set('courses:' + sub, JSON.stringify(list)); syncSoon(); }
+  if(S.courses.indexOf(name) < 0) S.courses.push(name);
+}
+const curPlan = () => S.plans.find(p => p.id === S.planId) || null;
+const curMat = () => S.mats.find(m => m.id === S.matId) || null;
+function remember(){ try{ parent.postMessage({ chalklineHistoryFilter:true, page:'plan', subject:S.subject || null }, '*'); }catch(e){} }
+
+/* ---------------- helpers for the views ---------------- */
+function rangeLabel(m, a, b){
+  const A = m && m.chunks && m.chunks[a - 1], B = m && m.chunks && m.chunks[b - 1];
+  if(!A || !B) return '';
+  if(a === b) return A.label;
+  const pa = A.label.match(/^Pages? (\d+)/), pb = B.label.match(/^Pages? (?:\d+–)?(\d+)/);
+  if(pa && pb) return 'Pages ' + pa[1] + '–' + pb[1];
+  return 'Sections ' + a + '–' + b;
+}
+function fmtBytes(n){ return n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1024 / 1024).toFixed(1) + ' MB'; }
+function statusChip(l){
+  if(l.status === 'done') return '<span class="chip done">Done ✓</span>';
+  if(l.date && l.date < todayStr()) return '<span class="chip" style="background:#FBEDE9;color:#a8402c">Overdue</span>';
+  if(l.status === 'doing') return '<span class="chip doing">In progress</span>';
+  return '<span class="chip">Planned</span>';
+}
+function renumber(p){ p.lessons.forEach((l, i) => { l.n = i + 1; }); }
+function recalc(l){
+  const n = (l.objectives || []).length, c = (l.covered || []).length;
+  if(n && c >= n){ if(l.status !== 'done') l.doneAt = Date.now(); l.status = 'done'; }
+  else if(c > 0 || l.boardId) l.status = 'doing';
+  else l.status = 'todo';
+  if(l.status !== 'done') l.doneAt = null;
+}
+function nextLessonId(p){ return 'l' + (p.lessons.reduce((m, l) => Math.max(m, toInt(String(l.id).slice(1))), 0) + 1); }
+
+/* ---------------- settings fields (new plan + reschedule) ---------------- */
+const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function settingsFields(pfx, st){
+  const days = st.days || [1, 2, 3, 4, 5];
+  return '<div class="grid2"><label class="fld"><span>Start date</span><input type="date" id="' + pfx + '-start" value="' + esc(st.startDate) + '"></label>' +
+    '<label class="fld"><span>Time</span><input type="time" id="' + pfx + '-time" value="' + esc(st.time || '18:00') + '"></label></div>' +
+    '<div class="fld"><span>Study days</span><div class="days" id="' + pfx + '-days">' +
+    DAY_LETTERS.map((L, i) => '<label class="' + (days.includes(i) ? 'on' : '') + '" title="' + DAY_FULL[i] + '"><input type="checkbox" value="' + i + '"' + (days.includes(i) ? ' checked' : '') + '>' + L + '</label>').join('') +
+    '</div></div><label class="fld"><span>Lessons per day</span><select id="' + pfx + '-per">' +
+    [1, 2, 3].map(n => '<option value="' + n + '"' + ((st.perDay || 1) === n ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>';
+}
+function readSettings(pfx){
+  const days = Array.from(document.querySelectorAll('#' + pfx + '-days input:checked')).map(i => +i.value);
+  return { startDate:$(pfx + '-start').value || todayStr(), time:$(pfx + '-time').value || '18:00', days:days.length ? days : [1, 2, 3, 4, 5], perDay:toInt($(pfx + '-per').value) || 1 };
+}
+
+/* ---------------- views ---------------- */
+function signInNote(){
+  return '<div class="pl-note">Sign in to build lesson plans and keep them, with your uploaded material, safe in your cloud account on every device. <button class="btn-small primary" data-act="signin">Sign in</button></div>';
+}
+function planRow(p){
+  const L = p.lessons || [], done = L.filter(l => l.status === 'done').length;
+  const next = L.filter(l => l.status !== 'done' && l.date).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const bits = []; if(!S.subject) bits.push(p.subject); bits.push(done + '/' + L.length + ' lessons done'); if(next) bits.push('next ' + fmtDate(next.date));
+  const all = L.length && done === L.length;
+  return '<div class="summary-row" data-act="openPlan" data-id="' + esc(p.id) + '"><div class="r-icon plan">📅</div><span class="r-name">' + esc(p.title) + '</span><span class="r-file">' + esc(bits.join(' · ')) + '</span>' +
+    (all ? '<span class="r-date ok">done</span>' : '<span class="r-date">' + Math.round(done / Math.max(1, L.length) * 100) + '%</span>') +
+    '<button type="button" class="r-delete" data-act="delPlan" data-id="' + esc(p.id) + '" title="Delete">✕</button></div>';
+}
+function matRow(m){
+  const kind = m.kind === 'pdf' ? '📄' : m.kind === 'topic' ? '💡' : '📋';
+  const bits = []; if(!S.subject) bits.push(m.subject);
+  if(m.kind === 'pdf') bits.push((m.pages || '?') + ' pages'); else if(m.kind === 'topic') bits.push('topic brief'); else bits.push('pasted text');
+  if(m.kind !== 'topic') bits.push(Math.round(matChars(m) / 1000) + 'k characters');
+  const used = S.plans.filter(p => p.materialId === m.id).length; if(used) bits.push(used + (used === 1 ? ' plan' : ' plans'));
+  return '<div class="summary-row" data-act="openMat" data-id="' + esc(m.id) + '"><div class="r-icon mat">' + kind + '</div><span class="r-name">' + esc(m.title) + '</span><span class="r-file">' + esc(bits.join(' · ')) + '</span>' +
+    '<span class="r-date">' + (m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '') + '</span>' +
+    '<button type="button" class="r-delete" data-act="delMat" data-id="' + esc(m.id) + '" title="Delete">✕</button></div>';
+}
+function viewList(){
+  const plans = S.subject ? S.plans.filter(p => p.subject === S.subject) : S.plans;
+  const mats = S.subject ? S.mats.filter(m => m.subject === S.subject) : S.mats;
+  let h = '<div class="pl-tabs"><button class="pl-tab' + (S.tab === 'plans' ? ' on' : '') + '" data-act="tab" data-tab="plans">Plans<span class="ct">' + plans.length + '</span></button>' +
+    '<button class="pl-tab' + (S.tab === 'materials' ? ' on' : '') + '" data-act="tab" data-tab="materials">Saved material<span class="ct">' + mats.length + '</span></button></div>';
+  if(S.tab === 'plans'){
+    if(!plans.length) h += '<div class="empty-state">No lesson plans yet. Upload a PDF, paste notes or describe a topic and Chalkline will plan your lessons.<br><br><button class="btn-primary" data-act="new">✨ Create a plan</button></div>';
+    else h += '<div class="list">' + plans.map(planRow).join('') + '</div>';
+  } else {
+    if(!mats.length) h += '<div class="empty-state">Nothing saved yet. Material you upload or paste when you create a plan is kept here, so Chalkline can come back to it any time.</div>';
+    else h += '<div class="list">' + mats.map(matRow).join('') + '</div>';
+  }
+  return h;
+}
+
+function srcHTML(){
+  if(S.src === 'pdf'){
+    return '<div class="drop' + (S.file ? ' has' : '') + '" id="np-drop" data-act="pickfile">' + (S.file ? '<b>📄 ' + esc(S.file.name) + '</b>' + fmtBytes(S.file.size) + ' · tap to choose a different file' : '<b>Drop a PDF here, or tap to choose</b>Text-based PDFs work best (not scans). Up to ' + MAX_PAGES + ' pages.') + '</div><input type="file" id="np-file" accept="application/pdf,.pdf" hidden>';
+  }
+  if(S.src === 'text'){
+    return '<label class="fld"><span>Paste your notes or chapter text</span><textarea id="np-text" placeholder="Paste the text you are studying from…">' + esc(S.textVal || '') + '</textarea></label>';
+  }
+  if(S.src === 'topic'){
+    return '<label class="fld"><span>What do you want to learn?</span><textarea id="np-topic" placeholder="e.g. Introduction to linear regression for a first-year statistics course. I know basic algebra but no statistics yet.">' + esc(S.topicVal || '') + '</textarea></label>';
+  }
+  const mats = S.subject ? S.mats.filter(m => m.subject === S.subject) : S.mats;
+  if(!mats.length) return '<div class="pl-note" style="margin:0">You have no saved material' + (S.subject ? ' for ' + esc(S.subject) : '') + ' yet. Upload or paste something first.</div>';
+  return '<div class="pick">' + mats.map(m => '<label class="' + (S.pickMat === m.id ? 'on' : '') + '"><input type="radio" name="np-mat" value="' + esc(m.id) + '"' + (S.pickMat === m.id ? ' checked' : '') + '><span>' + esc(m.title) + '<small>' + esc((S.subject ? '' : m.subject + ' · ') + (m.kind === 'pdf' ? (m.pages || '?') + ' pages' : m.kind === 'topic' ? 'topic brief' : 'pasted text')) + '</small></span></label>').join('') + '</div>';
+}
+function viewNew(){
+  const courses = S.courses.slice().sort((a, b) => a.localeCompare(b));
+  const sel = S.subject || (courses.length ? courses[0] : '__new');
+  const st = { startDate:todayStr(), time:'18:00', days:[1, 2, 3, 4, 5], perDay:1 };
+  return '<div class="pl-card"><h2>1 · What are you learning from?</h2><p class="hint">Chalkline reads it, saves it to your course, and plans the lessons from it.</p>' +
+    '<div class="seg" id="np-seg">' + [['pdf', '📄 Upload PDF'], ['text', '📋 Paste text'], ['topic', '💡 Describe a topic'], ['saved', '🗂 Saved material']].map(x => '<button type="button" data-act="src" data-src="' + x[0] + '" class="' + (S.src === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+    '<div id="np-src">' + srcHTML() + '</div></div>' +
+    '<div class="pl-card"><h2>2 · Course and plan</h2>' +
+    '<label class="fld"><span>Course</span><select id="np-course">' + courses.map(c => '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '<option value="__new"' + (sel === '__new' ? ' selected' : '') + '>＋ New course…</option></select></label>' +
+    '<label class="fld" id="np-newcourse-wrap"' + (sel === '__new' ? '' : ' hidden') + '><span>New course name</span><input type="text" id="np-newcourse" placeholder="e.g. Managerial Accounting" autocomplete="off"></label>' +
+    '<label class="fld"><span>Plan title (optional)</span><input type="text" id="np-title" placeholder="e.g. Chapter 3: Cost behaviour" autocomplete="off"></label>' +
+    '<div class="grid2"><label class="fld"><span>How detailed</span><select id="np-depth"><option value="quick">Quick: fewer, broader lessons</option><option value="standard" selected>Standard</option><option value="thorough">Thorough: more, smaller lessons</option></select></label>' +
+    '<label class="fld"><span>Minutes per lesson</span><select id="np-min"><option>30</option><option selected>45</option><option>60</option><option>90</option></select></label></div></div>' +
+    '<div class="pl-card"><h2>3 · Schedule</h2><p class="hint">Lessons are spread over the days you choose and appear in your course calendar.</p>' + settingsFields('np', st) + '</div>' +
+    '<div class="pl-card"><button class="btn-primary" id="np-go" data-act="create">✨ Create my plan</button><div class="prog" id="np-prog" hidden><div class="bar"><i></i></div><div class="msg"></div><div class="fail"></div></div></div>';
+}
+function viewBusy(){
+  return '<div class="pl-card"><h2>' + esc(S.busyTitle || 'Working…') + '</h2><div class="prog" id="np-prog"><div class="bar"><i></i></div><div class="msg"></div><div class="fail"></div></div></div>';
+}
+
+function lessonCard(p, l){
+  if(S.editing === l.id) return lessonEdit(p, l);
+  const m = l.sources && l.sources[0] ? S.mats.find(x => x.id === l.sources[0].materialId) : null;
+  const src = l.sources && l.sources[0] ? l.sources[0] : null;
+  const cov = new Set(l.covered || []);
+  const startLbl = l.status === 'done' ? '↻ Review lesson' : (l.status === 'doing' ? '▶ Continue lesson' : '▶ Start lesson');
+  return '<div class="ls-card ' + esc(l.status) + '" data-lid="' + esc(l.id) + '"><div class="ls-top"><span class="ls-num">' + l.n + '</span><div class="ls-main"><div class="ls-title">' + esc(l.title) + '</div>' + (l.summary ? '<div class="ls-sum">' + esc(l.summary) + '</div>' : '') + '</div>' + statusChip(l) + '</div>' +
+    '<ul class="ls-objs">' + (l.objectives || []).map(o => '<li class="' + (cov.has(o.id) ? 'cov' : '') + '"><label><input type="checkbox" data-act="obj" data-lid="' + esc(l.id) + '" data-oid="' + esc(o.id) + '"' + (cov.has(o.id) ? ' checked' : '') + '><span>' + esc(o.text) + '</span></label></li>').join('') + '</ul>' +
+    '<div class="ls-meta"><span>⏱ ' + (l.minutes || 45) + ' min</span><span>🗓 <input type="date" data-act="date" data-lid="' + esc(l.id) + '" value="' + esc(l.date || '') + '"></span>' +
+    (m && src ? '<span>📖 <a data-act="viewSrc" data-mid="' + esc(m.id) + '" data-from="' + src.from + '" data-to="' + src.to + '">' + esc(rangeLabel(m, src.from, src.to) || 'Source') + '</a></span>' : '') + '</div>' +
+    '<div class="ls-actions"><button class="btn-small primary" data-act="start" data-lid="' + esc(l.id) + '">' + startLbl + '</button>' +
+    '<button class="btn-small" data-act="toggleDone" data-lid="' + esc(l.id) + '">' + (l.status === 'done' ? 'Mark not done' : '✓ Mark done') + '</button>' +
+    '<button class="btn-small ghost" data-act="edit" data-lid="' + esc(l.id) + '">Edit</button></div></div>';
+}
+function lessonEdit(p, l){
+  const i = p.lessons.indexOf(l);
+  return '<div class="ls-card ls-edit" data-lid="' + esc(l.id) + '"><div class="ls-top"><span class="ls-num">' + l.n + '</span><div class="ls-main"><div class="ls-title">Edit lesson</div></div></div>' +
+    '<label class="fld"><span>Title</span><input type="text" id="ed-title" value="' + esc(l.title) + '"></label>' +
+    '<label class="fld"><span>Summary</span><input type="text" id="ed-sum" value="' + esc(l.summary || '') + '"></label>' +
+    '<label class="fld"><span>Objectives (one per line)</span><textarea id="ed-objs">' + esc((l.objectives || []).map(o => o.text).join('\n')) + '</textarea></label>' +
+    '<label class="fld"><span>Minutes</span><input type="text" id="ed-min" inputmode="numeric" value="' + (l.minutes || 45) + '"></label>' +
+    '<div class="ls-actions"><button class="btn-small primary" data-act="saveEdit" data-lid="' + esc(l.id) + '">Save</button><button class="btn-small" data-act="cancelEdit">Cancel</button>' +
+    '<button class="btn-small" data-act="up" data-lid="' + esc(l.id) + '"' + (i === 0 ? ' disabled' : '') + '>↑ Move up</button><button class="btn-small" data-act="down" data-lid="' + esc(l.id) + '"' + (i === p.lessons.length - 1 ? ' disabled' : '') + '>↓ Move down</button>' +
+    '<button class="btn-small danger" data-act="delLesson" data-lid="' + esc(l.id) + '">Delete lesson</button></div></div>';
+}
+function viewPlan(){
+  const p = curPlan();
+  if(!p) return '<div class="pl-note">That plan could not be found. It may have been deleted on another device.</div>';
+  const L = p.lessons || [], done = L.filter(l => l.status === 'done').length, pct = L.length ? Math.round(done / L.length * 100) : 0;
+  const mins = L.reduce((a, l) => a + (l.minutes || 0), 0), last = lastDate(p), exam = S.exams && S.exams[p.subject];
+  let h = '<div class="pl-card">' + (p.goal ? '<div class="ph-goal"><b>Goal:</b> ' + esc(p.goal) + '</div>' : '') +
+    ((p.objectives || []).length ? '<h2>Course objectives</h2><ul class="ph-objs">' + p.objectives.map(o => '<li>' + esc(o) + '</li>').join('') + '</ul>' : '') +
+    '<div class="meter"><i style="width:' + pct + '%"></i></div>' +
+    '<div class="ph-stats"><div class="stat"><b>' + done + '/' + L.length + '</b>lessons done</div><div class="stat"><b>' + (mins >= 60 ? (Math.round(mins / 6) / 10) + ' h' : mins + ' min') + '</b>total study time</div>' + (last ? '<div class="stat"><b>' + esc(fmtDate(last)) + '</b>last lesson</div>' : '') + '</div>';
+  if(exam && last && last > exam) h += '<div class="pl-note warn">Your last lesson (' + esc(fmtDate(last)) + ') is after your exam on ' + esc(fmtDate(exam)) + '. Use <b>Reschedule</b> with more study days or more lessons per day to fit before it.</div>';
+  const m = S.mats.find(x => x.id === p.materialId);
+  h += '<div class="ph-actions"><button class="btn-small primary" data-act="ics">📲 Add to my phone calendar</button><button class="btn-small" data-act="resched">🗓 Reschedule</button>' +
+    (m ? '<button class="btn-small" data-act="openMat" data-id="' + esc(m.id) + '">📖 View material</button>' : '') +
+    '<button class="btn-small" data-act="quiz">🧠 Quiz me</button><button class="btn-small" data-act="replan">↻ Re-plan</button><button class="btn-small danger" data-act="delPlan" data-id="' + esc(p.id) + '">Delete plan</button></div>';
+  if(S.resched) h += '<div class="resched"><p class="hint">Unfinished lessons are spread out again from the date you pick.</p>' + settingsFields('rs', Object.assign({ startDate:todayStr(), time:'18:00', days:[1, 2, 3, 4, 5], perDay:1 }, p.settings || {}, { startDate:todayStr() })) +
+    '<button class="btn-small primary" data-act="applyResched">Apply new dates</button> <button class="btn-small" data-act="resched">Cancel</button></div>';
+  h += '</div>' + L.map(l => lessonCard(p, l)).join('') + '<button class="btn-small" data-act="addLesson">＋ Add a lesson</button>';
+  return h;
+}
+function fmtText(t){ return esc(t).replace(/^## (.*)(\n|$)/mg, '<span class="h">$1</span>'); }
+function viewMaterial(){
+  const m = curMat();
+  if(!m) return '<div class="pl-note">That material could not be found.</div>';
+  const meta = [m.subject, m.kind === 'pdf' ? (m.pages || '?') + ' pages' + (m.fileName ? ' · ' + m.fileName : '') : m.kind === 'topic' ? 'topic brief' : 'pasted text', m.kind !== 'topic' ? Math.round(matChars(m) / 1000) + 'k characters' : '', m.createdAt ? 'saved ' + new Date(m.createdAt).toLocaleDateString() : ''].filter(Boolean);
+  let h = '<div class="mv-meta">' + esc(meta.join(' · ')) + '</div>';
+  if(m.truncated) h += '<div class="pl-note warn">This file was longer than the limit, so only the first part was saved.</div>';
+  if(m.thinPages) h += '<div class="pl-note warn">' + m.thinPages + ' page(s) had little or no readable text (scans or images) and are mostly empty here.</div>';
+  h += '<div class="ph-actions" style="margin-bottom:14px"><button class="btn-small primary" data-act="planFromMat" data-id="' + esc(m.id) + '">✨ Make a plan from this</button><button class="btn-small danger" data-act="delMat" data-id="' + esc(m.id) + '">Delete</button></div>';
+  h += (m.chunks || []).map(c => {
+    const hl = S.range && c.n >= S.range[0] && c.n <= S.range[1];
+    return '<details class="mv' + (hl ? ' hl' : '') + '"' + (hl ? ' open' : '') + ' data-n="' + c.n + '"><summary><span class="lb">' + esc(c.label) + '</span><span class="hd">' + esc((c.heads || []).join(' · ')) + '</span></summary><div class="mv-text"></div></details>';
+  }).join('');
+  return h;
+}
+function fillOpenSections(){
+  const m = curMat(); if(!m) return;
+  document.querySelectorAll('details.mv[open]').forEach(d => {
+    const box = d.querySelector('.mv-text');
+    if(box && !box.dataset.done){ const c = m.chunks[toInt(d.dataset.n) - 1]; if(c){ box.innerHTML = fmtText(c.text); box.dataset.done = '1'; } }
+  });
+}
+
+function render(){
+  const c = $('pl-content'), acts = $('pl-actions'), h1 = $('pl-title'), sb = $('pl-sub');
+  acts.innerHTML = '';
+  if(!S.authSeen){ c.innerHTML = '<div class="empty-hint">Loading…</div>'; return; }
+  if(!sub){ h1.textContent = '📅 Lesson plans'; sb.textContent = 'Plan lessons from your own material and keep everything in your account.'; $('pl-back-name').textContent = 'Dashboard'; c.innerHTML = signInNote(); return; }
+  const scoped = !!S.subject;
+  if(S.view === 'new'){
+    h1.textContent = '✨ New lesson plan'; sb.textContent = 'Give Chalkline your material or a topic. It sets the objectives, splits the content into lessons and schedules them.';
+    $('pl-back-name').textContent = 'plans'; c.innerHTML = viewNew(); bindNew(); return;
+  }
+  if(S.view === 'busy'){ h1.textContent = '📅 ' + (S.busyTitle || 'Working…'); sb.textContent = ''; $('pl-back-name').textContent = 'plans'; c.innerHTML = viewBusy(); return; }
+  if(S.view === 'plan'){
+    const p = curPlan();
+    h1.textContent = '📅 ' + (p ? p.title : 'Plan'); sb.textContent = p ? p.subject + ' · ' + (p.lessons || []).length + ' lessons' : '';
+    $('pl-back-name').textContent = 'plans'; c.innerHTML = viewPlan(); return;
+  }
+  if(S.view === 'material'){
+    const m = curMat();
+    h1.textContent = '🗂 ' + (m ? m.title : 'Material'); sb.textContent = 'The text Chalkline saved from this upload. Your tutor, quizzes and assistant can look things up in it.';
+    $('pl-back-name').textContent = S.matFrom ? 'lesson plan' : 'saved material'; c.innerHTML = viewMaterial(); fillOpenSections();
+    if(S.range){ const t = document.querySelector('details.mv.hl'); if(t && t.scrollIntoView) setTimeout(() => t.scrollIntoView({ block:'start' }), 50); }
+    return;
+  }
+  h1.textContent = '📅 Lesson plans';
+  sb.textContent = scoped ? 'Plans and saved material for ' + S.subject + '.' : 'Upload your material or describe a topic and Chalkline plans the lessons, sets the objectives and puts them in your calendar.';
+  $('pl-back-name').textContent = scoped ? S.subject : 'Dashboard';
+  acts.innerHTML = '<button class="btn-primary" id="pl-new-btn" data-act="new">＋ New plan</button>';
+  c.innerHTML = viewList();
+}
+
+/* ---------------- new plan form ---------------- */
+function bindNew(){
+  const f = $('np-file'), drop = $('np-drop');
+  if(f) f.addEventListener('change', () => { if(f.files && f.files[0]) setFile(f.files[0]); });
+  if(drop){
+    ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', e => { const x = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if(x) setFile(x); });
+  }
+  const t = $('np-text'); if(t) t.addEventListener('input', () => { S.textVal = t.value; });
+  const tp = $('np-topic'); if(tp) tp.addEventListener('input', () => { S.topicVal = tp.value; });
+}
+function setFile(file){
+  if(!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf'){ showProg('Please choose a PDF file.', null, true); return; }
+  S.file = file; $('np-src').innerHTML = srcHTML(); bindNew();
+  const ti = $('np-title'); if(ti && !ti.value) ti.value = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+  hideProg();
+}
+function showProg(msg, pct, isErr){
+  const el = $('np-prog'); if(!el) return;
+  el.hidden = false;
+  const bar = el.querySelector('.bar'), m = el.querySelector('.msg'), fail = el.querySelector('.fail');
+  fail.innerHTML = '';
+  if(isErr){ bar.style.display = 'none'; m.innerHTML = '<div class="pl-note err" style="margin:0">' + esc(msg) + '</div>'; }
+  else { bar.style.display = ''; if(pct != null) bar.firstElementChild.style.width = pct + '%'; m.textContent = msg; }
+}
+function hideProg(){ const el = $('np-prog'); if(el) el.hidden = true; }
+function showFail(msg, canSimple){
+  const el = $('np-prog'); if(!el) return;
+  el.hidden = false;
+  el.querySelector('.bar').style.display = 'none'; el.querySelector('.msg').textContent = '';
+  el.querySelector('.fail').innerHTML = '<div class="pl-note err" style="margin:0">Planning did not finish: ' + esc(msg) + '<br><br><button class="btn-small primary" data-act="retry">Try again</button> ' +
+    (canSimple ? '<button class="btn-small" data-act="simple">Make a simple plan without AI</button> ' : '') + '<button class="btn-small ghost" data-act="backList">Back</button></div>';
+}
+function validateNew(f){
+  if(!f.subject) return 'Choose a course, or name a new one.';
+  if(f.src === 'pdf' && !S.file) return 'Choose a PDF first.';
+  if(f.src === 'text' && f.text.trim().length < 80) return 'Paste a little more text (at least a few sentences).';
+  if(f.src === 'topic' && f.topic.trim().length < 8) return 'Tell Chalkline what you want to learn.';
+  if(f.src === 'saved' && !S.pickMat) return 'Pick one of your saved materials.';
+  return '';
+}
+function readNew(){
+  const sel = $('np-course').value;
+  return {
+    src:S.src, subject:sel === '__new' ? $('np-newcourse').value.trim() : sel, title:$('np-title').value.trim(),
+    depth:$('np-depth').value, minutes:toInt($('np-min').value) || 45, sched:readSettings('np'),
+    text:S.textVal || '', topic:S.topicVal || ''
+  };
+}
+async function onCreate(){
+  if(S.busy) return;
+  const f = readNew(), err = validateNew(f);
+  if(err){ showProg(err, null, true); return; }
+  S.busy = true; $('np-go').disabled = true;
+  try{
+    await ensureCourse(f.subject);
+    let mat;
+    if(f.src === 'saved'){
+      mat = S.mats.find(m => m.id === S.pickMat);
+      if(!mat) throw new Error('That saved material could not be found.');
+    } else if(f.src === 'pdf'){
+      showProg('Reading your PDF…', 3);
+      const ex = await extractPdf(S.file, (i, n) => showProg('Reading page ' + i + ' of ' + n + '…', 3 + Math.round(i / n * 35)));
+      if(ex.chars < 150) throw new Error('No readable text was found in this PDF. It may be a scan or photos of pages. Try a text-based PDF, or paste the text instead.');
+      mat = { v:1, id:rid('mat'), subject:f.subject, title:f.title || S.file.name.replace(/\.pdf$/i, ''), kind:'pdf', fileName:S.file.name, pages:ex.pageCount, chars:ex.chars, chunks:chunksFromPages(ex.pages), truncated:ex.truncated, thinPages:ex.thin > ex.pageCount * 0.3 ? ex.thin : 0, createdAt:Date.now() };
+    } else if(f.src === 'text'){
+      const chunks = chunksFromText(f.text);
+      mat = { v:1, id:rid('mat'), subject:f.subject, title:f.title || clip(f.text, 40), kind:'text', chars:f.text.length, chunks, truncated:f.text.length > MAX_CHARS, createdAt:Date.now() };
+    } else {
+      mat = { v:1, id:rid('mat'), subject:f.subject, title:f.title || clip(f.topic, 50), kind:'topic', chars:f.topic.length, chunks:[{ n:1, label:'Your description', text:f.topic.trim(), heads:[] }], createdAt:Date.now() };
+    }
+    if(!mat.chunks.length) throw new Error('There was no text to plan from.');
+    if(f.src !== 'saved'){ showProg('Saving your material to your account…', 40); await saveMat(mat); }
+    if(!f.title) f.title = mat.title;
+    S.pending = { f, mat, replaceId:null };
+    await runPlanStage(true);
+  }catch(e){
+    showProg((e && e.message) || 'Something went wrong.', null, true);
+  }finally{
+    S.busy = false; const g = $('np-go'); if(g) g.disabled = false;
+  }
+}
+async function runPlanStage(useAI){
+  const pend = S.pending; if(!pend) return;
+  const f = pend.f, mat = pend.mat;
+  const ctx = { subject:f.subject, title:f.title || mat.title, depth:f.depth, minutes:f.minutes };
+  showProg(useAI ? 'Planning your lessons… this can take up to a minute.' : 'Building a simple plan…', 55);
+  let norm;
+  try{ norm = useAI ? await aiPlan(mat, ctx) : fallbackPlan(mat, ctx); }
+  catch(e){
+    if(e && e.paywall){ showProg('You have reached your AI limit on this plan.', null, true); return; }
+    showFail((e && e.message) || 'unknown error', mat.kind !== 'topic'); return;
+  }
+  showProg('Scheduling your lessons…', 90);
+  const old = pend.replaceId ? S.plans.find(p => p.id === pend.replaceId) : null;
+  const plan = {
+    v:1, id:pend.replaceId || rid('plan'), subject:f.subject, title:norm.title || ctx.title, goal:norm.goal, objectives:norm.objectives,
+    materialId:mat.id, materialTitle:mat.title, kind:mat.kind, brief:mat.kind === 'topic' ? clip(mat.chunks[0].text, 800) : '',
+    lessons:norm.lessons, settings:f.sched, opts:{ depth:f.depth, minutes:f.minutes }, createdAt:old ? old.createdAt : Date.now()
+  };
+  scheduleLessons(plan.lessons, f.sched);
+  await savePlan(plan);
+  S.pending = null; S.subject = f.subject; remember();
+  S.planId = plan.id; S.view = 'plan'; S.tab = 'plans'; S.editing = null; S.resched = false; render();
+}
+
+/* ---------------- plan actions ---------------- */
+function startLesson(p, l){
+  const idx = jparse(localStorage.getItem(NS + 'scene:' + sub + ':index')) || [];
+  if(l.boardId && idx.some(b => b.id === l.boardId)) parent.postMessage({ nav:'whiteboard', presetSubject:p.subject, openBoard:l.boardId, planId:p.id, lessonId:l.id }, '*');
+  else parent.postMessage({ nav:'whiteboard', presetSubject:p.subject, newLesson:true, planId:p.id, lessonId:l.id }, '*');
+}
+async function planChanged(p){ await savePlan(p); render(); }
+async function onAct(act, t, ev){
+  const p = curPlan();
+  const lid = t.dataset.lid, les = p && lid ? p.lessons.find(x => x.id === lid) : null;
+  switch(act){
+    case 'signin': parent.postMessage({ navLoginClick:true }, '*'); break;
+    case 'tab': S.tab = t.dataset.tab; render(); break;
+    case 'new': S.view = 'new'; S.pending = null; render(); break;
+    case 'backList': S.view = 'list'; S.tab = 'plans'; render(); break;
+    case 'src': S.src = t.dataset.src; document.querySelectorAll('#np-seg button').forEach(b => b.classList.toggle('on', b.dataset.src === S.src)); $('np-src').innerHTML = srcHTML(); bindNew(); break;
+    case 'pickfile': { const f = $('np-file'); if(f) f.click(); break; }
+    case 'create': onCreate(); break;
+    case 'retry': if(S.pending && !S.busy){ S.busy = true; try{ await runPlanStage(true); } finally{ S.busy = false; } } break;
+    case 'simple': if(S.pending && !S.busy){ S.busy = true; try{ await runPlanStage(false); } finally{ S.busy = false; } } break;
+    case 'openPlan': S.planId = t.dataset.id; S.view = 'plan'; S.editing = null; S.resched = false; render(); break;
+    case 'delPlan': {
+      const x = S.plans.find(q => q.id === t.dataset.id); if(!x) break;
+      if(!confirm('Delete the plan "' + x.title + '"? Your saved material stays. This cannot be undone.')) break;
+      await store.del('plan:' + sub + ':' + x.id); S.plans = S.plans.filter(q => q.id !== x.id); syncSoon();
+      S.view = 'list'; S.tab = 'plans'; render(); break;
+    }
+    case 'openMat': S.matId = t.dataset.id; S.range = null; S.matFrom = null; S.view = 'material'; render(); break;
+    case 'viewSrc': S.matId = t.dataset.mid; S.range = [toInt(t.dataset.from), toInt(t.dataset.to)]; S.matFrom = S.view === 'plan' ? S.planId : null; S.view = 'material'; render(); break;
+    case 'delMat': {
+      const m = S.mats.find(q => q.id === t.dataset.id); if(!m) break;
+      const used = S.plans.filter(q => q.materialId === m.id).length;
+      if(!confirm('Delete "' + m.title + '"?' + (used ? '\n\n' + used + ' plan(s) use it. The plans stay, but their lessons lose the source text.' : '') + '\n\nThis cannot be undone.')) break;
+      await store.del('material:' + sub + ':' + m.id); S.mats = S.mats.filter(q => q.id !== m.id); syncSoon();
+      S.view = 'list'; S.tab = 'materials'; render(); break;
+    }
+    case 'planFromMat': S.src = 'saved'; S.pickMat = t.dataset.id; { const m = S.mats.find(q => q.id === t.dataset.id); if(m && !S.subject) S.subject = m.subject; } S.view = 'new'; S.pending = null; render(); break;
+    case 'ics': if(p) downloadIcs(p); break;
+    case 'quiz': if(p) parent.postMessage({ nav:'quiz', presetSubject:p.subject }, '*'); break;
+    case 'resched': S.resched = !S.resched; render(); break;
+    case 'applyResched': {
+      if(!p) break;
+      const st = readSettings('rs'); p.settings = st;
+      scheduleLessons(p.lessons.filter(l => l.status !== 'done'), st);
+      S.resched = false; await planChanged(p); break;
+    }
+    case 'replan': {
+      if(!p || S.busy) break;
+      const mat = S.mats.find(m => m.id === p.materialId);
+      if(!mat){ alert('The saved material for this plan is gone, so it cannot be re-planned.'); break; }
+      if(!confirm('Rebuild the lessons from the same material? Your progress on this plan will be reset.')) break;
+      S.pending = { f:{ src:'saved', subject:p.subject, title:p.title, depth:(p.opts && p.opts.depth) || 'standard', minutes:(p.opts && p.opts.minutes) || 45, sched:Object.assign({}, p.settings || {}, { startDate:todayStr() }) }, mat, replaceId:p.id };
+      S.view = 'busy'; S.busyTitle = 'Rebuilding your plan'; render();
+      S.busy = true; try{ await runPlanStage(true); } finally{ S.busy = false; }
+      break;
+    }
+    case 'start': if(p && les){ if(les.status === 'todo'){ les.status = 'doing'; await savePlan(p); } startLesson(p, les); } break;
+    case 'toggleDone': if(les){ if(les.status === 'done'){ les.covered = []; les.status = 'todo'; les.doneAt = null; recalc(les); } else { les.covered = les.objectives.map(o => o.id); les.status = 'done'; les.doneAt = Date.now(); } await planChanged(p); } break;
+    case 'edit': S.editing = lid; render(); break;
+    case 'cancelEdit': S.editing = null; render(); break;
+    case 'saveEdit': if(les){
+      les.title = $('ed-title').value.trim() || les.title; les.summary = $('ed-sum').value.trim(); les.minutes = Math.max(10, Math.min(240, toInt($('ed-min').value) || les.minutes));
+      const lines = $('ed-objs').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8);
+      if(lines.length){
+        const old = les.objectives || []; let nx = old.reduce((m, o) => Math.max(m, toInt(String(o.id).split('o').pop())), 0);
+        les.objectives = lines.map(tx => old.find(o => o.text === tx) || { id:les.id + 'o' + (++nx), text:tx });
+        les.covered = (les.covered || []).filter(id => les.objectives.some(o => o.id === id)); recalc(les);
+      }
+      S.editing = null; await planChanged(p);
+    } break;
+    case 'up': case 'down': if(les){
+      const i = p.lessons.indexOf(les), j = act === 'up' ? i - 1 : i + 1; if(j < 0 || j >= p.lessons.length) break;
+      const o = p.lessons[j]; p.lessons[j] = les; p.lessons[i] = o;
+      const d = les.date, tm = les.time; les.date = o.date; les.time = o.time; o.date = d; o.time = tm;
+      renumber(p); await planChanged(p);
+    } break;
+    case 'delLesson': if(les){
+      if(!confirm('Delete lesson ' + les.n + ': "' + les.title + '"?')) break;
+      p.lessons = p.lessons.filter(x => x.id !== lid); S.editing = null; renumber(p); await planChanged(p);
+    } break;
+    case 'addLesson': if(p){
+      const id = nextLessonId(p);
+      const nl = { id, n:p.lessons.length + 1, title:'New lesson', summary:'', objectives:[{ id:id + 'o1', text:'Describe what you want to cover' }], sources:[], minutes:(p.opts && p.opts.minutes) || 45, date:'', time:(p.settings && p.settings.time) || '18:00', status:'todo', covered:[], boardId:null, doneAt:null };
+      const ld = parseYmd(lastDate(p)); if(ld) ld.setDate(ld.getDate() + 1);
+      scheduleLessons([nl], Object.assign({}, p.settings || {}, { startDate:ymd(ld || new Date()) }));
+      p.lessons.push(nl); S.editing = id; await planChanged(p);
+    } break;
+  }
+}
+
+/* ---------------- events ---------------- */
+const content = $('pl-content');
+const onDelegatedClick = e => {
+  const t = e.target.closest('[data-act]'); if(!t) return;
+  const a = t.dataset.act;
+  if(a === 'obj' || a === 'date') return;       // handled on 'change'
+  if(t.tagName === 'A') e.preventDefault();
+  onAct(a, t, e);
+};
+content.addEventListener('click', onDelegatedClick);
+$('pl-actions').addEventListener('click', onDelegatedClick);
+content.addEventListener('change', async e => {
+  const t = e.target;
+  if(t.matches && t.matches('.days input')){ t.parentElement.classList.toggle('on', t.checked); return; }
+  if(t.id === 'np-course'){ const w = $('np-newcourse-wrap'); if(w) w.hidden = t.value !== '__new'; return; }
+  if(t.name === 'np-mat'){ S.pickMat = t.value; document.querySelectorAll('.pick label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); return; }
+  const p = curPlan(); if(!p) return;
+  const les = p.lessons.find(x => x.id === t.dataset.lid); if(!les) return;
+  if(t.dataset.act === 'obj'){
+    const cov = new Set(les.covered || []); if(t.checked) cov.add(t.dataset.oid); else cov.delete(t.dataset.oid);
+    les.covered = Array.from(cov); recalc(les); await planChanged(p);
+  } else if(t.dataset.act === 'date'){
+    les.date = t.value || ''; await planChanged(p);
+  }
+});
+$('pl-back').addEventListener('click', e => {
+  e.preventDefault();
+  if(S.view === 'material'){
+    if(S.matFrom && S.plans.some(x => x.id === S.matFrom)){ S.planId = S.matFrom; S.matFrom = null; S.view = 'plan'; S.range = null; render(); return; }
+    S.matFrom = null; S.view = 'list'; S.tab = 'materials'; render(); return;
+  }
+  if(S.view !== 'list'){ S.view = 'list'; S.tab = 'plans'; S.editing = null; S.resched = false; render(); return; }
+  parent.postMessage(S.subject ? { nav:'home', openCourse:S.subject } : { nav:'home' }, '*');
+});
+document.addEventListener('toggle', e => { if(e.target && e.target.matches && e.target.matches('details.mv')) fillOpenSections(); }, true);
+
+/* ---------------- boot + shell messages ---------------- */
+async function softRefresh(){
+  if(S.busy || !sub) return;
+  await loadAll();
+  if(S.view === 'list' || S.view === 'material' || (S.view === 'plan' && !S.editing && !S.resched)) render();
+}
+window.addEventListener('message', async e => {
+  const d = e.data; if(!d || typeof d !== 'object') return;
+  if(d.chalklineAuth){
+    const nu = d.signedIn && d.user ? d.user : null, ns = nu ? nu.sub : null, firstSeen = !S.authSeen;
+    S.authSeen = true;
+    if(ns !== sub){ user = nu; sub = ns; S.plans = []; S.mats = []; S.view = 'list'; S.planId = null; await loadAll(); render(); return; }
+    user = nu;
+    if(firstSeen){ await loadAll(); render(); } else await softRefresh();
+    return;
+  }
+  if(d.chalklineClearSubject){ S.subject = ''; S.view = 'list'; S.tab = 'plans'; S.editing = null; remember(); await softRefresh(); render(); return; }
+  if(d.presetSubject !== undefined || d.openPlan){
+    S.subject = d.presetSubject || ''; S.editing = null; S.resched = false;
+    if(d.openPlan){ S.planId = d.openPlan; S.view = 'plan'; } else { S.view = 'list'; S.tab = 'plans'; }
+    remember(); if(sub){ await loadAll(); } render();
+  }
+});
+let storageTimer = null;
+window.addEventListener('storage', e => {
+  if(!sub || !e.key || e.key.indexOf(NS + 'plan:' + sub + ':') !== 0) return;
+  clearTimeout(storageTimer); storageTimer = setTimeout(softRefresh, 400);   // the whiteboard just updated a lesson's progress
+});
+setTimeout(() => { if(!S.authSeen){ S.authSeen = true; render(); } }, 1600);
+render();
+
+<\/script>
 </body>
 </html>
 </script>
@@ -15537,6 +16830,35 @@ function backToSetup(){
 }
 
 /* ---------------- gathering study material ---------------- */
+// The student's own lesson plans (objectives) and uploaded material for this course.
+async function gatherPlanMaterialForQuiz(subject){
+  const planParts = [];
+  const pl = await window.storage.list('plan:' + quizUser.sub + ':', false);
+  for(const key of (pl.keys || [])){
+    try{
+      const rec = await window.storage.get(key, false); if(!rec) continue;
+      const p = JSON.parse(rec.value); if((p.subject || 'Unsorted') !== subject) continue;
+      planParts.push('[Study plan: ' + (p.title || '') + '] ' + (p.lessons || []).map(l => 'Lesson ' + l.n + ' ' + l.title + ': ' + (l.objectives || []).map(o => o.text).join('; ')).join(' | '));
+    } catch(e){}
+  }
+  const mats = [];
+  const ml = await window.storage.list('material:' + quizUser.sub + ':', false);
+  for(const key of (ml.keys || [])){
+    try{ const rec = await window.storage.get(key, false); if(!rec) continue; const m = JSON.parse(rec.value); if((m.subject || 'Unsorted') === subject) mats.push(m); } catch(e){}
+  }
+  let matText = '';
+  if(mats.length){
+    const per = Math.floor(9000 / mats.length);
+    mats.forEach(m => {
+      const ch = m.chunks || []; if(!ch.length) return;
+      const take = Math.max(1, Math.min(ch.length, Math.floor(per / 700))), step = ch.length / take;
+      let t = '';
+      for(let i = 0; i < take; i++){ const c = ch[Math.floor(i * step)]; t += '[' + (c.label || '') + '] ' + String(c.text || '').replace(/\s+/g, ' ').slice(0, Math.floor(per / take)) + '\n'; }
+      matText += '[Material: ' + (m.title || '') + ']\n' + t;
+    });
+  }
+  return [planParts.join('\n').slice(0, 3500), matText].filter(Boolean).join('\n\n');
+}
 async function gatherMaterialForSubject(subject){
   if(!quizUser || !subject) return '';
   const parts = [];
@@ -15570,8 +16892,11 @@ async function gatherMaterialForSubject(subject){
       } catch(e){}
     }
   } catch(e){ console.warn('Gathering summaries for quiz failed:', e); }
+  let planned = '';
+  try{ planned = await gatherPlanMaterialForQuiz(subject); }catch(e){ console.warn('Gathering study plans for quiz failed:', e); }
   let combined = parts.join('\n\n').trim();
-  if(combined.length > 7000) combined = combined.slice(0, 7000);
+  if(combined.length > 6000) combined = combined.slice(0, 6000);
+  if(planned) combined = planned + (combined ? '\n\n' + combined : '');
   return combined;
 }
 
@@ -16061,9 +17386,10 @@ const frames = {
   'summary-history': document.getElementById('frame-summary-history'),
   'quiz-history': document.getElementById('frame-quiz-history'),
   notes: document.getElementById('frame-notes'),
-  whiteboard: document.getElementById('frame-whiteboard')
+  whiteboard: document.getElementById('frame-whiteboard'),
+  plan: document.getElementById('frame-plan')
 };
-const loaded = { home:false, tutor:false, summary:false, quiz:false, 'summary-history':false, 'quiz-history':false, notes:false, whiteboard:false };
+const loaded = { home:false, tutor:false, summary:false, quiz:false, 'summary-history':false, 'quiz-history':false, notes:false, whiteboard:false, plan:false };
 let current = 'home';
 
 // A page frame can only hear messages once its own script has run. The shell used to guess how long
@@ -16135,7 +17461,7 @@ const FRESH_ON_ENTRY = { tutor:true, summary:true, quiz:true, notes:true };
 // course card (the shell sends presetSubject). Reaching one WITHOUT a
 // payload (sidebar link, browser back) means "show everything", so tell an
 // already-loaded frame to drop whichever course it was last scoped to.
-const HISTORY_PAGES = { 'summary-history':true, 'quiz-history':true };
+const HISTORY_PAGES = { 'summary-history':true, 'quiz-history':true, plan:true };
 
 // The assistant lives in the shell itself (not an iframe — see the
 // #page-assistant markup) so it can use localStorage directly, but it still
@@ -16696,7 +18022,8 @@ window.addEventListener('message', (e)=>{
     if(d.loadSessionId) payload = { loadSessionId: d.loadSessionId };
     else if(d.loadSummaryId) payload = { loadSummaryId: d.loadSummaryId };
     else if(d.loadQuizId) payload = { loadQuizId: d.loadQuizId };
-    else if(d.openBoard || d.newLesson) payload = { presetSubject: d.presetSubject || '', openBoard: d.openBoard || null, newLesson: !!d.newLesson, planLesson: d.planLesson || null };
+    else if(d.openBoard || d.newLesson) payload = { presetSubject: d.presetSubject || '', openBoard: d.openBoard || null, newLesson: !!d.newLesson, planId: d.planId || null, lessonId: d.lessonId || null };
+    else if(d.openPlan) payload = { presetSubject: d.presetSubject || '', openPlan: d.openPlan };
     else if(d.addCourse) payload = { addCourse: true };
     else if(d.openCourse) payload = { openCourse: d.openCourse };
     else if(d.presetSubject) payload = { presetSubject: d.presetSubject };
