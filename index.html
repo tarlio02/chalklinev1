@@ -2347,7 +2347,7 @@ const clOv = (function(){
 async function lsGet(k){ const v = localStorage.getItem(k); return v !== null ? v : await clOv.get(k); }
 // Save a synced item locally; if localStorage is full, keep it in the overflow store instead.
 async function lsSet(k, v){
-  if(/^chalkline:(?:session|summary|quiz|notes|material):/.test(k) || (typeof v === 'string' && v.length > 200000)){
+  if(/^chalkline:(?:session|summary|quiz|notes|material):/.test(k) || (typeof v === 'string' && v.length > 200000 && !/^chalkline:(?:scene|plan):/.test(k))){
     if(await clOv.set(k, v)){ try{ localStorage.removeItem(k); }catch(_){} return true; }
   }
   try{ localStorage.setItem(k, v); clOv.del(k); return true; }
@@ -6987,10 +6987,10 @@ function switchToCourse(c){
   const cur=boardCourse(boardId);
   if(cur===c){course=c;return false;}
   const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
-  if(!cur&&empty&&!lessonLink){course=c;const bx=idx(),x=bx.find(b=>b.id===boardId);if(x){x.course=c;localStorage.setItem(K("index"),JSON.stringify(bx));}refreshBoards();return false;}
+  if(!cur&&empty&&!lessonLink){course=c;const bx=idx(),x=bx.find(b=>b.id===boardId);if(x){x.course=c;lset(K("index"),JSON.stringify(bx));}refreshBoards();return false;}
   const mine=idx().filter(b=>boardCourse(b.id)===c).sort((a,b)=>(rec(b.id).opened||0)-(rec(a.id).opened||0));
   if(mine.length){openBoard(mine[0].id,c);return true;}
-  const bx=idx(),id=uid();bx.push({id,name:"Board "+(bx.length+1),course:c});localStorage.setItem(K("index"),JSON.stringify(bx));openBoard(id,c);return true;
+  const bx=idx(),id=uid();bx.push({id,name:"Board "+(bx.length+1),course:c});lset(K("index"),JSON.stringify(bx));openBoard(id,c);return true;
 }
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
@@ -7784,11 +7784,19 @@ async function greet(){
 }
 $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 
+/* Scenes that did not fit in localStorage live in IndexedDB ("chalkline_overflow"); keep a synchronous copy so boards from other devices still open. */
+const OVC={};
+function ovOpen(){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>res(null);}catch(e){res(null);}});}
+async function hydrateScenes(){const d=await ovOpen();if(!d)return;const pre="chalkline:scene:"+sub+":";
+  await new Promise(res=>{try{const q=d.transaction("kv","readonly").objectStore("kv").openCursor();q.onsuccess=()=>{const c=q.result;if(!c){res();return;}if(typeof c.key==="string"&&c.key.indexOf(pre)===0&&localStorage.getItem(c.key)===null)OVC[c.key]=c.value;c.continue();};q.onerror=()=>res();}catch(e){res();}});}
+function ovPut(k,v){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readwrite").objectStore("kv").put(v,k);}catch(e){}});}
+function lget(k){const v=localStorage.getItem(k);return v!==null?v:(OVC[k]!==undefined?OVC[k]:null);}
+function lset(k,v){try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];}}catch(e){OVC[k]=v;ovPut(k,v);}}
 /* ============ 6. SCENES: key chalkline:scene:<sub>:<id>, images and versions under their own keys ============ */
 let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set();
 const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
-const idx=()=>{try{return JSON.parse(localStorage.getItem(K("index")))||[];}catch(e){return[];}};
-const rec=id=>{try{return JSON.parse(localStorage.getItem(K(id)))||{};}catch(e){return{};}};
+const idx=()=>{try{return JSON.parse(lget(K("index")))||[];}catch(e){return[];}};
+const rec=id=>{try{return JSON.parse(lget(K(id)))||{};}catch(e){return{};}};
 function refreshBoards(){const h=v=>String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;");$("boards").innerHTML=idx().filter(x=>!course||boardCourse(x.id)===course||x.id===boardId).map(x=>`<option value="${x.id}">${h(x.name||"Board")}${x.course?" · "+h(x.course):""}</option>`).join("");$("boards").value=boardId;}
 let syncT=0;
 function cloudSoon(now){try{if(now){clearTimeout(syncT);syncT=0;parent.postMessage({syncSoon:true},"*");return;}if(!syncT)syncT=setTimeout(()=>{syncT=0;try{parent.postMessage({syncSoon:true},"*");}catch(e){}},5000);}catch(e){}}
@@ -7796,17 +7804,17 @@ function rememberBoard(){try{localStorage.setItem("chalkline:wb:last:"+sub,board
 function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);return(r.course!=null&&r.course!==""?r.course:x.course)||"";}
 function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
-  els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){localStorage.setItem(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  localStorage.setItem(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
+  els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
+  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:Date.now(),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
 function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getItem(k)||"[]");v.push({at:Date.now(),elements:live().filter(e=>!e.isDeleted)});localStorage.setItem(k,JSON.stringify(v.slice(-3)));}catch(e){}}
-function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(localStorage.getItem(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
+function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(lget(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
 function applyNav(initial){
   const n=pendingNav;if(!n||!api||!boardId)return false;pendingNav=null;
   if(n.newLesson){const bx=idx(),id=uid(),pl=n.planId&&n.lessonId?planLesson(n.planId,n.lessonId):null;
-    bx.push({id,name:pl?("L"+pl.lesson.n+" · "+pl.lesson.title).slice(0,60):"Lesson "+(bx.length+1),course:n.course||""});localStorage.setItem(K("index"),JSON.stringify(bx));
+    bx.push({id,name:pl?("L"+pl.lesson.n+" · "+pl.lesson.title).slice(0,60):"Lesson "+(bx.length+1),course:n.course||""});lset(K("index"),JSON.stringify(bx));
     openBoard(id,n.course||"");
     if(pl){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:true};lessonSrc=null;saveNow();linkBoardToLesson(id);}
     if(!initial)setTimeout(greetOrStart,500);return"new";}
@@ -7967,7 +7975,7 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
   $("undob").onclick=()=>act(false);$("redob").onclick=()=>act(true);})();
 document.querySelectorAll("#tray [data-c]").forEach(b=>b.onclick=()=>{if(!api)return;api.updateScene({appState:{currentItemStrokeColor:b.dataset.c}});api.setActiveTool({type:"freedraw"});});
 $("boards").onchange=e=>openBoard(e.target.value);
-$("newb").onclick=()=>{const b=idx(),id=uid();b.push({id,name:"Board "+(b.length+1),course});localStorage.setItem(K("index"),JSON.stringify(b));openBoard(id);};
+$("newb").onclick=()=>{const b=idx(),id=uid();b.push({id,name:"Board "+(b.length+1),course});lset(K("index"),JSON.stringify(b));openBoard(id);};
 const dl=(blob,n)=>{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=n;a.click();};
 const xs=()=>({elements:live().filter(e=>!e.isDeleted&&!isPage(e)),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
 $("pngb").onclick=async()=>dl(await L.exportToBlob(Object.assign(xs(),{mimeType:"image/png"})),"chalkline-board.png");
@@ -8082,7 +8090,7 @@ function onChange(els,st){enforce(st,els);schedule();if(mode==="auto"&&!penId&&s
 
 /* ============ 8. MOUNT (after the shell tells us who is signed in, so scenes are per-user) ============ */
 function mount(){
-  let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];localStorage.setItem(K("index"),JSON.stringify(b));}
+  let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];lset(K("index"),JSON.stringify(b));}
   let last=null;try{last=localStorage.getItem("chalkline:wb:last:"+sub);}catch(e){}
   boardId=(b.find(x=>x.id===last)||b.slice().sort((x,y)=>(rec(y.id).opened||0)-(rec(x.id).opened||0))[0]||b[0]).id;
   const r=rec(boardId);turns=r.turns||[];rememberBoard();
@@ -8093,7 +8101,7 @@ function mount(){
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
-new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";me=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";res();}});setTimeout(res,900);}).then(mount);
+new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth){sub=(d.user&&d.user.sub)||"anon";me=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";res();}});setTimeout(res,900);}).then(hydrateScenes).then(mount);
 window.addEventListener("pagehide",()=>{saveNow();cloudSoon(true);});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
 window.chalkWB={localTurn,specs};
 
