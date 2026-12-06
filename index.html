@@ -1696,12 +1696,34 @@ body.landing-active #shell-auth{ display:none; }
     var m = Math.max(1, Math.hypot(dx, dy)); look(Math.max(-2, Math.min(2, dx / m * 2)), Math.max(-1.2, Math.min(1.2, dy / m * 1.2)));
     clearTimeout(lookT); lookT = setTimeout(function(){ if(!busy) look(0, 0); }, 1800);
   }, { passive:true });
-  // Remember which page is showing so the fox can step aside on the whiteboard.
+  // Keep the fox attached to the page's top-right corner: when the page scrolls down, the fox scrolls away with it.
+  var off = 0, raf = 0, boundDoc = null, boundWin = null;
+  function setOff(v){
+    v = Math.max(0, Math.round(v || 0)); if(v === off) return; off = v;
+    if(raf) return;
+    raf = requestAnimationFrame(function(){ raf = 0; fox.style.transform = off ? 'translateY(' + (-off) + 'px)' : ''; });
+  }
+  function onPageScroll(e){
+    var t = e.target; if(!t) return;
+    var el = t.nodeType === 9 ? (t.scrollingElement || t.documentElement) : t;
+    var h = (boundWin && boundWin.innerHeight) || window.innerHeight;
+    if(!el || el.clientHeight < h * 0.5) return;       // ignore small inner scrollers (lists, text boxes)
+    setOff(el.scrollTop);
+  }
+  function bindFrame(frame){
+    var doc = null; try{ doc = frame && frame.contentDocument; }catch(err){}
+    if(!doc || doc === boundDoc) return;
+    boundDoc = doc; boundWin = frame.contentWindow;
+    try{ doc.addEventListener('scroll', onPageScroll, { capture:true, passive:true }); }catch(err){}
+    try{ var se = doc.scrollingElement || doc.documentElement; setOff(se ? se.scrollTop : 0); }catch(err){ setOff(0); }
+  }
+  // Remember which page is showing (the fox steps aside on the whiteboard) and follow its scrolling.
   setInterval(function(){
     var a = document.querySelector('.shell-page.active');
     var p = a && a.id ? a.id.replace('frame-', '') : '';
-    if(fox.dataset.page !== p) fox.dataset.page = p;
-  }, 500);
+    if(fox.dataset.page !== p){ fox.dataset.page = p; boundDoc = null; setOff(0); }
+    if(a) bindFrame(a);
+  }, 300);
   if(!still) t1 = setTimeout(tick, 1800);
 })();
 </script>
