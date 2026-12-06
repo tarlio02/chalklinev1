@@ -7041,7 +7041,7 @@ const live=()=>api.getSceneElements(), chalk=e=>e.customData&&e.customData.chalk
 // One continuous sheet, edge to edge (1600 units wide) that grows downward as the tutor writes.
 // The camera can never leave the sheet sideways, above its top, or below the written area plus some blank room.
 /*==PAGES-START==*/
-const SW=1600,TW=960,M=64,GX=36,GY=8,BG=44,CW=SW-2*M,MAXZ=3,SHEET_H=100000,EXTRA=900;
+const SW=1600,TW=960,M=64,GX=40,GY=16,BG=48,CW=SW-2*M,MAXZ=3,SHEET_H=100000,EXTRA=900;
 const minZoom=vw=>vw/SW;
 // The one clamp every camera move goes through. bot = bottom of the written area.
 function zClamp(vw,z){const mz=minZoom(vw);return Math.min(Math.max(MAXZ,mz),Math.max(mz,z));}
@@ -7161,7 +7161,23 @@ const tsz=s=>{const ls=(s.text||"").split("\n"),fs=s.size||24;return[Math.max(40
 /* ============ 2c. MATH + RICH WRITING: real stacked maths, underlines, labelled boxes, ordered layout ============ */
 const MC="#1d4ed8",ASC=.92,LH=1.25;
 const mcache=new Map(),lcache=new Map();
-try{document.fonts.load("20px Virgil");document.fonts.addEventListener("loadingdone",()=>{mcache.clear();lcache.clear();});}catch(e){}
+// Neater handwriting: the board's "Virgil" font is swapped for a cleaner hand (Patrick Hand) before anything is measured or drawn.
+const FONT_LOAD=(async()=>{
+  try{
+    const css=await(await fetch("https://fonts.googleapis.com/css2?family=Patrick+Hand&display=block")).text();
+    const faces=[];
+    css.split("@font-face").slice(1).forEach(b=>{
+      const u=/url\(([^)]+)\)/.exec(b),r=/unicode-range:\s*([^;]+);/.exec(b);
+      if(u)faces.push(new FontFace("Virgil","url("+u[1].replace(/["']/g,"")+")",{display:"block",unicodeRange:r?r[1].trim():"U+0-10FFFF"}));
+    });
+    await Promise.all(faces.map(f=>f.load().then(()=>document.fonts.add(f)).catch(()=>{})));
+  }catch(e){}
+  try{await document.fonts.load("24px Virgil");}catch(e){}
+  mcache.clear();lcache.clear();
+  try{if(typeof api!=="undefined"&&api&&api.refresh)api.refresh();}catch(e){}
+})();
+const FONT_READY=Promise.race([FONT_LOAD,new Promise(r=>setTimeout(r,3500))]);
+try{document.fonts.addEventListener("loadingdone",()=>{mcache.clear();lcache.clear();});}catch(e){}
 // measured width of a word in the board's handwriting font
 function tw(s,fs){
   if(!s)return 0;const k=fs+"|"+s;let w=mcache.get(k);if(w!=null)return w;
@@ -7323,7 +7339,7 @@ function layMath(tex,fs,c){
   const bs=parts.map(p=>({L:p.L?layRow(p.L,fs,c):null,R:layRow(p.R,fs,c,{padFirst:!!p.L})}));
   const col=amp?Math.max(...bs.map(b=>b.L?b.L.w:0)):0;
   const lines=bs.map(b=>amp?row([col-(b.L?b.L.w:0),b.L||mk(0,0,0),b.R],fs):b.R);
-  return lines.length===1?lines[0]:stack(lines,.3*fs);
+  return lines.length===1?lines[0]:stack(lines,.42*fs);
 }
 // inline writing: words, $maths$, __underline__ and **key term**
 const KEYC="#c2410c";
@@ -7344,8 +7360,8 @@ function inlineItems(line,fs,c,uAll){
 }
 function flowItems(items,maxW,fs){
   const rows=[];let cur=[],x=0;
-  items.forEach(it=>{const g=cur.length&&it.sb?.3*fs:0;if(cur.length&&x+g+it.b.w>maxW){rows.push(cur);cur=[];x=0;}
-    cur.push({it,g:cur.length&&it.sb?.3*fs:0});x+=(cur.length>1?cur[cur.length-1].g:0)+it.b.w;});
+  items.forEach(it=>{const g=cur.length&&it.sb?.34*fs:0;if(cur.length&&x+g+it.b.w>maxW){rows.push(cur);cur=[];x=0;}
+    cur.push({it,g:cur.length&&it.sb?.34*fs:0});x+=(cur.length>1?cur[cur.length-1].g:0)+it.b.w;});
   if(cur.length)rows.push(cur);
   return rows.map(r=>{const p=[];r.forEach((e,k)=>{if(e.g)p.push(e.g);
     const nx=r[k+1],b=e.it.b;
@@ -7357,14 +7373,14 @@ function layRich(lines,fs,c,maxW,uAll){
   const out=[];
   (lines||[]).forEach(raw=>{
     const line=String(raw);
-    if(!line.trim()){out.push(mk(0,fs*.3,fs*.3));return;}
+    if(!line.trim()){out.push(mk(0,fs*.4,fs*.4));return;}
     const m=/^\s*(-|•|\*(?!\*)|\d{1,2}[.)])\s+(.*)$/.exec(line);
     if(m){const mark=/^\d/.test(m[1])?m[1]:"•",mb=txt(mark,fs,KEYC),ind=Math.max(mb.w+.45*fs,1.1*fs);
       const rs=flowItems(inlineItems(m[2],fs,c,uAll),maxW-ind,fs);
       rs.forEach((r,k)=>out.push(k===0?row([mb,ind-mb.w,r],fs):row([ind,r],fs)));
     }else flowItems(inlineItems(line,fs,c,uAll),maxW,fs).forEach(r=>out.push(r));
   });
-  return stack(out.length?out:[mk(0,ASC*fs,(LH-ASC)*fs)],.12*fs);
+  return stack(out.length?out:[mk(0,ASC*fs,(LH-ASC)*fs)],.2*fs);
 }
 const CK={definition:{c:"#0e7490",bg:"#ecfeff",t:"DEFINITION"},formula:{c:"#4338ca",bg:"#eef2ff",t:"FORMULA"},key:{c:"#b45309",bg:"#fffbeb",t:"KEY IDEA"},example:{c:"#7e22ce",bg:"#faf5ff",t:"EXAMPLE"},given:{c:"#475569",bg:"#f8fafc",t:"GIVEN"},answer:{c:"#15803d",bg:"#f0fdf4",t:"ANSWER"},warning:{c:"#b91c1c",bg:"#fef2f2",t:"WATCH OUT"},check:{c:"#0369a1",bg:"#f0f9ff",t:"TRY IT"}};
 const TITLEC="#3730a3",HEADC="#3730a3";
@@ -7383,7 +7399,7 @@ function layCallout(s){
   const body=[txt(s.tag||k.t,Math.max(14,fs*.62),k.c,true)];
   if(s.title)body.push(txt(s.title,fs+4,k.c,true));
   if((s.lines||[]).length)body.push(layRich(s.lines,fs,INK,TW));
-  const inner=stack(body,.3*fs),W=Math.min(CW,Math.max(inner.w,200)),H=inner.a+inner.d;
+  const inner=stack(body,.42*fs),W=Math.min(CW,Math.max(inner.w,200)),H=inner.a+inner.d;
   return mk(W,0,H,mv(inner.it,0,inner.a));
 }
 function layEq(s){
@@ -7393,7 +7409,272 @@ function layEq(s){
   return M2;
 }
 function layRule(){return mk(CW,0,4,[{k:"l",pts:[[0,2],[CW,2]],c:"#cbd5e1",w:1.5}]);}
-const NEWK=new Set(["equation","rich","callout","heading","rule"]);
+/* ============ 2d. PICTURES: free-form drawings, function plots, tables, number lines and flow charts ============ */
+const nz=(v,d,lo,hi)=>{v=+v;return isFinite(v)?Math.min(hi,Math.max(lo,v)):d;};
+const inkOf=(n,d)=>{if(typeof n!=="string")return d||INK;const k=n.trim().toLowerCase();return INKS[k]||(/^#[0-9a-f]{6}$/.test(k)?k:(d||INK));};
+const FILLS={red:"#fecaca",blue:"#bfdbfe",green:"#bbf7d0",orange:"#fed7aa",purple:"#e9d5ff",yellow:"#fde68a",teal:"#99f6e4",gray:"#e2e8f0",pink:"#fbcfe8",brown:"#e7d3b9",white:"#ffffff",black:"#cbd5e1"};
+const fillOf=n=>{if(typeof n!=="string"||!n.trim())return null;const k=n.trim().toLowerCase();return/^#[0-9a-f]{6}$/.test(k)?k:(FILLS[k]||null);};
+// a label (plain words or $maths$) as a layout box; putLbl centres it on (x,y)
+function lblBox(s,fs,c){
+  s=String(s==null?"":s).slice(0,120);
+  if(s.indexOf("$")>=0||/\*\*|__/.test(s)){const r=flowItems(inlineItems(s,fs,c),9999,fs);if(r.length)return r[0];}
+  return txt(deTeX(s),fs,c);
+}
+function putLbl(b,x,y,an){const dx=an==="right"?x-b.w:(an==="left"||an==="l")?x:x-b.w/2;return mv(b.it,dx,y+(b.a-b.d)/2);}
+function arrowHead(A,B,hl,c,w){const th=Math.atan2(B[1]-A[1],B[0]-A[0]),a=.45;
+  return{k:"l",pts:[[B[0]-hl*Math.cos(th-a),B[1]-hl*Math.sin(th-a)],[B[0],B[1]],[B[0]-hl*Math.cos(th+a),B[1]-hl*Math.sin(th+a)]],c,w:w||2};}
+function smooth(P,n){if(P.length<3)return P;const o=[];
+  for(let i=0;i<P.length-1;i++){const p0=P[Math.max(0,i-1)],p1=P[i],p2=P[i+1],p3=P[Math.min(P.length-1,i+2)];
+    for(let k=0;k<n;k++){const t=k/n,t2=t*t,t3=t2*t,f=j=>.5*(2*p1[j]+(-p0[j]+p2[j])*t+(2*p0[j]-5*p1[j]+4*p2[j]-p3[j])*t2+(-p0[j]+3*p1[j]-3*p2[j]+p3[j])*t3);o.push([f(0),f(1)]);}}
+  o.push(P[P.length-1]);return o;}
+const unit2=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1;return[dx/l,dy/l];};
+
+/* ---- one drawing primitive -> layout items (canvas coordinates, y points DOWN) ---- */
+function dPrim(it,W,H){
+  const t=String(it.t||it.type||"").toLowerCase(),c=inkOf(it.color),sw=nz(it.width,2.2,1,6),out=[],dash=it.dash?1:0;
+  const P=p=>Array.isArray(p)&&p.length>=2&&isFinite(+p[0])&&isFinite(+p[1])?[nz(p[0],0,-W,2*W),nz(p[1],0,-H,2*H)]:null;
+  const PS=a=>(Array.isArray(a)?a:[]).map(P).filter(Boolean).slice(0,120);
+  const fs=nz(it.size,22,12,40),lf=Math.min(fs,24),lc=inkOf(it.labelColor,INK);
+  const X=nz(it.x,0,-W,2*W),Y=nz(it.y,0,-H,2*H);
+  const lab=(x,y,an)=>{if(it.label!=null&&String(it.label)!=="")putLbl(lblBox(it.label,lf,lc),x,y,an||"center").forEach(i=>out.push(i));};
+  switch(t){
+    case"line":{const p=PS(it.pts||[it.from,it.to]);if(p.length>1)out.push({k:"l",pts:p,c,w:sw,dash});break;}
+    case"arrow":{const pp=Array.isArray(it.pts)?it.pts:[],a=P(it.from||pp[0]),b=P(it.to||pp[pp.length-1]);if(!a||!b)break;
+      out.push({k:"l",pts:[a,b],c,w:sw,dash},arrowHead(a,b,16,c,sw));if(it.both)out.push(arrowHead(b,a,16,c,sw));
+      if(it.label!=null){const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;if(Math.abs(b[0]-a[0])>=Math.abs(b[1]-a[1]))lab(mx,my-18);else lab(mx+10,my,"left");}
+      break;}
+    case"rect":{const w=nz(it.w,100,4,2*W),h=nz(it.h,60,4,2*H);out.push({k:"r",x:X,y:Y,w,h,c,bg:fillOf(it.fill),sq:it.square?1:0,sw});lab(X+w/2,Y+h/2);break;}
+    case"circle":{const r=nz(it.r,40,2,600);out.push({k:"e",x:X-r,y:Y-r,w:2*r,h:2*r,c,bg:fillOf(it.fill),sw});lab(X,Y);break;}
+    case"ellipse":{const w=nz(it.w,120,4,2*W),h=nz(it.h,70,4,2*H);out.push({k:"e",x:X-w/2,y:Y-h/2,w,h,c,bg:fillOf(it.fill),sw});lab(X,Y);break;}
+    case"poly":case"polygon":case"triangle":{const p=PS(it.pts);if(p.length<3)break;out.push({k:"l",pts:p.concat([p[0]]),c,w:sw,bg:fillOf(it.fill),dash});
+      let cx=0,cy=0;p.forEach(q=>{cx+=q[0];cy+=q[1];});lab(cx/p.length,cy/p.length);break;}
+    case"curve":{const p=PS(it.pts);if(p.length<2)break;out.push({k:"l",pts:p.length>2?smooth(p,10):p,c,w:sw,dash});break;}
+    case"arc":{const r=nz(it.r,30,2,600);let a0=nz(it.from,0,-720,720),a1=nz(it.to,90,-720,720);if(a1<a0)a1+=360;
+      const n=Math.max(6,Math.ceil((a1-a0)/6)),p=[];for(let k=0;k<=n;k++){const a=(a0+(a1-a0)*k/n)*Math.PI/180;p.push([X+r*Math.cos(a),Y-r*Math.sin(a)]);}
+      out.push({k:"l",pts:p,c,w:sw,dash});const m=(a0+a1)/360*Math.PI;lab(X+(r+18)*Math.cos(m),Y-(r+18)*Math.sin(m));break;}
+    case"dot":{out.push({k:"e",x:X-5,y:Y-5,w:10,h:10,c,bg:c,sw:1.5});lab(X+12,Y-14,"left");break;}
+    case"rightangle":{const p=PS(it.pts);if(p.length<3)break;const v=p[0],u1=unit2(v,p[1]),u2=unit2(v,p[2]),s=nz(it.size,16,6,40);
+      out.push({k:"l",pts:[[v[0]+u1[0]*s,v[1]+u1[1]*s],[v[0]+(u1[0]+u2[0])*s,v[1]+(u1[1]+u2[1])*s],[v[0]+u2[0]*s,v[1]+u2[1]*s]],c,w:sw});break;}
+    case"text":{const s=it.text!=null?it.text:it.label;if(s==null||String(s)==="")break;
+      putLbl(lblBox(s,fs,c),X,Y,String(it.anchor||"center").toLowerCase()).forEach(i=>out.push(i));break;}
+  }
+  return out;
+}
+function layDrawing(d){
+  const W=nz(d.w,560,200,900),H=nz(d.h,380,120,640);let top=[],y0=0,cv=[];
+  if(d.title){const tb=txt(deTeX(String(d.title)).slice(0,70),30,TITLEC,true);top=mv(tb.it,0,tb.a);y0=tb.a+tb.d+14;}
+  (d.items||[]).forEach(p=>{try{dPrim(p||{},W,H).forEach(i=>cv.push(i));}catch(e){}});
+  return mk(W,0,y0+H,top.concat(mv(cv,0,y0)));
+}
+function mkDrawing(c){
+  if(!Array.isArray(c.items)||!c.items.length)throw new Error("add_drawing needs an items list");
+  const d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:nz(c.w,560,200,900),h:nz(c.h,380,120,640),items:c.items.filter(x=>x&&typeof x==="object").slice(0,70)};
+  const tx=d.items.map(x=>x.t==="text"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
+  return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
+}
+
+/* ---- function plots: a safe formula reader (no eval) + axes, ticks, grid and clipped curves ---- */
+const FN1={asin:Math.asin,acos:Math.acos,atan:Math.atan,sinh:Math.sinh,cosh:Math.cosh,tanh:Math.tanh,sqrt:Math.sqrt,cbrt:Math.cbrt,floor:Math.floor,ceil:Math.ceil,sign:Math.sign,log2:Math.log2,sin:Math.sin,cos:Math.cos,tan:Math.tan,abs:Math.abs,exp:Math.exp,log:Math.log10,ln:Math.log};
+const FN_NAMES=["asin","acos","atan","sinh","cosh","tanh","sqrt","cbrt","floor","ceil","sign","log2","sin","cos","tan","abs","exp","log","ln","pi","x","e"];
+function compileFn(src){
+  const s=String(src==null?"":src).toLowerCase().replace(/\s+/g,"").replace(/\*\*/g,"^").replace(/π/g,"pi").replace(/[−–]/g,"-").replace(/[×·]/g,"*").replace(/÷/g,"/").replace(/^(y|f\(x\)|f)=/,"");
+  if(!s||s.length>200)throw new Error("empty or too long formula");
+  let i=0;
+  function num(){const m=/^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));if(!m)return null;i+=m[0].length;const v=parseFloat(m[0]);return()=>v;}
+  function atom(){
+    if(s[i]==="("){i++;const e=expr();if(s[i]!==")")throw new Error("missing )");i++;return e;}
+    const n=num();if(n)return n;
+    for(const nm of FN_NAMES){if(s.startsWith(nm,i)){
+      i+=nm.length;
+      if(nm==="x")return x=>x;if(nm==="pi")return()=>Math.PI;if(nm==="e")return()=>Math.E;
+      let a;if(s[i]==="("){i++;a=expr();if(s[i]!==")")throw new Error("missing )");i++;}else a=power();
+      const f=FN1[nm];return x=>f(a(x));}}
+    throw new Error("cannot read the formula at '"+s.slice(i,i+6)+"'");
+  }
+  function power(){const b=atom();if(s[i]==="^"){i++;const e=unary();return x=>Math.pow(b(x),e(x));}return b;}
+  function unary(){if(s[i]==="-"){i++;const a=unary();return x=>-a(x);}if(s[i]==="+"){i++;return unary();}return power();}
+  function term(){let a=unary();
+    for(;;){const ch=s[i];
+      if(ch==="*"){i++;const b=unary(),p=a;a=x=>p(x)*b(x);}
+      else if(ch==="/"){i++;const b=unary(),p=a;a=x=>p(x)/b(x);}
+      else if(ch&&(ch==="("||/[a-z0-9.]/.test(ch))){const b=power(),p=a;a=x=>p(x)*b(x);}
+      else break;}
+    return a;}
+  function expr(){let a=term();
+    for(;;){const ch=s[i];
+      if(ch==="+"){i++;const b=term(),p=a;a=x=>p(x)+b(x);}
+      else if(ch==="-"){i++;const b=term(),p=a;a=x=>p(x)-b(x);}
+      else break;}
+    return a;}
+  const f=expr();if(i<s.length)throw new Error("cannot read the formula at '"+s.slice(i,i+6)+"'");return f;
+}
+function niceStep(range,target){const raw=Math.max(range,1e-9)/target,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return(m<1.5?1:m<3?2:m<7?5:10)*p;}
+function fmtN(v){if(Math.abs(v)<1e-9)return"0";return String(Math.round(v*1e6)/1e6);}
+function plotCurve(f,xmin,xmax,ymin,ymax,N){
+  const segs=[];let cur=[],prev=null;
+  for(let k=0;k<=N;k++){const x=xmin+(xmax-xmin)*k/N;let y;try{y=f(x);}catch(e){y=NaN;}
+    const ok=isFinite(y)&&y>=ymin&&y<=ymax;
+    if(ok){
+      if(!cur.length&&prev&&isFinite(prev.y)){const by=prev.y>ymax?ymax:ymin,t=(by-prev.y)/(y-prev.y);cur.push([prev.x+(x-prev.x)*t,by]);}
+      cur.push([x,y]);
+    }else{
+      if(cur.length&&isFinite(y)){const by=y>ymax?ymax:ymin,l=cur[cur.length-1],t=(by-l[1])/(y-l[1]);cur.push([l[0]+(x-l[0])*t,by]);}
+      if(cur.length>1)segs.push(cur);cur=[];
+    }
+    prev={x,y};
+  }
+  if(cur.length>1)segs.push(cur);return segs;
+}
+function layPlot(d){
+  const W=d.w,H=d.h,it=[],TK="#64748b",GR="#e5e7eb";
+  const fs=d.fns.map(f=>{try{return compileFn(f.f);}catch(e){return null;}});
+  const xmin=d.xmin,xmax=d.xmax;let ymin=d.ymin,ymax=d.ymax;
+  if(ymin==null||ymax==null){
+    const ys=[];fs.forEach(f=>{if(!f)return;for(let k=0;k<=160;k++){let y;try{y=f(xmin+(xmax-xmin)*k/160);}catch(e){continue;}if(isFinite(y))ys.push(y);}});
+    (d.points||[]).forEach(p=>ys.push(p.y));ys.sort((a,b)=>a-b);
+    let lo=-5,hi=5;
+    if(ys.length){const mn=ys[0],mx=ys[ys.length-1],p3=ys[Math.floor(ys.length*.03)],p97=ys[Math.min(ys.length-1,Math.floor(ys.length*.97))];
+      if(mx-mn<=8*(p97-p3)){lo=mn;hi=mx;}else{lo=p3;hi=p97;}}
+    if(lo>0&&lo<hi*.6)lo=0;if(hi<0&&hi>lo*.6)hi=0;
+    if(!(hi-lo>1e-9)){lo-=1;hi+=1;}
+    const st=niceStep(hi-lo,6);lo=Math.floor((lo-(hi-lo)*.06)/st)*st;hi=Math.ceil((hi+(hi-lo)*.06)/st)*st;
+    if(ymin==null)ymin=lo;if(ymax==null)ymax=hi;if(!(ymax>ymin))ymax=ymin+1;
+  }
+  const L0=64,R0=W-28,T0=d.title?64:28,B0=H-(d.xLabel?66:46);
+  const mx=x=>L0+(x-xmin)/(xmax-xmin)*(R0-L0),my=y=>B0-(y-ymin)/(ymax-ymin)*(B0-T0);
+  const axY=ymin<=0&&ymax>=0?my(0):B0,axX=xmin<=0&&xmax>=0?mx(0):L0;
+  const sx=niceStep(xmax-xmin,8),sy=niceStep(ymax-ymin,6);
+  for(let v=Math.ceil(xmin/sx-1e-9)*sx,n=0;v<=xmax+1e-9&&n<40;v+=sx,n++){
+    it.push({k:"l",pts:[[mx(v),T0],[mx(v),B0]],c:GR,w:1,q:1});
+    if(Math.abs(v)>1e-9||axX===L0){it.push({k:"l",pts:[[mx(v),axY-5],[mx(v),axY+5]],c:TK,w:1.5,q:1});putLbl(txt(fmtN(v),16,TK),mx(v),axY+19,"center").forEach(i=>{i.q=1;it.push(i);});}
+  }
+  for(let v=Math.ceil(ymin/sy-1e-9)*sy,n=0;v<=ymax+1e-9&&n<40;v+=sy,n++){
+    it.push({k:"l",pts:[[L0,my(v)],[R0,my(v)]],c:GR,w:1,q:1});
+    if(Math.abs(v)>1e-9||axY===B0){it.push({k:"l",pts:[[axX-5,my(v)],[axX+5,my(v)]],c:TK,w:1.5,q:1});putLbl(txt(fmtN(v),16,TK),axX-10,my(v),"right").forEach(i=>{i.q=1;it.push(i);});}
+  }
+  if(axX!==L0&&axY!==B0)putLbl(txt("0",16,TK),axX-9,axY+17,"right").forEach(i=>{i.q=1;it.push(i);});
+  it.push({k:"l",pts:[[L0-6,axY],[R0+12,axY]],c:INK,w:2.4},arrowHead([L0,axY],[R0+12,axY],14,INK,2.4));
+  it.push({k:"l",pts:[[axX,B0+6],[axX,T0-12]],c:INK,w:2.4},arrowHead([axX,B0],[axX,T0-12],14,INK,2.4));
+  const used=[];
+  fs.forEach((f,i)=>{if(!f)return;const col=inkOf(d.fns[i].color,COL[i%4]);
+    const segs=plotCurve(f,xmin,xmax,ymin,ymax,240);
+    segs.forEach(sg=>it.push({k:"l",pts:sg.map(p=>[mx(p[0]),my(p[1])]),c:col,w:3}));
+    const lbl=d.fns[i].label||(d.fns.length>1?"y = "+deTeX(d.fns[i].f):"");
+    if(lbl&&segs.length){const sg=segs[segs.length-1],q=sg[sg.length-1],px=mx(q[0]),py=my(q[1]);
+      const lb=txt(lbl,20,col),left=px+lb.w+14>W;let ly=Math.min(B0-12,Math.max(T0+10,py-16));
+      for(let t=0;t<6&&used.some(u=>Math.abs(u-ly)<24);t++)ly+=24;   // two labels never sit on top of each other
+      ly=Math.min(B0-12,ly);used.push(ly);
+      putLbl(lb,left?px-8:px+8,ly,left?"right":"left").forEach(j=>it.push(j));}
+  });
+  (d.points||[]).forEach(p=>{const px=mx(p.x),py=my(p.y);
+    it.push({k:"l",pts:[[px,py],[px,axY]],c:"#94a3b8",w:1.6,dash:1,q:1},{k:"l",pts:[[px,py],[axX,py]],c:"#94a3b8",w:1.6,dash:1,q:1});
+    it.push({k:"e",x:px-6,y:py-6,w:12,h:12,c:INK,bg:INK,sw:1.5});
+    if(p.label)putLbl(lblBox(p.label,20,INK),px+12,py-16,"left").forEach(j=>it.push(j));});
+  if(d.title)it.push.apply(it,mv(txt(deTeX(String(d.title)).slice(0,60),28,TITLEC,true).it,L0,26));
+  if(d.xLabel)putLbl(txt(deTeX(String(d.xLabel)),20,INK),(L0+R0)/2,H-16,"center").forEach(i=>it.push(i));
+  if(d.yLabel)putLbl(txt(deTeX(String(d.yLabel)),20,INK),L0+10,T0-4,"left").forEach(i=>it.push(i));
+  return mk(W,0,H,it);
+}
+function mkPlot(c){
+  const raw=Array.isArray(c.fns)?c.fns:(Array.isArray(c.funcs)?c.funcs:(c.f!=null?[c.f]:[]));
+  if(!raw.length)throw new Error("add_plot needs fns like [{f:'x^2-4'}]");
+  const fns=raw.slice(0,4).map((o,i)=>{const f=typeof o==="string"?{f:o}:(o||{}),src=f.f!=null?f.f:f.fn;
+    try{compileFn(src);}catch(e){throw new Error("add_plot function "+(i+1)+": "+e.message);}
+    return{f:String(src).slice(0,120),color:typeof f.color==="string"?f.color:"",label:f.label!=null?deTeX(String(f.label)).slice(0,30):""};});
+  const xmin=nz(c.xmin,-5,-1e6,1e6),xmax=nz(c.xmax,5,-1e6,1e6);if(!(xmax>xmin))throw new Error("add_plot needs xmin < xmax");
+  const yn=c.ymin!=null&&c.ymin!==""&&isFinite(+c.ymin),yx=c.ymax!=null&&c.ymax!==""&&isFinite(+c.ymax);
+  if(yn&&yx&&!(+c.ymax>+c.ymin))throw new Error("add_plot needs ymin < ymax");
+  const d={fns,xmin,xmax,ymin:yn?+c.ymin:null,ymax:yx?+c.ymax:null,title:c.title?deTeX(String(c.title)).slice(0,60):"",xLabel:c.xLabel?deTeX(String(c.xLabel)).slice(0,30):"",yLabel:c.yLabel?deTeX(String(c.yLabel)).slice(0,30):"",
+    points:(Array.isArray(c.points)?c.points:[]).filter(p=>p&&isFinite(+p.x)&&isFinite(+p.y)).slice(0,8).map(p=>({x:+p.x,y:+p.y,label:p.label!=null?deTeX(String(p.label)).slice(0,30):""})),
+    w:nz(c.w,560,320,900),h:nz(c.h,420,240,640)};
+  return{kind:"plot",data:d,label:("plot: "+(d.title?d.title+" - ":"")+fns.map(f=>"y="+f.f).join(", ")).slice(0,140)};
+}
+
+/* ---- tables ---- */
+function layTable(d){
+  const rows=(d.rows||[]).slice(0,12).map(r=>(Array.isArray(r)?r:[r]).slice(0,6).map(x=>String(x==null?"":x).slice(0,60))),nR=rows.length,nC=Math.max(1,...rows.map(r=>r.length));
+  let fs=26,bx,cw,total;
+  for(;;){
+    bx=rows.map((r,ri)=>Array.from({length:nC},(_,ci)=>lblBox(r[ci]||"",fs,d.header&&ri===0?TITLEC:INK)));
+    cw=Array.from({length:nC},(_,ci)=>Math.max(84,...bx.map(r=>r[ci].w+38)));total=cw.reduce((a,b)=>a+b,0);
+    if(total<=TW||fs<=14)break;fs-=2;
+  }
+  const rh=bx.map(r=>Math.max(...r.map(b=>b.a+b.d))+24),H=rh.reduce((a,b)=>a+b,0),it=[],LC="#475569";
+  const ys=[0];rh.forEach(h=>ys.push(ys[ys.length-1]+h));const xs=[0];cw.forEach(w=>xs.push(xs[xs.length-1]+w));
+  ys.forEach((y,i)=>{const hd=d.header&&i===1;it.push({k:"l",pts:[[0,y],[total,y]],c:hd?TITLEC:LC,w:hd?3:2,q:hd?0:1});});
+  xs.forEach(x=>it.push({k:"l",pts:[[x,0],[x,H]],c:LC,w:2,q:1}));
+  bx.forEach((r,ri)=>r.forEach((b,ci)=>putLbl(b,xs[ci]+cw[ci]/2,ys[ri]+rh[ri]/2,"center").forEach(i=>it.push(i))));
+  return mk(total,0,H,it);
+}
+function mkTable(c){
+  const rows=(Array.isArray(c.rows)?c.rows:[]).filter(r=>Array.isArray(r)&&r.length);
+  if(rows.length<1)throw new Error("add_table needs rows like [['a','b'],['1','2']]");
+  return{kind:"table",data:{rows:rows.slice(0,12).map(r=>r.slice(0,6).map(x=>String(x==null?"":x).slice(0,60))),header:c.header!==false},label:("table: "+rows[0].join(" | ")).slice(0,140)};
+}
+
+/* ---- number lines: ticks, points, and intervals with open or closed ends ---- */
+function layNumline(d){
+  const W=d.w,L0=40,R0=W-40,Y=58,it=[],mn=d.min,mx=d.max,X=v=>L0+(v-mn)/(mx-mn)*(R0-L0);
+  it.push({k:"l",pts:[[L0-20,Y],[R0+20,Y]],c:INK,w:2.6},arrowHead([L0,Y],[L0-20,Y],14,INK,2.6),arrowHead([R0,Y],[R0+20,Y],14,INK,2.6));
+  const st=d.step>0?d.step:niceStep(mx-mn,10);
+  for(let v=Math.ceil(mn/st-1e-9)*st,n=0;v<=mx+1e-9&&n<60;v+=st,n++){
+    it.push({k:"l",pts:[[X(v),Y-9],[X(v),Y+9]],c:INK,w:2,q:1});putLbl(txt(fmtN(v),20,"#475569"),X(v),Y+28,"center").forEach(i=>{i.q=1;it.push(i);});}
+  (d.ranges||[]).forEach(r=>{const col=inkOf(r.color,"#1d4ed8"),a=r.from,b=r.to,na=a==null,nb=b==null,xa=na?L0-20:X(a),xb=nb?R0+20:X(b);
+    it.push({k:"l",pts:[[xa,Y],[xb,Y]],c:col,w:7});
+    if(na)it.push(arrowHead([xa+30,Y],[xa,Y],16,col,3.4));if(nb)it.push(arrowHead([xb-30,Y],[xb,Y],16,col,3.4));
+    if(!na)it.push({k:"e",x:xa-8,y:Y-8,w:16,h:16,c:col,bg:r.fromOpen?"#ffffff":col,sw:3});
+    if(!nb)it.push({k:"e",x:xb-8,y:Y-8,w:16,h:16,c:col,bg:r.toOpen?"#ffffff":col,sw:3});
+    if(r.label)putLbl(lblBox(r.label,20,col),(xa+xb)/2,Y-30,"center").forEach(i=>it.push(i));});
+  (d.points||[]).forEach(p=>{const col=inkOf(p.color,"#b91c1c");
+    it.push({k:"e",x:X(p.v)-8,y:Y-8,w:16,h:16,c:col,bg:p.open?"#ffffff":col,sw:3});
+    if(p.label)putLbl(lblBox(p.label,20,col),X(p.v),Y-30,"center").forEach(i=>it.push(i));});
+  return mk(W,0,Y+52,it);
+}
+function mkNumline(c){
+  const mn=+c.min,mx=+c.max;if(!isFinite(mn)||!isFinite(mx)||!(mx>mn))throw new Error("add_numberline needs min < max");
+  const inB=v=>isFinite(+v)&&+v>=mn&&+v<=mx;
+  const bound=v=>(v==null||v===""||/inf/i.test(String(v)))?null:(isFinite(+v)?+v:null);
+  const d={min:mn,max:mx,step:nz(c.step,0,0,1e9),w:nz(c.w,720,320,900),
+    points:(Array.isArray(c.points)?c.points:[]).filter(p=>p&&inB(p.v)).slice(0,10).map(p=>({v:+p.v,label:p.label!=null?deTeX(String(p.label)).slice(0,20):"",open:!!p.open,color:p.color||""})),
+    ranges:(Array.isArray(c.ranges)?c.ranges:[]).filter(r=>r&&typeof r==="object").slice(0,4).map(r=>({from:bound(r.from),to:bound(r.to),fromOpen:!!r.fromOpen,toOpen:!!r.toOpen,label:r.label!=null?deTeX(String(r.label)).slice(0,24):"",color:r.color||""}))};
+  return{kind:"numline",data:d,label:"number line from "+mn+" to "+mx};
+}
+
+/* ---- flow charts: boxes with arrows, left to right (wrapping) or top to bottom ---- */
+function layFlow(d){
+  const nodes=d.nodes,down=d.dir==="down",it=[];let fs=22;
+  let bs,ws;
+  for(;;){bs=nodes.map(n=>lblBox(n,fs,INK));ws=bs.map(b=>Math.max(120,b.w+40));if(Math.max(...ws)<=300||fs<=14)break;fs-=2;}
+  const hs=bs.map(b=>Math.max(58,b.a+b.d+28)),pos=[];let maxX=0,maxY=0;
+  if(down){const W=Math.max(...ws);let y=0;nodes.forEach((n,i)=>{pos.push({x:(W-ws[i])/2,y,w:ws[i],h:hs[i],row:i});y+=hs[i]+(d.labels&&d.labels[i]?64:54);});
+    maxX=W;maxY=y-54;}
+  else{let x=0,y=0,rowH=0,row=0;
+    nodes.forEach((n,i)=>{if(x>0&&x+ws[i]>TW){x=0;y+=rowH+70;rowH=0;row++;}
+      pos.push({x,y,w:ws[i],h:hs[i],row});x+=ws[i]+(d.labels&&d.labels[i]?96:70);rowH=Math.max(rowH,hs[i]);maxX=Math.max(maxX,x-70);});
+    maxY=y+rowH;pos.forEach(p=>{const rh=Math.max(...pos.filter(q=>q.row===p.row).map(q=>q.h));p.cy=p.y+rh/2;});}
+  pos.forEach((p,i)=>{const col=COL[i%4];
+    it.push({k:"r",x:p.x,y:p.y,w:p.w,h:p.h,c:col,bg:"#ffffff",sw:2.4});
+    putLbl(bs[i],p.x+p.w/2,p.y+p.h/2,"center").forEach(j=>it.push(j));});
+  const lab=(i,x,y,an)=>{const t=d.labels&&d.labels[i];if(t)putLbl(lblBox(t,18,"#64748b"),x,y,an).forEach(j=>it.push(j));};
+  for(let i=0;i<pos.length-1;i++){const a=pos[i],b=pos[i+1];
+    if(down){const x=maxX/2,y1=a.y+a.h,y2=b.y;it.push({k:"l",pts:[[x,y1],[x,y2]],c:INK,w:2.2},arrowHead([x,y1],[x,y2],14,INK,2.2));lab(i,x+12,(y1+y2)/2,"left");}
+    else if(a.row===b.row){const cy=a.y+Math.max(...pos.filter(q=>q.row===a.row).map(q=>q.h))/2,x1=a.x+a.w,x2=b.x;
+      it.push({k:"l",pts:[[x1,cy],[x2,cy]],c:INK,w:2.2},arrowHead([x1,cy],[x2,cy],14,INK,2.2));lab(i,(x1+x2)/2,cy-18,"center");}
+    else{const x1=a.x+a.w/2,y1=a.y+a.h,x2=b.x+b.w/2,y2=b.y,ym=(y1+y2)/2;
+      it.push({k:"l",pts:[[x1,y1],[x1,ym],[x2,ym],[x2,y2]],c:INK,w:2.2},arrowHead([x2,ym],[x2,y2],14,INK,2.2));}}
+  if(d.loop&&pos.length>2){const a=pos[pos.length-1],b=pos[0];
+    if(down){const x1=a.x+a.w,y1=a.y+a.h/2,x2=b.x+b.w,y2=b.y+b.h/2,xr=Math.max(x1,x2)+44;it.push({k:"l",pts:[[x1,y1],[xr,y1],[xr,y2],[x2,y2]],c:"#64748b",w:2.2,dash:1},arrowHead([xr,y2],[x2,y2],14,"#64748b",2.2));maxX=xr+4;}
+    else if(a.row===b.row){const x1=a.x+a.w/2,y1=a.y+a.h,x2=b.x+b.w/2,y2=b.y+b.h,yb=Math.max(y1,y2)+44;it.push({k:"l",pts:[[x1,y1],[x1,yb],[x2,yb],[x2,y2]],c:"#64748b",w:2.2,dash:1},arrowHead([x2,yb],[x2,y2],14,"#64748b",2.2));maxY=yb+4;}}
+  return mk(Math.min(CW,maxX+6),0,maxY+6,it);
+}
+function mkFlow(c){
+  const nodes=(Array.isArray(c.nodes)?c.nodes:[]).map(x=>deTeX(String(x==null?"":x)).slice(0,60)).filter(x=>x.trim()).slice(0,10);
+  if(nodes.length<2)throw new Error("add_flow needs at least 2 nodes");
+  const d={nodes,dir:c.dir==="down"?"down":"right",loop:!!c.loop,labels:(Array.isArray(c.labels)?c.labels:[]).slice(0,10).map(x=>x==null?"":deTeX(String(x)).slice(0,24))};
+  return{kind:"flow",data:d,label:("flow: "+nodes.join(" -> ")).slice(0,140)};
+}
+const MK={drawing:mkDrawing,plot:mkPlot,table:mkTable,numline:mkNumline,flow:mkFlow};
+const NEWK=new Set(["equation","rich","callout","heading","rule","drawing","plot","table","numline","flow"]);
 // All handwriting on the board is drawn HS times larger than its base size.
 const HS=1.08;
 function scaleF(f){return{w:f.w*HS,h:f.h*HS,it:f.it.map(i=>{const c=Object.assign({},i);
@@ -7401,23 +7682,29 @@ function scaleF(f){return{w:f.w*HS,h:f.h*HS,it:f.it.map(i=>{const c=Object.assig
   else{c.x*=HS;c.y*=HS;if(c.k==="t")c.fs*=HS;else{if(c.w!=null)c.w*=HS;if(c.h!=null)c.h*=HS;}}
   return c;})};}
 function lay(s){
-  const key=JSON.stringify([s.kind,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl]);
+  const key=JSON.stringify([s.kind,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data]);
   let f=lcache.get(key);if(f)return f;
   let b;
   if(s.kind==="equation")b=layEq(s);
   else if(s.kind==="rich")b=layRich(s.lines,s.size||26,s.color||INK,TW,s.u);
   else if(s.kind==="callout")b=layCallout(s);
   else if(s.kind==="heading")b=layHeading(s);
+  else if(s.kind==="drawing")b=layDrawing(s.data||{});
+  else if(s.kind==="plot")b=layPlot(s.data);
+  else if(s.kind==="table")b=layTable(s.data||{});
+  else if(s.kind==="numline")b=layNumline(s.data);
+  else if(s.kind==="flow")b=layFlow(s.data);
   else b=layRule();
   f=scaleF(frame(b));lcache.set(key,f);if(lcache.size>400)lcache.delete(lcache.keys().next().value);return f;
 }
 function emit(sp,col){
-  const f=lay(sp),out=[],hl=!!sp.hl;
-  f.it.forEach(i=>{
-    if(i.k==="t")out.push({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:hl?HL:i.c});
-    else if(i.k==="l"){const p0=i.pts[0];out.push({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:hl?HL:i.c,strokeWidth:i.w||2});}
-    else if(i.k==="r")out.push({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:hl?HL:i.c,backgroundColor:i.bg,fillStyle:"solid",strokeWidth:2,roundness:{type:3}});
-    else if(i.k==="e")out.push({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:hl?HL:i.c,backgroundColor:i.bg,fillStyle:"solid",strokeWidth:2});
+  const f=lay(sp),out=[],hl=!!sp.hl;let qn=0;
+  const qid=i=>i.q?{id:"qk-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:{};   // "quick" items (ticks, grid, table rules) appear at once instead of being drawn stroke by stroke
+  f.it.forEach(i=>{const sc=hl?HL:i.c;
+    if(i.k==="t")out.push(Object.assign({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc},qid(i)));
+    else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},qid(i)));}
+    else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,roundness:i.sq?null:{type:3}},qid(i)));
+    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0},qid(i)));
   });
   return out;
 }
@@ -7432,9 +7719,9 @@ function deTeX(s){
 }
 const cleanTeX=l=>String(l==null?"":l).replace(/^\s*(\$\$?|\\\[|\\\()\s*/,"").replace(/\s*(\$\$?|\\\]|\\\))\s*$/,"").slice(0,300);
 const toLines=(v,n,m)=>(Array.isArray(v)?v:String(v==null?"":v).split("\n")).slice(0,n).map(x=>String(x).slice(0,m));
-const INKS={red:"#b91c1c",blue:"#1d4ed8",green:"#15803d",orange:"#c2410c",purple:"#7e22ce"};
+const INKS={red:"#b91c1c",blue:"#1d4ed8",green:"#15803d",orange:"#c2410c",purple:"#7e22ce",black:"#1d2b2a",gray:"#64748b",teal:"#0f766e",yellow:"#ca8a04",pink:"#be185d",brown:"#92400e"};
 // vertical rhythm: [space before, space after] by kind; the gap between two items is the larger of the two
-const GAPS={heading:[58,16],rich:[14,22],equation:[8,14],callout:[38,38],rule:[28,28],node:[40,40],graph:[40,40]};
+const GAPS={heading:[66,20],rich:[16,26],equation:[12,20],callout:[44,44],rule:[34,34],node:[44,44],graph:[44,44],drawing:[40,44],plot:[40,44],table:[36,44],numline:[34,40],flow:[40,44]};
 const gapOf=s=>s.lvl==="title"?[0,34]:(GAPS[s.kind]||[BG,BG]);
 const SIDE=new Set(["node","graph","callout"]);
 
@@ -7472,6 +7759,7 @@ function build(sp,S){
     sk=[{type:"arrow",x:s[0],y:s[1],points:[[0,0],[t[0]-s[0],t[1]-s[1]]],strokeColor:col,label:sp.label?{text:deTeX(sp.label),fontSize:16}:undefined}];}
   if(hl&&(sp.kind==="text"||sp.kind==="graph"))sk.forEach(e=>{e.strokeColor=HL;});
   if(sp.ring&&sp.kind!=="edge"){const rg=ringOf(sp);if(rg)sk.push(rg);}
+  sk.forEach(e=>{if(e&&e.type!=="text"&&e.roughness==null)e.roughness=0;});   // clean, straight strokes
   return L.convertToExcalidrawElements(sk.filter(Boolean)).map(e=>Object.assign({},e,{groupIds:[sp.id],customData:{chalk:sp}}));
 }
 // Where an item goes when the tutor gives no position. Reading order is kept, but empty space is used:
@@ -7481,7 +7769,7 @@ function build(sp,S){
 function flowSlot(obs,sp,c){
   const o=obs.filter(q=>q.id!==sp.id&&q.kind!=="edge");
   if(!o.length)return{x:M,y:M};
-  if(sp.kind==="graph"||(sp.kind==="callout"&&c&&c.side)){
+  if(sp.kind==="graph"||sp.kind==="plot"||((sp.kind==="callout"||sp.kind==="drawing"||sp.kind==="flow"||sp.kind==="numline"||sp.kind==="table")&&c&&c.side)){
     const prev=o[o.length-1];let head=null;for(let k=o.length-1;k>=0;k--)if(o[k].kind==="heading"){head=o[k];break;}
     for(const a of[head,prev]){
       if(!a||a.kind==="rule"||a.lvl==="title")continue;
@@ -7521,6 +7809,7 @@ function op(c,S,ch,del,tc){
     case"add_note":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200);if(!ls.join("").trim())throw new Error("lines required");add({kind:"rich",lines:ls,size:Math.max(16,Math.min(48,+c.size||26))});break;}
     case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
+    case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
     case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
@@ -7534,6 +7823,7 @@ function op(c,S,ch,del,tc){
         if(s.kind==="heading"){if(c.text!=null||c.label!=null)s.text=deTeX(c.text!=null?str("text",80):str("label",80));if(c.num!=null)s.num=str("num",3).trim();}
         if(s.kind==="equation"){if(c.latex!=null)s.latex=cleanTeX(c.latex);if(c.tag!=null)s.tag=deTeX(str("tag",30));if(c.note!=null)s.note=deTeX(str("note",50));const fs=eqFit(s);if(!fs)throw new Error("equation too wide for the page: split it over several lines");s.size=fs;}
         if(c.props&&s.props)s.props=Object.assign({},s.props,c.props,{shift:Object.assign({},s.props.shift,c.props.shift)});
+        if(MK[s.kind]&&s.data){const n=MK[s.kind](Object.assign({},s.data,c));s.data=n.data;s.label=n.label;}
         const d=sz(s);s.w=d[0];s.h=d[1];if(s.x+s.w>SW-M)place(S,s,{x:s.x,y:s.y},false);
         const dh=s.h-oh;   // keep the order: everything written below moves down (or up) with it
         if(Math.abs(dh)>1)S.forEach((o,k)=>{if(k!==id&&o.kind!=="edge"&&o.y>=s.y+oh-1){S.set(k,Object.assign({},o,{y:o.y+dh}));ch.add(k);}});
@@ -7567,6 +7857,7 @@ const pen={el:null,
     el.style.display="block";el.style.transform="translate("+(r.left+(x+a.scrollX)*z-3)+"px,"+(r.top+(y+a.scrollY)*z-31)+"px)";if(window.chalky)window.chalky.aiLook(r.left+(x+a.scrollX)*z,r.top+(y+a.scrollY)*z);}catch(e){}},
   hide(){const el=this.el||(this.el=document.getElementById("pencil"));if(el)el.style.display="none";if(window.chalky)window.chalky.aiLook(null);}};
 const isRingEl=e=>String((e&&e.id)||"").indexOf("ring-")===0;
+const isQuick=e=>String((e&&e.id)||"").indexOf("qk-")===0;
 function strokePts(e){
   if(e.type==="line"||e.type==="arrow")return e.points;
   const w=e.width,h=e.height;
@@ -7609,14 +7900,14 @@ async function playTurn0(plan,res){
     p.changed.forEach(x=>{if(res.S.has(x))shown.add(x);});
     const reveal=(async()=>{ api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
-      const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1,total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
+      const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
-      for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;
+      for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;if(isQuick(e)&&k<nw.length-1)continue;
         if(typed(e)){const full=e.text,ch=Math.max(1,Math.round(full.length/60));
           for(let n=ch;n<full.length;n+=ch){api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});pen.at(e.x+e.width*n/full.length,e.y+e.height*.8);await sleep(cd*ch);}
           pen.at(e.x+e.width,e.y+e.height*.8);}
         else{const ck=e.customData&&e.customData.chalk,kd=ck&&ck.kind,mode=isRingEl(e)?"ring":(kd==="graph"||kd==="node"||kd==="edge")?"slow":"fast";
-          did=await drawEl(e,pe=>api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[pe]),commitToHistory:false}),mode);
+          did=isQuick(e)?false:await drawEl(e,pe=>api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[pe]),commitToHistory:false}),mode);
           if(!did)pen.at(e.x+e.width/2,e.y+e.height/2);}
         api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
     })();
@@ -7686,13 +7977,22 @@ add_equation{id,latex,tag?,note?}: one displayed maths expression. tag = a tiny 
 add_divider{id}: a thin rule between two big sections.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
 add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
-update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}.
+PICTURES. Draw instead of describing whenever a picture would teach better. Every picture is drawn live, stroke by stroke, and the board places it for you (never give coordinates for the object itself).
+add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself: geometry, force and physics diagrams, circuits, cells and biology, maps, timelines, anything. The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 60) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and keep a picture simple: 8 to 30 items.
+add_plot{id,fns:[{f:"x^2-4",color?,label?}],xmin?,xmax?,ymin?,ymax?,title?,xLabel?,yLabel?,points?:[{x,y,label?}],w?,h?}: an exact graph of 1 to 4 functions of x, with axes, numbered ticks and a light grid. f may use x + - * / ^ ( ) pi e sin cos tan asin acos atan sqrt abs ln log exp, for example "2*x+1", "sin(x)", "e^(-x)". The default view is x from -5 to 5; set xmin/xmax (and ymin/ymax) to show what matters. points marks named points (intersections, roots, vertices) with dashed guide lines. Use add_plot for every function, line, parabola, wave or curve; use add_graph only for supply and demand style lines.
+add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the header (header:false for none). Up to 12 rows and 6 columns; cells hold short text or $maths$. Use it for comparisons, tables of values and truth tables.
+add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
+add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
+Pictures can take the same side:true as callouts to sit beside the previous item.
+update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
 focus{id}: just scroll back to an existing object without marking it.
 
 MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON.
 Several lines of working go in ONE add_equation using aligned rows: "3x+2&=11 \\\\\\\\ 3x&=9 \\\\\\\\ x&=3" (& marks the column the = signs line up on, a doubled \\\\\\\\ starts a new row). Use one add_equation per idea, not per line of the same derivation.
 EMPHASIS. Wrap a key term as **term** (coloured and underlined) and anything else to underline as __like this__. Use this on the important word in every definition and note.
+
+NEAT BOARD. Write like a teacher with beautiful handwriting: one idea per object, short lines (under 12 words), the default sizes (do not change the size from line to line), a heading above every new section, and a clear gap before every section and picture. Put a picture straight after the heading it belongs to, label everything in it, and say in "say" what to look at. Never crowd a picture with more than it needs.
 
 WHEN TO WRITE. Decide this first, every turn. A good teacher does not write on the board for every sentence. Pick ONE mode:
 A) TALK ONLY: a quick question, a yes/no, a clarification, a why, a request to repeat or simplify, a reaction or chat, or anything you can answer in a sentence or two. Reply with steps that have a "say" and NO commands, for example {"turn_id":"t2","steps":[{"say":"Yes, because the denominators match."}]}. Never add a heading, callout or note just to repeat what you say.
@@ -7753,7 +8053,7 @@ async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
     const hist=LOG.slice(-9,-1).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
-    const lc=await lessonCtx();
+    await FONT_READY;const lc=await lessonCtx();
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
@@ -7780,7 +8080,7 @@ async function greet(){
   logAdd("tutor",txt);$("log").style.display="block";
   try{const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
     const plan={steps:[{say:txt,commands:empty?[{op:"add_title",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!"},{op:"add_text",id:"topic",text:String(course||"What shall we learn today?").slice(0,60),size:30}]:[]}]};
-    lastPlan=plan;await playTurn(plan,runTurn(plan));}catch(e){console.warn("greet failed",e);await say(txt);}setTimeout(()=>{$("log").style.display="none";},6000);
+    lastPlan=plan;await FONT_READY;await playTurn(plan,runTurn(plan));}catch(e){console.warn("greet failed",e);await say(txt);}setTimeout(()=>{$("log").style.display="none";},6000);
 }
 $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 
