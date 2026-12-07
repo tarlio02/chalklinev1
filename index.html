@@ -5654,15 +5654,26 @@ body{
 #course-action-grid .dash-card{padding:14px 14px 12px!important;min-height:0!important}
 #course-action-grid .icon-badge{width:32px!important;height:32px!important;border-radius:10px!important;font-size:16px!important;margin-bottom:6px!important;box-shadow:0 0 0 2px rgba(255,255,255,.55),0 0 0 3px var(--card-a)!important}
 #course-action-grid .classroom-card .icon-badge{width:36px!important;height:36px!important}
-#course-action-grid .card-illo,#course-action-grid .classroom-illo{width:62px!important;right:4px!important;bottom:-1px!important;filter:drop-shadow(0 4px 6px rgba(29,35,48,.16))!important}
-#course-action-grid .dash-card h2{font-size:14.5px!important;max-width:calc(100% - 64px)!important}
-#course-action-grid .dash-card p{font-size:11.5px!important;max-width:calc(100% - 68px)!important;min-width:0!important;line-height:1.3!important}
+#course-action-grid .card-illo,#course-action-grid .classroom-illo{width:92px!important;right:2px!important;bottom:-2px!important}
+#course-action-grid .dash-card h2{font-size:15px!important;max-width:calc(100% - 70px)!important}
+#course-action-grid .dash-card p{font-size:11.5px!important;max-width:calc(100% - 92px)!important;min-width:0!important;line-height:1.3!important}
 #course-action-grid .card-go,#course-action-grid .card-dots{display:none!important}
-/* illustration rotator: whiteboard pictures fade in and out over the card art */
-#course-action-grid .classroom-illo svg{transition:opacity .6s ease}
-#course-action-grid .classroom-illo.rot-pic svg{opacity:0}
-#course-action-grid .classroom-illo .rot-img{position:absolute;inset:6% 4%;width:92%;height:88%;object-fit:contain;border-radius:7px;background:#fff;opacity:0;transition:opacity .6s ease}
-#course-action-grid .classroom-illo .rot-img.on{opacity:1}
+/* course map under the buttons: compact; its diagram can rotate through this course's whiteboard pictures */
+#course-map .cm-box{padding:9px 12px;margin:10px 0;border-radius:13px}
+#course-map .cm-box h4{font-size:12.5px;margin:0 0 5px}
+#course-map .cm-box svg{max-width:180px}
+#course-map .cm-box p{font-size:11.5px;margin:5px 0 0;line-height:1.35}
+#course-map .cm-road li{padding:0 0 8px 28px}
+#course-map .cm-road li::before{left:9px;top:20px}
+#course-map .cm-road li>i{width:20px;height:20px;font-size:10.5px;line-height:20px}
+#course-map .cm-road li>b{font-size:12.5px;padding:2px 0 1px}
+#course-map .cm-road em{font-size:10.5px;padding:2px 6px;margin:2px 3px 0 0}
+#course-map .cm-pics{position:relative;height:120px;max-width:180px;margin:0 auto}
+#course-map .cm-pics img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:9px;background:#fff;opacity:0;transition:opacity .6s ease}
+#course-map .cm-pics img.on{opacity:1}
+#course-map .cm-dots{display:flex;justify-content:center;gap:4px;margin-top:5px}
+#course-map .cm-dots i{width:5px;height:5px;border-radius:50%;background:#C9D1DE;transition:background .3s}
+#course-map .cm-dots i.on{background:#5C91E7}
 
 /* ---------- BELOW-THE-FOLD: WHY CHALKLINE ---------- */
 .dash-more{ max-width:780px; margin-top:56px; }
@@ -7108,7 +7119,6 @@ body{background:#FFFFFF !important}
     dashListView.style.display = 'none';
     dashCourseView.style.display = 'block';
     if(!noFx) viewFx(dashCourseView, 'fwd');
-    startIlloRotator(name);
     loadCourseCalendar(name);
     ccFillPlanCard(name);
   }
@@ -7515,23 +7525,16 @@ body{background:#FFFFFF !important}
   }
   window.renderContinueStrip = renderContinueStrip;
 
-  /* ---------------- Card art rotator ----------------
-     The Immersive Classroom card normally shows its drawn illustration. Once the AI has put pictures or
-     diagrams on this course's whiteboards, those fade in one after another (about every 4s) so the card
-     shows real work from the course. With none saved nothing changes. */
-  let illoTimer = null, illoReq = 0;
-  async function startIlloRotator(name){
-    clearInterval(illoTimer); illoTimer = null;
-    const req = ++illoReq;
-    const host = document.querySelector('#course-action-grid .classroom-illo');
-    if(!host || !homeShellUser) return;
-    const sub = homeShellUser.sub, pics = [], pre = 'chalkline:scene:' + sub + ':';
+  /* ---------------- Course map pictures ----------------
+     The diagram under the buttons is a generic drawing until the AI has put pictures or diagrams on THIS
+     course's whiteboards; then it shows those (only boards whose own course is this one) and cycles
+     through them about every 4s. With none saved nothing changes. */
+  function courseBoardPics(sub, name){
+    const pics = [], pre = 'chalkline:scene:' + sub + ':', want = name === 'Unsorted' ? '' : name;
     try{
       const idx = JSON.parse(localStorage.getItem(pre + 'index') || '[]') || [], mine = [];
-      const want = name === 'Unsorted' ? '' : name;
       for(const b of idx){
         const raw = localStorage.getItem(pre + b.id); if(!raw) continue;
-        // Cheap pre-check, then the full record decides: only boards whose own course is exactly this one count.
         if(want && raw.indexOf('"course":' + JSON.stringify(want)) < 0) continue;
         let r; try{ r = JSON.parse(raw); }catch(e){ continue; }
         if((r.course || '') !== want) continue;
@@ -7541,23 +7544,39 @@ body{background:#FFFFFF !important}
       for(const m of mine.slice(0, 4)){
         for(const f of m.ids.slice(-3).reverse()){
           try{ const d = JSON.parse(localStorage.getItem(pre + m.id + ':img:' + f)); if(d && /^data:image\//.test(d.dataURL || '')) pics.push(d.dataURL); }catch(e){}
-          if(pics.length >= 6) break;
+          if(pics.length >= 6) return pics;
         }
-        if(pics.length >= 6) break;
       }
     }catch(e){}
-    if(req !== illoReq || !pics.length) return;
-    host.querySelectorAll('.rot-img').forEach(n => n.remove());
-    pics.forEach(src => { const i = document.createElement('img'); i.className = 'rot-img'; i.alt = ''; i.src = src; host.appendChild(i); });
-    const imgs = host.querySelectorAll('.rot-img'); let k = 0;
-    host.classList.add('rot-pic'); imgs[0].classList.add('on');
-    if(imgs.length < 2 || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-    illoTimer = setInterval(() => {
-      if(dashCourseView.style.display === 'none' || !document.body.contains(host)){ clearInterval(illoTimer); return; }
+    return pics;
+  }
+  let mapTimer = null;
+  function startMapRotator(name){
+    clearInterval(mapTimer); mapTimer = null;
+    const first = document.querySelector('#course-map .cm-box');
+    if(!first || !homeShellUser || openCourseName !== name) return;
+    const pics = courseBoardPics(homeShellUser.sub, name);
+    if(!pics.length) return;
+    const svg = first.querySelector('svg'), cap = first.querySelector('p'); if(!svg) return;
+    const wrap = document.createElement('div'); wrap.className = 'cm-pics';
+    pics.forEach(src => { const i = document.createElement('img'); i.alt = ''; i.src = src; wrap.appendChild(i); });
+    svg.replaceWith(wrap);
+    if(cap) cap.textContent = 'From your ' + name + ' whiteboard';
+    const imgs = wrap.querySelectorAll('img'); imgs[0].classList.add('on');
+    if(imgs.length < 2) return;
+    const dots = document.createElement('div'); dots.className = 'cm-dots';
+    dots.innerHTML = pics.map((_, i) => '<i' + (i ? '' : ' class="on"') + '></i>').join('');
+    wrap.after(dots);
+    if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let k = 0;
+    mapTimer = setInterval(() => {
+      if(!wrap.isConnected || openCourseName !== name){ clearInterval(mapTimer); return; }
       k = (k + 1) % imgs.length;
       imgs.forEach((im, j) => im.classList.toggle('on', j === k));
+      dots.querySelectorAll('i').forEach((d, j) => d.classList.toggle('on', j === k));
     }, 4000);
   }
+  window.startMapRotator = startMapRotator;
 
   let ccViewDate = new Date(); // month currently shown
   let ccSelectedKey = null;    // day whose work is listed under the grid
@@ -8709,10 +8728,11 @@ async function courseChapters(name){
   return topics;
 }
 async function renderCourseMap(name){
-  const box = catEl('course-map'); box.innerHTML = conceptHTML(name);
+  const box = catEl('course-map'); box.innerHTML = conceptHTML(name); if(window.startMapRotator) window.startMapRotator(name);
   const topics = await courseChapters(name);
   if(openCourseName !== name) return;
   box.innerHTML = conceptHTML(name) + (topics ? roadHTML(name, topics) : '<div class="cm-box"><p>Make a study plan for this course and its chapters will appear here.</p></div>');
+  if(window.startMapRotator) window.startMapRotator(name);
 }
 
 catEl('dc-search').addEventListener('input', dcRender);
