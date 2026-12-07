@@ -8580,6 +8580,14 @@ body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,
 #fs{background:#fff;color:var(--ink);border:2px solid var(--ring);border-radius:999px;padding:3px 12px;font:600 11px var(--mono);box-shadow:0 4px 12px rgba(50,76,120,.15);cursor:pointer;white-space:nowrap}
 #fs[hidden]{display:none}
 #ur{position:absolute;z-index:6;top:calc(8px + env(safe-area-inset-top));left:calc(10px + var(--c) + 8px);display:flex;gap:8px}
+#wrapup{position:fixed;inset:0;z-index:2147483000;background:rgba(17,24,39,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,sans-serif}
+.wu-card{background:#fff;color:#1D2330;width:min(440px,100%);max-height:100%;overflow-y:auto;box-sizing:border-box;border-radius:22px;padding:20px;text-align:left;box-shadow:0 24px 60px rgba(0,0,0,.3)}
+.wu-card h3{margin:0;font-size:20px}.wu-card h4{margin:14px 0 6px;font-size:14px}.wu-dim{margin:4px 0;color:#6B7280;font-size:13px}
+.wu-stats{display:flex;gap:10px;margin-top:12px}.wu-stats div{flex:1;background:#F3F6FD;border-radius:14px;padding:10px 12px}.wu-stats b{display:block;font-size:19px}.wu-stats span{font-size:12px;color:#6B7280}
+.wu-card ul{margin:0;padding:0;list-style:none}.wu-card li{font-size:14px;line-height:1.45;margin:0 0 5px}
+.wu-out{font-size:14px;line-height:1.55;max-height:34vh;overflow:auto;margin-top:8px}.wu-out:empty{display:none}
+.wu-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.wu-btns button{border:1px solid #E5E7EB;background:#fff;color:#1D2330;border-radius:12px;padding:12px 8px;font:600 13.5px system-ui,sans-serif;cursor:pointer}
+.wu-btns .wu-main{background:#2563EB;border-color:#2563EB;color:#fff}.wu-btns .wu-exit{background:#e0413f;border-color:#e0413f;color:#fff}.wu-btns button:disabled{opacity:.5;cursor:default}
 #exit{position:static;background:#e0413f;white-space:nowrap;color:#fff;border:0;border-radius:999px;padding:5px 12px;font:600 11px var(--mono);box-shadow:0 4px 12px rgba(224,65,63,.3)}
 .chip{position:absolute;right:20px;z-index:6;background:rgba(255,255,255,.8);border-radius:999px;padding:8px 14px;font:13px var(--mono);color:#2f7d5d;border:0}
 #voice{display:none!important;top:calc(10px + env(safe-area-inset-top));right:112px;padding:5px 10px;font-size:11px;cursor:pointer}
@@ -10234,7 +10242,64 @@ $("exp").onclick=async()=>{const cv=await L.exportToCanvas({elements:live().filt
   const J=window.jspdf.jsPDF,w=cv.width,hh=cv.height,d=new J({orientation:w>hh?"l":"p",unit:"px",format:[w,hh]});d.addImage(cv.toDataURL("image/png"),"PNG",0,0,w,hh);d.save("chalkline-board.pdf");};
 $("menubtn").onclick=()=>{const m=$("menu");m.style.display=m.style.display=="flex"?"none":"flex";if(m.style.display=="flex"&&window.closeDrawPop)window.closeDrawPop();};
 $("tr").onclick=()=>{const m=$("log");m.style.display=m.style.display=="block"?"none":"block";};
-$("exit").onclick=()=>{saveNow();cloudSoon(true);parent.postMessage({nav:"home",openCourse:course||undefined},"*");};
+/* ===== Exit Lesson shows a wrap-up first: time, topics, quiz or notes ===== */
+let visitSec=0,visitBoard=null,lastTickAt=0;
+const timeKey=()=>"cl_wbtime:"+sub+":"+boardId;
+const onScreen=()=>{if(document.hidden)return false;try{return !window.frameElement||window.frameElement.classList.contains("active");}catch(e){return true;}};
+setInterval(()=>{if(!boardId||$("wrapup")||!onScreen())return;const now=Date.now();
+  if(visitBoard!==boardId||now-lastTickAt>300000){visitBoard=boardId;visitSec=0;}lastTickAt=now;visitSec++;
+  try{localStorage.setItem(timeKey(),(+localStorage.getItem(timeKey())||0)+1);}catch(e){}},1000);
+const fmtTime=s=>s<60?"< 1 min":s<3600?Math.floor(s/60)+" min":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";
+function lessonFacts(){
+  const items=[...specs()].map(e=>e[1]).filter(s=>!(s.kind==="heading"&&/^welcome/i.test(s.text||"")));
+  const heads=[...new Set(items.filter(s=>s.kind==="heading").map(s=>s.text))];
+  const board=items.map(s=>s.text||s.label||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").filter(Boolean).join("\n").slice(0,6000);
+  const o=lessonLink&&planLesson(lessonLink.planId,lessonLink.lessonId);
+  let topics=heads.map(t=>({t,done:true})),left=0,title=heads[0]||course||"This lesson";
+  if(o){const l=o.lesson,cov=new Set(l.covered||[]),tn=l.taughtN||{},objs=l.objectives||[];title=l.title;
+    topics=objs.filter(x=>cov.has(x.id)||tn[x.id]).map(x=>({t:x.text,done:cov.has(x.id)}));
+    left=objs.length-topics.length;
+    if(!topics.length)topics=heads.filter(h=>h!==l.title).map(t=>({t,done:false}));}
+  return {title,topics,left,board};
+}
+const lessonText=f=>"Lesson: "+f.title+(course?" ("+course+")":"")+"\nTopics covered: "+(f.topics.map(x=>x.t).join("; ")||"see the whiteboard notes")+(f.board?"\n\nWhiteboard notes:\n"+f.board:"");
+function cleanNotes(t){
+  const doc=new DOMParser().parseFromString(String(t).trim().replace(/^```(html)?\s*/i,"").replace(/```$/,""),"text/html"),ok=/^(H3|H4|P|UL|OL|LI|STRONG|EM|B|I|BR|TABLE|THEAD|TBODY|TR|TH|TD|SUB|SUP|CODE|PRE)$/;
+  const walk=n=>Array.from(n.childNodes).map(c=>c.nodeType===3?hx(c.nodeValue):c.nodeType!==1||/^(SCRIPT|STYLE|IFRAME)$/.test(c.tagName)?"":ok.test(c.tagName)?"<"+c.tagName.toLowerCase()+">"+walk(c)+"</"+c.tagName.toLowerCase()+">":walk(c)).join("");
+  return walk(doc.body);
+}
+function leaveLesson(msg){visitSec=0;saveNow();cloudSoon(true);parent.postMessage(msg||{nav:"home",openCourse:course||undefined},"*");}
+function showWrapUp(){
+  if($("wrapup"))return;
+  saveNow();
+  const f=lessonFacts(),empty=!f.topics.length&&f.board.length<80,off=empty?" disabled":"";
+  let total=0;try{total=+localStorage.getItem(timeKey())||0;}catch(e){}
+  const d=document.createElement("div");d.id="wrapup";
+  d.innerHTML='<div class="wu-card" role="dialog" aria-modal="true" aria-label="Lesson wrap-up"><h3>🎓 Lesson wrap-up</h3><p class="wu-dim">'+hx(f.title)+'</p>'+
+    '<div class="wu-stats"><div><b>'+fmtTime(visitSec)+'</b><span>time this visit</span></div><div><b>'+fmtTime(total)+'</b><span>total on this lesson</span></div></div>'+
+    '<h4>Topics covered</h4>'+(f.topics.length?'<ul>'+f.topics.map(x=>'<li>'+(x.done?"✅ ":"🟡 ")+hx(x.t)+(x.done?"":" <i>(started)</i>")+'</li>').join("")+'</ul>':'<p class="wu-dim">Nothing covered yet.</p>')+
+    (f.left>0?'<p class="wu-dim">'+f.left+' still to cover.</p>':"")+
+    '<div class="wu-out"></div><div class="wu-btns"><button type="button" data-a="quiz" class="wu-main"'+off+'>🧠 Generate a quiz</button><button type="button" data-a="notes" class="wu-main"'+off+'>📝 Generate notes</button><button type="button" data-a="exit" class="wu-exit">Exit lesson</button><button type="button" data-a="stay">Keep learning</button></div></div>';
+  (document.fullscreenElement||document.body).appendChild(d);
+  d.addEventListener("click",async e=>{
+    const b=e.target.closest("button[data-a]");if(!b)return;const a=b.dataset.a;
+    if(a==="stay")return d.remove();
+    if(a==="exit"){d.remove();return leaveLesson();}
+    if(a==="quiz"){d.remove();return leaveLesson({nav:"quiz",presetSubject:course||"",presetPaste:lessonText(f)});}
+    const out=d.querySelector(".wu-out"),who=sub,subject=course||"Unsorted";
+    b.disabled=true;out.textContent="Writing your notes… this can take up to a minute.";
+    try{
+      const html=await callLLM("You write clear, accurate study notes from a tutoring lesson. Reply with an HTML fragment only, using h3, h4, p, ul, ol, li, strong and table. No LaTeX: write formulas in plain text. Cover the key ideas, one worked example, common mistakes and 3 self-test questions with answers.",lessonText(f),6000,
+        t=>{const h=cleanNotes(t);if(h.length<40)throw new Error("empty notes");return h;});
+      let msg="Sign in to save these notes.";
+      if(who&&who!=="anon"){const id="summary_"+Date.now();
+        try{localStorage.setItem("chalkline:summary:"+who+":"+id,JSON.stringify({id,title:"Lesson notes: "+f.title,subject,html,savedAt:Date.now(),pdfFileName:""}));cloudSoon(true);msg="✅ Saved to AI Notes";}
+        catch(x){msg="Could not save: this device's storage is full.";}}
+      out.innerHTML="<p><strong>"+msg+"</strong></p>"+html;b.textContent="✓ Notes ready";
+    }catch(x){out.textContent="Could not write the notes. Please try again.";b.disabled=false;console.warn(x);}
+  });
+}
+$("exit").onclick=showWrapUp;
 $("replay").onclick=async()=>{if(!lastPlan||busy)return;busy=true;for(const st of lastPlan.steps||[])await say(st.say);busy=false;};
 $("attach").onclick=$("scan").onclick=()=>$("file").click();
 $("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const id=uid()+uid(),k=Math.min(1,500/im.width,600/im.height),ob=rectsOfLive(),tl=tailOf(ob,""),sl=findSlot(ob,"",im.width*k,im.height*k,tl.x,tl.y,false);if(!sl){logAdd("tutor","The board is full, so there is no room for that image.");return;}
@@ -21909,6 +21974,16 @@ window.addEventListener('message', (e)=>{
     loadSavedQuiz(d.loadQuizId);
     return;
   }
+  if(d.presetPaste){
+    scopedSubject = d.presetSubject || null;
+    if(scopedSubject) document.getElementById('qz-back-label').textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
+    currentQuestions = []; fileQZ = null;
+    showScreen('qz-setup');
+    byIdQZ('qz-paste').value = d.presetPaste;
+    setSourceModeQZ('upload');
+    populateSetupScreen();
+    return;
+  }
   if(d.presetSubject){
     scopedSubject = d.presetSubject;
     document.getElementById('qz-back-label').textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
@@ -22635,6 +22710,7 @@ window.addEventListener('message', (e)=>{
     else if(d.openBoard || d.newLesson) payload = { presetSubject: d.presetSubject || '', openBoard: d.openBoard || null, newLesson: !!d.newLesson, planId: d.planId || null, lessonId: d.lessonId || null };
     else if(d.openPlan) payload = { presetSubject: d.presetSubject || '', openPlan: d.openPlan };
     else if(d.addCourse) payload = { addCourse: true };
+    else if(d.presetPaste) payload = { presetSubject: d.presetSubject || '', presetPaste: d.presetPaste };
     else if(d.openCourse) payload = { openCourse: d.openCourse };
     else if(d.presetSubject) payload = { presetSubject: d.presetSubject };
     navTo(d.nav, true, payload);
