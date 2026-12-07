@@ -7528,17 +7528,18 @@ body{background:#FFFFFF !important}
     const sub = homeShellUser.sub, pics = [], pre = 'chalkline:scene:' + sub + ':';
     try{
       const idx = JSON.parse(localStorage.getItem(pre + 'index') || '[]') || [], mine = [];
+      const want = name === 'Unsorted' ? '' : name;
       for(const b of idx){
         const raw = localStorage.getItem(pre + b.id); if(!raw) continue;
-        const tail = raw.slice(-4000), om = tail.match(/"opened":(\d+)/); if(!om) continue;
-        const cm = tail.match(/"course":"((?:[^"\\]|\\.)*)"/);
-        let c = b.course || ''; if(cm){ try{ c = JSON.parse('"' + cm[1] + '"'); }catch(e){} }
-        if((c || 'Unsorted') === name) mine.push({ id:b.id, at:+om[1], raw });
+        // Cheap pre-check, then the full record decides: only boards whose own course is exactly this one count.
+        if(want && raw.indexOf('"course":' + JSON.stringify(want)) < 0) continue;
+        let r; try{ r = JSON.parse(raw); }catch(e){ continue; }
+        if((r.course || '') !== want) continue;
+        mine.push({ id:b.id, at:r.opened || 0, ids:r.fileIds || [] });
       }
       mine.sort((a, b) => b.at - a.at);
       for(const m of mine.slice(0, 4)){
-        let ids = []; try{ ids = JSON.parse(m.raw).fileIds || []; }catch(e){}
-        for(const f of ids.slice(-3).reverse()){
+        for(const f of m.ids.slice(-3).reverse()){
           try{ const d = JSON.parse(localStorage.getItem(pre + m.id + ':img:' + f)); if(d && /^data:image\//.test(d.dataURL || '')) pics.push(d.dataURL); }catch(e){}
           if(pics.length >= 6) break;
         }
@@ -7548,13 +7549,13 @@ body{background:#FFFFFF !important}
     if(req !== illoReq || !pics.length) return;
     host.querySelectorAll('.rot-img').forEach(n => n.remove());
     pics.forEach(src => { const i = document.createElement('img'); i.className = 'rot-img'; i.alt = ''; i.src = src; host.appendChild(i); });
-    if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const imgs = host.querySelectorAll('.rot-img'); let k = 0;
+    host.classList.add('rot-pic'); imgs[0].classList.add('on');
+    if(imgs.length < 2 || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
     illoTimer = setInterval(() => {
       if(dashCourseView.style.display === 'none' || !document.body.contains(host)){ clearInterval(illoTimer); return; }
-      k = (k + 1) % (imgs.length + 1);
-      host.classList.toggle('rot-pic', k > 0);
-      imgs.forEach((im, j) => im.classList.toggle('on', j === k - 1));
+      k = (k + 1) % imgs.length;
+      imgs.forEach((im, j) => im.classList.toggle('on', j === k));
     }, 4000);
   }
 
