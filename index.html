@@ -2960,7 +2960,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone):|progress:(?:xp|stats|mistakes|concept-meta):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -3204,8 +3204,11 @@ async function pullCloud(sub, authoritative){
   // has never been uploaded — keep it (it gets pushed next) instead of wiping it.
   if(authoritative && cloudKeys.size === 0) authoritative = false;
   let changed = false;
-  const prefetchedN = await parallelMapN(Array.from(cloudKeys), 5, key => workerStorage('get', { key }));
-  for(const key of cloudKeys){
+  const orderedKeys = Array.from(cloudKeys), isPri = k => /^chalkline:(?:courses|profile|progress|plan|tutorial|tourdone):/.test(k);
+  const phases = authoritative ? [orderedKeys.filter(isPri), orderedKeys.filter(k => !isPri(k))] : [orderedKeys];
+  for(let ph = 0; ph < phases.length; ph++){
+  const prefetchedN = await parallelMapN(phases[ph], 12, key => workerStorage('get', { key }));
+  for(const key of phases[ph]){
     let got = prefetchedN.get(key);
     if(got && got.__err){
       if(got.__err.message === 'session expired') throw got.__err;
@@ -3251,6 +3254,8 @@ async function pullCloud(sub, authoritative){
     } else {
       meta[key] = { h: m ? m.h : '' };                     // keep this device's copy; push will overwrite the cloud
     }
+  }
+  if(authoritative && ph === 0 && changed){ try{ broadcastAuthState(); }catch(e){} }   // dashboard fills in while the rest still downloads
   }
   if(authoritative){
     // Supabase is the source of truth: anything on this device that isn't in the cloud is discarded.
@@ -3361,7 +3366,7 @@ async function syncNow(pullFirst){
       if(cleared) saveSyncMeta(sub, mm);
     }
     const changed = (pullFirst || firstLoad) ? await pullCloud(sub, firstLoad) : false;
-    if(firstLoad){ cloudLoadedFor = sub; ensureRealtime(); }
+    if(firstLoad){ cloudLoadedFor = sub; ensureRealtime(); setTimeout(function(){ try{ window.ChalklineTour && window.ChalklineTour.recheck(); }catch(e){} }, 1500); }
     const profileChanged = applyStoredProfileToShellUser();   // pick up a profile pulled just now (or from another device)
     const pushFailed = await pushLocal(sub);
     if(pushedNotes){ pushedNotes = false; sendNotesPing(); }
@@ -21398,6 +21403,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function finishTour(status){
     hideOverlay();
     if(state){ state.status = status; save(state); }
+    try{ if(shellUser){ localStorage.setItem('chalkline:tourdone:' + shellUser.sub, '1'); scheduleSync(300); } }catch(e){}
   }
 
   /* Make sure the dashboard is showing the course detail view for the tour's course. */
@@ -21487,12 +21493,19 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function maybeStart(isEmpty){
     if(!shellUser || !isEmpty || current !== 'home') return;
     if(state && state.status === 'active') return;
+    try{ if(localStorage.getItem('chalkline:tourdone:' + shellUser.sub)) return; }catch(e){}   // already finished on this account
+    try{ if(workerSessionAlive(readWorkerSession()) && cloudLoadedFor !== shellUser.sub) return; }catch(e){}   // still syncing: an empty dashboard may just be not loaded yet
     if(load()) return;                        // any saved record => already toured / skipped / running
     state = { v:2, status:'active', i: idxOf('welcome'), course:null, lessonDone:false, fb:null };
     save(state);
     setTimeout(()=>{ if(state && state.status === 'active' && current === 'home') showStep(state.i); }, 700);
   }
   function onDashboard(isEmpty){ maybeStart(isEmpty); }
+  // Called once the account's saved content has finished loading after sign-in.
+  function recheck(){
+    if(state || !shellUser || current !== 'home') return;
+    try{ const st = frames.home.contentWindow.__courseStats; if(st && Object.keys(st).length === 0) maybeStart(true); }catch(e){}
+  }
   // Called by the shell router after every navigation.
   function onNav(page){
     if(!state && page === 'home'){
@@ -21536,7 +21549,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function isActive(){ return !!(state && state.status === 'active'); }
   function hasNeverToured(){ const st = load(); return !st; }
 
-  window.ChalklineTour = { onCourseCreated, onDashboard, onNav, resume, replay, isActive, hasNeverToured, _steps: STEPS };
+  window.ChalklineTour = { recheck, onCourseCreated, onDashboard, onNav, resume, replay, isActive, hasNeverToured, _steps: STEPS };
 })();
 
 
