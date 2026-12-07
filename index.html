@@ -32,6 +32,7 @@
     transition:opacity 0.22s ease;
   }
   .shell-page.active{ opacity:1; visibility:visible; pointer-events:auto; z-index:2; }
+  .shell-page.plan-popup{ opacity:1 !important; visibility:visible !important; pointer-events:auto !important; z-index:9000 !important; background:transparent !important; animation:none !important; transform:none !important; }
   /* The outgoing page stays visible (z-index below the incoming one)
      just long enough to crossfade out, instead of vanishing instantly. */
   .shell-page.leaving{ opacity:0; visibility:visible; pointer-events:none; z-index:1; }
@@ -4728,6 +4729,18 @@ window.addEventListener('message', (e)=>{
   }
   if(d.requestSignOut){
     openSignOutConfirm();
+  }
+  if(d.planPopup){
+    const f = frames.plan, was = loaded.plan; ensureLoaded('plan'); f.classList.add('plan-popup');
+    const send = () => { try{ f.contentWindow.postMessage({ planPopupNew:true, presetSubject:d.presetSubject || '' }, '*'); }catch(e){} };
+    if(was) send(); else f.addEventListener('load', () => setTimeout(send, 300), { once:true });
+    return;
+  }
+  if(d.planPopupClose || d.planPopupDone){
+    const f = frames.plan; f.classList.remove('plan-popup');
+    try{ f.contentWindow.postMessage({ planPopupExit:true }, '*'); }catch(e){}
+    if(d.planPopupDone) navTo('plan', true, { presetSubject:d.subject || '', openPlan:d.planId });
+    return;
   }
   if(d.openSettings){ openSettingsModal(); }
   if(d.showPaywall){ openPaywall(typeof d.reason === 'string' ? d.reason : 'default'); }
@@ -11071,7 +11084,7 @@ body{background:#FFFFFF !important}
       <p id="cl-sub">Every lesson you've had in the Immersive Classroom.</p>
     </div>
     <div class="head-actions">
-      <button class="btn-planner" id="cl-plan-btn" type="button"><span class="bp-ic">📅</span><span class="bp-tx"><b>Lesson planner</b><small>AI builds a study set of lessons from your material</small></span><span class="bp-go">→</span></button>
+      <button class="btn-planner" id="cl-plan-btn" type="button"><span class="bp-ic">📅</span><span class="bp-tx"><b>Lesson planner</b><small>AI builds a study set of lessons from your material</small></span></button>
       <button class="btn-primary" id="cl-new-btn">🎓 Start new lesson</button>
     </div>
   </div>
@@ -11136,7 +11149,7 @@ function applyScope(){
 function startNewLesson(){ parent.postMessage({ nav:'whiteboard', presetSubject: subject || '', newLesson:true }, '*'); }
 function goBack(){ parent.postMessage(subject ? { nav:'home', openCourse: subject } : { nav:'home' }, '*'); }
 document.getElementById('cl-new-btn').addEventListener('click', startNewLesson);
-document.getElementById('cl-plan-btn').addEventListener('click', () => parent.postMessage({ nav:'plan', presetSubject: subject || '' }, '*'));
+document.getElementById('cl-plan-btn').addEventListener('click', () => parent.postMessage({ planPopup:true, presetSubject: subject || '' }, '*'));
 document.getElementById('cl-back').addEventListener('click', (ev) => { ev.preventDefault(); goBack(); });
 
 /* ---- Planned lessons come from the Lesson plans page (same storage keys + overflow store the shell syncs) ---- */
@@ -11987,6 +12000,16 @@ body{background:#FFFFFF !important}
 <body>
 <div class="ambient-halo"></div>
 
+<style>
+html.pp,html.pp body{background:transparent!important}
+html.pp .sidebar,html.pp .sidebar-scrim,html.pp .back-link,html.pp #pl-sub,html.pp #pl-actions{display:none!important}
+html.pp .app-shell{display:block!important;background:transparent!important}
+html.pp .main-area{position:fixed!important;inset:0!important;display:flex!important;align-items:center;justify-content:center;padding:14px!important;margin:0!important;background:rgba(20,28,45,.5)!important;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);overflow:hidden!important}
+html.pp .wrap{position:relative;width:min(580px,100%)!important;max-width:580px!important;max-height:94vh;overflow-y:auto;background:#fff;border-radius:22px;padding:18px 18px 22px!important;margin:0!important;box-shadow:0 30px 70px -20px rgba(0,0,0,.45);animation:ppPop .22s cubic-bezier(.2,.8,.3,1.1)}
+@keyframes ppPop{from{opacity:0;transform:translateY(14px) scale(.96)}}
+html.pp .page-head h1{font-size:20px!important;margin:0 34px 6px 0!important}
+#pp-x{display:none}html.pp #pp-x{display:block;position:absolute;top:12px;right:12px;z-index:3;width:30px;height:30px;border:0;border-radius:50%;background:#F1F3F7;color:#555;font-size:13px;cursor:pointer}
+</style>
 <div class="app-shell" id="app-shell">
   <aside class="sidebar" id="sidebar">
     <button class="sidebar-toggle" id="sidebar-toggle" title="Menu" aria-label="Menu"><span class="arrow">☰</span></button>
@@ -12016,6 +12039,7 @@ body{background:#FFFFFF !important}
     <div class="head-actions" id="pl-actions"></div>
   </div>
 
+  <button type="button" id="pp-x" aria-label="Close" onclick="parent.postMessage({planPopupClose:true},'*')">✕</button>
   <div id="pl-content"><div class="empty-hint">Loading…</div></div>
   </div>
 </div>
@@ -12948,7 +12972,9 @@ async function runPlanStage(useAI){
   scheduleLessons(plan.lessons, f.sched);
   await savePlan(plan);
   S.pending = null; S.subject = f.subject; remember();
-  S.planId = plan.id; S.view = 'plan'; S.tab = 'plans'; S.editing = null; S.resched = false; render();
+  S.planId = plan.id; S.view = 'plan'; S.tab = 'plans'; S.editing = null; S.resched = false;
+  if(S.popup){ try{ parent.postMessage({ planPopupDone:true, planId:plan.id, subject:f.subject }, '*'); }catch(e){} }
+  render();
 }
 
 /* ---------------- plan actions ---------------- */
@@ -13090,16 +13116,23 @@ async function softRefresh(){
   await loadAll();
   if(S.view === 'list' || S.view === 'material' || (S.view === 'plan' && !S.editing && !S.resched)) render();
 }
+document.addEventListener('click', e => { if(S.popup && e.target.classList && e.target.classList.contains('main-area')) parent.postMessage({ planPopupClose:true }, '*'); });
 window.addEventListener('message', async e => {
   const d = e.data; if(!d || typeof d !== 'object') return;
   if(d.chalklineAuth){
     const nu = d.signedIn && d.user ? d.user : null, ns = nu ? nu.sub : null, firstSeen = !S.authSeen;
     S.authSeen = true;
-    if(ns !== sub){ user = nu; sub = ns; S.plans = []; S.mats = []; S.view = 'list'; S.planId = null; await loadAll(); S.fxSkip = true; render(); return; }
+    if(ns !== sub){ user = nu; sub = ns; S.plans = []; S.mats = []; S.view = S.popup ? 'new' : 'list'; S.planId = null; await loadAll(); S.fxSkip = true; render(); return; }
     user = nu;
     if(firstSeen){ await loadAll(); S.fxSkip = true; render(); } else await softRefresh();
     return;
   }
+  if(d.planPopupNew){
+    S.popup = true; document.documentElement.classList.add('pp');
+    S.subject = d.presetSubject || ''; S.view = 'new'; S.editing = null; S.resched = false;
+    if(sub){ await loadAll(); } S.fxSkip = true; render(); return;
+  }
+  if(d.planPopupExit){ S.popup = false; document.documentElement.classList.remove('pp'); S.view = 'list'; S.tab = 'plans'; S.fxSkip = true; render(); return; }
   if(d.chalklineClearSubject){ S.subject = ''; S.view = 'list'; S.tab = 'plans'; S.editing = null; remember(); S.fxSkip = true; await softRefresh(); S.fxSkip = true; render(); return; }
   if(d.presetSubject !== undefined || d.openPlan){
     S.subject = d.presetSubject || ''; S.editing = null; S.resched = false;
