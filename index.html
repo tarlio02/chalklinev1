@@ -15416,7 +15416,7 @@ async function refreshQuizHistory(){
       row.innerHTML = `
         <div class="r-icon">🧠</div>
         <span class="r-name">${escapeHtmlQH(item.title||'Untitled quiz')}</span>
-        <span class="r-file">${escapeHtmlQH(item.total ? ((item.score||0) + '/' + item.total) : '')}</span>
+        <span class="r-file">${escapeHtmlQH(item.done === false ? ('Continue · ' + (item.answered||0) + '/' + item.total) : (item.total ? ((item.score||0) + '/' + item.total) : ''))}</span>
         <span class="r-date">${date.toLocaleDateString()}</span>
         <button type="button" class="r-delete" title="Delete">✕</button>
       `;
@@ -21520,11 +21520,13 @@ async function runGeneration(params){
   currentWritten = currentQuestions.map(()=>'');
   currentFill = currentQuestions.map(()=>[]);
   currentFeedback = currentQuestions.map(()=>null);
+  currentHints = []; currentSkipped = [];
   selectedQType = params.qType || selectedQType;
   currentQIndex = 0;
   currentQuizId = uid();
   currentQuizTitle = quizTitleQZ(params);
   isReviewOfSaved = false;
+  saveQuizRecord(false);
   examMode = !!params.examMode;
   examMinutes = params.examMinutes || 20;
   if(examMode){
@@ -21642,6 +21644,63 @@ function renderQuestion(){
     showNextBtnQZ(total);
   }
 }
+
+/* ---- save / resume / help / skip ---- */
+let currentHints = [], currentSkipped = [];
+async function saveQuizRecord(done){
+  if(!quizUser || !currentQuestions.length) return false;
+  const total = currentQuestions.length, score = scoreFromAnswers();
+  const record = {
+    id: currentQuizId, title: currentQuizTitle, subject: currentSubject || 'Unsorted', savedAt: Date.now(),
+    score, total, qType: selectedQType, done: !!done, idx: currentQIndex,
+    answered: currentAnswers.filter(x => x !== null).length,
+    questions: currentQuestions.map((q,i)=>{
+      if(q.type === 'written') return { type:'written', question:q.question, answer:q.answer||'', explanation:q.explanation||'', chosen: currentAnswers[i], writtenText: currentWritten[i] || '', feedback: currentFeedback[i] || null, skipped: !!currentSkipped[i] };
+      if(q.type === 'fill') return { type:'fill', question:q.question, blanks:q.blanks, explanation:q.explanation||'', chosen: currentAnswers[i], fillText: currentFill[i] || [], skipped: !!currentSkipped[i] };
+      return { type:'mc', tf: !!q.tf, question:q.question, options:q.options, correctIndex:q.correctIndex, explanation:q.explanation||'', chosen: currentAnswers[i], skipped: !!currentSkipped[i] };
+    })
+  };
+  try{
+    const saved = await window.storage.set('quiz:' + quizUser.sub + ':' + currentQuizId, JSON.stringify(record), false);
+    if(saved && done){ clLogActivity(quizUser.sub, 'quiz', record.id, record.title, record.subject, record.savedAt); }
+    if(saved){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
+    return !!saved;
+  }catch(e){ console.error('Saving quiz failed:', e); return false; }
+}
+function skipQuestionQZ(){
+  currentSkipped[currentQIndex] = true;
+  saveQuizRecord(false);
+  goNextQuestion();
+}
+async function helpQuestionQZ(btn){
+  const i = currentQIndex, q = currentQuestions[i];
+  if(currentHints[i]) return;
+  btn.disabled = true; btn.textContent = '💡 Thinking…';
+  const opts = q.options ? '\nOptions: ' + q.options.join(' | ') : '';
+  const sys = "You are a tutor giving ONE short hint (max 2 sentences) for a quiz question. NEVER state the answer, never say which option is correct, never quote the answer wording. Point to the key concept or a way to think it through.";
+  let h = '';
+  try{ h = (await callQuizGemini(sys, 'Question: ' + q.question + opts, 300)) || ''; }catch(e){}
+  if(!h) try{ h = (await callQuizGroq(sys, 'Question: ' + q.question + opts, 300)) || ''; }catch(e){}
+  currentHints[i] = (h || 'Think about the key idea this question is testing, then rule out what clearly does not fit.').trim();
+  if(currentQIndex === i) renderQuestion();
+}
+const _renderQuestionBase = renderQuestion;
+renderQuestion = function(){
+  _renderQuestionBase();
+  const i = currentQIndex, q = currentQuestions[i], card = document.getElementById('qz-card');
+  if(!q || currentAnswers[i] !== null) return;
+  const bar = document.createElement('div'); bar.style.cssText = 'display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center';
+  if(q.type !== 'fill'){
+    const h = document.createElement('button'); h.type = 'button'; h.className = 'btn-secondary'; h.style.cssText = 'padding:6px 12px;font-size:13px';
+    h.textContent = currentHints[i] ? '💡 Hint shown' : '💡 Help'; h.disabled = !!currentHints[i];
+    h.addEventListener('click', ()=> helpQuestionQZ(h)); bar.appendChild(h);
+  }
+  const k = document.createElement('button'); k.type = 'button'; k.className = 'btn-secondary'; k.style.cssText = 'padding:6px 12px;font-size:13px';
+  k.textContent = 'Skip →'; k.addEventListener('click', skipQuestionQZ); bar.appendChild(k);
+  card.appendChild(bar);
+  if(currentHints[i]){ const n = document.createElement('div'); n.className = 'qz-inline-note'; n.style.cssText = 'margin-top:8px;display:block'; n.textContent = '💡 ' + currentHints[i]; card.appendChild(n); }
+};
+
 function selectAnswer(idx){
   if(currentAnswers[currentQIndex] !== null) return;
   currentAnswers[currentQIndex] = idx;
@@ -21845,6 +21904,7 @@ function goNextQuestion(){
   flushRecordQZ();
   if(currentQIndex < currentQuestions.length - 1){
     currentQIndex++;
+    saveQuizRecord(false);
     renderQuestion();
   } else {
     finishQuiz();
@@ -21941,27 +22001,8 @@ async function finishQuiz(){
   if(!quizUser){
     saveNote.textContent = "Not saved — sign in to keep your quiz history.";
   } else {
-    const record = {
-      id: currentQuizId,
-      title: currentQuizTitle,
-      subject: currentSubject || 'Unsorted',
-      savedAt: Date.now(),
-      score, total,
-      qType: selectedQType,
-      questions: currentQuestions.map((q,i)=>{
-        if(q.type === 'written') return { type:'written', question:q.question, answer:q.answer||'', explanation:q.explanation||'', chosen: currentAnswers[i], writtenText: currentWritten[i] || '', feedback: currentFeedback[i] || null };
-        if(q.type === 'fill') return { type:'fill', question:q.question, blanks:q.blanks, explanation:q.explanation||'', chosen: currentAnswers[i], fillText: currentFill[i] || [] };
-        return { type:'mc', tf: !!q.tf, question:q.question, options:q.options, correctIndex:q.correctIndex, explanation:q.explanation||'', chosen: currentAnswers[i] };
-      })
-    };
-    try{
-      const saved = await window.storage.set('quiz:' + quizUser.sub + ':' + currentQuizId, JSON.stringify(record), false);
-      saveNote.textContent = saved ? ('Saved' + (currentSubject ? ' to ' + currentSubject : '') + '.') : "Couldn't save this quiz (storage may be full).";
-      if(saved){ clLogActivity(quizUser.sub, 'quiz', record.id, record.title, record.subject, record.savedAt); try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
-    } catch(e){
-      console.error('Saving quiz failed:', e);
-      saveNote.textContent = "Couldn't save this quiz.";
-    }
+    const ok = await saveQuizRecord(true);
+    saveNote.textContent = ok ? ('Saved' + (currentSubject ? ' to ' + currentSubject : '') + '.') : "Couldn't save this quiz (storage may be full).";
   }
 }
 
@@ -21988,6 +22029,15 @@ async function loadSavedQuiz(id){
     currentFeedback = (item.questions||[]).map(q=> q.feedback || null);
     selectedQType = item.qType || 'mc';
     lastGenParams = { subject: currentSubject, topic: currentQuizTitle !== currentSubject ? currentQuizTitle : '', count: currentQuestions.length || 8, qType: selectedQType };
+    currentHints = []; currentSkipped = (item.questions||[]).map(q=>!!q.skipped);
+    if(item.done === false){
+      isReviewOfSaved = false; examMode = false;
+      currentQIndex = Math.min(item.idx || 0, currentQuestions.length - 1);
+      currentQuizId = item.id;
+      showScreen('qz-play'); document.getElementById('qz-timer').style.display = 'none';
+      renderQuestion();
+      return;
+    }
     isReviewOfSaved = true;
     const total = currentQuestions.length;
     const score = (typeof item.score === 'number') ? item.score : scoreFromAnswers();
