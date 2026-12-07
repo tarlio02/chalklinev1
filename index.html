@@ -4736,6 +4736,18 @@ window.addEventListener('message', (e)=>{
     if(was) send(); else f.addEventListener('load', () => setTimeout(send, 300), { once:true });
     return;
   }
+  if(d.summaryPopup){
+    const f = frames.summary, was = loaded.summary; ensureLoaded('summary'); f.classList.add('plan-popup');
+    const send = () => { try{ f.contentWindow.postMessage({ notesPopupNew:true, presetSubject:d.presetSubject || '' }, '*'); }catch(e){} };
+    if(was) send(); else f.addEventListener('load', () => setTimeout(send, 300), { once:true });
+    return;
+  }
+  if(d.summaryPopupClose || d.summaryPopupDone){
+    const f = frames.summary; f.classList.remove('plan-popup');
+    try{ f.contentWindow.postMessage({ notesPopupExit:true }, '*'); }catch(e){}
+    if(d.summaryPopupDone) navTo('summary', true, null, true);
+    return;
+  }
   if(d.planPopupClose || d.planPopupDone){
     const f = frames.plan; f.classList.remove('plan-popup');
     try{ f.contentWindow.postMessage({ planPopupExit:true }, '*'); }catch(e){}
@@ -13576,6 +13588,10 @@ body{background:#FFFFFF !important}
     <div class="session-list" id="summary-session-list" style="margin-top:10px;"><div class="empty-hint">Sign in to save and revisit your AI notes.</div></div>
   </div>
 
+  <style>
+html.sp,html.sp body,html.sp .app-shell,html.sp .main-area,html.sp .wrap{background:transparent!important}
+html.sp .sidebar,html.sp .sidebar-scrim,html.sp .page-head,html.sp #open-new-notes,html.sp .p-section,html.sp #output-wrap,html.sp #summary-save-note{display:none!important}
+</style>
   <button type="button" id="open-new-notes" class="nn-open">✨ New AI notes</button>
   <div id="nn-modal" class="nn-overlay" aria-hidden="true"><div class="nn-card" role="dialog" aria-modal="true" aria-label="New AI notes">
     <button type="button" class="nn-x" id="nn-close" aria-label="Close">✕</button>
@@ -13910,13 +13926,18 @@ document.getElementById('btn-new-summary-session').addEventListener('click', ()=
 (function(){
   const m=document.getElementById('nn-modal');
   const open=()=>{m.classList.add('open');m.setAttribute('aria-hidden','false');};
-  const close=()=>{m.classList.remove('open');m.setAttribute('aria-hidden','true');};
+  const pop=()=>document.documentElement.classList.contains('sp');
+  const close=()=>{m.classList.remove('open');m.setAttribute('aria-hidden','true');if(pop())parent.postMessage({summaryPopupClose:true},'*');};
+  window.__nnOpen=open;
+  addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
+    if(d.notesPopupNew){document.documentElement.classList.add('sp');resetSummaryViewState();const si=document.getElementById('summary-subject-input');if(si)si.value=d.presetSubject||'';open();}
+    if(d.notesPopupExit){document.documentElement.classList.remove('sp');m.classList.remove('open');}});
   document.getElementById('open-new-notes').addEventListener('click',open);
   document.getElementById('btn-new-summary-session').addEventListener('click',open);
   document.getElementById('nn-close').addEventListener('click',close);
   m.addEventListener('click',e=>{if(e.target===m)close();});
   addEventListener('keydown',e=>{if(e.key==='Escape')close();});
-  const ow=document.getElementById('output-wrap');new MutationObserver(()=>{if(ow.classList.contains('show'))close();}).observe(ow,{attributes:true,attributeFilter:['class']});
+  const ow=document.getElementById('output-wrap');new MutationObserver(()=>{if(ow.classList.contains('show')){if(pop()){m.classList.remove('open');parent.postMessage({summaryPopupDone:true},'*');}else close();}}).observe(ow,{attributes:true,attributeFilter:['class']});
 })();
 /* -------------------------------------------------------------- */
 function setStatus(s){ statusLine.textContent = s || ''; }
@@ -14791,9 +14812,7 @@ function applyScopeSH(){
   document.getElementById('sh-back-name').textContent = scoped ? historySubjectSH : 'Dashboard';
 }
 function startNewSH(){
-  parent.postMessage(historySubjectSH
-    ? { nav:'summary', presetSubject: historySubjectSH }
-    : { nav:'summary' }, '*');
+  parent.postMessage({ summaryPopup:true, presetSubject: historySubjectSH || '' }, '*');
 }
 function goBackToCourseSH(){
   parent.postMessage(historySubjectSH
@@ -15363,7 +15382,7 @@ body{background:#FFFFFF !important}
     parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,count:exam?40:+pick.len,exam,qType:pick.type,diff:pick.diff}},'*');
   };
 })();
-</script>
+<\/script>
   <div id="qh-content">
     <div class="empty-hint">Loading…</div>
   </div>
