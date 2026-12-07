@@ -5944,6 +5944,27 @@ body{
 .ci-stat b{ font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:22px; font-weight:600; color:var(--ink); }
 .ci-stat span{ font-family:'JetBrains Mono', monospace; font-size:10.5px; letter-spacing:0.3px; color:rgba(29,35,48,0.55); }
 
+/* ---- Course catalog on the course list page (collapsible) ---- */
+.dash-sec-label{ display:flex; align-items:baseline; gap:10px; margin:0 0 14px; font-family:'JetBrains Mono', monospace; font-size:11.5px; letter-spacing:1.4px; text-transform:uppercase; color:rgba(29,35,48,0.55); }
+.dash-sec-label b{ color:var(--ink); font-weight:700; }
+.dash-sec-label i{ font-style:normal; letter-spacing:0.3px; text-transform:none; }
+.dash-sep{ height:1px; margin:44px 0 32px; background:linear-gradient(90deg, rgba(29,35,48,0.0), rgba(29,35,48,0.22) 12%, rgba(29,35,48,0.22) 88%, rgba(29,35,48,0.0)); }
+#dash-catalog{ border:1.5px dashed rgba(37,99,235,0.35); background:#F7FAFF; border-radius:18px; overflow:hidden; font-family:'DM Sans', system-ui, sans-serif; }
+#dc-toggle{ width:100%; display:flex; align-items:center; gap:14px; text-align:left; border:none; background:none; cursor:pointer; padding:18px 20px; font-family:inherit; color:var(--ink); }
+#dc-toggle .dc-ico{ flex:none; width:42px; height:42px; border-radius:12px; background:#E8F0FE; display:flex; align-items:center; justify-content:center; font-size:20px; }
+#dc-toggle .dc-txt{ flex:1; min-width:0; }
+#dc-toggle .dc-eyebrow{ display:block; font-family:'JetBrains Mono', monospace; font-size:11px; letter-spacing:1.4px; text-transform:uppercase; color:#1D4ED8; margin:0 0 3px; }
+#dc-toggle b{ display:block; font-size:17px; font-weight:700; }
+#dc-toggle small{ display:block; margin-top:2px; font-size:13px; color:#6B7280; }
+#dc-toggle .dc-chev{ flex:none; font-size:13px; font-weight:700; color:#1D4ED8; background:#E8F0FE; border-radius:999px; padding:7px 13px; white-space:nowrap; }
+#dc-toggle:hover .dc-chev{ background:#DCE8FD; }
+#dc-body{ display:none; padding:2px 20px 20px; border-top:1px solid rgba(37,99,235,0.16); }
+#dash-catalog.open #dc-body{ display:block; padding-top:16px; }
+#dc-search{ width:100%; box-sizing:border-box; margin:0 0 10px; }
+#dc-list{ display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap:10px; max-height:min(56vh, 520px); overflow-y:auto; padding:2px; }
+.cat-item.dc-added{ background:#F3F4F6; }
+.cat-item .cat-tag.added{ color:#166534; background:#DCFCE7; }
+
 /* ---- Course catalog picker (inside the Add-course modal) ---- */
 #add-course-modal .sm-card{ width:min(560px, calc(100vw - 32px)); max-height:min(86vh, 720px); overflow-y:auto; }
 .cat-tabs{ display:flex; gap:6px; background:#F1F3F7; padding:4px; border-radius:12px; margin:0 0 16px; }
@@ -6155,11 +6176,27 @@ body{background:#FFFFFF !important}
         </button>
       </div>
 
+      <div class="dash-sec-label"><b>Your courses</b><i id="dc-mycount"></i></div>
       <div class="dash-grid" id="course-grid"></div>
       <div id="course-empty-state" class="dash-empty fade-up" style="display:none;">
         <div style="display:flex;justify-content:center;margin:0 0 16px;"><img src="%%CL_FULL_LG%%" alt="Chalkline — Your AI Study Companion" style="width:min(240px,70%);height:auto;display:block;border-radius:0;" draggable="false"></div>
         <p>No courses yet — add a new course to begin your journey! 🚀</p>
       </div>
+
+      <div class="dash-sep" aria-hidden="true"></div>
+      <div class="dash-sec-label"><b>Course catalog</b><i>Ready-made subjects you haven’t added yet</i></div>
+      <section id="dash-catalog">
+        <button type="button" id="dc-toggle" aria-expanded="false" aria-controls="dc-body">
+          <span class="dc-ico" aria-hidden="true">📖</span>
+          <span class="dc-txt"><b>Choose an existing subject</b><small id="dc-sub">Browse high school and university subjects</small></span>
+          <span class="dc-chev" id="dc-chev">Show ▾</span>
+        </button>
+        <div id="dc-body">
+          <input type="text" id="dc-search" placeholder="Search subjects, e.g. physics, calculus, accounting…" autocomplete="off">
+          <div class="cat-chips" id="dc-chips"></div>
+          <div id="dc-list"></div>
+        </div>
+      </section>
     </div>
 
     <!-- ---------- Course detail view ---------- -->
@@ -6828,6 +6865,7 @@ body{background:#FFFFFF !important}
     } catch(e){ console.error('Loading notes for dashboard failed:', e); }
 
     currentCourseStats = courses;
+    try{ dcRender(); }catch(e){}
     window.__courseStats = courses;   // read by the shell's guided tour (let-scoped vars aren't on window)
     try{ parent.postMessage({ chalklineDashboard:true, isEmpty: Object.keys(courses).length === 0 }, '*'); }catch(e){}
     const names = Object.keys(courses).sort((a,b)=>{
@@ -7669,7 +7707,9 @@ body{background:#FFFFFF !important}
   const addCourseModal = document.getElementById('add-course-modal');
   const newCourseInput = document.getElementById('new-course-input');
 
+  let catFromPage = false;
   function openAddCourseModal(){
+    catFromPage = false;
     if(!homeShellUser){
       alert('Sign in to create and save courses.');
       return;
@@ -8129,9 +8169,54 @@ catEl('cat-tabs').addEventListener('click', e => { const b = e.target.closest('b
 catEl('cat-chips').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if(!b) return; catFilter = b.dataset.f; catRenderChips(); catRenderList(); });
 catEl('cat-list').addEventListener('click', e => { const b = e.target.closest('.cat-item'); if(b) catOpen(+b.dataset.i); });
 catEl('cat-search').addEventListener('input', catRenderList);
-catEl('cat-back').addEventListener('click', () => catEl('cat-browse').classList.remove('detail'));
+catEl('cat-back').addEventListener('click', () => { if(catFromPage){ catFromPage = false; closeAddCourseModal(); } else catEl('cat-browse').classList.remove('detail'); });
 catEl('cat-add').addEventListener('click', catAdd);
 catEl('cat-name').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); catAdd(); } });
+
+/* ---- Collapsible catalog on the course list page ---- */
+let dcFilter = 'all';
+const dcDefaultName = s => s.name + ' (' + catSysById[s.sys].label.replace(/ \(.*\)$/, '') + ')';
+function dcRenderChips(){
+  catEl('dc-chips').innerHTML = CAT_CHIPS.map(c => '<button type="button" data-f="' + c[0] + '" class="' + (dcFilter === c[0] ? 'on' : '') + '">' + c[1] + '</button>').join('');
+}
+function dcRender(){
+  const q = catEl('dc-search').value.trim().toLowerCase();
+  const have = Object.keys(currentCourseStats || {});
+  const list = CATALOG.map((s, i) => [s, i]).filter(x => {
+    const s = x[0], sys = catSysById[s.sys];
+    if(dcFilter !== 'all' && dcFilter !== s.sys && dcFilter !== sys.level) return false;
+    if(!q) return true;
+    const hay = (s.name + ' ' + sys.label + ' ' + s.desc + ' ' + s.topics.map(t => t.title + ' ' + t.subs.join(' ')).join(' ')).toLowerCase();
+    return q.split(/\s+/).every(w => hay.indexOf(w) >= 0);
+  });
+  catEl('dc-list').innerHTML = list.length
+    ? list.map(x => {
+        const added = have.indexOf(dcDefaultName(x[0])) >= 0;
+        return '<button type="button" class="cat-item' + (added ? ' dc-added' : '') + '" data-i="' + x[1] + '"><div><b>' + catEsc(x[0].name) + '</b><small>' + x[0].topics.length + ' topics · ' + catEsc(catSysById[x[0].sys].label) + '</small></div><span class="cat-tag' + (added ? ' added' : '') + '">' + (added ? 'Added ✓' : 'Add') + '</span></button>';
+      }).join('')
+    : '<div class="cat-empty">No matching subjects yet. Use “Add new course” to type your own.</div>';
+  const n = have.filter(k => k !== 'Unsorted').length;
+  catEl('dc-mycount').textContent = n ? n + (n === 1 ? ' course' : ' courses') : '';
+}
+function dcSetOpen(open){
+  catEl('dash-catalog').classList.toggle('open', open);
+  catEl('dc-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  catEl('dc-chev').textContent = open ? 'Hide ▴' : 'Show ▾';
+  if(open){ dcRenderChips(); dcRender(); }
+}
+catEl('dc-sub').textContent = CATALOG.length + ' subjects · ' + CAT_CHIPS.slice(1).map(c => c[1]).join(', ');
+catEl('dc-toggle').addEventListener('click', () => dcSetOpen(!catEl('dash-catalog').classList.contains('open')));
+catEl('dc-search').addEventListener('input', dcRender);
+catEl('dc-chips').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if(!b) return; dcFilter = b.dataset.f; dcRenderChips(); dcRender(); });
+catEl('dc-list').addEventListener('click', e => {
+  const b = e.target.closest('.cat-item'); if(!b) return;
+  if(!homeShellUser){ alert('Sign in to create and save courses.'); return; }
+  catFromPage = true;
+  addCourseModal.classList.add('open');
+  catSetTab('catalog');
+  catOpen(+b.dataset.i);
+});
+dcRender();
 
   function handleAddCourseClick(){ openAddCourseModal(); }
   window.handleAddCourseClick = handleAddCourseClick;
