@@ -11,6 +11,22 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Chalkline">
+<script>
+// Install support: absolute-URL manifest, and catch the browser's install prompt early.
+(function(){
+  var link=document.querySelector('link[rel="manifest"]');
+  if(link && /^https?:$/.test(location.protocol)){
+    try{
+      var m=JSON.parse(decodeURIComponent(link.href.slice(link.href.indexOf(',')+1)));
+      m.start_url=location.origin+location.pathname;
+      m.scope=new URL('./',location.href).href;
+      m.id=m.start_url;
+      link.href=URL.createObjectURL(new Blob([JSON.stringify(m)],{type:'application/manifest+json'}));
+    }catch(e){}
+  }
+  window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); window.clInstallEvent=e; });
+})();
+</script>
 <meta name="mobile-web-app-capable" content="yes">
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Source+Serif+4:wght@400;600&family=JetBrains+Mono:wght@500;600&display=swap');
@@ -1389,6 +1405,16 @@ body.landing-active #shell-auth{ display:none; }
 .ld-legal-panel strong{ color:#2A2410; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<style>
+#shell-install{ position:relative; display:none; }
+body.install-visible #shell-install{ display:block; }
+#shell-install-btn{ width:38px; height:38px; display:flex; align-items:center; justify-content:center; background:#fff; color:#2E7DBE; border:1px solid #D3E6F5; border-radius:50%; box-shadow:0 1px 4px rgba(0,0,0,.08); cursor:pointer; padding:0; }
+#shell-install-help{ position:absolute; top:46px; right:0; width:min(250px,75vw); background:#fff; color:#1E2B3A; border:1px solid #D3E6F5; border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,.12); padding:12px 14px; font-size:14px; line-height:1.45; }
+#shell-install-help[hidden]{ display:none; }
+body.install-visible #fullscreen-toggle{ top:calc(16px + env(safe-area-inset-top,0px)); right:calc(66px + env(safe-area-inset-right,0px)); }
+body.install-visible.account-chip-visible #fullscreen-toggle{ right:calc(114px + env(safe-area-inset-right,0px)); }
+body.wb-page #shell-install, body.landing-active #shell-install{ display:none; }
+</style>
 </head>
 <body>
 
@@ -2232,6 +2258,12 @@ body.landing-active #shell-auth{ display:none; }
 </div>
 <div id="shell-auth">
   <div id="shell-signin-btn"></div>
+  <div id="shell-install">
+    <button type="button" id="shell-install-btn" title="Install Chalkline" aria-label="Install Chalkline">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+    </button>
+    <div id="shell-install-help" role="status" hidden></div>
+  </div>
   <div id="shell-account-chip">
     <button type="button" id="shell-account-btn" title="Account">
       <img id="shell-account-avatar" alt="" title="">
@@ -2528,7 +2560,8 @@ function updateAccountChip(page){
     && !document.body.classList.contains('landing-active')
     && !ACCOUNT_CHIP_HIDDEN_PAGES.has(accountChipPage);
   chip.style.display = visible ? 'block' : 'none';
-  document.body.classList.toggle('account-chip-visible', visible);   // lets CSS move the fullscreen button beside the icon
+  document.body.classList.toggle('account-chip-visible', visible);
+  if(window.clUpdateInstall) window.clUpdateInstall();   // lets CSS move the fullscreen button beside the icon
   if(!visible){ const m = document.getElementById('shell-account-menu'); if(m) m.classList.remove('open'); }
   if(!shellUser) return;
   const fullName = shellUser.name || shellUser.email || 'Signed in';
@@ -23731,5 +23764,38 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
 })();
 </script>
 
+<script>
+(function(){
+  var btn=document.getElementById('shell-install-btn'), help=document.getElementById('shell-install-help'), done=false;
+  var ua=navigator.userAgent;
+  var ios=/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints>1);
+  function installed(){ return done || navigator.standalone===true || matchMedia('(display-mode: standalone)').matches; }
+  window.clUpdateInstall=function(){
+    var show=!installed() && accountChipPage!=='notes' && accountChipPage!=='whiteboard';
+    document.body.classList.toggle('install-visible', show && !document.body.classList.contains('landing-active'));
+  };
+  function steps(){
+    if(ios) return 'Tap the Share button, then “Add to Home Screen”, then “Add”.';
+    if(/Android/.test(ua)) return 'Open your browser menu (⋮), then tap “Add to Home screen” or “Install app”.';
+    if(/Edg\//.test(ua)) return 'Open the menu (…), then Apps, then “Install this site as an app”.';
+    if(/Chrome\//.test(ua)) return 'Open the menu (⋮) and look for “Install” under “Cast, save, and share”.';
+    if(/Macintosh/.test(ua) && /Safari\//.test(ua)) return 'In the menu bar, choose File, then “Add to Dock”.';
+    return 'To install Chalkline, open this page in Chrome or Edge.';
+  }
+  btn.addEventListener('click',function(e){
+    e.stopPropagation();
+    var ev=window.clInstallEvent;
+    if(ev){ window.clInstallEvent=null; ev.prompt(); return; }
+    help.textContent=steps(); help.hidden=!help.hidden;
+  });
+  document.addEventListener('click',function(e){ if(!help.contains(e.target)) help.hidden=true; });
+  window.addEventListener('appinstalled',function(){ done=true; window.clUpdateInstall(); });
+  new MutationObserver(function(){
+    var want=!installed() && !/landing-active/.test(document.body.className) && accountChipPage!=='notes' && accountChipPage!=='whiteboard';
+    if(want!==document.body.classList.contains('install-visible')) window.clUpdateInstall();
+  }).observe(document.body,{attributes:true,attributeFilter:['class']});
+  window.clUpdateInstall();
+})();
+</script>
 </body>
 </html>
