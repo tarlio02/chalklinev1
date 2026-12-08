@@ -10839,12 +10839,12 @@ const cleanTeX=l=>String(l==null?"":l).replace(/^\s*(\$\$?|\\\[|\\\()\s*/,"").re
 const toLines=(v,n,m)=>(Array.isArray(v)?v:String(v==null?"":v).split("\n")).slice(0,n).map(x=>String(x).slice(0,m));
 const INKS={red:"#b91c1c",blue:"#1d4ed8",green:"#15803d",orange:"#c2410c",purple:"#7e22ce",black:"#1d2b2a",gray:"#64748b",teal:"#0f766e",yellow:"#ca8a04",pink:"#be185d",brown:"#92400e"};
 // vertical rhythm: [space before, space after] by kind; the gap between two items is the larger of the two
-const GAPS={heading:[66,20],rich:[16,26],equation:[12,20],callout:[44,44],rule:[34,34],node:[44,44],graph:[44,44],drawing:[40,44],plot:[40,44],table:[36,44],numline:[34,40],flow:[40,44]};
+const GAPS={image:[40,44],heading:[66,20],rich:[16,26],equation:[12,20],callout:[44,44],rule:[34,34],node:[44,44],graph:[44,44],drawing:[40,44],plot:[40,44],table:[36,44],numline:[34,40],flow:[40,44]};
 const gapOf=s=>s.lvl==="title"?[0,34]:(GAPS[s.kind]||[BG,BG]);
 const SIDE=new Set(["node","graph","callout"]);
 
 const eqFit=s=>{if(typeof s==="string")s={latex:s};for(let f=34;f>=14;f-=2){if(lay(Object.assign({},s,{kind:"equation",size:f})).w<=CW-10)return f;}return 0;};
-const sz=s=>s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
+const sz=s=>s.kind==="image"?[400,400]:s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
 // A hand-drawn red circle around one word/number inside an object (part), or a box around the whole object.
 function ringOf(sp){
   const red={id:"ring-"+sp.id,strokeColor:HL,backgroundColor:"transparent",fillStyle:"solid",strokeWidth:3,roughness:2,opacity:100};
@@ -10889,6 +10889,7 @@ function ptrTarget(sp){
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
   if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
+  else if(sp.kind==="image")sk=[{type:"image",fileId:sp.fileId,x:sp.x,y:sp.y,width:sp.w,height:sp.h}];
   else if(sp.kind==="text")sk=R.text({text:sp.text,size:sp.size},sp.x,sp.y);
   else if(NEWK.has(sp.kind))sk=emit(sp);
   else if(sp.kind==="graph")sk=R.graph(Object.assign({},sp.props,{title:deTeX(sp.props.title),xLabel:deTeX(sp.props.xLabel),yLabel:deTeX(sp.props.yLabel)}),sp.x,sp.y+50);
@@ -10909,7 +10910,7 @@ function build(sp,S){
 function flowSlot(obs,sp,c){
   const o=obs.filter(q=>q.id!==sp.id&&q.kind!=="edge");
   if(!o.length)return{x:M,y:M};
-  if(sp.kind==="graph"||sp.kind==="plot"||((sp.kind==="callout"||sp.kind==="drawing"||sp.kind==="flow"||sp.kind==="numline"||sp.kind==="table")&&c&&c.side)){
+  if(sp.kind==="graph"||sp.kind==="plot"||sp.kind==="image"||((sp.kind==="callout"||sp.kind==="drawing"||sp.kind==="flow"||sp.kind==="numline"||sp.kind==="table")&&c&&c.side)){
     const prev=o[o.length-1];let head=null;for(let k=o.length-1;k>=0;k--)if(o[k].kind==="heading"){head=o[k];break;}
     for(const a of[head,prev]){
       if(!a||a.kind==="rule"||a.lvl==="title")continue;
@@ -10950,6 +10951,7 @@ function op(c,S,ch,del,tc){
     case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
     case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
+    case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");if(!c.fileId)c.fileId="gen"+uid()+uid();add({kind:"image",fileId:c.fileId,label:pr.slice(0,200)});break;}
     case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
@@ -11153,6 +11155,7 @@ add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the h
 add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
 Pictures can take the same side:true as callouts to sit beside the previous item.
+add_image{id,prompt,side?}: an AI-generated picture for things that are better SEEN as a realistic illustration (an animal, a place, a historical scene, an organ). prompt = a detailed English description of the picture, asking for no words or labels in it. At most 2 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
 focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,label?}: your TEACHING POINTER. A red pointer glides over to the object, a yellow highlight sweeps across it and the board scrolls to it. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give the item a name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. You may use several point commands in one step to visit pieces in order. The highlight is removed on the next turn.\n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
@@ -11179,6 +11182,8 @@ HOW TO TEACH (mode D only; modes A, B and C never need this full structure). Str
 One idea per heading. Nothing floats: everything sits under a heading, in teaching order. Keep the WRITING brief: note lines under 12 words, at most 3 to 4 commands per step. The board holds the key points; your VOICE carries the explanation.
 
 HOW YOU SOUND. Every "say" is read aloud, so write it the way a calm, cheerful tutor talks to one student sitting beside them. Use "we", "you" and "let's", contractions, and short sentences with natural commas and full stops for breathing room. Be warm and encouraging ("Nice, here's the fun part."), but vary it, do not praise on every step, and never gush. Now and then ask a gentle check-in ("See how that works?"). In "say" never use LaTeX, symbols, markdown, emojis or lists: speak maths in words ("three quarters", "x squared").
+
+VISUALS. Bring explanations to life without being asked: every full lesson has at least one picture, chosen from add_image (real things, places, scenes) or a diagram (add_drawing, add_plot, add_flow, add_table, add_numberline). Put it in the step where it helps most and talk about it in that step's say. Never add a picture that is only decoration, and keep talk-only and pointing turns free of new pictures.
 
 EXPLAIN, DON'T RUSH. In a full lesson (mode D) teach like a patient tutor, never a summary. Each step's say is 3 to 5 spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move per step. Start from what a beginner already knows. Build a full lesson in 6 to 10 steps: the idea in plain words, the definition, why it works, a worked example, a common mistake, then a check question. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
@@ -11219,6 +11224,26 @@ async function askModel(prompt){
     const pl=parsePlan(t.slice(i,j+1));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
   return await callLLM(SYS+lessonSys(),prompt,7000,parse);
 }
+// Pictures: made by the Worker's /image route, then shrunk so saved boards stay small.
+async function makeImage(c){
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),60000);
+  try{
+    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:c.prompt}),signal:ac.signal}),raw=await r.text();
+    let d=null;try{d=JSON.parse(raw);}catch(e){}
+    if(!r.ok||!d||!d.image)throw new Error("HTTP "+r.status+": "+errText(d,raw));
+    const im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(new Error("unreadable image"));im.src=d.image;});
+    const cv=document.createElement("canvas");cv.width=cv.height=768;cv.getContext("2d").drawImage(im,0,0,768,768);
+    api.addFiles([{id:c.fileId,dataURL:cv.toDataURL("image/jpeg",.82),mimeType:"image/jpeg",created:Date.now()}]);
+  }finally{clearTimeout(to);}
+}
+async function makeImages(plan,res){
+  const cmds=plan.steps.flatMap(s=>s.commands||[]).filter(c=>c&&c.op==="add_image"&&res.S.has(c.id));
+  if(!cmds.length)return;stat("making a picture");
+  await Promise.all(cmds.map(async(c,n)=>{
+    try{if(n>1)throw new Error("only 2 pictures per answer");await makeImage(c);}
+    catch(e){console.error("image:",e);res.S.delete(c.id);logAdd("tutor","I couldn't make that picture: "+e.message);$("log").style.display="block";}
+  }));
+}
 const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 let autoNext=false,viaAuto=false;
@@ -11229,7 +11254,10 @@ async function ask(){
     await FONT_READY;const lc=await lessonCtx();
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
+    // Mix up the visuals so lessons don't all look alike. Only applies when the tutor is explaining something.
+    const mix=["a generated picture (add_image), if a real-world scene or object fits the topic, otherwise a diagram","a hand-drawn diagram, plot, flow or table","both a generated picture (add_image) and a diagram, if both genuinely help"][Math.floor(Math.random()*3)];
+    const visual="\n(Visual style for this answer, only if you are explaining or teaching: use "+mix+". Ignore this for quick replies.)";
+    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     if(lessonLink){const st={};
@@ -11238,6 +11266,7 @@ async function ask(){
       if("checking" in plan){st.checking=plan.checking||null;st.checkQ=plan.checking?String(plan.checkQuestion||"").slice(0,400):"";}
       if(Object.keys(st).length)saveLessonState(st);}
     if(plan.covered)markCovered(plan.covered);
+    await makeImages(plan,res);
     await playTurn(plan,res);
     if(plan.advance&&lessonLink&&!viaAuto)autoNext=true;
   }catch(e){console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
