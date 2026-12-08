@@ -3092,13 +3092,16 @@ async function refreshWorkerSession(staleToken, margin){
     // Another tab (or an earlier call) may already have renewed it while we waited our turn.
     if(cur.token && sessionExpMs(cur) > Date.now() + margin && (!staleToken || cur.token !== staleToken)) return true;
     let lastErr = null;
+    // A phone that has just woken up often has no working network for a second or two. Don't spend the single-use refresh
+    // token on a dead connection: if the device says it is offline, give up quietly and let the next tick try again.
+    if(typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('offline');
     for(let attempt = 0; attempt < 3; attempt++){
-      if(attempt) await new Promise(r => setTimeout(r, 1200 * attempt));
+      if(attempt) await new Promise(r => setTimeout(r, 600 * attempt));
       cur = readWorkerSession() || cur;
       try{
         const { data, error } = await Promise.race([
           supabaseClient.auth.refreshSession({ refresh_token: cur.refresh }),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('token refresh timed out')), 15000)),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('token refresh timed out')), 6000)),
         ]);
         if(error) throw error;
         if(!data || !data.session) throw new Error('refresh failed');
@@ -3139,6 +3142,7 @@ async function ensureFreshToken(opts){
   const margin = opts.margin || 120e3;
   if(!opts.force && sessionExpMs(s) > Date.now() + margin) return true;
   if(!s.refresh || !supabaseClient) return false;
+  if(!opts.force && document.visibilityState === 'hidden') return false;   // renew when the app is on screen, not while it may be frozen
   if(refreshHardFailAt && Date.now() - refreshHardFailAt < 30000) return false;   // don't hammer the server right after a refusal
   if(!tokenRefreshing){
     tokenRefreshing = refreshWorkerSession(opts.staleToken || (opts.force ? s.token : null), margin)
@@ -3158,7 +3162,8 @@ function recoverSignIn(){
   if(isGoogle && typeof google !== 'undefined' && google.accounts && google.accounts.id){
     reconnecting = true;
     try{ google.accounts.id.prompt(); }catch(e){}
-    setTimeout(() => { reconnecting = false; if(refreshHardFailAt && Date.now() - refreshHardFailAt < 90000) showReconnectBar(); }, 8000);
+    const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    setTimeout(() => { reconnecting = false; if(refreshHardFailAt && Date.now() - refreshHardFailAt < 90000) showReconnectBar(); }, standalone ? 3000 : 8000);
     return;
   }
   showReconnectBar();
@@ -3190,8 +3195,10 @@ function keepSessionAlive(){
   ensureFreshToken({ margin: 10 * 60e3 }).catch(() => {});
 }
 setInterval(keepSessionAlive, 30000);
-['focus', 'pageshow', 'online', 'resume'].forEach(ev => window.addEventListener(ev, keepSessionAlive));
-document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') keepSessionAlive(); });
+let wakeTimer = null;
+function keepSessionAliveSoon(){ clearTimeout(wakeTimer); wakeTimer = setTimeout(keepSessionAlive, 1500); }   // let the radio come back first
+['focus', 'pageshow', 'online', 'resume'].forEach(ev => window.addEventListener(ev, keepSessionAliveSoon));
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') keepSessionAliveSoon(); });
 setTimeout(keepSessionAlive, 500);
 // What the AI pages (tutor, summaries, quizzes ...) call before talking to the worker, so they always send a live token
 // instead of whatever stale one was in storage (see the fetch wrapper that is added to each page in unwrap()).
