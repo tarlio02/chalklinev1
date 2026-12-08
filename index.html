@@ -5457,6 +5457,18 @@ body{
 .fcp-del:hover{ background:rgba(29,35,48,0.08); color:var(--ink); }
 .fcp-empty{ padding:44px 28px; text-align:center; color:var(--muted); font-size:14.5px; background:linear-gradient(160deg,#FFFFFF 0%,#F5F6F8 100%); border:1px dashed rgba(29,35,48,0.28); border-radius:16px; }
 .fcp-empty::before{ content:'🃏'; display:block; font-size:26px; margin-bottom:10px; }
+.fcp-make{ margin:0 0 22px; padding:20px 22px; background:#fff; border:1px solid rgba(29,35,48,0.1); border-radius:18px; box-shadow:0 10px 24px -16px rgba(29,35,48,0.35); }
+.fcp-make h2{ font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:18px; margin:0 0 4px; }
+.fcp-make p{ margin:0 0 12px; font-size:13.5px; color:#494f5a; }
+.fcp-make-row{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.fcp-make input[type=text]{ flex:1 1 220px; min-width:0; padding:12px 14px; font:500 15px 'Source Serif 4',Georgia,serif; color:var(--ink); border:1.5px solid rgba(29,35,48,0.2); border-radius:12px; background:#fff; }
+.fcp-make input[type=text]:focus{ outline:2px solid rgba(46,125,190,0.5); outline-offset:1px; }
+.fcp-file{ display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13px; color:#494f5a; flex-wrap:wrap; }
+.fcp-file button{ border:0; background:rgba(29,35,48,0.07); border-radius:999px; padding:7px 14px; font:600 13px 'Source Serif 4',Georgia,serif; cursor:pointer; color:var(--ink); }
+.fcp-file .fcp-fname{ font-weight:600; color:var(--ink); word-break:break-all; }
+.fcp-count{ display:flex; gap:6px; align-items:center; font-size:13px; color:#494f5a; margin-top:10px; }
+.fcp-count select{ padding:6px 8px; border-radius:8px; border:1px solid rgba(29,35,48,0.2); font:500 13px 'Source Serif 4',Georgia,serif; background:#fff; }
+.fcp-err{ margin-top:10px; font-size:13px; color:#B42318; }
 @media (prefers-reduced-motion:reduce){ .fcp-head,.fcp-list{ animation:none } }
 
 .sh-phase b{ display:block; font-size:12.5px; }
@@ -7707,6 +7719,65 @@ body{background:#FFFFFF !important}
     return { phases:phases, idx:daysLeft <= 3 ? 2 : (daysLeft > 14 ? 0 : (daysLeft > 7 ? (st.lessons + st.summaries < 3 ? 0 : 1) : 1)) };
   }
 
+  /* ---------------- Cards from a typed topic or an uploaded file ---------------- */
+  const SH_UP_MAX = 60000;
+  function shLoadScript(url){ return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = url; sc.onload = res; sc.onerror = () => rej(new Error('Could not load the file reader. Check your connection and try again.')); document.head.appendChild(sc); }); }
+  async function shReadFile(file, onProg){
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if(ext === 'pdf' || file.type === 'application/pdf'){
+      if(!window.pdfjsLib){ await shLoadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'); try{ window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; }catch(e){} }
+      const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, total = Math.min(pdf.numPages, 200); let text = '';
+      for(let i = 1; i <= total && text.length < SH_UP_MAX; i++){
+        const pg = await pdf.getPage(i);
+        try{ const tc = await pg.getTextContent(); text += tc.items.map(it => (it.str || '') + (it.hasEOL ? '\n' : ' ')).join('') + '\n\n'; }catch(e){}
+        try{ pg.cleanup(); }catch(e){} if(onProg) onProg(i, total);
+      }
+      try{ pdf.destroy(); }catch(e){}
+      return text;
+    }
+    if(ext === 'docx'){
+      if(!window.mammoth) await shLoadScript('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js');
+      const r = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() }); return String(r.value || '');
+    }
+    if(['txt','md','markdown','csv'].indexOf(ext) >= 0 || (file.type || '').indexOf('text/') === 0) return await file.text();
+    throw new Error('That file type is not supported yet. Use a PDF, Word (.docx), .txt or .md file.');
+  }
+  function shParseCards(reply){
+    try{ const m = reply && reply.match(/\[[\s\S]*\]/); const a = m && JSON.parse(m[0]); return Array.isArray(a) ? a : null; }catch(e){ return null; }
+  }
+  function shAddCards(course, arr, srcId){
+    const seen = new Set(shData.cards.filter(c => c.course === course).map(c => c.q.toLowerCase().trim())); let added = 0;
+    arr.forEach(x => {
+      if(!x || !x.q || !x.a) return; const q = String(x.q).trim(); if(!q || seen.has(q.toLowerCase())) return; seen.add(q.toLowerCase());
+      shData.cards.push({ id:'c' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), course:course, q:q, a:String(x.a).trim(), src:srcId, ease:2.5, ivl:0, reps:0, due:Date.now() }); added++;
+    });
+    return added;
+  }
+  async function shMakeFromInput(course, topic, file, want, setLabel){
+    let text = '';
+    if(file){
+      setLabel('Reading file…');
+      text = (await shReadFile(file, (i, n) => setLabel('Reading page ' + i + ' of ' + n + '…'))).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+      if(text.length < 80) throw new Error('I could not find readable text in that file. If it is a scan, try a text-based PDF or paste the text into a .txt file.');
+    }
+    // Long files: split into chunks so cards cover the whole thing, not just the start.
+    const chunks = [];
+    if(text){ const size = 9000, n = Math.min(Math.ceil(text.length / size), 5); const step = Math.ceil(Math.min(text.length, SH_UP_MAX) / n); for(let i = 0; i < n; i++) chunks.push(text.slice(i * step, (i + 1) * step)); }
+    else chunks.push('');
+    const per = Math.max(4, Math.ceil(want / chunks.length)); let added = 0, anyReply = false;
+    const srcId = (file ? 'file:' + file.name : 'topic:' + topic) + ':' + Date.now();
+    for(let i = 0; i < chunks.length; i++){
+      setLabel('Making cards… (' + (i + 1) + '/' + chunks.length + ')');
+      const prompt = chunks[i]
+        ? 'Write about ' + per + ' flashcards from this study material' + (topic ? ', focusing on: ' + topic : '') + '. Each card tests ONE fact, definition, formula, or idea; questions must make sense without the material. Use only what the material says. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 30 words.\n\nMATERIAL (part ' + (i + 1) + ' of ' + chunks.length + '):\n' + chunks[i]
+        : 'Write about ' + per + ' accurate study flashcards on the topic: "' + topic + '" (university level, within the context of the course "' + course + '"). Each card tests ONE fact, definition, formula, or idea and must make sense on its own. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 30 words.';
+      const arr = shParseCards(await shAsk(prompt)); if(!arr) continue; anyReply = true; added += shAddCards(course, arr, srcId);
+    }
+    if(!anyReply) throw new Error('Could not make cards just now. Check your connection and try again.');
+    await shSave();
+    if(window.__fcpRefresh) window.__fcpRefresh(added ? 'Added ' + added + ' card' + (added === 1 ? '' : 's') + (topic ? ' on ' + topic : '') : 'Those cards were already in your deck');
+  }
+
   /* ---------------- Flashcards page (opened from "Final review" on the exam countdown) ---------------- */
   function shOpenFlashcards(course){
     if(document.getElementById('fcp-overlay')) return;
@@ -7722,12 +7793,33 @@ body{background:#FFFFFF !important}
       ov.innerHTML = '<div class="fcp-page"><div class="fcp-head"><div><button type="button" class="fcp-back" id="fcp-back" aria-label="Back to ' + h(course) + '" title="Back to ' + h(course) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>' +
         '<h1 class="fcp-h">🃏 Flashcards</h1><p class="fcp-sub">' + h(course) + ' · ' + (msg ? h(msg) : (mine.length ? mine.length + ' card' + (mine.length === 1 ? '' : 's') + ' · ' + due + ' due · ' + mastered + ' well known' : 'Turn your lessons and summaries into cards.')) + '</p></div>' +
         '<div class="fcp-actions">' + (queue.length ? '<button type="button" class="sh-btn" id="fcp-review">Start review (' + queue.length + ')</button>' : '') +
-        '<button type="button" class="sh-btn' + (queue.length ? ' ghost' : '') + '" id="fcp-gen">✨ Make cards from my material</button></div></div>' +
+        '<button type="button" class="sh-btn' + (queue.length ? ' ghost' : '') + '" id="fcp-gen">✨ Make cards from my lessons</button></div></div>' +
+        '<div class="fcp-make"><h2>Make cards from a topic or your own material</h2><p>Type a topic, upload notes or a PDF, or do both. With a file, the topic just focuses the cards.</p>' +
+        '<div class="fcp-make-row"><input type="text" id="fcp-topic" maxlength="200" placeholder="e.g. Gearing ratios, or lease vs purchase" autocomplete="off"><button type="button" class="sh-btn" id="fcp-topic-go">Make cards</button></div>' +
+        '<div class="fcp-file"><button type="button" id="fcp-pick">📎 Upload material</button><input type="file" id="fcp-file" accept=".pdf,.docx,.txt,.md,.markdown,.csv,application/pdf" hidden><span class="fcp-fname" id="fcp-fname">PDF, Word, .txt or .md</span><button type="button" id="fcp-clear" style="display:none">Remove</button></div>' +
+        '<div class="fcp-count">Cards: <select id="fcp-n"><option value="8">about 8</option><option value="12" selected>about 12</option><option value="20">about 20</option></select></div>' +
+        '<div class="fcp-err" id="fcp-err" style="display:none"></div></div>' +
         (mine.length ? '<div class="fcp-list">' + mine.map(c => '<div class="fcp-card" data-id="' + h(c.id) + '"><button type="button" class="fcp-del" aria-label="Delete card" title="Delete card">✕</button><div class="fcp-q">' + h(c.q) + '</div><div class="fcp-a" style="display:none">' + h(c.a) + '</div><div class="fcp-hint">Tap to show the answer</div></div>').join('') + '</div>'
-                     : '<div class="fcp-empty">No flashcards yet. Tap “Make cards from my material” and the AI will build them from this course’s lessons and AI notes.</div>') + '</div>';
+                     : '<div class="fcp-empty">No flashcards yet. Type a topic or upload material above, or tap “Make cards from my lessons” to build them from this course’s lessons and AI notes.</div>') + '</div>';
       ov.querySelector('#fcp-back').onclick = close;
       const rv = ov.querySelector('#fcp-review'); if(rv) rv.onclick = () => shStartReview(course);
       ov.querySelector('#fcp-gen').onclick = e => shGenerate(course, e.target);
+      let upFile = null;
+      const fIn = ov.querySelector('#fcp-file'), fName = ov.querySelector('#fcp-fname'), fClr = ov.querySelector('#fcp-clear'), eBox = ov.querySelector('#fcp-err');
+      const showErr = t => { eBox.textContent = t || ''; eBox.style.display = t ? '' : 'none'; };
+      ov.querySelector('#fcp-pick').onclick = () => fIn.click();
+      fIn.onchange = () => { const f = fIn.files[0]; if(!f) return; upFile = f; fName.textContent = f.name; fClr.style.display = ''; showErr(''); };
+      fClr.onclick = () => { upFile = null; fIn.value = ''; fName.textContent = 'PDF, Word, .txt or .md'; fClr.style.display = 'none'; };
+      const goBtn = ov.querySelector('#fcp-topic-go'), topicIn = ov.querySelector('#fcp-topic');
+      goBtn.onclick = async () => {
+        const topic = topicIn.value.trim();
+        if(!topic && !upFile){ showErr('Type a topic or upload a file first.'); topicIn.focus(); return; }
+        showErr(''); goBtn.disabled = true; const oldTxt = goBtn.textContent;
+        try{
+          await shMakeFromInput(course, topic, upFile, +ov.querySelector('#fcp-n').value || 12, t => { goBtn.textContent = t; });
+        }catch(err){ showErr(err && err.message ? err.message : 'Something went wrong. Try again.'); goBtn.disabled = false; goBtn.textContent = oldTxt; }
+      };
+      topicIn.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); goBtn.click(); } };
       ov.querySelectorAll('.fcp-card').forEach(el => {
         el.onclick = () => { const a = el.querySelector('.fcp-a'), hnt = el.querySelector('.fcp-hint'), on = a.style.display === 'none'; a.style.display = on ? 'block' : 'none'; hnt.style.display = on ? 'none' : 'block'; };
         el.querySelector('.fcp-del').onclick = async ev => { ev.stopPropagation(); const id = el.getAttribute('data-id'); shData.cards = shData.cards.filter(c => c.id !== id); await shSave(); draw(); };
