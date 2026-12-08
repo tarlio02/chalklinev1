@@ -10564,7 +10564,7 @@ function dPrim(it,W,H){
   const PS=a=>(Array.isArray(a)?a:[]).map(P).filter(Boolean).slice(0,120);
   const fs=nz(it.size,22,12,40),lf=Math.min(fs,24),lc=inkOf(it.labelColor,INK);
   const X=nz(it.x,0,-W,2*W),Y=nz(it.y,0,-H,2*H);
-  const lab=(x,y,an)=>{if(it.label!=null&&String(it.label)!=="")putLbl(lblBox(it.label,lf,lc),x,y,an||"center").forEach(i=>out.push(i));};
+  const lab=(x,y,an)=>{if(it.label!=null&&String(it.label)!=="")putLbl(lblBox(it.label,lf,lc),x,y,an||"center").forEach(i=>{i.lb=1;out.push(i);});};
   switch(t){
     case"line":{const p=PS(it.pts||[it.from,it.to]);if(p.length>1)out.push({k:"l",pts:p,c,w:sw,dash});break;}
     case"arrow":{const pp=Array.isArray(it.pts)?it.pts:[],a=P(it.from||pp[0]),b=P(it.to||pp[pp.length-1]);if(!a||!b)break;
@@ -10584,19 +10584,75 @@ function dPrim(it,W,H){
     case"rightangle":{const p=PS(it.pts);if(p.length<3)break;const v=p[0],u1=unit2(v,p[1]),u2=unit2(v,p[2]),s=nz(it.size,16,6,40);
       out.push({k:"l",pts:[[v[0]+u1[0]*s,v[1]+u1[1]*s],[v[0]+(u1[0]+u2[0])*s,v[1]+(u1[1]+u2[1])*s],[v[0]+u2[0]*s,v[1]+u2[1]*s]],c,w:sw});break;}
     case"text":{const s=it.text!=null?it.text:it.label;if(s==null||String(s)==="")break;
-      putLbl(lblBox(s,fs,c),X,Y,String(it.anchor||"center").toLowerCase()).forEach(i=>out.push(i));break;}
+      putLbl(lblBox(s,fs,c),X,Y,String(it.anchor||"center").toLowerCase()).forEach(i=>{i.lb=1;out.push(i);});break;}
   }
   return out;
 }
+function boxOfItems(its){
+  let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;
+  its.forEach(i=>{
+    if(i.k==="l"){i.pts.forEach(q=>{x1=Math.min(x1,q[0]);x2=Math.max(x2,q[0]);y1=Math.min(y1,q[1]);y2=Math.max(y2,q[1]);});return;}
+    let a,b,c,d;if(i.k==="t"){a=i.x;b=i.y-ASC*i.fs;c=i.x+tw(i.s,i.fs);d=i.y+(LH-ASC)*i.fs;}else{a=i.x;b=i.y;c=i.x+(i.w||0);d=i.y+(i.h||0);}
+    x1=Math.min(x1,a);y1=Math.min(y1,b);x2=Math.max(x2,c);y2=Math.max(y2,d);});
+  return{x1,y1,x2,y2};
+}
+function shiftItems(its,dx,dy){its.forEach(i=>{if(i.k==="l")i.pts=i.pts.map(q=>[q[0]+dx,q[1]+dy]);else{i.x+=dx;i.y+=dy;}});}
+// Labels are the part the tutor gets wrong most often: pull each one back inside the canvas and nudge it off any label already placed.
+function placeLabels(groups,W,H){
+  const placed=[],m=4,hit=(a,b)=>a.x1<b.x2-1&&a.x2>b.x1+1&&a.y1<b.y2-1&&a.y2>b.y1+1;
+  groups.forEach(g=>{
+    const b=boxOfItems(g);if(!(b.x2>b.x1&&b.y2>b.y1))return;
+    const w=b.x2-b.x1,h=b.y2-b.y1;let dx=0,dy=0;
+    if(w<=W-2*m){if(b.x1<m)dx=m-b.x1;else if(b.x2>W-m)dx=W-m-b.x2;}
+    if(h<=H-2*m){if(b.y1<m)dy=m-b.y1;else if(b.y2>H-m)dy=H-m-b.y2;}
+    const step=Math.max(10,h*.65),tries=[[0,0]];for(let k=1;k<=3;k++)tries.push([0,-k*step],[0,k*step],[k*step,0],[-k*step,0]);
+    let pick=[0,0];
+    for(const t of tries){const c={x1:b.x1+dx+t[0],y1:b.y1+dy+t[1],x2:b.x2+dx+t[0],y2:b.y2+dy+t[1]};
+      if(c.x1<m||c.x2>W-m||c.y1<m||c.y2>H-m)continue;if(!placed.some(p=>hit(c,p))){pick=t;break;}}
+    shiftItems(g,dx+pick[0],dy+pick[1]);placed.push(boxOfItems(g));
+  });
+}
 function layDrawing(d){
-  const W=nz(d.w,560,200,900),H=nz(d.h,380,120,640);let top=[],y0=0,cv=[];
+  const W=nz(d.w,560,200,900),H=nz(d.h,380,120,640);let top=[],y0=0,cv=[];const groups=[];
   if(d.title){const tb=txt(deTeX(String(d.title)).slice(0,70),30,TITLEC,true);top=mv(tb.it,0,tb.a);y0=tb.a+tb.d+14;}
-  (d.items||[]).forEach(p=>{try{dPrim(p||{},W,H).forEach(i=>{if(p&&p.name)i.nm=String(p.name).slice(0,20);cv.push(i);});}catch(e){}});
+  (d.items||[]).forEach((p,idx)=>{try{
+    const nm=p&&p.name?String(p.name).slice(0,20):"p"+(idx+1),lb=[];   // every item can be pointed at: its own name, or p1, p2... by position
+    dPrim(p||{},W,H).forEach(i=>{i.nm=nm;cv.push(i);if(i.lb)lb.push(i);});
+    if(lb.length)groups.push(lb);
+  }catch(e){}});
+  try{placeLabels(groups,W,H);}catch(e){console.warn("label placement failed",e);}
   return mk(W,0,y0+H,top.concat(mv(cv,0,y0)));
+}
+// Check a drawing before it is accepted: unknown or incomplete items and off-canvas coordinates used to vanish silently.
+const DR_TYPES={line:1,arrow:1,rect:1,circle:1,ellipse:1,poly:1,polygon:1,triangle:1,curve:1,arc:1,dot:1,rightangle:1,text:1};
+function checkDrawing(items,W,H,id){
+  const bad=[],good=[];let moved=0;const M=6,num=v=>v!=null&&v!==""&&isFinite(+v),pt=p=>Array.isArray(p)&&p.length>=2&&num(p[0])&&num(p[1]);
+  items.forEach((it,i)=>{
+    const t=String(it.t||it.type||"").toLowerCase(),o=Object.assign({},it);let why="",mv=false;
+    const fp=p=>{if(!pt(p))return p;const a=+p[0],b=+p[1],x=Math.min(W-M,Math.max(M,a)),y=Math.min(H-M,Math.max(M,b));if(x!==a||y!==b)mv=true;return[x,y];};
+    const fps=a=>Array.isArray(a)?a.map(fp):a,fxy=()=>{const a=+o.x,b=+o.y,x=Math.min(W-M,Math.max(M,a)),y=Math.min(H-M,Math.max(M,b));if(x!==a||y!==b)mv=true;o.x=x;o.y=y;};
+    if(!DR_TYPES[t])why="unknown type \""+(it.t||it.type||"")+"\"";
+    else if(t==="line"||t==="curve"){const p=Array.isArray(it.pts)?it.pts:(t==="line"&&it.from&&it.to?[it.from,it.to]:null);
+      if(!p||p.filter(pt).length<2)why="needs pts with at least 2 [x,y] points";else{o.pts=fps(p.filter(pt));delete o.from;delete o.to;}}
+    else if(t==="arrow"){const pp=Array.isArray(it.pts)?it.pts:[],a=it.from||pp[0],b=it.to||pp[pp.length-1];
+      if(!pt(a)||!pt(b))why="needs from:[x,y] and to:[x,y]";else{o.from=fp(a);o.to=fp(b);delete o.pts;}}
+    else if(t==="poly"||t==="polygon"||t==="triangle"){if(!Array.isArray(it.pts)||it.pts.filter(pt).length<3)why="needs pts with at least 3 [x,y] points";else o.pts=fps(it.pts.filter(pt));}
+    else if(t==="rightangle"){if(!Array.isArray(it.pts)||it.pts.filter(pt).length<3)why="needs pts: [corner, pointOnOneSide, pointOnOtherSide]";else o.pts=fps(it.pts.filter(pt));}
+    else if(t==="rect"||t==="ellipse"){if(!num(it.x)||!num(it.y)||!num(it.w)||!num(it.h))why="needs numeric x, y, w and h";else fxy();}
+    else if(t==="circle"||t==="arc"){if(!num(it.x)||!num(it.y)||!num(it.r))why="needs numeric x, y and r";else fxy();}
+    else if(t==="dot"){if(!num(it.x)||!num(it.y))why="needs numeric x and y";else fxy();}
+    else if(t==="text"){const tx=it.text!=null?it.text:it.label;if(tx==null||String(tx)==="")why="needs text";else if(!num(it.x)||!num(it.y))why="needs numeric x and y";else fxy();}
+    if(why)bad.push("item "+(i+1)+" ("+(t||"?")+"): "+why);else{good.push(o);if(mv)moved++;}
+  });
+  if(bad.length&&(bad.length>Math.max(1,Math.floor(items.length*.25))||good.length<3))
+    throw new Error("add_drawing "+(id||"")+" has invalid items, so it was not drawn. "+bad.slice(0,6).join("; ")+". The canvas is "+W+" x "+H+", (0,0) is the top-left, y goes down. Resend the whole drawing with every item complete.");
+  if(moved>Math.max(2,Math.floor(good.length*.5)))
+    throw new Error("add_drawing "+(id||"")+": most items have coordinates outside the canvas ("+W+" x "+H+", (0,0) top-left, y goes DOWN). Recompute every coordinate inside it and resend the whole drawing.");
+  return good;
 }
 function mkDrawing(c){
   if(!Array.isArray(c.items)||!c.items.length)throw new Error("add_drawing needs an items list");
-  const d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:nz(c.w,560,200,900),h:nz(c.h,380,120,640),items:c.items.filter(x=>x&&typeof x==="object").slice(0,70)};
+  const W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(c.items.filter(x=>x&&typeof x==="object").slice(0,70),W0,H0,c.id)};
   const tx=d.items.map(x=>x.t==="text"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
 }
@@ -10875,7 +10931,7 @@ function ringOf(sp){
   }catch(e){console.warn("ring failed",e);}}
   const p=14;return Object.assign({type:"rectangle",x:sp.x-p,y:sp.y-p,width:sp.w+2*p,height:sp.h+2*p,roundness:{type:3}},red);
 }
-const nmOk=(nm,pt)=>!!nm&&(nm===pt||(/^r\d+$/.test(pt)&&nm.indexOf(pt+"c")===0)||(/^c\d+$/.test(pt)&&/^r\d+c\d+$/.test(nm)&&nm.slice(-pt.length)===pt));
+const nmOk=(nm,pt)=>{if(!nm)return false;nm=String(nm).toLowerCase();pt=String(pt).trim().toLowerCase();return nm===pt||(/^r\d+$/.test(pt)&&nm.indexOf(pt+"c")===0)||(/^c\d+$/.test(pt)&&/^r\d+c\d+$/.test(nm)&&nm.slice(-pt.length)===pt);};
 // Where a spoken word/number sits inside a text-based object, in scene coordinates (null if it is not found).
 function wordBox(sp,part){
   try{
@@ -11241,16 +11297,17 @@ add_divider{id}: a thin rule between two big sections.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
 add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
 PICTURES. Draw instead of describing whenever a picture would teach better. Every picture is drawn live, stroke by stroke, and the board places it for you (never give coordinates for the object itself).
-add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself: geometry, force and physics diagrams, circuits, cells and biology, maps, timelines, anything. The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 60) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and keep a picture simple: 8 to 30 items.
+add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself: geometry, force and physics diagrams, circuits, cells and biology, maps, timelines, anything. The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 60) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and keep a picture simple: 8 to 30 items. Give every item a short unique name; an item without a name is called p1, p2, p3... by its position in items (the first item is p1), so you can point at it later.
+DRAWING ACCURACY. A picture must be exactly right before it is pretty. (1) Work out every coordinate with arithmetic, never by eye: write down the canvas size, choose a scale, then compute each point. For a line of length L at angle a above the horizontal from (x,y) the end is (x+L*cos a, y-L*sin a) because y goes DOWN. A 3-4-5 triangle at scale 60 has legs 180 and 240 and hypotenuse 300. Equal sides, equal radii, parallel lines and right angles must really be equal, parallel and square (mark right angles with rightangle). (2) Keep everything inside the canvas with at least 20 units of margin and use most of the canvas; a point outside 0..w or 0..h is an error and the drawing is rejected. (3) Draw what the maths says: a force starts where it acts and points the way it acts, with its length in proportion to its size; perpendicular means perpendicular; an angle is marked with an arc at its vertex and named; walls, ground, pulleys and axes are drawn; parts that touch really touch. (4) Label EVERYTHING that matters, exactly once, with the correct symbol or value (vertices A B C, side lengths, angle values, force names, axis names, units, parts of a cell or circuit) and nothing that is not in the picture. Place each label 15 to 25 units beside the thing it names, never on top of a line, never over another label, never at the canvas edge. For a {t:"text"} item x,y is the middle of the label. Keep a label to at most 3 words or one formula. (5) Use add_plot for any graph of a function and add_table for tables of values; draw axes and curves by hand only when the shape is not a function of x. (6) Before you send it, check each item once: right shape, right place, right label, inside the canvas, no overlaps.
 add_plot{id,fns:[{f:"x^2-4",color?,label?}],xmin?,xmax?,ymin?,ymax?,title?,xLabel?,yLabel?,points?:[{x,y,label?}],w?,h?}: an exact graph of 1 to 4 functions of x, with axes, numbered ticks and a light grid. f may use x + - * / ^ ( ) pi e sin cos tan asin acos atan sqrt abs ln log exp, for example "2*x+1", "sin(x)", "e^(-x)". The default view is x from -5 to 5; set xmin/xmax (and ymin/ymax) to show what matters. points marks named points (intersections, roots, vertices) with dashed guide lines. Use add_plot for every function, line, parabola, wave or curve; use add_graph only for supply and demand style lines.
 add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the header (header:false for none). Up to 12 rows and 6 columns; cells hold short text or $maths$. Use it for comparisons, tables of values and truth tables.
 add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
 Pictures can take the same side:true as callouts to sit beside the previous item.
-add_image{id,prompt,side?}: an AI-generated picture for things that are better SEEN as a realistic illustration (an animal, a place, a historical scene, an organ). prompt = a detailed English description of the picture, asking for no words or labels in it. At most 2 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
+add_image{id,prompt,side?}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ). The board turns every picture into a simple hand-drawn ink doodle with soft pastel colours and removes its background, so it blends into the sheet like a teacher's sketch: never ask for realistic, photographic, 3D or highly detailed images. prompt = a short English description of ONE clear subject with only a few parts (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 2 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
-focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,label?,at?}: your TEACHING POINTER. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.\n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
+focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,label?,at?}: your TEACHING POINTER. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. The Scene lists the pieces of every drawing, flow and table under parts: copy a name from there as part (a drawing item by its name such as p3, flow boxes n0, n1..., table cells r1c2, rows r1, columns c2); for a word or number inside text or an equation give that exact word or number. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.\n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
 
 MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON.
 Several lines of working go in ONE add_equation using aligned rows: "3x+2&=11 \\\\\\\\ 3x&=9 \\\\\\\\ x&=3" (& marks the column the = signs line up on, a doubled \\\\\\\\ starts a new row). Use one add_equation per idea, not per line of the same derivation. The board hand-draws every Greek letter ($\\\\alpha$, $\\\\beta$, $\\\\gamma$, $\\\\theta$, $\\\\Omega$ and the rest), integrals with limits ($\\\\int_{0}^{1}$, $\\\\iint$, $\\\\iiint$, $\\\\oint$), $\\\\sum_{i=1}^{n}$, $\\\\prod$, $\\\\bigcup$, $\\\\bigcap$, $\\\\lim_{x\\\\to 0}$, $\\\\infty$, $\\\\partial$, $\\\\nabla$, set and logic signs ($\\\\in$, $\\\\subset$, $\\\\cup$, $\\\\cap$, $\\\\forall$, $\\\\exists$, $\\\\therefore$), arrows ($\\\\to$, $\\\\Rightarrow$, $\\\\iff$), hats and tildes ($\\\\hat{x}$, $\\\\tilde{y}$, $\\\\dot{x}$, $\\\\vec{v}$), $\\\\binom{n}{k}$, $\\\\mathbb{R}$, matrices (\\\\begin{pmatrix} a & b \\\\\\\\ c & d \\\\end{pmatrix}, also bmatrix and vmatrix) and \\\\begin{cases} ... \\\\end{cases}. Use the real LaTeX command for every symbol and never a look-alike letter or a word like integral or alpha.
@@ -11296,8 +11353,8 @@ async function viaProvider(name,path,body,pick,validate){
   if(validate){try{return validate(t);}catch(e){throw new Error(name+": unusable reply - "+e.message);}}
   return t;
 }
-async function callLLM(system,prompt,max,validate){
-  const body={max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]};
+async function callLLM(system,prompt,max,validate,temp){
+  const body={max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]};if(temp!=null)body.temperature=temp;
   const pick=d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
   let last;
   for(let a=0;a<2;a++){
@@ -11314,18 +11371,40 @@ function parsePlan(t){
 async function askModel(prompt){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=parsePlan(t.slice(i,j+1));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
-  return await callLLM(SYS+lessonSys(),prompt,7000,parse);
+  return await callLLM(SYS+lessonSys(),prompt,7000,parse,0.35);
 }
 // Pictures: made by the Worker's /image route, then shrunk so saved boards stay small.
+// Pictures are asked for as simple hand-drawn doodles on plain white, then the white is removed so they sit on the sheet like ink.
+const IMG_PRE="A simple flat hand-drawn doodle sketch, thin dark ink outlines with a few soft pastel colour fills, minimal shading, simplified shapes, not realistic, like a teacher's whiteboard drawing, of: ";
+const IMG_POST=" Plain pure white background, one subject centred with wide empty margins, no text, no letters, no 3D, no photo.";
+function imgPrompt(p){
+  const subject=String(p||"").replace(/photo[- ]?realistic|hyper[- ]?realistic|realistic|photograph(?:ic)?|photo|ultra[- ]?detailed|highly detailed|cinematic|3d render(?:ed)?|\b[48]k\b|studio lighting|depth of field/gi,"").replace(/\s+([,.;:])/g,"$1").replace(/\b(?:a|an|the)\s*[,.]\s*/gi,"").replace(/^[\s,.;:-]+/,"").replace(/\s{2,}/g," ").trim().slice(0,470);
+  return IMG_PRE+subject+IMG_POST;
+}
+// white -> transparent while keeping the ink and the soft colours exactly as they look on white (so they blend into any paper colour)
+function whiteToAlpha(cv){
+  const ctx=cv.getContext("2d"),w=cv.width,h=cv.height,im=ctx.getImageData(0,0,w,h),d=im.data;
+  for(let i=0;i<d.length;i+=4){
+    const r=d[i],g=d[i+1],b=d[i+2],m=Math.min(r,g,b);
+    if(m>=240){d[i+3]=0;continue;}
+    const a=(255-m)/255;
+    d[i]=Math.max(0,Math.min(255,255-(255-r)/a));d[i+1]=Math.max(0,Math.min(255,255-(255-g)/a));d[i+2]=Math.max(0,Math.min(255,255-(255-b)/a));
+    d[i+3]=Math.round(Math.min(1,a*1.08)*255);
+  }
+  ctx.putImageData(im,0,0);
+}
 async function makeImage(c){
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),60000);
   try{
-    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:c.prompt}),signal:ac.signal}),raw=await r.text();
+    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:imgPrompt(c.prompt)}),signal:ac.signal}),raw=await r.text();
     let d=null;try{d=JSON.parse(raw);}catch(e){}
     if(!r.ok||!d||!d.image)throw new Error("HTTP "+r.status+": "+errText(d,raw));
     const im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(new Error("unreadable image"));im.src=d.image;});
-    const cv=document.createElement("canvas");cv.width=cv.height=768;cv.getContext("2d").drawImage(im,0,0,768,768);
-    api.addFiles([{id:c.fileId,dataURL:cv.toDataURL("image/jpeg",.82),mimeType:"image/jpeg",created:Date.now()}]);
+    const cv=document.createElement("canvas");cv.width=cv.height=640;const cx=cv.getContext("2d");cx.fillStyle="#fff";cx.fillRect(0,0,640,640);cx.drawImage(im,0,0,640,640);
+    let url,mime="image/png";
+    try{whiteToAlpha(cv);url=cv.toDataURL("image/webp",.9);if(url.indexOf("data:image/webp")===0)mime="image/webp";else url=cv.toDataURL("image/png");}
+    catch(e){console.warn("background removal failed",e);url=cv.toDataURL("image/jpeg",.82);mime="image/jpeg";}
+    api.addFiles([{id:c.fileId,dataURL:url,mimeType:mime,created:Date.now()}]);
   }finally{clearTimeout(to);}
 }
 async function makeImages(plan,res){
@@ -11336,7 +11415,12 @@ async function makeImages(plan,res){
     catch(e){console.error("image:",e);res.S.delete(c.id);logAdd("tutor","I couldn't make that picture: "+e.message);$("log").style.display="block";}
   }));
 }
-const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
+function partsOf(s){try{
+  if(s.kind==="drawing")return(s.data.items||[]).slice(0,40).map((p,i)=>{const lb=p.t==="text"?p.text:p.label;return(p.name?String(p.name).slice(0,20):"p"+(i+1))+":"+String(p.t||p.type||"?")+(lb!=null&&lb!==""?" '"+String(lb).slice(0,18)+"'":"");});
+  if(s.kind==="flow")return(s.data.nodes||[]).slice(0,10).map((n,i)=>"n"+i+":"+String(n).slice(0,18));
+  if(s.kind==="table"){const r=s.data.rows||[];return["rows r0..r"+(r.length-1)+", columns c0..c"+(Math.max(1,...r.map(x=>x.length))-1)+", cell r1c2; header: "+(r[0]||[]).join(" | ").slice(0,70)];}
+}catch(e){}return undefined;}
+const summary=()=>[...specs()].slice(0,120).map(([id,s])=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,parts:partsOf(s),label:String(s.label||s.text||s.latex||s.title||(s.lines&&s.lines.join(" / "))||(s.props&&s.props.title)||"").slice(0,140)});
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 let autoNext=false,viaAuto=false;
 async function ask(){
