@@ -9707,7 +9707,7 @@ body{background:#FFFFFF !important}
 <div class="ui" id="menub"><button class="circ" id="menubtn" aria-label="Menu" title="Menu">≡</button></div>
 <div id="ur"><button class="circ" id="undob" type="button" aria-label="Undo" title="Undo">↶</button><button class="circ" id="redob" type="button" aria-label="Redo" title="Redo">↷</button></div>
 <div id="topr"><button id="fs" type="button">⛶ Full screen</button><button id="exit">🚪 Exit Lesson</button></div>
-<button class="chip" id="voice">🔊 Browser voice</button>
+<button class="chip" id="voice">🔊 Voice on</button>
 <div class="pop" id="menu"><select id="boards" aria-label="Board"></select><button id="exp">📄 Export PDF</button><button id="ccb">💬 Captions: on</button><button id="chkb">🖍 Chalk buddy: on</button><button id="newb">New board</button><button id="eqb">Insert equation</button><button id="pngb">Export PNG</button><button id="svgb">Export SVG</button></div>
 <div id="sel"></div>
 <div class="pop" id="log"></div>
@@ -11066,57 +11066,71 @@ async function playTurn0(plan,res){
         api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
     })();
     const more=(async()=>{await reveal;for(const o of pts.slice(1)){await ptr.go(ptrTarget(o.sp),o.t.label);await sleep(1400);}})();
-    await Promise.all([reveal,more,say(plan.steps[i].say)]);if(plan.steps[i].say)await sleep(650);}
+    const talk=say(plan.steps[i].say),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
+    await Promise.all([reveal,more,talk]);if(plan.steps[i].say)await sleep(650);}
   if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
   reach=0;
 }
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
-/* ============ 4. VOICE ============ */
-const TTS=window.speechSynthesis;
-let voice=null,blockedText="",primed=false,speakTok=0,lastFlush=0;
-const pickVoice=()=>{if(!TTS)return;const v=TTS.getVoices();if(!v.length)return;
-  voice=v.find(x=>/^en[-_](US|GB)/i.test(x.lang)&&/natural|google|samantha|aria|jenny|zira|female/i.test(x.name))||v.find(x=>/^en[-_](US|GB)/i.test(x.lang))||v.find(x=>/^en/i.test(x.lang))||null;};
-if(TTS){pickVoice();TTS.onvoiceschanged=pickVoice;}   // voices arrive late in Chrome
-function setBtn(){const b=$("voice");if(b)b.textContent=!TTS?"🔇 No voice here":!voiceOn?"🔇 Voice off":blockedText?"🔈 Tap to hear":"🔊 Voice on";}
-// Browsers only allow speech after a tap in the page. Every tap retries whatever was blocked (the old code only ever tried on the very first tap).
+/* ============ 4. VOICE (Kokoro-82M on DeepInfra, via the Worker's /kokoro-tts route; no browser voice) ============ */
+const player=new Audio(),ttsCache=new Map();
+const SILENT="data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
+let blockedText="",primed=false,speakTok=0,lastFlush=0,stopCur=null;
+function setBtn(){const b=$("voice");if(b)b.textContent=!voiceOn?"🔇 Voice off":blockedText?"🔈 Tap to hear":"🔊 Voice on";}
+// Browsers only allow audio after a tap: the first tap unlocks the player, later taps retry anything that was blocked.
 function gesture(){
-  if(!TTS)return;
-  if(blockedText&&voiceOn){const t=blockedText;blockedText="";lastFlush=performance.now();setBtn();setTimeout(()=>say(t),50);return;}
-  if(!primed){primed=true;try{const u=new SpeechSynthesisUtterance(" ");u.volume=0;TTS.speak(u);}catch(e){}}
+  if(blockedText&&voiceOn){const t=blockedText;blockedText="";primed=true;lastFlush=performance.now();setBtn();player.src=SILENT;player.play().catch(()=>{});say(t);return;}
+  if(!primed&&player.paused){primed=true;player.src=SILENT;player.play().catch(()=>{primed=false;});}
 }
 ["pointerdown","touchend","keydown","click"].forEach(t=>{document.addEventListener(t,gesture,true);try{parent.document.addEventListener(t,gesture,true);}catch(e){}});
-// Speaks sentence by sentence (Chrome silently drops long utterances). Resolves when finished, or at once if the browser blocks audio.
+// What gets spoken: no markdown marks or $ signs.
+const spoken=t=>String(t).replace(/\*\*|__|\$/g,"").trim().slice(0,2000);
+function ttsGet(t){
+  const key=spoken(t);if(ttsCache.has(key))return ttsCache.get(key);
+  const p=(async()=>{
+    const ac=new AbortController(),to=setTimeout(()=>ac.abort(),30000);
+    try{
+      const r=await fetch(WORKER_URL+"/kokoro-tts",{method:"POST",headers:authH(),body:JSON.stringify({text:key}),signal:ac.signal});
+      if(!r.ok){const raw=await r.text();let d=null;try{d=JSON.parse(raw);}catch(e){}throw new Error("HTTP "+r.status+": "+errText(d,raw));}
+      return URL.createObjectURL(await r.blob());
+    }finally{clearTimeout(to);}
+  })();
+  ttsCache.set(key,p);p.catch(()=>ttsCache.delete(key));
+  if(ttsCache.size>30){const k=ttsCache.keys().next().value,old=ttsCache.get(k);ttsCache.delete(k);old.then(u=>{if(player.src!==u)URL.revokeObjectURL(u);},()=>{});}
+  return p;
+}
+function stopVoice(){speakTok++;player.onended=player.onerror=player.ontimeupdate=null;player.pause();if(stopCur){stopCur();stopCur=null;}}
+// Resolves when the audio finishes, is replaced, is blocked, or fails.
 function say(t){
-  $("saytxt").textContent=(!t||!voiceOn||!TTS)?(t||""):"";   // with voice on, the caption shows the sentence being spoken
-  if(!t||!voiceOn||!TTS)return Promise.resolve();
-  const tok=++speakTok;
+  if(!t||!voiceOn){$("saytxt").textContent=t||"";return Promise.resolve();}
+  stopVoice();const tok=speakTok;blockedText="";setBtn();
   return new Promise(res=>{
+    let done=false,beat=0;
+    const fin=()=>{if(done)return;done=true;clearInterval(beat);if(tok===speakTok){stopCur=null;stat("idle");}res();};
+    stopCur=fin;
+    // If Kokoro fails there is no other voice: show the text and the real error, and leave time to read it.
+    const fail=e=>{if(done||tok!==speakTok)return;console.error("voice:",e);clearInterval(beat);
+      $("saytxt").textContent=String(t)+"  (Voice failed: "+((e&&e.message)||e)+")";setTimeout(fin,Math.min(12000,1500+String(t).length*50));};
     const parts=String(t).replace(/([.!?])\s+/g,"$1\u0001").split("\u0001").map(x=>x.trim()).filter(Boolean);
-    let i=0,done=false,started=false,gt=0;
-    const fin=()=>{if(done)return;done=true;clearTimeout(gt);if(tok===speakTok)stat("idle");res();};
-    const block=()=>{$("saytxt").textContent=String(t);try{TTS.cancel();}catch(e){}if(tok===speakTok){blockedText=String(t);setBtn();stat("tap to hear");}fin();};
-    const next=()=>{
-      if(done||tok!==speakTok||i>=parts.length)return fin();
-      const sn=parts[i++];$("saytxt").textContent=sn;const u=new SpeechSynthesisUtterance(sn);
-      u.lang=(voice&&voice.lang)||"en-US";if(voice)u.voice=voice;u.rate=.93;u.pitch=1;u.volume=1;
-      u.onstart=()=>{started=true;clearTimeout(gt);stat("speaking");};
-      u.onboundary=()=>{if(window.chalky)window.chalky.beat();};u.onend=next;
-      u.onerror=e=>{const er=e&&e.error;if(er==="not-allowed")block();else if(er==="canceled"||er==="interrupted")fin();else next();};
-      try{TTS.speak(u);}catch(err){block();return;}
-      if(!started&&i===1)gt=setTimeout(()=>{if(!started&&!done)block();},4000);   // nothing started: audio is blocked until the next tap
-    };
-    const busy=TTS.speaking||TTS.pending;
-    try{if(busy)TTS.cancel();TTS.resume();}catch(e){}
-    blockedText="";setBtn();
-    setTimeout(next,busy?120:0);   // Chrome drops a speak() issued straight after cancel()
+    const total=parts.reduce((n,x)=>n+x.length,0);
+    const caption=f=>{let n=0;for(const x of parts){n+=x.length;if(f*total<=n)return x;}return parts[parts.length-1]||"";};
+    $("saytxt").textContent=parts[0]||"";stat("loading voice");
+    ttsGet(t).then(url=>{
+      if(done||tok!==speakTok)return;
+      player.src=url;
+      player.ontimeupdate=()=>{if(player.duration)$("saytxt").textContent=caption(player.currentTime/player.duration);};
+      player.onended=fin;player.onerror=()=>fail(new Error("the audio could not be played"));
+      player.play().then(()=>{if(done||tok!==speakTok)return;stat("speaking");beat=setInterval(()=>{if(window.chalky)window.chalky.beat();},280);})
+        .catch(e=>{if(done||tok!==speakTok)return;if(e&&e.name==="NotAllowedError"){blockedText=String(t);$("saytxt").textContent=String(t);setBtn();fin();stat("tap to hear");}else fail(e);});
+    },fail);
   });
 }
 setBtn();
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser.");return;}
   const r=new SR();stat("listening");r.onend=()=>stat("idle");r.lang="en-US";r.onresult=e=>{$("q").value=e.results[0][0].transcript;ask();};r.start();};
-$("voice").onclick=()=>{if(!TTS||performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){speakTok++;try{TTS.cancel();}catch(e){}stat("idle");}else say("Voice is on.");};
+$("voice").onclick=()=>{if(performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){stopVoice();stat("idle");}else say("Voice is on.");};
 
 /* ============ 5. AI TUTOR (DeepSeek V4.1 Flash on DeepInfra, via the Worker's /deepinfra route) ============ */
 const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled sections, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
@@ -11163,6 +11177,8 @@ HOW TO TEACH (mode D only; modes A, B and C never need this full structure). Str
 4. Result: add_callout "answer".
 5. Close with add_callout "key", and when useful a "check" question.
 One idea per heading. Nothing floats: everything sits under a heading, in teaching order. Keep the WRITING brief: note lines under 12 words, at most 3 to 4 commands per step. The board holds the key points; your VOICE carries the explanation.
+
+HOW YOU SOUND. Every "say" is read aloud, so write it the way a calm, cheerful tutor talks to one student sitting beside them. Use "we", "you" and "let's", contractions, and short sentences with natural commas and full stops for breathing room. Be warm and encouraging ("Nice, here's the fun part."), but vary it, do not praise on every step, and never gush. Now and then ask a gentle check-in ("See how that works?"). In "say" never use LaTeX, symbols, markdown, emojis or lists: speak maths in words ("three quarters", "x squared").
 
 EXPLAIN, DON'T RUSH. In a full lesson (mode D) teach like a patient tutor, never a summary. Each step's say is 3 to 5 spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move per step. Start from what a beginner already knows. Build a full lesson in 6 to 10 steps: the idea in plain words, the definition, why it works, a worked example, a common mistake, then a check question. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
