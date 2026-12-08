@@ -9866,7 +9866,7 @@ async function welcomeBack(){
     const info=resumeInfo();
     if(info){
       if(!info.started){lessonLink.fresh=true;return greetOrStart();}
-      const l=info.l,tot=(info.p.lessons||[]).length,head="Lesson "+l.n+(tot?" of "+tot:"")+" · "+l.title;
+      const l=info.l,tot=(info.p.lessons||[]).length,head="Lesson "+l.n+(tot?" of "+tot:"")+" · "+l.title+awayTxt();
       const done=info.doneO.map(x=>shortT(x.text,90));
       const covered=info.doneO.slice(0,3).map(x=>shortT(x.text,60)).join("; ");
       if(info.finished){
@@ -9879,8 +9879,15 @@ async function welcomeBack(){
           ?"I'm back. In one sentence remind me where we stopped, then repeat your last check question so I can answer it."
           :"I'm back. In one short sentence remind me what we've covered so far"+(covered?" ("+covered+")":"")+", then continue the lesson from where we stopped.";
         card={hi:"Welcome back"+nm+"!",sub:head,done,now:shortT(info.nextO.text,120)+partial+(l.checking?" · waiting for your answer":""),nowLabel:l.checking?"Where we stopped":(info.tn>0?"We were in the middle of":"Up next"),
-          btns:[["▶ Continue lesson",cont],["🔁 Quick recap","I'm back. Give me a short recap of what we've covered so far in this lesson, then ask if I'm ready to continue. Do not teach new material yet."],["✋ I have a question","focus"]]};
+          btns:[["▶ Continue lesson",cont+recallTxt()],["🔁 Quick recap","I'm back. Give me a short recap of what we've covered so far in this lesson, then ask if I'm ready to continue. Do not teach new material yet."],["🧠 Quiz me","I'm back. Quiz me with ONE short question on what we've covered so far (start with something I found hard if there is one), then wait for my answer."],["✋ I have a question","focus"]]};
       }
+    }else if(mem&&mem.n>0){
+      const gap=gapMs(),away=gap>2*36e5,long=gap>14*DAY,topic=mem.topic||course||"this lesson",lq=turns.length?turns[turns.length-1].q:"";
+      txt="Welcome back"+nm+"!"+(away?" It's been "+agoText(gap).replace(" ago","")+" since we last worked on "+topic+".":" We were working on "+topic+".")+(mem.done.length?" So far we've covered "+mem.done.slice(-3).map(x=>shortT(x,60)).join("; ")+".":"")+(mem.ask?" I'd just asked you a question, so let's pick up with that.":(mem.now?" We stopped at: "+shortT(mem.now,90)+".":""))+(long?" I'll start with one quick question to refresh your memory. Ready?":" Shall we continue?");
+      card={hi:"Welcome back"+nm+"!",sub:topic+awayTxt(),done:mem.done.slice(-6).map(x=>shortT(x,90)),now:shortT(mem.ask||mem.now||lq,140),nowLabel:mem.ask?"Waiting for your answer":"Where we stopped",
+        btns:[["▶ Continue lesson",(mem.ask?"I'm back. In one sentence remind me where we stopped, then repeat your last check question so I can answer it.":"I'm back. In one short sentence remind me where we stopped, then continue the lesson from there.")+recallTxt()],
+          ["🧠 Quiz me","I'm back. Quiz me with ONE short question on what we've covered so far (start with something I found hard if there is one), then wait for my answer."],
+          ["🔁 Quick recap","I'm back. Give me a short recap of what we've covered so far, then ask if I'm ready to continue. Do not teach new material yet."],["✋ I have a question","focus"]]};
     }else{
       const lastQ=turns.length?turns[turns.length-1].q:"";
       if(!lastQ)return;
@@ -11336,6 +11343,8 @@ EXPLAIN LIKE I'M 5. Teach every idea as if the student were five years old, then
 
 EMOJIS ON THE BOARD. Make the board friendly and fun with emojis. Put ONE fitting emoji at the start of the title and of every heading (for example "🍕 Fractions as pizza slices"), at the start of bullet lines in add_note and add_callout where it helps (✅ a correct step, ⚠️ a mistake, 💡 the key idea, 🎯 the answer, ❓ a check question), and as small icon labels inside drawings with {t:"text"} items (a 🌞 for the sun, a 🍎 for an apple). Rules: at most one emoji per line; pick one that matches the meaning; NEVER put an emoji inside $...$, inside an add_equation latex field, inside an id, or inside the "say" text (that is read aloud, so it would be spoken or garbled). Emojis decorate real writing, they never replace it.
 
+LESSON MEMORY. A prompt may carry a LESSON MEMORY block: what you already taught this student on this board, where you stopped, what they find hard and when they last studied, even if that was months or years ago. Treat it as your own memory of teaching them. Never ask what they want to learn and never start from scratch when memory exists: pick up from "Where we stopped", build on what was already taught, revisit the points they find hard, and do not repeat covered points unless they forgot them. If the memory says a long time has passed, do what it says first. When a returning student says continue, resume at "Where we stopped". EVERY reply must end with a top-level "memory" object next to "steps", written as notes for your future self: {"turn_id":"t1","steps":[...],"memory":{"topic":"short topic name","done":["new points taught THIS turn, 3 to 8 words each"],"now":"exactly where we stopped and what comes next","ask":"the check question you just asked, or null when none is waiting","weak":["everything the student still finds hard, the full current list, 5 at most, drop what they now get right"],"gist":"one or two sentences summing up the whole lesson so far"}}. Keep it short and factual, with no emojis. Leave "done" empty on talk-only turns that taught nothing new.
+
 VISUALS. You are a DRAWING tutor: a picture beats a paragraph every time, so draw MORE than feels necessary. Every full lesson (mode D) MUST contain a picture for EACH new idea that has a shape, a structure, a process, a comparison, data, a function, a relationship, a before/after or an everyday analogy: aim for a picture in EVERY teaching step that introduces something, and never fewer than four in a full lesson. Use both sizes. SMALL diagrams (add_drawing with w about 300 and h about 220 and 6 to 15 items, or a short add_flow, add_table or add_numberline) for one quick idea, a new word, an example or a kid-style analogy; add side:true so they sit beside the writing. LARGE diagrams (add_drawing w 560 to 900 and h 380 to 640, add_plot, a big add_flow or add_table) for the main concept, a whole process, a worked example or a summary map. If a topic seems abstract, draw a concept map (add_flow), a labelled sketch, an analogy picture (the pizza, the see-saw, the bath) or a table of cases. GENERATED PICTURES: add_image makes the lesson feel alive, so use it generously: 1 to 4 per full lesson (up to 4 per turn) for the everyday analogy behind each big idea (a see-saw, a pizza cut into slices, a cat holding two apples), for real things, places, animals and scenes, and to open a lesson with the little story the idea belongs to. Use add_image together with a diagram, never instead of one: the generated picture shows the everyday story, the diagram shows the exact idea. Put each picture right after the heading it belongs to and talk about it in that step's say. Only talk-only and pointing turns stay free of new pictures. When unsure whether to draw, DRAW.
 
 EXPLAIN, DON'T RUSH. In a full lesson (mode D) teach like a patient tutor, never a summary. Each step's say is 3 to 5 spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move per step. Start from what a five-year-old already knows (see EXPLAIN LIKE I'M 5). Build a full lesson in 6 to 10 steps: the idea in plain words, the definition, why it works, a worked example, a common mistake, then a check question. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
@@ -11430,9 +11439,9 @@ let autoNext=false,viaAuto=false;
 async function ask(){
   const q=$("q").value.trim();if(!q||busy||!api)return;hideResume();busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
-    const hist=LOG.slice(-9,-1).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
+    const hist=((mem&&mem.log.length)?mem.log.slice(-8):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
     await FONT_READY;const lc=await lessonCtx();
-    const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
+    const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"Scene (ids): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     // Mix up the visuals so lessons don't all look alike. Only applies when the tutor is explaining something.
     const mix=["a small hand-drawn diagram (add_drawing, w about 300, side:true) AND a generated picture (add_image) of a friendly everyday analogy","a large labelled diagram, plot, flow or table AND a generated picture (add_image)","a small diagram beside the writing (side:true), a large diagram for the main idea AND a generated picture (add_image)"][Math.floor(Math.random()*3)];
@@ -11440,6 +11449,7 @@ async function ask(){
     for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
+    try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));}catch(e){console.warn("memory",e);}
     if(lessonLink){const st={};
       if(plan.subtopics&&typeof plan.subtopics==="object"){st.subtopics=plan.subtopics;st.outlined=true;}
       if(typeof plan.taughtUpTo==="number"&&plan.checking){const tn=Object.assign({},(planLesson(lessonLink.planId,lessonLink.lessonId)||{lesson:{}}).lesson.taughtN||{});tn[plan.checking]=plan.taughtUpTo;st.taughtN=tn;}
@@ -11479,6 +11489,48 @@ function lget(k){const v=localStorage.getItem(k),o=OVC[k];if(o===undefined)retur
 function lset(k,v){try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];}FRESH.delete(k);}catch(e){OVC[k]=v;FRESH.add(k);ovPut(k,v);}}
 /* ============ 6. SCENES: key chalkline:scene:<sub>:<id>, images and versions under their own keys ============ */
 let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set(),lastSaved=0,mounted=false,lastNavReq=null;
+/* ===== LESSON MEMORY: what was taught, where we stopped and what the student finds hard. Saved with the board (and synced to the account), so the tutor can pick the lesson up again even a year later. ===== */
+let mem=null;
+const DAY=864e5;
+function newMem(){return{topic:"",done:[],now:"",ask:"",weak:[],gist:"",log:[],first:0,last:0,n:0};}
+function loadMem(r){const m=r&&r.mem&&typeof r.mem==="object"?r.mem:{},o=newMem();
+  ["topic","now","ask","gist"].forEach(k=>{if(typeof m[k]==="string")o[k]=m[k];});
+  ["done","weak"].forEach(k=>{if(Array.isArray(m[k]))o[k]=m[k].filter(x=>typeof x==="string").slice(-30);});
+  if(Array.isArray(m.log))o.log=m.log.filter(x=>Array.isArray(x)&&x.length===2).slice(-12);
+  ["first","last","n"].forEach(k=>{if(typeof m[k]==="number"&&isFinite(m[k]))o[k]=m[k];});
+  return o;}
+const mclip=(t,n)=>String(t==null?"":t).replace(/\s+/g," ").trim().slice(0,n);
+function agoText(ms){const m=Math.round(ms/6e4);if(m<2)return "just now";if(m<90)return m+" minutes ago";const h=Math.round(ms/36e5);if(h<36)return h+" hours ago";const d=Math.round(ms/DAY);if(d<14)return d+" days ago";if(d<60)return Math.round(d/7)+" weeks ago";if(d<540)return Math.round(d/30)+" months ago";const y=Math.round(d/365);return y+(y===1?" year":" years")+" ago";}
+const gapMs=()=>mem&&mem.last?Date.now()-mem.last:0;
+const awayTxt=()=>gapMs()>2*36e5?" · last studied "+agoText(gapMs()):"";
+const recallTxt=()=>gapMs()>14*DAY?" It has been a long time, so first ask me ONE quick question on something we already covered to check what I remember, wait for my answer, then continue.":"";
+function memAdd(list,items,cap){items.forEach(x=>{const t=mclip(x,100);if(t&&!list.some(y=>y.toLowerCase()===t.toLowerCase()))list.push(t);});return list.slice(-cap);}
+function mergeMem(p,q,said){
+  if(!mem)mem=newMem();const now=Date.now();
+  if(!mem.first)mem.first=now;mem.n+=1;mem.last=now;
+  if(p&&typeof p==="object"){
+    if(typeof p.topic==="string"&&p.topic.trim())mem.topic=mclip(p.topic,120);
+    if(Array.isArray(p.done))mem.done=memAdd(mem.done,p.done.filter(x=>typeof x==="string"),30);
+    if(typeof p.now==="string"&&p.now.trim())mem.now=mclip(p.now,220);
+    if("ask" in p)mem.ask=typeof p.ask==="string"?mclip(p.ask,300):"";
+    if(Array.isArray(p.weak))mem.weak=p.weak.filter(x=>typeof x==="string").map(x=>mclip(x,100)).filter(Boolean).slice(0,6);
+    if(typeof p.gist==="string"&&p.gist.trim())mem.gist=mclip(p.gist,420);
+  }
+  mem.log.push(["you",mclip(q,300)],["tutor",mclip(said,420)]);mem.log=mem.log.slice(-12);
+}
+function memText(){
+  if(!mem||!mem.n)return "";
+  const gap=gapMs(),L=["LESSON MEMORY (saved with this board from earlier sessions: what you already know about this student's progress):"];
+  if(mem.topic)L.push("Topic: "+mem.topic);
+  if(mem.gist)L.push("Lesson so far: "+mem.gist);
+  if(mem.done.length)L.push("Already taught: "+mem.done.slice(-20).join("; "));
+  if(mem.now)L.push("Where we stopped: "+mem.now);
+  if(mem.ask&&!lessonLink)L.push("Question waiting for the student's answer: "+mem.ask);
+  if(mem.weak.length)L.push("Student still finds hard: "+mem.weak.join("; "));
+  if(mem.last)L.push("Last studied: "+agoText(gap)+" ("+new Date(mem.last).toDateString()+"); first studied "+new Date(mem.first||mem.last).toDateString()+"; "+mem.n+" tutor turns so far.");
+  if(gap>14*DAY)L.push("A LONG TIME HAS PASSED. Before any new material, welcome the student back in one friendly sentence, then ask ONE short recall question about the most important thing already taught (or something they found hard), wait for the answer, fix any gaps gently, and only then continue from where we stopped. Do not re-teach covered points unless the answer shows they forgot them.");
+  return L.join("\n")+"\n";
+}
 const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
 const idx=()=>{try{return JSON.parse(lget(K("index")))||[];}catch(e){return[];}};
 const rec=id=>{try{return JSON.parse(lget(K(id)))||{};}catch(e){return{};}};
@@ -11490,7 +11542,7 @@ function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);re
 function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:(lastSaved=Date.now()),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
+  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:(lastSaved=Date.now()),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,mem:(mem&&mem.n?mem:undefined)}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
@@ -11508,7 +11560,7 @@ function applyNav(initial){
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}hideResume();if(!initial)setTimeout(welcomeBack,700);return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();hideResume();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();hideResume();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -11853,9 +11905,9 @@ function mount(){
     b.push({id:nid,name:pl0?("L"+pl0.lesson.n+" · "+pl0.lesson.title).slice(0,60):"Lesson "+(b.length+1),course:pendingNav.course||""});lset(K("index"),JSON.stringify(b));
     boardId=nid;madeNew={pl:!!pl0,planId:pendingNav.planId,lessonId:pendingNav.lessonId,course:pendingNav.course||""};pendingNav.preMade=nid;
   }else if(pendingNav&&pendingNav.openBoard&&b.some(x=>x.id===pendingNav.openBoard)){boardId=pendingNav.openBoard;}
-  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];rememberBoard();
+  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);rememberBoard();
   if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
-  if(madeNew){lessonLink=null;turns=[];if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
+  if(madeNew){lessonLink=null;turns=[];mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
   if(!course&&r.course)course=r.course;
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
     excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new"||(!nv&&!had&&!sw))setTimeout(greetOrStart,1400);else if(nv==="open"||(had&&lessonLink&&!lessonLink.fresh))setTimeout(welcomeBack,1400);
@@ -11869,7 +11921,7 @@ function mount(){
 function adoptSub(ns,nm){
   if(nm)me=nm;
   if(!ns||ns===sub){   // same account: a cloud sync may have brought a newer copy of this board from another device
-    try{if(api&&boardId&&!dirty&&!busy&&!down){const r=rec(boardId);if(r.opened&&r.opened>lastSaved+500){lastSaved=r.opened;turns=r.turns||turns;api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);}}}catch(e){}
+    try{if(api&&boardId&&!dirty&&!busy&&!down){const r=rec(boardId);if(r.opened&&r.opened>lastSaved+500){lastSaved=r.opened;turns=r.turns||turns;if(r.mem)mem=loadMem(r);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);}}}catch(e){}
     return;}
   const old=sub;
   if(old==="anon"){
