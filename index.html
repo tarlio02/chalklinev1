@@ -5668,6 +5668,28 @@ body{
 #course-map .cm-road li>i{width:20px;height:20px;font-size:10.5px;line-height:20px}
 #course-map .cm-road li>b{font-size:12.5px;padding:2px 0 1px}
 #course-map .cm-road em{font-size:10.5px;padding:2px 6px;margin:2px 3px 0 0}
+/* compact chapters with progress + understanding */
+#course-map .rd-box{padding:9px 12px 8px}
+#course-map .rd-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+#course-map .rd-head h4{margin:0}
+#course-map .rd-sum{font-size:10.5px;color:#5B6475;text-align:right}
+#course-map .rd-bar{height:4px;border-radius:4px;background:#E8ECF3;margin:6px 0 4px;overflow:hidden}
+#course-map .rd-bar i{display:block;height:100%;background:linear-gradient(90deg,#5C91E7,#2F9E6B);border-radius:4px}
+#course-map .rd-row{border-top:1px solid #EEF1F6}
+#course-map .rd-row.rd-extra{display:none}
+#course-map .rd-box.all .rd-row.rd-extra{display:block}
+#course-map .rd-line{display:flex;align-items:center;gap:7px;padding:5px 0;cursor:pointer;min-width:0}
+#course-map .rd-n{flex:none;width:18px;height:18px;border-radius:50%;background:var(--l);color:#fff;font:700 10px/18px 'DM Sans',sans-serif;text-align:center;font-style:normal}
+#course-map .rd-t{flex:1;min-width:0;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#course-map .rd-mini{flex:none;width:34px;height:4px;border-radius:3px;background:#E8ECF3;overflow:hidden}
+#course-map .rd-mini i{display:block;height:100%;border-radius:3px}
+#course-map .rd-lvl{flex:none;min-width:68px;text-align:center;font-size:9.5px;font-weight:700;letter-spacing:.2px;color:var(--l);background:color-mix(in srgb,var(--l) 13%,transparent);border-radius:999px;padding:2px 7px}
+#course-map .rd-more{display:none;padding:0 0 7px 25px;font-size:11px;color:#4B5563;line-height:1.4}
+#course-map .rd-row.open .rd-more{display:block}
+#course-map .rd-obj{display:block;margin:1px 0}
+#course-map .rd-note{margin:3px 0 0;font-size:10.5px;color:#8A5A4E;text-align:left}
+#course-map .rd-go{margin-top:5px;border:1.5px solid rgba(92,145,231,.45);color:#3462B0;background:#fff;border-radius:999px;padding:3px 11px;font:600 11px 'DM Sans',sans-serif;cursor:pointer}
+#course-map .rd-all{display:block;margin:4px auto 0;border:0;background:none;color:#3462B0;font:600 11px 'DM Sans',sans-serif;cursor:pointer;padding:2px 8px}
 #course-map .cm-pics{position:relative;height:120px;max-width:180px;margin:0 auto}
 #course-map .cm-pics img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:9px;background:#fff;opacity:0;transition:opacity .6s ease}
 #course-map .cm-pics img.on{opacity:1}
@@ -5834,6 +5856,11 @@ body{
 }
 
 /* compact, more descriptive course calendar */
+html,body{overflow-anchor:none}
+.course-calendar-wrap{margin-left:auto!important;margin-right:auto!important}
+.cc-day:hover,.cc-day.has-activity:hover{transform:none!important}
+.cc-detail{min-height:132px;box-sizing:border-box}
+.cc-dd-list{max-height:170px;overflow-y:auto}
 .course-calendar-wrap{max-width:540px!important;padding:12px 14px!important;border-radius:16px!important}
 .cc-head{margin-bottom:8px!important}
 .cc-head-icon{width:30px!important;height:30px!important;font-size:15px!important}
@@ -7884,10 +7911,20 @@ body{background:#FFFFFF !important}
     const pick = e => {
       const cell = e.target.closest ? e.target.closest('.cc-day[data-key]') : null;
       if(!cell) return false;
+      // Keep the page exactly where it is: no grid rebuild (that drops focus and makes the browser scroll),
+      // just move the highlight and refresh the detail box, then put every scroll position back.
+      const saved = [];
+      for(let el = g; el; el = el.parentElement){ if(el.scrollTop) saved.push([el, el.scrollTop]); }
+      const se = document.scrollingElement; if(se) saved.push([se, se.scrollTop]);
       ccSelectedKey = cell.getAttribute('data-key'); ccUserPicked = true;
-      renderCourseCalendar(); renderDayDetail();
+      g.querySelectorAll('.cc-day.is-selected').forEach(c => c.classList.remove('is-selected'));
+      cell.classList.add('is-selected');
+      renderDayDetail();
+      const restore = () => saved.forEach(([el, t]) => { el.scrollTop = t; });
+      restore(); requestAnimationFrame(restore);
       return true;
     };
+    g.addEventListener('mousedown', e => { if(e.target.closest && e.target.closest('.cc-day[data-key]')) e.preventDefault(); });
     g.addEventListener('click', pick);
     g.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && pick(e)) e.preventDefault(); });
   })();
@@ -8780,11 +8817,96 @@ async function courseChapters(name){
   if(!topics){ const s = CATALOG.find(x => dcDefaultName(x) === name); if(s) topics = s.topics; }
   return topics;
 }
+/* ---- chapter progress for the course page: how far into each chapter, and how well it seems understood ----
+   Understanding is an estimate from the student's own work: objectives the AI has taught and checked,
+   whether the lesson is finished, how many questions they asked on that chapter's whiteboard, minus
+   quiz questions they got wrong that match the chapter's topic. */
+const RD_STOP = new Set('what which that this with from about their there these those have will your into when where while than then them they been being does done also such more most some only over each other'.split(' '));
+const rdToks = t => (String(t || '').toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter(w => !RD_STOP.has(w));
+function rdLevel(score, started){
+  if(!started) return { name:'Not started', color:'#B7C0CF' };
+  if(score < 35) return { name:'Getting started', color:'#D9962B' };
+  if(score < 65) return { name:'Building', color:'#5C91E7' };
+  if(score < 85) return { name:'Solid', color:'#2F9E6B' };
+  return { name:'Mastered', color:'#1F8A5B' };
+}
+async function courseChapterProgress(name){
+  if(!homeShellUser) return null;
+  const sub = homeShellUser.sub; let plan = null;
+  try{
+    const res = await window.storage.list('plan:' + sub + ':', false);
+    for(const key of (res.keys || [])){
+      try{
+        const rec = await window.storage.get(key, false), p = JSON.parse(rec.value);
+        if(p && p.subject === name && (p.lessons || []).some(l => l.type !== 'revision')){ plan = p; break; }
+      }catch(e){}
+    }
+  }catch(e){}
+  if(!plan) return null;
+  let mistakes = [];
+  try{ const r = await window.storage.get('progress:mistakes:' + sub); if(r) mistakes = (JSON.parse(r.value) || []).filter(m => m.subject === name); }catch(e){}
+  const chs = (plan.lessons || []).filter(l => l.type !== 'revision').map(l => {
+    const objs = (l.objectives || []).map(o => typeof o === 'string' ? { id:'', text:o } : o), cov = new Set(l.covered || []);
+    let turns = 0;
+    if(l.boardId){ try{ turns = (JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':' + l.boardId)).turns || []).length; }catch(e){} }
+    const toks = new Set(rdToks(l.title).concat(...objs.map(o => rdToks(o.text))));
+    return { planId:plan.id, lessonId:l.id, boardId:l.boardId || null, title:l.title || 'Chapter', status:l.status || 'todo',
+             objs:objs.map(o => ({ text:o.text || '', done:!!o.id && cov.has(o.id) })), turns, toks, missed:0 };
+  });
+  mistakes.forEach(m => {
+    const mt = new Set(rdToks((m.topic || '') + ' ' + (m.question || ''))); let best = null, bn = 1;
+    chs.forEach(c => { let n = 0; mt.forEach(w => { if(c.toks.has(w)) n++; }); if(n > bn){ bn = n; best = c; } });
+    if(best) best.missed++;
+  });
+  chs.forEach(c => {
+    const covN = c.objs.filter(o => o.done).length, cov = c.objs.length ? covN / c.objs.length : 0;
+    c.cov = Math.round(cov * 100);
+    c.started = covN > 0 || c.status !== 'todo' || c.turns > 0;
+    c.score = !c.started ? 0 : Math.max(0, Math.min(100, Math.round(cov * 70 + (c.status === 'done' ? 20 : c.status === 'doing' ? 5 : 0) + Math.min(c.turns, 8) / 8 * 10 - Math.min(c.missed * 6, 24))));
+    c.lvl = rdLevel(c.score, c.started);
+  });
+  return chs;
+}
+function progressRoadHTML(name, chs){
+  const done = chs.filter(c => c.status === 'done').length, avg = Math.round(chs.reduce((a, c) => a + c.score, 0) / (chs.length || 1));
+  const rows = chs.map((c, i) => {
+    const objs = c.objs.map(o => '<span class="rd-obj">' + (o.done ? '✓' : '○') + ' ' + catEsc(o.text) + '</span>').join('');
+    const bits = [c.objs.length ? c.objs.filter(o => o.done).length + ' of ' + c.objs.length + ' objectives covered' : '', c.turns ? c.turns + (c.turns === 1 ? ' question' : ' questions') + ' asked' : ''].filter(Boolean).join(' · ');
+    return '<div class="rd-row' + (i >= 5 ? ' rd-extra' : '') + '"><div class="rd-line" role="button" tabindex="0"><i class="rd-n" style="--l:' + c.lvl.color + '">' + (i + 1) + '</i><span class="rd-t">' + catEsc(c.title) + '</span>' +
+      '<span class="rd-mini"><i style="width:' + c.cov + '%;background:' + c.lvl.color + '"></i></span><span class="rd-lvl" style="--l:' + c.lvl.color + '">' + c.lvl.name + '</span></div>' +
+      '<div class="rd-more">' + (bits ? '<div>' + bits + '</div>' : '') + objs +
+      (c.missed ? '<p class="rd-note">' + c.missed + ' related quiz ' + (c.missed === 1 ? 'question' : 'questions') + ' missed, worth another look.</p>' : '') +
+      '<button type="button" class="rd-go" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '">' + (c.status === 'done' ? 'Review' : c.started ? 'Continue' : 'Start') + ' →</button></div></div>';
+  }).join('');
+  return '<div class="cm-box rd-box"><div class="rd-head"><h4>📖 ' + chs.length + ' chapters</h4><span class="rd-sum">' + done + ' done · understanding ' + avg + '%</span></div>' +
+    '<div class="rd-bar" title="Overall understanding"><i style="width:' + Math.max(avg, 2) + '%"></i></div>' + rows +
+    (chs.length > 5 ? '<button type="button" class="rd-all">Show all ' + chs.length + ' chapters ▾</button>' : '') + '</div>';
+}
+function rdBind(){
+  const box = catEl('course-map'); if(!box || box._rdBound) return; box._rdBound = true;
+  box.addEventListener('click', e => {
+    const go = e.target.closest('.rd-go');
+    if(go){
+      const bid = go.getAttribute('data-board'); let valid = false;
+      try{ valid = !!bid && (JSON.parse(localStorage.getItem('chalkline:scene:' + homeShellUser.sub + ':index') || '[]')).some(b => b.id === bid); }catch(_){}
+      const m = { nav:'whiteboard', presetSubject:openCourseName, planId:go.getAttribute('data-plan'), lessonId:go.getAttribute('data-lesson') };
+      if(valid) m.openBoard = bid; else m.newLesson = true;
+      parent.postMessage(m, '*'); return;
+    }
+    const all = e.target.closest('.rd-all');
+    if(all){ const b = all.closest('.rd-box'); b.classList.toggle('all'); all.textContent = b.classList.contains('all') ? 'Show fewer ▴' : 'Show all ' + b.querySelectorAll('.rd-row').length + ' chapters ▾'; return; }
+    const line = e.target.closest('.rd-line'); if(line) line.parentElement.classList.toggle('open');
+  });
+  box.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('rd-line')){ e.preventDefault(); e.target.parentElement.classList.toggle('open'); } });
+}
 async function renderCourseMap(name){
   const box = catEl('course-map'); box.innerHTML = conceptHTML(name); if(window.startMapRotator) window.startMapRotator(name);
   const topics = await courseChapters(name);
   if(openCourseName !== name) return;
-  box.innerHTML = conceptHTML(name) + (topics ? roadHTML(name, topics) : '<div class="cm-box"><p>Make a study plan for this course and its chapters will appear here.</p></div>');
+  let prog = null; try{ prog = await courseChapterProgress(name); }catch(e){}
+  if(openCourseName !== name) return;
+  rdBind();
+  box.innerHTML = conceptHTML(name) + (prog ? progressRoadHTML(name, prog) : topics ? roadHTML(name, topics) : '<div class="cm-box"><p>Make a study plan for this course and its chapters will appear here.</p></div>');
   if(window.startMapRotator) window.startMapRotator(name);
 }
 
