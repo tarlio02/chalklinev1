@@ -11275,6 +11275,7 @@ async function ask(){
     if(plan.covered)markCovered(plan.covered);
     await makeImages(plan,res);
     await playTurn(plan,res);
+    saveNow();
     if(plan.advance&&lessonLink&&!viaAuto)autoNext=true;
   }catch(e){console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   busy=false;$("send").disabled=false;stat("idle");
@@ -11297,10 +11298,12 @@ $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 const OVC={};
 function ovOpen(){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>res(null);}catch(e){res(null);}});}
 async function hydrateScenes(){const d=await ovOpen();if(!d)return;const pre="chalkline:scene:"+sub+":";
-  await new Promise(res=>{try{const q=d.transaction("kv","readonly").objectStore("kv").openCursor();q.onsuccess=()=>{const c=q.result;if(!c){res();return;}if(typeof c.key==="string"&&c.key.indexOf(pre)===0&&localStorage.getItem(c.key)===null)OVC[c.key]=c.value;c.continue();};q.onerror=()=>res();}catch(e){res();}});}
+  await new Promise(res=>{try{const q=d.transaction("kv","readonly").objectStore("kv").openCursor();q.onsuccess=()=>{const c=q.result;if(!c){res();return;}if(typeof c.key==="string"&&c.key.indexOf(pre)===0)OVC[c.key]=c.value;c.continue();};q.onerror=()=>res();}catch(e){res();}});}
 function ovPut(k,v){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readwrite").objectStore("kv").put(v,k);}catch(e){}});}
-function lget(k){const v=localStorage.getItem(k);return v!==null?v:(OVC[k]!==undefined?OVC[k]:null);}
-function lset(k,v){try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];}}catch(e){OVC[k]=v;ovPut(k,v);}}
+const FRESH=new Set();   // keys that did not fit in localStorage during this visit
+const stamp=v=>{try{const o=JSON.parse(v);return(o&&o.opened)||0;}catch(e){return 0;}};
+function lget(k){const v=localStorage.getItem(k),o=OVC[k];if(o===undefined)return v;return v===null||FRESH.has(k)||stamp(o)>stamp(v)?o:v;}
+function lset(k,v){try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];}FRESH.delete(k);}catch(e){OVC[k]=v;FRESH.add(k);ovPut(k,v);}}
 /* ============ 6. SCENES: key chalkline:scene:<sub>:<id>, images and versions under their own keys ============ */
 let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set(),lastSaved=0,mounted=false,lastNavReq=null;
 const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
@@ -11710,6 +11713,12 @@ function adoptSub(ns,nm){
   hydrateScenes().then(()=>{
     if(!api)return;
     const n=lastNavReq;
+    if(old==="anon"&&!n&&!live().some(e=>!e.isDeleted&&!isPage(e))){
+      let last=null;try{last=localStorage.getItem("chalkline:wb:last:"+sub);}catch(e){}
+      const blank=boardId,bx=idx().filter(b=>b.id!==blank),has=b=>(rec(b.id).elements||[]).some(e=>!e.isDeleted&&!isPage(e));
+      const back=bx.find(b=>b.id===last&&has(b))||bx.filter(has).sort((a,b)=>(rec(b.id).opened||0)-(rec(a.id).opened||0))[0];
+      if(back){lset(K("index"),JSON.stringify(bx));openBoard(back.id);return;}
+    }
     if(n&&n.openBoard&&n.openBoard!==boardId&&idx().some(x=>x.id===n.openBoard)){pendingNav=Object.assign({},n);applyNav(false);return;}
     if(boardId&&!idx().some(x=>x.id===boardId)){const bx=idx();bx.push({id:boardId,name:"Board "+(bx.length+1),course});lset(K("index"),JSON.stringify(bx));}
     saveNow();cloudSoon(true);
@@ -11719,6 +11728,7 @@ new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(!d||!d.chalkl
   const ns=(d.user&&d.user.sub)||"anon",nm=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";
   if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount);
 window.addEventListener("pagehide",()=>{saveNow();cloudSoon(true);});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
+try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("unload",()=>parent.removeEventListener("pagehide",bye));}catch(e){}
 window.chalkWB={localTurn,specs};
 
 })();
