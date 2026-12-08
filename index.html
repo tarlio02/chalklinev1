@@ -9639,7 +9639,10 @@ body.wb-ink #dink{display:flex}
 #resume .rs-btns button.go{background:var(--deep);color:#fff}
 .pop button,.pop select{font:13px var(--mono);padding:8px;border-radius:10px;border:1px solid #ccd;background:#f6f6fb}
 #sel{position:absolute;left:34px;top:calc(132px + env(safe-area-inset-top));z-index:5;max-width:min(300px,60vw);background:#fff;border:2px solid var(--ring);border-radius:12px;padding:8px 10px;font-size:12px;color:var(--ink);display:none}
-#tptr{position:fixed;left:0;top:0;z-index:61;display:none;pointer-events:none;transition:transform 1s cubic-bezier(.45,.05,.2,1);filter:drop-shadow(2px 4px 3px rgba(0,0,0,.35))}
+#tptr{position:fixed;left:0;top:0;z-index:61;display:none;pointer-events:none;will-change:transform;filter:drop-shadow(2px 4px 3px rgba(0,0,0,.35))}
+#tglow{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:59;display:none;pointer-events:none;overflow:visible;mix-blend-mode:multiply}
+#tglow .gl{animation:tglow 1.6s ease-in-out infinite}
+@keyframes tglow{0%,100%{opacity:.7}50%{opacity:1}}
 #tptr .rg{position:absolute;left:-16px;top:-16px;width:32px;height:32px;border-radius:50%;border:3px solid #E11D48;animation:tpulse 1.3s ease-out infinite}
 #tptr .rg.b{animation-delay:.65s}
 #tptr svg{position:absolute;left:-2px;top:-2px}
@@ -9767,7 +9770,7 @@ body{background:#FFFFFF !important}
   </g>
  </svg>
 </div>
-<div id="tptr"><i class="rg"></i><i class="rg b"></i><svg width="26" height="32" viewBox="0 0 26 32"><path d="M2 2L2 24L8 19L12.5 29L17 27L12.5 17.5L20 17.5Z" fill="#E11D48" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg><div class="tl"></div></div>
+<svg id="tglow" xmlns="http://www.w3.org/2000/svg"><defs><filter id="tgb1" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7"/></filter><filter id="tgb2" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="16"/></filter></defs></svg><div id="tptr"><i class="rg"></i><i class="rg b"></i><svg width="26" height="32" viewBox="0 0 26 32"><path d="M2 2L2 24L8 19L12.5 29L17 27L12.5 17.5L20 17.5Z" fill="#E11D48" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg><div class="tl"></div></div>
 <div id="pencil"><svg viewBox="0 0 34 34" width="34" height="34"><path d="M3 31 L6 21 L24 3 L31 10 L13 28 Z" fill="#f7c948" stroke="#7a5a00" stroke-width="1.4" stroke-linejoin="round"/><path d="M3 31 L6 21 L13 28 Z" fill="#f3d9b1" stroke="#7a5a00" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 31 L4.6 26.6 L7.4 29.4 Z" fill="#334155"/><path d="M24 3 L31 10 L28.6 12.4 L21.6 5.4 Z" fill="#f4a3a3" stroke="#7a5a00" stroke-width="1.2" stroke-linejoin="round"/></svg></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"><\/script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"><\/script>
@@ -10873,29 +10876,54 @@ function ringOf(sp){
   const p=14;return Object.assign({type:"rectangle",x:sp.x-p,y:sp.y-p,width:sp.w+2*p,height:sp.h+2*p,roundness:{type:3}},red);
 }
 const nmOk=(nm,pt)=>!!nm&&(nm===pt||(/^r\d+$/.test(pt)&&nm.indexOf(pt+"c")===0)||(/^c\d+$/.test(pt)&&/^r\d+c\d+$/.test(nm)&&nm.slice(-pt.length)===pt));
-function ptrEls(sp){
-  const pt=sp.ptr===true?"":String(sp.ptr),out=[],Y="#FDE047";
+// Where a spoken word/number sits inside a text-based object, in scene coordinates (null if it is not found).
+function wordBox(sp,part){
+  try{
+    if(!part||!NEWK.has(sp.kind))return null;
+    const want=String(part).toLowerCase().replace(/\s+/g,""),flat=s=>String(s).replace(/\s+/g,"");if(!want)return null;
+    const ts=lay(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
+    ts.forEach(i=>{const r=rows.find(r=>Math.abs(r.y-i.y)<i.fs*.3);if(r)r.t.push(i);else rows.push({y:i.y,t:[i]});});
+    for(const r of rows){r.t.sort((a,b)=>a.x-b.x);
+      let cat="";const map=[];r.t.forEach((i,ti)=>{const f=flat(i.s);for(let k=0;k<f.length;k++)map.push([ti,k]);cat+=f.toLowerCase();});
+      const at=cat.indexOf(want);if(at<0)continue;
+      const a=map[at],b=map[at+want.length-1],ta=r.t[a[0]],tb=r.t[b[0]];
+      const x0=ta.x+tw(flat(ta.s).slice(0,a[1]),ta.fs),x1=tb.x+tw(flat(tb.s).slice(0,b[1]+1),tb.fs);
+      const top=Math.min(ta.y-ASC*ta.fs,tb.y-ASC*tb.fs),bot=Math.max(ta.y+(LH-ASC)*ta.fs,tb.y+(LH-ASC)*tb.fs),fs=Math.max(ta.fs,tb.fs);
+      return{x1:sp.x+x0,y1:sp.y+top,x2:sp.x+x1,y2:sp.y+bot,pd:fs*.22};
+    }
+  }catch(e){}
+  return null;
+}
+// The pieces that glow when the tutor points: boxes (text, shapes) and strokes (drawn lines), in scene coordinates.
+function ptrShapes(sp,pt){
+  const out=[];pt=pt||"";
   const its=pt?lay(sp).it.filter(i=>nmOk(i.nm,pt)):[];
-  const rect=(id,x1,y1,x2,y2,pd)=>out.push({id:"ring-"+sp.id+"-"+id,type:"rectangle",x:x1-pd,y:y1-pd,width:x2-x1+2*pd,height:y2-y1+2*pd,roundness:{type:3},backgroundColor:Y,fillStyle:"solid",strokeColor:"#F59E0B",strokeWidth:2,opacity:50,roughness:0});
-  if(!its.length){rect("p0",sp.x,sp.y,sp.x+sp.w,sp.y+sp.h,10);return out;}
-  let n=0,x1=1e9,y1=1e9,x2=-1e9,y2=-1e9,box=false;
+  if(pt&&!its.length){const wb=wordBox(sp,pt);if(wb){out.push({k:"box",x1:wb.x1,y1:wb.y1,x2:wb.x2,y2:wb.y2,pd:wb.pd});return out;}}
+  if(!its.length){out.push({k:"box",x1:sp.x,y1:sp.y,x2:sp.x+sp.w,y2:sp.y+sp.h,pd:10});return out;}
+  let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9,box=false;
   its.forEach(i=>{
-    if(i.k==="l"){const p0=i.pts[0];out.push({id:"ring-"+sp.id+"-l"+(n++),type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(q=>[q[0]-p0[0],q[1]-p0[1]]),strokeColor:"#FACC15",strokeWidth:(i.w||2)+12,opacity:60,roughness:0});return;}
+    if(i.k==="l"){out.push({k:"line",pts:i.pts.map(q=>[sp.x+q[0],sp.y+q[1]]),w:i.w||2});return;}
     let a,b,c,d;if(i.k==="t"){a=i.x;b=i.y-ASC*i.fs;c=i.x+tw(i.s,i.fs);d=i.y+(LH-ASC)*i.fs;}else{a=i.x;b=i.y;c=i.x+i.w;d=i.y+i.h;}
     x1=Math.min(x1,a);y1=Math.min(y1,b);x2=Math.max(x2,c);y2=Math.max(y2,d);box=true;});
-  if(box)rect("b",sp.x+x1,sp.y+y1,sp.x+x2,sp.y+y2,8);
+  if(box)out.unshift({k:"box",x1:sp.x+x1,y1:sp.y+y1,x2:sp.x+x2,y2:sp.y+y2,pd:8});
   return out;
 }
-function ptrTarget(sp){
-  let els=[];try{els=sp.ptr?ptrEls(sp):(sp.ring?[ringOf(sp)]:[]);}catch(e){}
-  els=els.filter(Boolean);if(!els.length)return{x:sp.x+sp.w/2,y:sp.y+sp.h/2};
+function shapesBox(sh){
   let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;
-  els.forEach(e=>(e.points||[[0,0],[e.width||0,e.height||0]]).forEach(q=>{x1=Math.min(x1,e.x+q[0]);y1=Math.min(y1,e.y+q[1]);x2=Math.max(x2,e.x+q[0]);y2=Math.max(y2,e.y+q[1]);}));
-  return{x:(x1+x2)/2,y:(y1+y2)/2};
+  sh.forEach(o=>{if(o.k==="box"){x1=Math.min(x1,o.x1);y1=Math.min(y1,o.y1);x2=Math.max(x2,o.x2);y2=Math.max(y2,o.y2);}
+    else o.pts.forEach(q=>{x1=Math.min(x1,q[0]);y1=Math.min(y1,q[1]);x2=Math.max(x2,q[0]);y2=Math.max(y2,q[1]);});});
+  return x1>x2?null:{x1,y1,x2,y2};
+}
+function ptrTarget(sp){
+  try{
+    if(sp.ptr){const bb=shapesBox(ptrShapes(sp,sp.ptr===true?"":String(sp.ptr)));if(bb)return{x:(bb.x1+bb.x2)/2,y:(bb.y1+bb.y2)/2};}
+    else if(sp.ring){const e=ringOf(sp);if(e)return{x:e.x+(e.width||0)/2,y:e.y+(e.height||0)/2};}
+  }catch(e){}
+  return{x:sp.x+sp.w/2,y:sp.y+sp.h/2};
 }
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
-  if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:hl?"#fde68a":"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
+  if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
   else if(sp.kind==="image")sk=[{type:"image",fileId:sp.fileId,x:sp.x,y:sp.y,width:sp.w,height:sp.h}];
   else if(sp.kind==="text")sk=R.text({text:sp.text,size:sp.size},sp.x,sp.y);
   else if(NEWK.has(sp.kind))sk=emit(sp);
@@ -10906,7 +10934,6 @@ function build(sp,S){
     sk=[{type:"arrow",x:s[0],y:s[1],points:[[0,0],[t[0]-s[0],t[1]-s[1]]],strokeColor:col,label:sp.label?{text:deTeX(sp.label),fontSize:16}:undefined}];}
   if(hl&&(sp.kind==="text"||sp.kind==="graph"))sk.forEach(e=>{e.strokeColor=HL;});
   if(sp.ring&&sp.kind!=="edge"){const rg=ringOf(sp);if(rg)sk.push(rg);}
-  if(sp.ptr&&sp.kind!=="edge")sk=sk.concat(ptrEls(sp));
   sk.forEach(e=>{if(e&&e.type!=="text"&&e.roughness==null)e.roughness=0;});   // clean, straight strokes
   return L.convertToExcalidrawElements(sk.filter(Boolean)).map(e=>Object.assign({},e,{groupIds:[sp.id],customData:{chalk:sp}}));
 }
@@ -10984,8 +11011,8 @@ function op(c,S,ch,del,tc){
     case"circle":{const s=Object.assign({},need(id));if(s.kind==="edge")throw new Error("cannot circle a connector");const pt=c.part!=null?String(c.part).trim().slice(0,40):"";s.ring=pt||true;S.set(id,s);ch.add(id);break;}
     case"point":{const s=Object.assign({},need(id));if(s.kind==="edge")throw new Error("cannot point at a connector");
       const pt=c.part!=null?String(c.part).trim().slice(0,40):"";
-      if(!pt)s.ptr=true;else if(NEWK.has(s.kind)&&lay(s).it.some(i=>nmOk(i.nm,pt)))s.ptr=pt;else s.ring=pt;
-      PT.push({id,label:c.label?deTeX(String(c.label)).slice(0,40):""});S.set(id,s);ch.add(id);tc.add(id);break;}
+      if(!pt)s.ptr=true;else if(NEWK.has(s.kind)&&(lay(s).it.some(i=>nmOk(i.nm,pt))||wordBox(s,pt)))s.ptr=pt;else s.ring=pt;
+      PT.push({id,label:c.label?deTeX(String(c.label)).slice(0,40):"",ptr:s.ptr||null,ring:s.ring||null,at:c.at!=null?String(c.at).slice(0,80):""});S.set(id,s);ch.add(id);tc.add(id);break;}
     case"focus":need(id);if(tc)tc.add(id);break;
     default:throw new Error("unknown op "+c.op);
   }
@@ -10998,7 +11025,7 @@ function runTurn(plan){
   S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
     (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
-    const touched=new Set([...ch,...tc]);if(i===0)off.forEach(k=>{if(S.has(k))ch.add(k);});per.push({changed:ch,deleted:del,touched,ptrs:PT});});
+    const touched=new Set([...ch,...tc]);if(i===0)off.forEach(k=>{if(S.has(k))ch.add(k);});const snap=new Map();ch.forEach(k=>{if(S.has(k))snap.set(k,Object.assign({},S.get(k)));});per.push({changed:ch,deleted:del,touched,ptrs:PT,snap});});
   return{S,per,errs};
 }
 // One turn = one undo step: intermediate frames are not committed to history, only the last is.
@@ -11039,29 +11066,75 @@ async function drawEl(e,paint,mode){
     if(k<1)requestAnimationFrame(step);else res();};requestAnimationFrame(step);});
   return true;
 }
-const ptr={el:null,on:false,
+const SVGNS="http://www.w3.org/2000/svg";
+let uiRaf=0,uiLast=0;
+// One animation loop keeps the pointer and the glow locked to their target in SCENE coordinates, so they stay exact
+// while the camera scrolls or zooms (the old pointer was placed once in screen pixels and drifted off the target).
+function uiLoop(){
+  if(uiRaf)return;uiLast=performance.now();
+  const f=now=>{uiRaf=0;if(!api||!(ptr.on||glow.on))return;
+    const dt=Math.min(.05,Math.max(.001,(now-uiLast)/1000));uiLast=now;
+    try{const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value;
+      if(glow.on)glow.draw(a,r,z);if(ptr.on)ptr.step(a,r,z,dt);}catch(e){}
+    uiRaf=requestAnimationFrame(f);};
+  uiRaf=requestAnimationFrame(f);
+}
+// A soft glowing halo (blurred light, no fill) around what the tutor is talking about.
+const glow={svg:null,sh:[],on:false,
+  set(list){const svg=this.svg||(this.svg=$("tglow"));if(!svg)return;this.clear();
+    const mk=(filter,op)=>{const g=document.createElementNS(SVGNS,"g");g.setAttribute("class","gl");g.setAttribute("filter","url(#"+filter+")");g.setAttribute("opacity",op);svg.appendChild(g);return g;};
+    const g1=mk("tgb2",".55"),g2=mk("tgb1",".95");this.gs=[g1,g2];
+    list.forEach(o=>{let sh=[];try{sh=ptrShapes(o.sp,o.part);}catch(e){}
+      sh.forEach(q=>[g1,g2].forEach((g,gi)=>{
+        const n=document.createElementNS(SVGNS,q.k==="box"?"rect":"polyline");
+        if(q.k==="box"){n.setAttribute("fill",gi?"#FDE68A":"#FBBF24");}
+        else{n.setAttribute("fill","none");n.setAttribute("stroke",gi?"#FDE68A":"#FBBF24");n.setAttribute("stroke-linecap","round");n.setAttribute("stroke-linejoin","round");}
+        g.appendChild(n);this.sh.push({n,q,gi});}));});
+    if(this.sh.length){svg.style.display="block";this.on=true;uiLoop();}},
+  clear(){const svg=this.svg||(this.svg=$("tglow"));if(this.gs)this.gs.forEach(g=>g.remove());this.gs=null;this.sh=[];this.on=false;if(svg)svg.style.display="none";},
+  draw(a,r,z){const svg=this.svg;if(!svg)return;
+    svg.style.clipPath="inset("+r.top+"px "+(innerWidth-r.right)+"px "+(innerHeight-r.bottom)+"px "+r.left+"px)";
+    const X=x=>r.left+(x+a.scrollX)*z,Y=y=>r.top+(y+a.scrollY)*z;
+    this.sh.forEach(({n,q,gi})=>{
+      if(q.k==="box"){const pd=(q.pd||8)*z+(gi?0:6);n.setAttribute("x",X(q.x1)-pd);n.setAttribute("y",Y(q.y1)-pd);n.setAttribute("width",(q.x2-q.x1)*z+2*pd);n.setAttribute("height",(q.y2-q.y1)*z+2*pd);n.setAttribute("rx",Math.min(14,10*z+4));}
+      else{n.setAttribute("points",q.pts.map(p=>X(p[0])+","+Y(p[1])).join(" "));n.setAttribute("stroke-width",((q.w||2)+(gi?8:16))*z);}});}
+};
+const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,
   async go(t,label){const el=this.el||(this.el=$("tptr"));if(!el||!api)return;
-    const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value,px=r.left+(t.x+a.scrollX)*z,py=r.top+(t.y+a.scrollY)*z,tl=el.querySelector(".tl");
-    tl.textContent=label||"";tl.style.display=label?"block":"none";
-    if(!this.on){el.style.transition="none";el.style.display="block";el.style.transform="translate("+(innerWidth-130)+"px,"+(innerHeight-180)+"px)";void el.offsetWidth;el.style.transition="";this.on=true;}
-    el.style.transform="translate("+px+"px,"+py+"px)";await sleep(1050);},
-  hide(){const el=this.el||(this.el=$("tptr"));if(el)el.style.display="none";this.on=false;}};
-async function playTurn(plan,res){try{await playTurn0(plan,res);}finally{pen.hide();setTimeout(()=>ptr.hide(),900);}}
+    const tl=el.querySelector(".tl");tl.textContent=label||"";tl.style.display=label?"block":"none";
+    if(!this.on){this.cx=innerWidth-130;this.cy=innerHeight-180;el.style.transform="translate("+this.cx+"px,"+this.cy+"px)";el.style.display="block";this.on=true;}
+    this.tgt=t;
+    await new Promise(res=>{this.arrived=res;uiLoop();setTimeout(()=>{if(this.arrived===res){this.arrived=null;res();}},2800);});
+    await sleep(300);},
+  step(a,r,z,dt){const t=this.tgt;if(!t||!this.el)return;
+    const tx=r.left+(t.x+a.scrollX)*z,ty=r.top+(t.y+a.scrollY)*z,k=1-Math.exp(-dt*6.5);
+    this.cx+=(tx-this.cx)*k;this.cy+=(ty-this.cy)*k;
+    if(Math.hypot(tx-this.cx,ty-this.cy)<1.5){this.cx=tx;this.cy=ty;if(this.arrived){const f=this.arrived;this.arrived=null;f();}}
+    this.el.style.transform="translate("+this.cx+"px,"+this.cy+"px)";},
+  hide(){const el=this.el||(this.el=$("tptr"));if(el)el.style.display="none";this.on=false;this.tgt=null;this.arrived=null;}};
+async function playTurn(plan,res){glow.clear();try{await playTurn0(plan,res);}finally{pen.hide();setTimeout(()=>ptr.hide(),900);}}
 async function playTurn0(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
   const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;return JSON.stringify(o);};
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
-  const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));
+  const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];const lastSpec=new Map(before);
   
   for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
-    const pts=(p.ptrs||[]).map(t=>({t,sp:res.S.get(t.id)})).filter(o=>o.sp);
+    const pts=(p.ptrs||[]).map(t=>({t,sp:res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring}):null})).filter(o=>o.sp);
+    [...p.changed].forEach(x=>{const h=res.S.get(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
+    if(hlAcc.length&&!pts.length)glow.set(hlAcc);
+    const pointAt=async o=>{await ptr.go(ptrTarget(o.sp),o.t.label);glow.set(hlAcc.concat([{sp:o.sp,part:o.sp.ptr===true?"":(o.sp.ptr?String(o.sp.ptr):"")}]));};
     if(pts.length)focus(pts.flatMap(o=>own(o.sp.id)));else{ptr.hide();const fe=[...p.touched].filter(x=>res.S.has(x)).flatMap(own);if(fe.length)focus(fe);}
-    p.deleted.forEach(x=>shown.delete(x));
-    const qs=[...p.changed].filter(x=>quiet.has(x)&&res.S.has(x)),nw0=[...p.changed].filter(x=>!quiet.has(x)).flatMap(own),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(own),ringIds=new Set(qs.map(x=>"ring-"+x)),prior=priorAll.filter(e=>!isRingEl(e)),nw=nw0.concat(priorAll.filter(isRingEl));
-    p.changed.forEach(x=>{if(res.S.has(x))shown.add(x);});
-    const reveal=(async()=>{ if(pts.length){await sleep(520);await ptr.go(ptrTarget(pts[0].sp),pts[0].t.label);} api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
+    p.deleted.forEach(x=>{shown.delete(x);lastSpec.delete(x);});
+    // An object that was already drawn (earlier in this turn or before it) and only got a pointer, highlight or circle in this step
+    // is NOT written again: compare it with how it was last shown, ignoring hl/ring/ptr.
+    const isQ=x=>{const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !!(cur&&prev)&&strip(prev)===strip(cur);};
+    const qSet=new Set([...p.changed].filter(isQ)),ownS=(x,sp)=>sp?build(sp,res.S):own(x);
+    const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nw0=[...p.changed].filter(x=>!qSet.has(x)).flatMap(x=>ownS(x,p.snap&&p.snap.get(x))),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),ringIds=new Set(qs.map(x=>"ring-"+x)),prior=priorAll.filter(e=>!isRingEl(e)),nw=nw0.concat(priorAll.filter(isRingEl));
+    p.changed.forEach(x=>{if(res.S.has(x)){shown.add(x);if(p.snap&&p.snap.has(x))lastSpec.set(x,p.snap.get(x));}});
+    const reveal=(async()=>{ if(pts.length){await sleep(520);await pointAt(pts[0]);} api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
@@ -11074,8 +11147,20 @@ async function playTurn0(plan,res){
           if(!did)pen.at(e.x+e.width/2,e.y+e.height/2);}
         api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
     })();
-    const more=(async()=>{await reveal;for(const o of pts.slice(1)){await ptr.go(ptrTarget(o.sp),o.t.label);await sleep(1400);}})();
-    const talk=say(plan.steps[i].say),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
+    const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,""),sT0=performance.now(),sEst=Math.max(2500,sayTxt.length*68);let talkDone=false;
+    // how far the tutor has got through this step's speech (0..1): the real audio when the voice is on, otherwise a time estimate
+    const frac=()=>{const el=performance.now()-sT0;
+      if(voiceOn&&sayTxt){if(talkDone||el>sEst+12000)return 1;return(player.duration>0&&!player.paused)?player.currentTime/player.duration:0;}
+      return Math.min(1,el/sEst);};
+    // where in the speech the pointer should arrive: at the phrase the tutor named in "at", otherwise spread evenly over the speech
+    const when=(o,j)=>{const a=String(o.t.at||"").toLowerCase().replace(/\*\*|__|\$/g,"").trim(),k=a?sayLow.indexOf(a):-1;
+      const f=k>=0?k/Math.max(1,sayLow.length):(j/Math.max(1,pts.length))*.9;return Math.max(0,f-900/sEst);};
+    const more=(async()=>{await reveal;let last=performance.now();
+      for(let j=1;j<pts.length;j++){const o=pts[j],want=when(o,j);
+        while(frac()<want&&frac()<1)await sleep(70);
+        const gap=700-(performance.now()-last);if(gap>0)await sleep(gap);
+        await pointAt(o);last=performance.now();}})();
+    const talk=say(plan.steps[i].say).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
     await Promise.all([reveal,more,talk]);if(plan.steps[i].say)await sleep(650);}
   if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
   reach=0;
@@ -11165,7 +11250,7 @@ Pictures can take the same side:true as callouts to sit beside the previous item
 add_image{id,prompt,side?}: an AI-generated picture for things that are better SEEN as a realistic illustration (an animal, a place, a historical scene, an organ). prompt = a detailed English description of the picture, asking for no words or labels in it. At most 2 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
-focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,label?}: your TEACHING POINTER. A red pointer glides over to the object, a yellow highlight sweeps across it and the board scrolls to it. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give the item a name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. You may use several point commands in one step to visit pieces in order. The highlight is removed on the next turn.\n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
+focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,label?,at?}: your TEACHING POINTER. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.\n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
 
 MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON.
 Several lines of working go in ONE add_equation using aligned rows: "3x+2&=11 \\\\\\\\ 3x&=9 \\\\\\\\ x&=3" (& marks the column the = signs line up on, a doubled \\\\\\\\ starts a new row). Use one add_equation per idea, not per line of the same derivation. The board hand-draws every Greek letter ($\\\\alpha$, $\\\\beta$, $\\\\gamma$, $\\\\theta$, $\\\\Omega$ and the rest), integrals with limits ($\\\\int_{0}^{1}$, $\\\\iint$, $\\\\iiint$, $\\\\oint$), $\\\\sum_{i=1}^{n}$, $\\\\prod$, $\\\\bigcup$, $\\\\bigcap$, $\\\\lim_{x\\\\to 0}$, $\\\\infty$, $\\\\partial$, $\\\\nabla$, set and logic signs ($\\\\in$, $\\\\subset$, $\\\\cup$, $\\\\cap$, $\\\\forall$, $\\\\exists$, $\\\\therefore$), arrows ($\\\\to$, $\\\\Rightarrow$, $\\\\iff$), hats and tildes ($\\\\hat{x}$, $\\\\tilde{y}$, $\\\\dot{x}$, $\\\\vec{v}$), $\\\\binom{n}{k}$, $\\\\mathbb{R}$, matrices (\\\\begin{pmatrix} a & b \\\\\\\\ c & d \\\\end{pmatrix}, also bmatrix and vmatrix) and \\\\begin{cases} ... \\\\end{cases}. Use the real LaTeX command for every symbol and never a look-alike letter or a word like integral or alpha.
