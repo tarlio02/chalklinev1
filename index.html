@@ -4705,35 +4705,21 @@ function assistantCloseSidebarMobile(){
 }
 function cfetch(u, o){ return fetch(u, o).then(function(r){ if(r.status === 402){ try{ parent.postMessage({ showPaywall:true, reason:'limit' }, '*'); }catch(e){} } return r; }); }
 async function assistantAsk(history){
-  // Gemini and Groq require the conversation to start with a user turn and end with one.
+  // Chat models need the conversation to start with a user turn (and end with one).
   const h = history.slice(); while(h.length && h[0].role !== 'user') h.shift();
   const headers = Object.assign({ 'Content-Type': 'application/json' }, assistantAuthHeaders());
   try{
-    const r = await cfetch(WORKER_URL + '/gemini', {
+    const r = await cfetch(WORKER_URL + '/deepinfra', {
       method: 'POST', headers,
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: assistantSystemPrompt() }] },
-        contents: h.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-        generationConfig: { maxOutputTokens: 2000, thinkingConfig: { thinkingLevel: 'low' } }
-      })
-    });
-    const data = await r.json();
-    const part = r.ok && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
-    const txt = part && part.map(x => x.text || '').join('').trim();
-    if(txt) return txt;
-  } catch(e){ console.warn('Assistant: Gemini failed', e); }
-  try{
-    const r = await cfetch(WORKER_URL + '/groq', {
-      method: 'POST', headers,
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b', max_tokens: 1500,
-        messages: [{ role: 'system', content: assistantSystemPrompt() }].concat(h.slice(-10).map(m => ({ role: m.role, content: m.content })))
+        max_tokens: 2000,
+        messages: [{ role: 'system', content: assistantSystemPrompt() }].concat(h.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })))
       })
     });
     const data = await r.json();
     const txt = r.ok && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if(txt) return String(txt).trim();
-  } catch(e){ console.warn('Assistant: Groq failed', e); }
+  } catch(e){ console.warn('Assistant: DeepInfra failed', e); }
   return null;
 }
 async function assistantSend(text){
@@ -7734,13 +7720,9 @@ body{background:#FFFFFF !important}
   async function shAsk(prompt){
     const headers = Object.assign({ 'Content-Type':'application/json' }, shAuth());
     try{
-      const r = await fetch(SH_WORKER + '/gemini', { method:'POST', headers, body: JSON.stringify({ contents:[{ role:'user', parts:[{ text:prompt }] }], generationConfig:{ maxOutputTokens:2500, thinkingConfig:{ thinkingLevel:'low' } } }) });
-      const d = await r.json(); const p = r.ok && d.candidates && d.candidates[0].content.parts;
-      if(p){ const t = p.map(x => x.text || '').join('').trim(); if(t) return t; }
-    }catch(e){}
-    try{
-      const r = await fetch(SH_WORKER + '/groq', { method:'POST', headers, body: JSON.stringify({ model:'openai/gpt-oss-120b', max_tokens:2000, messages:[{ role:'user', content:prompt }] }) });
-      const d = await r.json(); const t = r.ok && d.choices && d.choices[0].message.content; if(t) return String(t).trim();
+      const r = await fetch(SH_WORKER + '/deepinfra', { method:'POST', headers, body: JSON.stringify({ max_tokens:2500, messages:[{ role:'user', content:prompt }] }) });
+      const d = await r.json(); const t = r.ok && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+      if(t) return String(t).trim();
     }catch(e){}
     return null;
   }
@@ -11136,7 +11118,7 @@ $("mic").onclick=()=>{if(!SR){say("Voice input isn't supported in this browser."
   const r=new SR();stat("listening");r.onend=()=>stat("idle");r.lang="en-US";r.onresult=e=>{$("q").value=e.results[0][0].transcript;ask();};r.start();};
 $("voice").onclick=()=>{if(!TTS||performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){speakTok++;try{TTS.cancel();}catch(e){}stat("idle");}else say("Voice is on.");};
 
-/* ============ 5. AI TUTOR (/gemini today; swap in /tutor/chat when the Worker route exists) ============ */
+/* ============ 5. AI TUTOR (DeepSeek V4.1 Flash on DeepInfra, via the Worker's /deepinfra route) ============ */
 const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled sections, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _).
 
@@ -11185,9 +11167,9 @@ One idea per heading. Nothing floats: everything sits under a heading, in teachi
 EXPLAIN, DON'T RUSH. In a full lesson (mode D) teach like a patient tutor, never a summary. Each step's say is 3 to 5 spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move per step. Start from what a beginner already knows. Build a full lesson in 6 to 10 steps: the idea in plain words, the definition, why it works, a worked example, a common mistake, then a check question. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
-// Provider chain: Gemini first, then Groq (same /groq Worker route the rest of Chalkline uses).
-// Gemini and Groq are asked at the same time; the first one to return a usable answer wins.
-// If both fail, the error names each provider and what it said, so nothing is hidden behind a generic message.
+// One model: DeepSeek V4.1 Flash on DeepInfra, through the Worker's /deepinfra route (the Worker fixes the model id).
+// If the call fails it is tried once more (not after a 4xx, which a retry would only repeat).
+// If it still fails, the error says what DeepInfra said, so nothing is hidden behind a generic message.
 function errText(d,raw){const e=d&&(d.error!==undefined?d.error:d.message);const m=e&&typeof e==="object"?(e.message||JSON.stringify(e)):e;return String(m||raw||"empty response").replace(/\s+/g," ").slice(0,300);}
 async function viaProvider(name,path,body,pick,validate){
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);let r,raw="",d=null;
@@ -11197,17 +11179,19 @@ async function viaProvider(name,path,body,pick,validate){
   try{d=JSON.parse(raw);}catch(e){}
   if(!r.ok)throw new Error(name+" HTTP "+r.status+": "+errText(d,raw));
   const t=String(pick(d)||"").trim();
-  if(!t){const fr=d&&d.candidates&&d.candidates[0]&&d.candidates[0].finishReason,pf=d&&d.promptFeedback&&d.promptFeedback.blockReason;throw new Error(name+": no text in reply"+(fr?" (finishReason "+fr+")":"")+(pf?" (blocked: "+pf+")":"")+" - "+errText(d,raw));}
+  if(!t){const fr=d&&d.choices&&d.choices[0]&&d.choices[0].finish_reason;throw new Error(name+": no text in reply"+(fr?" (finish_reason "+fr+")":"")+" - "+errText(d,raw));}
   if(validate){try{return validate(t);}catch(e){throw new Error(name+": unusable reply - "+e.message);}}
   return t;
 }
 async function callLLM(system,prompt,max,validate){
-  const gem=viaProvider("Gemini","/gemini",{system_instruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:max}},
-    d=>d&&d.candidates&&d.candidates[0]&&d.candidates[0].content&&(d.candidates[0].content.parts||[]).map(x=>x.text||"").join(""),validate);
-  const grq=viaProvider("Groq","/groq",{model:"openai/gpt-oss-120b",max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]},
-    d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content,validate);
-  try{return await Promise.any([gem,grq]);}
-  catch(e){const list=(e&&e.errors)||[e];const msg=list.map(x=>(x&&x.message)||String(x)).join("  |  ");console.error("tutor: both providers failed",list);throw new Error(msg);}
+  const body={max_tokens:max,messages:[{role:"system",content:system},{role:"user",content:prompt}]};
+  const pick=d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
+  let last;
+  for(let a=0;a<2;a++){
+    try{return await viaProvider("DeepInfra","/deepinfra",body,pick,validate);}
+    catch(e){last=e;if(/HTTP 4\d\d/.test(String((e&&e.message)||"")))break;}
+  }
+  console.error("tutor: DeepInfra failed",last);throw last;
 }
 function parsePlan(t){
   let o;try{o=JSON.parse(t);}catch(e){o=JSON.parse(t.replace(/\\(?![\\"\/bfnrt]|u[0-9a-fA-F]{4})/g,"\\\\"));}
@@ -13366,25 +13350,23 @@ async function postJSON(path, body){
   return d;
 }
 async function callAI(system, user, maxTokens, validate){
-  const errs = [];
+  // One model (DeepSeek V4.1 Flash via the Worker's /deepinfra route). Tried twice: a second try
+  // usually fixes a malformed reply, but not a 4xx (limits, auth), so those stop straight away.
   const pickOA = d => d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
-  const providers = [
-    ['Gemini', () => postJSON('/gemini', { system_instruction:{ parts:[{ text:system }] }, contents:[{ role:'user', parts:[{ text:user }] }], generationConfig:{ maxOutputTokens:maxTokens, thinkingConfig:{ thinkingLevel:'low' } } })
-      .then(d => d && d.candidates && d.candidates[0] && d.candidates[0].content && (d.candidates[0].content.parts || []).map(x => x.text || '').join(''))],
-    ['Groq', () => postJSON('/groq', { model:'openai/gpt-oss-120b', max_tokens:maxTokens, messages:[{ role:'system', content:system }, { role:'user', content:user }] }).then(pickOA)],
-    ['Apinex', () => postJSON('/apinex', { max_tokens:maxTokens, messages:[{ role:'system', content:system }, { role:'user', content:user }] }).then(pickOA)]
-  ];
-  for(const p of providers){
+  let last = '';
+  for(let attempt = 0; attempt < 2; attempt++){
     try{
-      const t = String((await p[1]()) || '').trim();
+      const d = await postJSON('/deepinfra', { max_tokens:maxTokens, messages:[{ role:'system', content:system }, { role:'user', content:user }] });
+      const t = String(pickOA(d) || '').trim();
       if(!t) throw new Error('empty reply');
       return validate ? validate(t) : t;
     }catch(e){
       if(e && e.paywall) throw e;
-      errs.push(p[0] + ': ' + ((e && e.message) || e));
+      last = (e && e.message) || String(e);
+      if(/^HTTP 4\d\d/.test(last)) break;
     }
   }
-  throw new Error('The AI could not be reached (' + errs.join(' | ') + ')');
+  throw new Error('The AI could not be reached (' + last + ')');
 }
 function extractJSON(t){
   const i = t.indexOf('{'), j = t.lastIndexOf('}');
@@ -15227,58 +15209,15 @@ ${lengthInstruction(mode)}`;
 
   const userMsg = `Extracted PDF text (file: ${pdfFileName}):\n\n${text.slice(0, 60000)}`;
 
-  // Gemini is the primary backend (same "main AI brain" the tutor page
-  // now uses); Groq, then Apinex, are kept as fallbacks in that order if
-  // Gemini fails or isn't configured.
-  const geminiResult = await summarizeViaGemini(system, userMsg);
-  if(geminiResult.ok) return geminiResult;
-  const groqResult = await summarizeViaGroq(system, userMsg);
-  if(groqResult.ok) return groqResult;
-  return summarizeViaApinex(system, userMsg);
+  // DeepSeek V4.1 Flash on DeepInfra (the Worker's /deepinfra route) is the only model.
+  return summarizeViaDeepInfra(system, userMsg);
 }
 
 function cfetch(u, o){ return fetch(u, o).then(function(r){ if(r.status === 402){ try{ parent.postMessage({ showPaywall:true, reason:'limit' }, '*'); }catch(e){} } return r; }); }
-async function summarizeViaGroq(system, userMsg){
+async function summarizeViaDeepInfra(system, userMsg){
   let response, data;
   try{
-    response = await cfetch(`${PROXY_URL}/groq`, {
-      method:"POST",
-      headers:Object.assign({"Content-Type":"application/json"}, chalklineAuthHeaders()),
-      body: JSON.stringify({
-        model:"openai/gpt-oss-120b",
-        max_tokens: 3000,
-        messages: [
-          { role:"system", content: system },
-          { role:"user", content: userMsg }
-        ]
-      })
-    });
-  } catch(networkErr){
-    return { ok:false, error:"The request never reached the proxy." };
-  }
-
-  try{ data = await response.json(); }
-  catch(parseErr){
-    return { ok:false, error:"The server responded, but not with valid JSON." };
-  }
-
-  if(!response.ok){
-    const msg = (data && data.error && data.error.message) ? data.error.message : JSON.stringify(data);
-    return { ok:false, error:`The model returned an error: ${msg}` };
-  }
-
-  const choice = data.choices && data.choices[0];
-  const raw = choice && choice.message && choice.message.content;
-  if(!raw){
-    return { ok:false, error:"The response came back in an unexpected shape." };
-  }
-  return { ok:true, html: raw.trim().replace(/^```html\s*/i,'').replace(/^```\s*/,'').replace(/```\s*$/,'') };
-}
-
-async function summarizeViaApinex(system, userMsg){
-  let response, data;
-  try{
-    response = await cfetch(`${PROXY_URL}/apinex`, {
+    response = await cfetch(`${PROXY_URL}/deepinfra`, {
       method:"POST",
       headers:Object.assign({"Content-Type":"application/json"}, chalklineAuthHeaders()),
       body: JSON.stringify({
@@ -15309,40 +15248,6 @@ async function summarizeViaApinex(system, userMsg){
     return { ok:false, error:"The response came back in an unexpected shape." };
   }
   return { ok:true, html: raw.trim().replace(/^```html\s*/i,'').replace(/^```\s*/,'').replace(/```\s*$/,'') };
-}
-
-async function summarizeViaGemini(system, userMsg){
-  let response, data;
-  try{
-    response = await cfetch(`${PROXY_URL}/gemini`, {
-      method:"POST",
-      headers:Object.assign({"Content-Type":"application/json"}, chalklineAuthHeaders()),
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: system }] },
-        contents: [{ role:"user", parts:[{ text: userMsg }] }],
-        generationConfig: { maxOutputTokens: 3000 }
-      })
-    });
-  } catch(networkErr){
-    return { ok:false, error:"The request never reached the proxy." };
-  }
-
-  try{ data = await response.json(); }
-  catch(parseErr){
-    return { ok:false, error:"The server responded, but not with valid JSON." };
-  }
-
-  if(!response.ok){
-    const msg = (data && data.error && data.error.message) ? data.error.message : JSON.stringify(data);
-    return { ok:false, error:`The model returned an error: ${msg}` };
-  }
-
-  const candidate = data.candidates && data.candidates[0];
-  const part = candidate && candidate.content && candidate.content.parts && candidate.content.parts[0];
-  if(!part || !part.text){
-    return { ok:false, error:"The response came back in an unexpected shape." };
-  }
-  return { ok:true, html: part.text.trim().replace(/^```html\s*/i,'').replace(/^```\s*/,'').replace(/```\s*$/,'') };
 }
 
 const outputWrap = document.getElementById('output-wrap');
@@ -15967,14 +15872,12 @@ async function chPost(path, body){
 }
 async function chAsk(prompt){
   const oa = d => d.choices[0].message.content;
-  const tries = [
-    () => chPost('/gemini', { contents:[{ role:'user', parts:[{ text:prompt }] }], generationConfig:{ maxOutputTokens:4000, thinkingConfig:{ thinkingBudget:0 } } }).then(d => d.candidates[0].content.parts.map(p => p.text || '').join('')),
-    () => chPost('/groq', { model:'openai/gpt-oss-120b', max_tokens:4000, messages:[{ role:'user', content:prompt }] }).then(oa)
-  ];
-  for(const t of tries){
-    try{ const out = String(await t() || '').trim().replace(/^```(html)?\s*/i, '').replace(/```$/, ''); if(out) return out; }
-    catch(e){ if(e.paywall) throw e; console.warn(e); }
+  try{
+    const d = await chPost('/deepinfra', { max_tokens:4000, messages:[{ role:'user', content:prompt }] });
+    const out = String(oa(d) || '').trim().replace(/^```(html)?\s*/i, '').replace(/```$/, '');
+    if(out) return out;
   }
+  catch(e){ if(e.paywall) throw e; console.warn(e); }
   throw new Error('The AI could not be reached. Please try again.');
 }
 // keep plain formatting tags only, with no attributes
@@ -22702,35 +22605,19 @@ function parseObjQZ(raw){
   return null;
 }
 function cfetch(u, o){ return fetch(u, o).then(function(r){ if(r.status === 402){ try{ parent.postMessage({ showPaywall:true, reason:'limit' }, '*'); }catch(e){} } return r; }); }
-async function callQuizGemini(sys, user, maxTokens){
+async function callQuizAI(sys, user, maxTokens){
   try{
-    const r = await cfetch(WORKER_URL + '/gemini', {
+    const r = await cfetch(WORKER_URL + '/deepinfra', {
       method:'POST', headers: Object.assign({'Content-Type':'application/json'}, quizAuthHeaders()),
       body: JSON.stringify({
-        system_instruction:{ parts:[{ text: sys }] },
-        contents:[{ role:'user', parts:[{ text: user }] }],
-        generationConfig:{ maxOutputTokens: maxTokens || 3500, thinkingConfig:{ thinkingLevel:'low' } }
-      })
-    });
-    const data = await r.json();
-    const part = r.ok && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
-    const txt = part && part.map(x=>x.text||'').join('').trim();
-    return txt || null;
-  } catch(e){ console.warn('Quiz: Gemini failed', e); return null; }
-}
-async function callQuizGroq(sys, user, maxTokens){
-  try{
-    const r = await cfetch(WORKER_URL + '/groq', {
-      method:'POST', headers: Object.assign({'Content-Type':'application/json'}, quizAuthHeaders()),
-      body: JSON.stringify({
-        model:'openai/gpt-oss-120b', response_format:{ type:'json_object' }, max_tokens: maxTokens || 3500,
+        max_tokens: maxTokens || 3500,
         messages:[{ role:'system', content: sys }, { role:'user', content: user }]
       })
     });
     const data = await r.json();
     const txt = r.ok && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     return txt ? String(txt).trim() : null;
-  } catch(e){ console.warn('Quiz: Groq failed', e); return null; }
+  } catch(e){ console.warn('Quiz: DeepInfra failed', e); return null; }
 }
 
 // Turn whatever the model returned for one question into a clean, validated question (or null).
@@ -22779,9 +22666,7 @@ function parseQuizJsonQZ(raw){
   return qs.length ? qs : null;
 }
 async function generateOneBatchQZ(sys, user){
-  let qs = parseQuizJsonQZ(await callQuizGemini(sys, user, 7000));
-  if(!qs) qs = parseQuizJsonQZ(await callQuizGroq(sys, user, 7000));
-  return qs;
+  return parseQuizJsonQZ(await callQuizAI(sys, user, 7000));
 }
 // Big quizzes are written in parallel batches of up to 10, then merged and de-duplicated.
 async function generateQuizQuestions(qType, n, userMsg){
@@ -23080,8 +22965,7 @@ async function helpQuestionQZ(btn){
   const opts = q.options ? '\nOptions: ' + q.options.join(' | ') : '';
   const sys = "You are a tutor giving ONE short hint (max 2 sentences) for a quiz question. NEVER state the answer, never say which option is correct, never quote the answer wording. Point to the key concept or a way to think it through.";
   let h = '';
-  try{ h = (await callQuizGemini(sys, 'Question: ' + q.question + opts, 300)) || ''; }catch(e){}
-  if(!h) try{ h = (await callQuizGroq(sys, 'Question: ' + q.question + opts, 300)) || ''; }catch(e){}
+  try{ h = (await callQuizAI(sys, 'Question: ' + q.question + opts, 300)) || ''; }catch(e){}
   currentHints[i] = (h || 'Think about the key idea this question is testing, then rule out what clearly does not fit.').trim();
   if(currentQIndex === i) renderQuestion();
 }
@@ -23210,8 +23094,7 @@ function pendingOrOverriddenQZ(i){ return !!overriddenQZ[currentQuizId + ':' + i
 async function aiGradeWrittenQZ(q, text){
   const sys = 'You are a fair, encouraging university marker. Compare the student\'s answer with the model answer and judge on meaning, not wording: accept correct answers phrased differently and ignore spelling slips. Use "correct" when the key ideas are all there, "partial" when something important is missing or wrong, "incorrect" otherwise. Reply with ONLY a JSON object, no markdown: {"verdict":"correct"|"partial"|"incorrect","feedback":"one or two sentences speaking to the student: what they got right and what is missing"}';
   const user = 'Question: ' + q.question + '\nModel answer: ' + (q.answer || '') + (q.explanation ? '\nMarking notes: ' + q.explanation : '') + '\nStudent answer: ' + String(text).slice(0, 1500);
-  let obj = parseObjQZ(await callQuizGemini(sys, user, 1500));
-  if(!obj || !obj.verdict) obj = parseObjQZ(await callQuizGroq(sys, user, 1500));
+  const obj = parseObjQZ(await callQuizAI(sys, user, 1500));
   if(!obj) return null;
   const v = String(obj.verdict || '').toLowerCase();
   if(v !== 'correct' && v !== 'partial' && v !== 'incorrect') return null;
