@@ -81,6 +81,10 @@
      kept up to date by the script below; the fallback is the old 100%. */
   html,body{ height:var(--shell-h, 100%); }
   .shell-page{ top:0; bottom:auto; height:var(--shell-h, 100%); }
+  /* Hidden probe pinned to BOTH the top and bottom of the screen. The browser itself decides where "bottom:0" is,
+     so its height is the truest reading of the visible area, even in browsers where innerHeight / visualViewport /
+     100vh come back too tall while the toolbar is showing. The script below reads it into --shell-h. */
+  #vh-probe{ position:fixed; left:0; top:0; bottom:0; width:1px; visibility:hidden; pointer-events:none; z-index:-1; }
 
   /* Real Google Sign-In must live in the top-level page — a srcdoc
      iframe reports location.origin as "null", and Google's Identity
@@ -2158,6 +2162,7 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
   </div>
 </div>
 
+<div id="vh-probe" aria-hidden="true"></div>
 <script>
   // Signed-out visitors see the landing page first; a returning, already
   // signed-in visitor skips straight past it into the app below. This runs
@@ -2167,22 +2172,40 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
   }catch(e){ document.body.classList.add('landing-active'); }
   // Keep --shell-h equal to the height that is actually visible right now (see the CSS note above).
   (function(){
+    var last = 0;
     function setShellH(){
-      // Real visible height = the smallest of the browser's height readings. Browser toolbars and the installed-app
-      // status bar can make 100% / 100vh taller than what is actually on screen, which hides the bottom of the app.
-      var c = [window.innerHeight, window.visualViewport && window.visualViewport.height, document.documentElement.clientHeight]
+      // Real visible height = the smallest of every reading we have. Browser toolbars / address bars and the
+      // installed-app status bar can make innerHeight, 100vh and 100% taller than what is really on screen, which
+      // hides the bottom of the app. The #vh-probe reading (an element pinned to top:0 + bottom:0) comes from the
+      // browser's own layout of the visible area, so it is included alongside the JS readings.
+      var probe = document.getElementById('vh-probe');
+      var c = [window.innerHeight, window.visualViewport && window.visualViewport.height, document.documentElement.clientHeight, probe && probe.offsetHeight]
         .filter(function(v){ return v > 0; });
       var h = c.length ? Math.round(Math.min.apply(null, c)) : 0;
-      if(h > 0) document.documentElement.style.setProperty('--shell-h', h + 'px');
+      if(h > 0 && h !== last){ last = h; document.documentElement.style.setProperty('--shell-h', h + 'px'); }
     }
-    setShellH();
-    window.addEventListener('resize', setShellH);
-    window.addEventListener('orientationchange', function(){ setTimeout(setShellH, 150); });
-    window.addEventListener('pageshow', setShellH);
-    try{ if(window.visualViewport) window.visualViewport.addEventListener('resize', setShellH); }catch(e){}
-    document.addEventListener('visibilitychange', function(){ if(!document.hidden){ setShellH(); setTimeout(setShellH,200); } });
-    document.addEventListener('fullscreenchange', function(){ setTimeout(setShellH, 100); });
-    document.addEventListener('webkitfullscreenchange', function(){ setTimeout(setShellH, 100); });
+    // Browsers often change the visible height WITHOUT firing a resize event (address bar sliding in or out, the
+    // iPad toolbar settling, leaving fullscreen), and the numbers are still mid-animation when the first event
+    // fires. So after every trigger, measure again a few times as it settles.
+    var settleTimers = [];
+    function settle(){
+      setShellH();
+      settleTimers.forEach(clearTimeout); settleTimers = [];
+      [60, 160, 320, 600, 1000, 1800].forEach(function(ms){ settleTimers.push(setTimeout(setShellH, ms)); });
+    }
+    settle();
+    window.addEventListener('resize', settle);
+    window.addEventListener('orientationchange', settle);
+    window.addEventListener('pageshow', settle);
+    window.addEventListener('focus', settle);
+    window.addEventListener('load', settle);
+    try{ if(window.visualViewport) window.visualViewport.addEventListener('resize', settle); }catch(e){}
+    document.addEventListener('visibilitychange', function(){ if(!document.hidden) settle(); });
+    document.addEventListener('fullscreenchange', settle);
+    document.addEventListener('webkitfullscreenchange', settle);
+    // Safety net for silent changes: a cheap check once a second while the page is showing (does nothing unless the value moved).
+    setInterval(function(){ if(!document.hidden) setShellH(); }, 1000);
+    window.__clSettleShellH = settle;
   })();
 </script>
 
