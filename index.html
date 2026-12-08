@@ -487,6 +487,17 @@
   .as-conv-row:hover{ background:rgba(0,0,0,0.05); color:#1D2330; }
   .as-conv-row.active{ background:#EFF0F3; color:#1D2330; }
   .as-rw-empty{ font-size:12.5px; color:rgba(29,35,48,0.45); padding:8px 10px; }
+  #as-conv-search{ width:100%; box-sizing:border-box; margin:0 0 8px; padding:8px 11px; border:1px solid #E1E4EA; border-radius:10px; background:#fff; font:500 13.5px inherit; font-family:inherit; color:#1D2330; outline:none; }
+  #as-conv-search:focus{ border-color:#3B82F6; box-shadow:0 0 0 3px rgba(59,130,246,.18); }
+  .as-grp{ font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:rgba(29,35,48,0.45); padding:12px 10px 4px; }
+  .as-grp:first-child{ padding-top:2px; }
+  .as-conv-row .rw-del{ flex:none; width:22px; height:22px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:12px; color:#6B7280; opacity:0; cursor:pointer; }
+  .as-conv-row:hover .rw-del, .as-conv-row.active .rw-del{ opacity:.75; }
+  .as-conv-row .rw-del:hover{ opacity:1; background:rgba(181,70,47,.12); color:#B5462F; }
+  @media (hover:none){ .as-conv-row .rw-del{ opacity:.6; } }
+  .as-follow{ align-self:flex-start; display:flex; flex-wrap:wrap; gap:6px; margin:-2px 0 2px 2px; }
+  .as-follow button{ border:1px solid #BFDBFE; background:#fff; color:#1D4ED8; font:500 13px inherit; font-family:inherit; padding:6px 11px; border-radius:999px; cursor:pointer; }
+  .as-follow button:hover{ background:#EFF6FF; }
   #as-side-footer{ border-top:1px solid rgba(0,0,0,0.08); padding-top:12px; margin-top:12px; flex-shrink:0; }
   #as-side-footer a{
     display:flex; align-items:center; gap:9px; text-decoration:none; color:rgba(29,35,48,0.78);
@@ -2706,7 +2717,8 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
     </div>
     <button type="button" id="as-new-btn"><span class="ic">＋</span>New chat</button>
     <div id="as-conv-list-wrap">
-      <h4>Recent chats</h4>
+      <h4>Your chats</h4>
+      <input type="search" id="as-conv-search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
       <div id="assistant-conv-list"></div>
     </div>
     <div id="as-side-footer">
@@ -4630,9 +4642,37 @@ function assistantDraw(){
     if(m.role === 'user') d.textContent = m.content; else d.innerHTML = assistantRender(m.content);
     box.appendChild(d);
   });
+  if(msgs.length && msgs[msgs.length - 1].role !== 'user'){
+    const fu = document.createElement('div'); fu.className = 'as-follow';
+    ['Explain it simpler', 'Give me an example', 'Quiz me on this'].forEach(t => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = t;
+      b.addEventListener('click', () => assistantSend(t));
+      fu.appendChild(b);
+    });
+    box.appendChild(fu);
+  }
   assistantScrollDown();
 }
 // Left-hand list of recent chats, newest first, with the open conversation highlighted.
+function assistantDeleteConversation(id){
+  if(assistantBusy) return;
+  const i = assistantConvs.findIndex(c => c.id === id); if(i < 0) return;
+  assistantConvs.splice(i, 1);
+  assistantSaveConvs();
+  if(id === assistantActiveId){
+    assistantSortConvs();
+    if(assistantConvs.length){ assistantActiveId = assistantConvs[0].id; assistantRenderConvList(); assistantDraw(); }
+    else assistantNewConversation();
+  } else assistantRenderConvList();
+}
+function assistantConvGroup(ts){
+  const d = new Date(); d.setHours(0, 0, 0, 0); const day = 86400000, t0 = d.getTime();
+  if(!ts || ts >= t0) return 'Today';
+  if(ts >= t0 - day) return 'Yesterday';
+  if(ts >= t0 - 7 * day) return 'Previous 7 days';
+  if(ts >= t0 - 30 * day) return 'Previous 30 days';
+  return 'Older';
+}
 function assistantRenderConvList(){
   const list = document.getElementById('assistant-conv-list');
   if(!list) return;
@@ -4643,17 +4683,31 @@ function assistantRenderConvList(){
     return;
   }
   assistantSortConvs();
-  assistantConvs.forEach(c => {
+  const si = document.getElementById('as-conv-search'), q = si ? si.value.trim().toLowerCase() : '';
+  const shown = assistantConvs.filter(c => !q || String(c.title || 'New chat').toLowerCase().indexOf(q) >= 0 ||
+    (c.msgs || []).some(m => String(m.content || '').toLowerCase().indexOf(q) >= 0));
+  if(!shown.length){
+    const e = document.createElement('div'); e.className = 'as-rw-empty'; e.textContent = 'No chats match \u201c' + q + '\u201d';
+    list.appendChild(e);
+    return;
+  }
+  let lastGrp = null;
+  shown.forEach(c => {
+    const g = assistantConvGroup(c.updated);
+    if(g !== lastGrp){ const h = document.createElement('div'); h.className = 'as-grp'; h.textContent = g; list.appendChild(h); lastGrp = g; }
     const a = document.createElement('a');
     a.href = '#';
     a.className = 'as-conv-row' + (c.id === assistantActiveId ? ' active' : '');
     const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = '💬';
     const title = document.createElement('span'); title.className = 'rw-title'; title.textContent = c.title || 'New chat';
-    a.appendChild(ic); a.appendChild(title);
+    const del = document.createElement('span'); del.className = 'rw-del'; del.textContent = '✕'; del.title = 'Delete chat'; del.setAttribute('role', 'button'); del.setAttribute('aria-label', 'Delete chat');
+    del.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if(confirm('Delete this chat?')) assistantDeleteConversation(c.id); });
+    a.appendChild(ic); a.appendChild(title); a.appendChild(del);
     a.addEventListener('click', (e) => { e.preventDefault(); assistantSelectConversation(c.id); });
     list.appendChild(a);
   });
 }
+(function(){ const si = document.getElementById('as-conv-search'); if(si) si.addEventListener('input', assistantRenderConvList); })();
 function assistantNewConversation(){
   if(assistantBusy) return;
   const conv = { id: assistantGenId(), title: null, msgs: [], updated: Date.now() };
@@ -4824,7 +4878,14 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
         b.addEventListener('click', function(){ if(t.indexOf('Explain') === 0){ inp.value = 'Can you explain '; inp.focus(); } else send(t); });
         chipsEl.appendChild(b);
       });
-    } else hist.forEach(function(m){ bubble(m.role === 'user' ? 'user' : 'bot', m.content); });
+    } else {
+      hist.forEach(function(m){ bubble(m.role === 'user' ? 'user' : 'bot', m.content); });
+      if(hist[hist.length - 1].role !== 'user') ['Explain it simpler', 'Give me an example', 'Quiz me on this'].forEach(function(t){
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = t;
+        b.addEventListener('click', function(){ send(t); });
+        chipsEl.appendChild(b);
+      });
+    }
     down();
   }
   async function send(text){
