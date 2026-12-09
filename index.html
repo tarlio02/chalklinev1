@@ -10917,7 +10917,7 @@ const gapOf=s=>s.lvl==="title"?[0,34]:(GAPS[s.kind]||[BG,BG]);
 const SIDE=new Set(["node","graph","callout"]);
 
 const eqFit=s=>{if(typeof s==="string")s={latex:s};for(let f=34;f>=14;f-=2){if(lay(Object.assign({},s,{kind:"equation",size:f})).w<=CW-10)return f;}return 0;};
-const sz=s=>s.kind==="image"?[440,440]:s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
+const sz=s=>s.kind==="image"?(s.iw?[s.iw,s.ih]:[440,440]):s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
 // A hand-drawn red circle around one word/number inside an object (part), or a box around the whole object.
 function ringOf(sp){
   const red={id:"ring-"+sp.id,strokeColor:HL,backgroundColor:"transparent",fillStyle:"solid",strokeWidth:3,roughness:2,opacity:100};
@@ -11083,6 +11083,14 @@ function op(c,S,ch,del,tc){
     case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
     case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
     case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");if(!c.fileId)c.fileId="gen"+uid()+uid();add({kind:"image",fileId:c.fileId,label:pr.slice(0,200)});break;}
+    case"add_mindmap":{
+      const cut=(v,n)=>deTeX(String(v==null?"":v)).replace(/[()*_]/g,"").trim().slice(0,n);
+      const node=o=>({title:cut(o&&o.title,24),sub:cut(o&&o.sub,34),art:String((o&&o.art)||(o&&o.title)||"").trim().slice(0,400)});
+      const m={center:node(c.center),branches:(Array.isArray(c.branches)?c.branches:[]).slice(0,4).map(node)};
+      if(!m.center.title||m.branches.length<2||m.branches.some(b=>!b.title))throw new Error("add_mindmap needs a center title and 2 to 4 branches with titles");
+      c.map=m;if(!c.fileId)c.fileId="gen"+uid()+uid();
+      const iw=Math.min(CW,900);
+      add({kind:"image",fileId:c.fileId,iw,ih:Math.round(iw*mapHeight(m.branches.length)/MAP_W),label:("Mind map "+m.center.title+": "+m.branches.map(b=>b.title).join(", ")).slice(0,200)});break;}
     case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
@@ -11347,6 +11355,7 @@ add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fro
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
 Pictures can take the same side:true as callouts to sit beside the previous item.
 add_image{id,prompt,side?}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, or a friendly everyday analogy such as a pizza cut into slices, a see-saw or a cat holding two apples). The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 4 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
+add_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
 focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,fx?,fy?,label?,at?}: your TEACHING POINTER. You are given screenshots of the real board, so look at them and point at exactly what you see. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. The Scene lists the pieces of every drawing, flow and table under parts: copy a name from there as part (a drawing item by its name such as p3, flow boxes n0, n1..., table cells r1c2, rows r1, columns c2); for a word or number inside text or an equation give that exact word or number. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. fx and fy (numbers from 0 to 1) are optional: when the thing has no name (a spot inside a picture, a point on a curve, a region), leave part out and give fx (across: 0 = left edge of the object, 1 = right edge) and fy (down: 0 = top edge, 1 = bottom edge) measured from the screenshot, and the pointer lands exactly there. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.\n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
@@ -11431,8 +11440,8 @@ async function askModel(prompt,vis){
 }
 // Pictures: made by the Worker's /image route, then shrunk so saved boards stay small.
 // Pictures are asked for as simple hand-drawn doodles on plain white, then the white is removed so they sit on the sheet like ink.
-const IMG_PRE="A detailed, accurate educational illustration drawn by hand in fine dark ink like a textbook diagram: confident thin outlines, every important part drawn correctly, light cross-hatching for shading, soft flat pastel colour fills, no gradients, not photorealistic, of: ";
-const IMG_POST=" Isolated on a perfectly flat pure white (#FFFFFF) background: no border, no frame, no floor, no ground line, no cast shadow, no vignette, no paper texture, no background colour. One subject centred with wide empty margins, no text, no letters, no labels, no 3D render, no photo.";
+const IMG_PRE="A charming, accurate hand-drawn science textbook illustration in coloured pencil and light watercolour: thin, slightly sketchy dark outlines, soft muted natural colours, visible pencil grain, gentle shading, clear friendly detail, not photorealistic, of: ";
+const IMG_POST=" Centred on a perfectly flat pure white (#FFFFFF) background with wide empty margins, edges fading softly into the white. No border, no frame, no paper texture, no background colour, no text, no letters, no labels, no arrows, no 3D render, no photo.";
 function imgPrompt(p){
   const subject=String(p||"").replace(/photo[- ]?realistic|hyper[- ]?realistic|realistic|photograph(?:ic)?|photo|cinematic|3d render(?:ed)?|\b[48]k\b|studio lighting|depth of field/gi,"").replace(/\s+([,.;:])/g,"$1").replace(/\b(?:a|an|the)\s*[,.]\s*/gi,"").replace(/^[\s,.;:-]+/,"").replace(/\s{2,}/g," ").trim().slice(0,600);
   return IMG_PRE+subject+IMG_POST;
@@ -11469,26 +11478,108 @@ function whiteToAlpha(cv){
   }
   ctx.putImageData(im,0,0);
 }
-async function makeImage(c){
+async function fetchArt(prompt){
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),60000);
   try{
-    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:imgPrompt(c.prompt)}),signal:ac.signal}),raw=await r.text();
+    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:imgPrompt(prompt)}),signal:ac.signal}),raw=await r.text();
     let d=null;try{d=JSON.parse(raw);}catch(e){}
-    if(!r.ok||!d||!d.image)throw new Error("HTTP "+r.status+": "+errText(d,raw));
+    if(!r.ok||!d||!d.image){const er=new Error("HTTP "+r.status+": "+errText(d,raw));er.status=r.status;throw er;}
     const im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(new Error("unreadable image"));im.src=d.image;});
     const S=800,cv=document.createElement("canvas");cv.width=cv.height=S;const cx=cv.getContext("2d",{willReadFrequently:true});cx.fillStyle="#fff";cx.fillRect(0,0,S,S);
     const nw=im.naturalWidth||S,nh=im.naturalHeight||S,sc=Math.min(S/nw,S/nh),dw=nw*sc,dh=nh*sc;cx.imageSmoothingQuality="high";cx.drawImage(im,(S-dw)/2,(S-dh)/2,dw,dh);
-    let url,mime="image/png";
-    try{whiteToAlpha(cv);url=cv.toDataURL("image/webp",.88);if(url.indexOf("data:image/webp")===0)mime="image/webp";else url=cv.toDataURL("image/png");}
-    catch(e){console.warn("background removal failed",e);url=cv.toDataURL("image/jpeg",.84);mime="image/jpeg";}
-    api.addFiles([{id:c.fileId,dataURL:url,mimeType:mime,created:Date.now()}]);
+    return cv;
   }finally{clearTimeout(to);}
 }
+async function makeImage(c){
+  const cv=await fetchArt(c.prompt);
+  let url,mime="image/png";
+  try{whiteToAlpha(cv);url=cv.toDataURL("image/webp",.88);if(url.indexOf("data:image/webp")===0)mime="image/webp";else url=cv.toDataURL("image/png");}
+  catch(e){console.warn("background removal failed",e);url=cv.toDataURL("image/jpeg",.84);mime="image/jpeg";}
+  api.addFiles([{id:c.fileId,dataURL:url,mimeType:mime,created:Date.now()}]);
+}
+/* ---- picture mind map: the image model draws only the art; the circle, arrows, colour labels and all words are drawn here, so spelling is exact ---- */
+const MAP_W=1280;
+const mapHeight=n=>n===2?560:n===3?1100:920;
+// per branch: art box [x,y,w,h], label centre [x,y], arrow [from,to]
+function mapSlots(n){
+  const TL={art:[50,30,370,320],lab:[235,402],arrow:[[500,365],[420,305]]},TR={art:[860,30,370,320],lab:[1045,402],arrow:[[780,365],[860,305]]};
+  if(n===2)return[{art:[40,60,370,320],lab:[225,432],arrow:[[455,270],[390,255]]},{art:[870,60,370,320],lab:[1055,432],arrow:[[825,270],[890,255]]}];
+  if(n===3)return[TL,TR,{art:[455,690,370,300],lab:[640,1040],arrow:[[640,640],[640,685]]}];
+  return[TL,TR,{art:[50,478,370,320],lab:[235,850],arrow:[[500,555],[420,615]]},{art:[860,478,370,320],lab:[1045,850],arrow:[[780,555],[860,615]]}];
+}
+// the part of a cleaned-up picture that actually has ink on it
+function inkBox(cv){
+  const w=cv.width,h=cv.height,d=cv.getContext("2d").getImageData(0,0,w,h).data;let x1=w,y1=h,x2=-1,y2=-1;
+  for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2)if(d[(y*w+x)*4+3]>24){if(x<x1)x1=x;if(x>x2)x2=x;if(y<y1)y1=y;if(y>y2)y2=y;}
+  return x2<x1?[0,0,w,h]:[x1,y1,Math.min(w-x1,x2-x1+2),Math.min(h-y1,y2-y1+2)];
+}
+function fitArt(g,cv,x,y,w,h){
+  if(!cv)return;const b=inkBox(cv),k=Math.min(w/b[2],h/b[3]),dw=b[2]*k,dh=b[3]*k;
+  g.drawImage(cv,b[0],b[1],b[2],b[3],x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+}
+function fitText(g,t,x,y,max,size,bold){
+  const set=()=>{g.font=(bold?"700 ":"")+size+"px ChalkHand, sans-serif";};
+  set();while(size>16&&g.measureText(t).width>max){size-=2;set();}
+  g.fillText(t,x,y,max);return Math.min(max,g.measureText(t).width);
+}
+function drawMindMap(map,arts){
+  const n=map.branches.length,H=mapHeight(n),cv=document.createElement("canvas");cv.width=MAP_W;cv.height=H;
+  const g=cv.getContext("2d",{willReadFrequently:true}),slots=mapSlots(n),INKC="#2b2b2b",PILL=["#d6e8c4","#ccd9f3","#f3cdc6","#d4e6cc"];
+  const cx=640,cy=n===2?270:460,R=180;
+  g.lineCap=g.lineJoin="round";g.textAlign="center";g.textBaseline="middle";
+  // centre circle with a double sketchy outline
+  g.fillStyle="#fbf1d8";g.beginPath();g.arc(cx,cy,R,0,Math.PI*2);g.fill();
+  g.strokeStyle="#6b6257";g.lineWidth=3;g.beginPath();g.arc(cx,cy,R,0,Math.PI*2);g.stroke();
+  g.lineWidth=1.2;g.beginPath();g.ellipse(cx+1.5,cy-1,R+2,R-1.5,.2,0,Math.PI*1.85);g.stroke();
+  fitArt(g,arts[0],cx-125,cy-155,250,180);
+  g.fillStyle=INKC;fitText(g,map.center.title,cx,cy+68,300,54,true);
+  if(map.center.sub)fitText(g,"("+map.center.sub+")",cx,cy+116,270,28,false);
+  map.branches.forEach((b,i)=>{
+    const s=slots[i],[a,z]=s.arrow,an=Math.atan2(z[1]-a[1],z[0]-a[0]);
+    const mx=(a[0]+z[0])/2-Math.sin(an)*9*(z[0]<cx?-1:1),my=(a[1]+z[1])/2+Math.cos(an)*9*(z[0]<cx?-1:1);
+    g.strokeStyle="#4a4a4a";g.lineWidth=2.5;g.beginPath();g.moveTo(a[0],a[1]);g.quadraticCurveTo(mx,my,z[0],z[1]);g.stroke();
+    const end=Math.atan2(z[1]-my,z[0]-mx);
+    g.beginPath();g.moveTo(z[0]-16*Math.cos(end-.5),z[1]-16*Math.sin(end-.5));g.lineTo(z[0],z[1]);g.lineTo(z[0]-16*Math.cos(end+.5),z[1]-16*Math.sin(end+.5));g.stroke();
+    fitArt(g,arts[i+1],s.art[0],s.art[1],s.art[2],s.art[3]);
+    // soft colour label behind the words
+    g.font="700 40px ChalkHand, sans-serif";const tw=g.measureText(b.title).width;
+    g.font="28px ChalkHand, sans-serif";const sw=b.sub?g.measureText("("+b.sub+")").width:0;
+    const pw=Math.min(380,Math.max(190,tw,sw)+44),ph=b.sub?92:60,[lx,ly]=s.lab;
+    g.fillStyle=PILL[i%PILL.length];g.beginPath();
+    if(g.roundRect)g.roundRect(lx-pw/2,ly-ph/2,pw,ph,28);else g.rect(lx-pw/2,ly-ph/2,pw,ph);
+    g.fill();g.fillStyle=INKC;
+    fitText(g,b.title,lx,b.sub?ly-17:ly,pw-24,40,true);
+    if(b.sub)fitText(g,"("+b.sub+")",lx,ly+23,pw-24,28,false);
+  });
+  return cv;
+}
+async function makeMindMap(c){
+  await FONT_LOAD;
+  const m=c.map,subjects=[m.center.art,...m.branches.map(b=>b.art)];let lastErr=null;
+  const arts=await Promise.all(subjects.map(async p=>{
+    for(let a=0;a<2;a++){
+      try{const cv=await fetchArt(p);try{whiteToAlpha(cv);}catch(e){console.warn("background removal failed",e);}return cv;}
+      catch(e){lastErr=e;if(e.status>=400&&e.status<500&&e.status!==429)break;if(!a)await new Promise(ok=>setTimeout(ok,1500));}
+    }
+    return null;
+  }));
+  if(!arts.some(Boolean))throw lastErr||new Error("no pictures came back");
+  if(arts.some(a=>!a))console.warn("mind map drawn with a missing picture",lastErr);
+  const cv=drawMindMap(m,arts);
+  let url=cv.toDataURL("image/webp",.9),mime="image/webp";
+  // browsers that cannot write WebP (Safari) get a JPEG on white, far smaller than PNG so the board still saves
+  if(url.indexOf("data:image/webp")!==0){const g=cv.getContext("2d");g.globalCompositeOperation="destination-over";g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);url=cv.toDataURL("image/jpeg",.88);mime="image/jpeg";}
+  api.addFiles([{id:c.fileId,dataURL:url,mimeType:mime,created:Date.now()}]);
+}
 async function makeImages(plan,res){
-  const cmds=plan.steps.flatMap(s=>s.commands||[]).filter(c=>c&&c.op==="add_image"&&res.S.has(c.id));
+  const cmds=plan.steps.flatMap(s=>s.commands||[]).filter(c=>c&&(c.op==="add_image"||c.op==="add_mindmap")&&res.S.has(c.id));
   if(!cmds.length)return;stat("making a picture");
-  await Promise.all(cmds.map(async(c,n)=>{
-    try{if(n>3)throw new Error("only 4 pictures per answer");await makeImage(c);}
+  let maps=0,pics=0;
+  await Promise.all(cmds.map(async c=>{
+    try{
+      if(c.op==="add_mindmap"){if(++maps>1)throw new Error("only 1 mind map per answer");await makeMindMap(c);}
+      else{if(++pics>4)throw new Error("only 4 pictures per answer");await makeImage(c);}
+    }
     catch(e){console.error("image:",e);res.S.delete(c.id);logAdd("tutor","I couldn't make that picture: "+e.message);$("log").style.display="block";}
   }));
 }
