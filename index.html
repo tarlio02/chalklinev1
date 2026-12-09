@@ -6684,6 +6684,19 @@ html,body{overflow-anchor:none}
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .course-hero-text #course-detail-sub{ margin:0; font-size:13.5px; color:rgba(29,35,48,0.62); }
+.cm-mastery{ margin-top:8px; }
+.cm-mastery[hidden], .cm-detail[hidden]{ display:none; }
+.cm-chip{ display:inline-flex; align-items:center; gap:7px; max-width:100%; padding:4px 11px 4px 5px; border-radius:999px; border:1px solid color-mix(in srgb,var(--card-a,#C98A2B) 38%,transparent); background:color-mix(in srgb,var(--card-a,#C98A2B) 11%,#fff); color:var(--ink); font:600 11.5px 'DM Sans','Source Serif 4',sans-serif; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:transform .15s ease, box-shadow .15s ease; }
+.cm-chip:hover{ transform:translateY(-1px); box-shadow:0 6px 12px -8px rgba(29,35,48,.4); }
+.cm-ic{ width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; background:#fff; box-shadow:0 1px 3px rgba(29,35,48,.18); flex:none; }
+.cm-lv{ font-weight:700; }
+.cm-pts{ font-family:'JetBrains Mono',monospace; font-size:10.5px; opacity:.7; }
+.cm-bar{ width:44px; height:4px; border-radius:3px; background:rgba(29,35,48,.12); overflow:hidden; flex:none; }
+.cm-bar i{ display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,var(--card-a,#C98A2B),var(--card-b,#B27A22)); }
+.cm-nx{ font-size:10.5px; opacity:.6; white-space:nowrap; }
+.cm-detail{ margin-top:6px; font-size:11.5px; line-height:1.5; color:rgba(29,35,48,.7); }
+.cm-up{ color:#2F9E6B; font-weight:700; } .cm-down{ color:#C0392B; font-weight:700; }
+@media (max-width:420px){ .cm-nx{ display:none; } }
 /* course name sits directly on the page: no rectangle card behind it */
 #course-hero.course-hero{ background:none; border:none; box-shadow:none; padding:0; border-radius:0; overflow:visible; }
 #course-hero.course-hero::before{ display:none; }
@@ -7033,6 +7046,7 @@ body{background:#FFFFFF !important}
             <span class="course-hero-eyebrow">Course</span>
             <h1 id="course-detail-title">Course</h1>
             <p id="course-detail-sub"></p>
+            <div id="course-mastery" class="cm-mastery" hidden></div>
           </div>
         </div>
       </div>
@@ -7779,6 +7793,8 @@ body{background:#FFFFFF !important}
     document.getElementById('course-detail-sub').textContent =
       `${c.lessons} ${lessonWord} · ${c.quizzes} ${quizWord} · ${c.summaries} ${summaryWord} · ${c.notes||0} ${noteWord}`;
     renderProgressPanel(name);
+    { const cm = document.getElementById('course-mastery'); if(cm){ cm.hidden = true; cm.innerHTML = ''; } }
+    renderCourseMastery(name);
     { const cs = document.getElementById('continue-strip'); if(cs){ cs.style.display = 'none'; cs.innerHTML = ''; } }
     renderStudyHub(name);
     renderCourseMap(name);
@@ -8438,6 +8454,46 @@ body{background:#FFFFFF !important}
     if($('#sh-exam-clear')) $('#sh-exam-clear').onclick = async () => { delete exams[course]; await shSaveExams(exams); renderStudyHub(course); };
   }
   window.renderStudyHub = renderStudyHub;
+
+  /* ---------------- Course mastery ----------------
+     A small per-course score shown under the course name. Worked out from what is already saved, so it
+     needs no new storage and fills in for past work too:
+       +10 for every correct answer in this course, −5 for every wrong one, +50 for every completed lesson.
+     Wrong answers pull the score down (it never shows below 0). */
+  const CM_PTS = { right:10, wrong:-5, lesson:50 };
+  const CM_LEVELS = [
+    { min:0,    label:'Beginner',     icon:'🌱' },
+    { min:100,  label:'Learner',      icon:'📗' },
+    { min:250,  label:'Skilled',      icon:'🔷' },
+    { min:500,  label:'Proficient',   icon:'🏅' },
+    { min:900,  label:'Expert',       icon:'🏆' },
+    { min:1500, label:'Master',       icon:'👑' }
+  ];
+  let cmReq = 0;
+  async function renderCourseMastery(name){
+    const box = document.getElementById('course-mastery'); if(!box || !homeShellUser || !name) return;
+    const req = ++cmReq, sub = homeShellUser.sub;
+    let stats = {};
+    try{ const r = await window.storage.get('progress:stats:' + sub); if(r) stats = JSON.parse(r.value) || {}; }catch(e){}
+    const plans = await shLoadPlans(name);
+    if(req !== cmReq || openCourseName !== name) return;
+    const st = stats[name] || { correct:0, total:0 };
+    const right = st.correct || 0, wrong = Math.max(0, (st.total || 0) - right);
+    let lessons = 0; plans.forEach(pl => (pl.lessons || []).forEach(l => { if(l.status === 'done') lessons++; }));
+    const raw = right * CM_PTS.right + wrong * CM_PTS.wrong + lessons * CM_PTS.lesson, pts = Math.max(0, raw);
+    let ci = 0; CM_LEVELS.forEach((L, i) => { if(pts >= L.min) ci = i; });
+    const cur = CM_LEVELS[ci], nxt = CM_LEVELS[ci + 1] || null;
+    const pct = nxt ? Math.round((pts - cur.min) / (nxt.min - cur.min) * 100) : 100;
+    const h = escapeHtmlHome;
+    const detail = '<span class="cm-up">+' + (right * CM_PTS.right) + '</span> from ' + right + ' correct · <span class="cm-down">−' + (wrong * -CM_PTS.wrong) + '</span> from ' + wrong + ' wrong · <span class="cm-up">+' + (lessons * CM_PTS.lesson) + '</span> from ' + lessons + ' lesson' + (lessons === 1 ? '' : 's') + ' done';
+    box.innerHTML = '<button type="button" class="cm-chip" aria-expanded="false" title="Course mastery: tap for the breakdown"><span class="cm-ic">' + cur.icon + '</span><span class="cm-lv">' + h(cur.label) + '</span><span class="cm-pts">' + pts + ' pts</span>' +
+      '<span class="cm-bar"><i style="width:' + Math.max(pct, pts ? 6 : 0) + '%"></i></span><span class="cm-nx">' + (nxt ? (nxt.min - pts) + ' to ' + h(nxt.label) : 'Top level') + '</span></button>' +
+      '<div class="cm-detail" hidden>' + detail + '</div>';
+    box.hidden = false;
+    const chip = box.querySelector('.cm-chip'), det = box.querySelector('.cm-detail');
+    chip.onclick = () => { const open = det.hidden; det.hidden = !open; chip.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+  }
+  window.renderCourseMastery = renderCourseMastery;
 
   /* ---------------- Course activity calendar ----------------
      Walks every session/quiz/summary/notes record belonging to this
