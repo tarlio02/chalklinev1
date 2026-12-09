@@ -9225,7 +9225,8 @@ function addRevisionLessons(lessons){
     return { id, type:'revision', n:0, title, summary:'Question time: the tutor asks, you answer.',
       objectives:group.map((l, k) => ({ id:id + 'o' + (k + 1), text:l.title })),
       sources:src.length ? [{ materialId:src[0].materialId, from:Math.min(...src.filter(s => s.materialId === src[0].materialId).map(s => s.from)), to:Math.max(...src.filter(s => s.materialId === src[0].materialId).map(s => s.to)) }] : [],
-      minutes, status:'todo', covered:[], boardId:null, doneAt:null };
+      minutes, status:'todo', covered:[], boardId:null, doneAt:null,
+      scope:{ revision:true, chapters:group.map(l => ({ title:l.title, subs:(l.scope && l.scope.subs) || [] })) } };
   };
   const out = [];
   for(let i = 0; i < core.length; i += 3){
@@ -9242,10 +9243,11 @@ async function catSeedPlan(s, name){
   const d = new Date(); d.setHours(0, 0, 0, 0); const start = new Date(d); start.setDate(start.getDate() + 1);
   const cur = new Date(start);
   let lessons = s.topics.map((t, i) => {
-    const id = 'l' + (i + 1), subs = t.subs.slice(0, 5), date = null;
-    return { id, n:i + 1, title:t.title, summary:'Covers: ' + t.subs.join(', ') + '.',
+    const id = 'l' + (i + 1), subs = t.subs, date = null, pv = s.topics[i - 1], nx = s.topics[i + 1];
+    return { id, n:i + 1, title:t.title, summary:'Chapter ' + (i + 1) + ' of ' + s.topics.length + ' in the ' + sys.label + ' ' + s.name + ' syllabus. Covers: ' + t.subs.join('; ') + '.',
+      scope:{ system:sys.label, subject:s.name, desc:s.desc, chapter:i + 1, of:s.topics.length, subs:t.subs.slice(), prev:pv ? { title:pv.title, subs:pv.subs.slice() } : null, next:nx ? { title:nx.title, subs:nx.subs.slice() } : null },
       objectives:subs.map((x, k) => ({ id:id + 'o' + (k + 1), text:x.charAt(0).toUpperCase() + x.slice(1) })),
-      sources:[], minutes:Math.max(30, Math.min(75, subs.length * 12 + 15)), date, time:'18:00', status:'todo', covered:[], boardId:null, doneAt:null };
+      sources:[], minutes:Math.max(30, Math.min(90, subs.length * 12 + 15)), date, time:'18:00', status:'todo', covered:[], boardId:null, doneAt:null };
   });
   lessons = addRevisionLessons(lessons);
   lessons.forEach(l => { while(cur.getDay() === 0 || cur.getDay() === 6) cur.setDate(cur.getDate() + 1); l.date = catYmd(cur); l.time = '18:00'; cur.setDate(cur.getDate() + 1); });
@@ -9259,6 +9261,35 @@ async function catSeedPlan(s, name){
   try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
   try{ ccRefreshPlanned(); }catch(e){}
 }
+async function catUpgradePlans(){
+  try{
+    const sub = homeShellUser && homeShellUser.sub; if(!sub || !window.storage) return;
+    const ls = await window.storage.list('plan:' + sub + ':', false); let changed = false;
+    for(const key of ((ls && ls.keys) || [])){
+      let plan; try{ const r = await window.storage.get(key, false); plan = JSON.parse(r.value); }catch(e){ continue; }
+      if(!plan || plan.kind !== 'catalog' || plan.catV >= 2 || !plan.catalog) continue;
+      const s = CATALOG.find(x => x.sys === plan.catalog.system && x.name === plan.catalog.subject); if(!s) continue;
+      const sys = catSysById[s.sys], core = (plan.lessons || []).filter(l => l.type !== 'revision');
+      core.forEach(l => {
+        const t = s.topics.find(x => x.title === l.title); if(!t) return; const k = s.topics.indexOf(t), pv = s.topics[k - 1], nx = s.topics[k + 1];
+        l.scope = { system:sys.label, subject:s.name, desc:s.desc, chapter:k + 1, of:s.topics.length, subs:t.subs.slice(), prev:pv ? { title:pv.title, subs:pv.subs.slice() } : null, next:nx ? { title:nx.title, subs:nx.subs.slice() } : null };
+        if(l.status === 'todo' && !l.outlined && !(l.covered || []).length){
+          l.summary = 'Chapter ' + (k + 1) + ' of ' + s.topics.length + ' in the ' + sys.label + ' ' + s.name + ' syllabus. Covers: ' + t.subs.join('; ') + '.';
+          l.objectives = t.subs.map((x, j) => ({ id:l.id + 'o' + (j + 1), text:x.charAt(0).toUpperCase() + x.slice(1) }));
+          l.minutes = Math.max(30, Math.min(90, t.subs.length * 12 + 15));
+        }
+      });
+      (plan.lessons || []).filter(l => l.type === 'revision').forEach(l => {
+        const m = /chapters (\d+)(?:\u2013(\d+))?/.exec(l.title || ''), g = m ? core.slice(+m[1] - 1, +(m[2] || m[1])) : core;
+        l.scope = { revision:true, chapters:g.map(c => ({ title:c.title, subs:(c.scope && c.scope.subs) || [] })) };
+      });
+      plan.catV = 2;
+      try{ await window.storage.set(key, JSON.stringify(plan), false); changed = true; }catch(e){}
+    }
+    if(changed){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} try{ ccRefreshPlanned(); }catch(e){} }
+  }catch(e){ console.warn('catUpgradePlans', e); }
+}
+setTimeout(catUpgradePlans, 5000);
 async function catAdd(){
   if(!catSel) return;
   // Catalog courses are not renamed here: the name is the subject plus its exam system. Naming a course is what "Type a name" is for.
@@ -9841,7 +9872,11 @@ async function lessonCtx(){
   const text="LESSON PLAN CONTEXT (from the student's own study plan \""+p.title+"\""+(p.subject?" for "+p.subject:"")+"). This board is lesson "+l.n+" of "+(p.lessons||[]).length+".\n"+
     (me?"Student's first name: "+me+"\n":"")+"Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\n"+(subTxt?"Subtopics you wrote for each objective:\n"+subTxt+"\n":"")+"Plan outline: "+outline+"\n"+state+"\n"+
     (src?"SOURCE MATERIAL for this lesson (the student's upload \""+mt+"\"):\n\"\"\"\n"+src+"\n\"\"\"\n":(p.brief?"What the student said they want to learn: "+p.brief+"\n":""));
-  return {text,les:l,plan:p};
+  let scTxt="";const sc=l.scope,fm=a=>(a||[]).join("; ");
+  if(sc){
+    if(sc.revision)scTxt="CHAPTERS BEING REVISED (full scope, ask about all of it):\n"+(sc.chapters||[]).map(c=>"- "+c.title+": "+fm(c.subs)).join("\n")+"\n";
+    else scTxt="PRELOADED COURSE LESSON. Course: "+sc.subject+" ("+sc.system+"). "+(sc.desc||"")+"\nThis lesson is chapter "+sc.chapter+" of "+sc.of+": "+l.title+". Full syllabus scope of this chapter, and every item must be taught: "+fm(sc.subs)+".\n"+(sc.prev?"Previous chapter ("+sc.prev.title+") covered: "+fm(sc.prev.subs)+". Recall it briefly where it helps.\n":"")+(sc.next?"Next chapter ("+sc.next.title+") covers: "+fm(sc.next.subs)+". Do not teach that yet, but say how this chapter leads into it.\n":"")+"Teach to the "+sc.system+" exam standard. For each subtopic give the exact definition and key terms, why it matters, the rule or formula and when it applies, one fully worked example, the usual exam mistakes, and how it is asked in "+sc.system+" papers.\n";}
+  return {text:text+scTxt,les:l,plan:p};
 }
 const isRevision=()=>{const o=lessonLink&&planLesson(lessonLink.planId,lessonLink.lessonId);return !!(o&&o.lesson.type==="revision");};
 const REVISION_SYS="\n\nREVISION MODE. This is a revision lesson: you MAINLY ASK QUESTIONS and the student does the work. Never lecture, never use mode D, never give an overview of the content. Every prompt carries a LESSON PLAN CONTEXT block whose objectives are the chapters being revised.\nWhen the student message begins \"Start lesson\": greet them in one short sentence, say you will ask and they will answer, then ask question 1 straight away.\nEach turn asks exactly ONE question, written on the board and said aloud, then WAIT. Mix recall, explain-why, apply-it and calculation questions, easy to harder. Never write the answer before they try.\nAfter an answer: say right, partly right or not yet in one line. If not right, give a small hint and let them try once more; after a second miss give the answer in at most two sentences. Then ask the next question in the same turn. Come back later to anything they got wrong.\nAsk about 3 questions per objective. Every turn that asks a question has the top-level fields \"checking\":\"<objective id>\" and \"checkQuestion\":\"<exact question>\". When they have shown they know an objective, add \"covered\":[\"<objective id>\"]. Do NOT add \"advance\" or \"subtopics\". When all objectives are covered, set \"checking\":null and write a short scorecard: strong areas and what to revise again. Only use ids listed in the objectives. Use the pointer here too: point at the part of the board a question is about, and point at the exact piece when you give a hint or the answer.";
