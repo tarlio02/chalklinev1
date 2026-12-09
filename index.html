@@ -9599,7 +9599,7 @@ body{background:linear-gradient(135deg,#e9eff8 0%,#f8f9fd 50%,#eef2fa 100%);font
 #frame::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:10px;background:
  radial-gradient(circle,#6d747c 0 1.6px,#dfe3e7 2px 3px,transparent 3.5px) left 3px top 3px/10px 10px no-repeat,
  radial-gradient(circle,#6d747c 0 1.6px,#dfe3e7 2px 3px,transparent 3.5px) right 3px top 3px/10px 10px no-repeat}
-#surface{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;overscroll-behavior:none;border-radius:3px;background:linear-gradient(160deg,#d6dce5,#c3cbd6);box-shadow:0 0 0 1px #5f666e,0 0 0 2px rgba(255,255,255,.6),inset 0 4px 12px rgba(0,0,0,.22),inset 0 0 0 1px rgba(0,0,0,.15)}
+#surface{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;overscroll-behavior:none;border-radius:3px;background:#fffefa;box-shadow:0 0 0 1px #5f666e,0 0 0 2px rgba(255,255,255,.6)}
 #surface::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:2;background:linear-gradient(115deg,rgba(255,255,255,.26) 0 14%,transparent 14%)}
 #tray{flex:none;height:var(--pad);margin:0 calc(-1 * var(--pad));padding:0;overflow:hidden;display:flex;align-items:flex-start;border-radius:0 0 10px 10px;background:linear-gradient(#b4bac1,#8d949c 65%,#7a8189);box-shadow:inset 0 1px 0 rgba(255,255,255,.75),inset 0 3px 4px rgba(0,0,0,.28)}
 #sbar{position:fixed;left:calc(10px + var(--c)*3 + 24px);top:calc(8px + env(safe-area-inset-top));height:var(--c);z-index:6;display:flex;align-items:center;gap:6px}
@@ -9608,7 +9608,7 @@ body{background:linear-gradient(135deg,#e9eff8 0%,#f8f9fd 50%,#eef2fa 100%);font
 #drawbtn.open{border-color:var(--deep);background:#E9F0FB}
 #drawbtn .ds{font-weight:400;color:#2f7d5d}body.dr-off #drawbtn .ds{color:#667}
 @media (max-width:600px){#drawbtn .dl{display:none}}
-.excalidraw .undo-redo-buttons,.excalidraw .zoom-actions,.excalidraw .reset-zoom-button,.excalidraw .help-icon,.excalidraw .layer-ui__wrapper__footer-right{display:none!important}
+.excalidraw .scroll-back-to-content,.excalidraw .undo-redo-buttons,.excalidraw .zoom-actions,.excalidraw .reset-zoom-button,.excalidraw .help-icon,.excalidraw .layer-ui__wrapper__footer-right{display:none!important}
 #menu>:not(#exp):not(#dadde3):not(#chkb){display:none!important}
 .excalidraw .main-menu-trigger,.excalidraw .layer-ui__wrapper__top-right{display:none!important}
 body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,body.notools .excalidraw .selected-shape-actions{display:none!important}
@@ -10092,10 +10092,9 @@ const rightOf=els=>(els||[]).reduce((m,e)=>{if(!e||e.isDeleted||isPage(e))return
 const extC=els=>{const n=performance.now(),cur=api?api.getSceneElements():els;if(_bc.a===cur&&n-_bc.t<2000)return _bc;_bc={a:cur,t:n,b:bottomOf(cur),r:rightOf(cur)};return _bc;};
 const botC=els=>extC(els).b, rgtC=els=>extC(els).r;
 const bottomOf=els=>(els||[]).reduce((m,e)=>{if(!e||e.isDeleted||isPage(e))return m;const c=e.customData&&e.customData.chalk;return c&&c.kind==="edge"?m:Math.max(m,e.y+(e.height||0));},0);
-function pageEls(){
-  return L.convertToExcalidrawElements([{type:"rectangle",id:"sheet",x:0,y:0,width:SW,height:SHEET_H,backgroundColor:"#fffefa",fillStyle:"solid",strokeColor:"#aab2bf",strokeWidth:1,roughness:0,roundness:null}]).map(e=>Object.assign({},e,{locked:true,customData:{page:"s"}}));
-}
-const withPages=els=>pageEls().concat((els||[]).filter(e=>e&&!isPage(e)));
+// The paper is NOT a board object. It used to be a 1600 x 100000 rectangle, which Excalidraw cached as one ~16-megapixel
+// picture and rebuilt on every zoom step. It is now just the background colour of #surface.
+const withPages=els=>(els||[]).filter(e=>e&&!isPage(e));   // also drops the old sheet from boards saved earlier
 function boardBox(els){let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;els.forEach(e=>{x1=Math.min(x1,e.x);y1=Math.min(y1,e.y);x2=Math.max(x2,e.x+(e.width||0));y2=Math.max(y2,e.y+(e.height||0));});return[x1,y1,x2,y2];}
 // Older boards were drawn on an infinite board or on two pages. Bring them onto the sheet:
 // AI-written objects are re-flowed top to bottom in their old order, anything else is nudged inside.
@@ -10127,11 +10126,19 @@ function normalizeBoard(els){
 // ---- bounded camera ----
 let pendingCam=null,camFlushRaf=0;   // camera moves are collected and applied once per frame (touch/pen/wheel fire far more often than the screen refreshes)
 const camOf=a=>pendingCam?{x:pendingCam.x,y:pendingCam.y,z:pendingCam.z}:({x:a.scrollX,y:a.scrollY,z:a.zoom.value});
-let camAnim=0,fixRaf=0,pgRaf=0,reach=0;   // reach: how far down the tutor is about to write, so the camera may follow it before the writing exists
-function flushCam(){if(camFlushRaf){cancelAnimationFrame(camFlushRaf);camFlushRaf=0;}const k=pendingCam;pendingCam=null;if(!k||!api)return;
-  api.updateScene({appState:{scrollX:k.x,scrollY:k.y,zoom:{value:k.z}}});window.__camAt=performance.now();}
+let camAnim=0,fixRaf=0,reach=0;   // reach: how far down the tutor is about to write, so the camera may follow it before the writing exists
+let crispT=0;
+function flushCam(inFrame){if(camFlushRaf){cancelAnimationFrame(camFlushRaf);camFlushRaf=0;}const k=pendingCam;pendingCam=null;if(!k||!api)return;
+  const st={scrollX:k.x,scrollY:k.y,zoom:{value:k.z}};
+  // while the zoom is changing, stretch the pictures Excalidraw already has; redraw them sharp once it stops
+  if(Math.abs(k.z-api.getAppState().zoom.value)>1e-4){st.shouldCacheIgnoreZoom=true;clearTimeout(crispT);
+    crispT=setTimeout(()=>{if(api)api.updateScene({appState:{shouldCacheIgnoreZoom:false}});},180);}
+  const put=()=>api.updateScene({appState:st});
+  // apply it within this frame: otherwise React applies it later and momentum / wheel easing read the old position (stutter)
+  if(inFrame===true)ReactDOM.flushSync(put);else put();
+  window.__camAt=performance.now();}
 function setCam(c,now){const a=api.getAppState(),e=live(),k=clampCam(c,a.width,a.height,Math.max(botC(e),reach),rgtC(e));
-  pendingCam=k;if(now){flushCam();return;}if(!camFlushRaf)camFlushRaf=requestAnimationFrame(()=>{camFlushRaf=0;flushCam();});}
+  pendingCam=k;if(now){flushCam();return;}if(!camFlushRaf)camFlushRaf=requestAnimationFrame(()=>{camFlushRaf=0;flushCam(true);});}
 let camRes=null;   // resolves the move in progress, so anything waiting on it is never left hanging when a newer move takes over
 function camTo(c,ms){
   cancelAnimationFrame(camAnim);if(camRes){const r0=camRes;camRes=null;r0();}
@@ -10172,13 +10179,11 @@ function camZoomOn(x1,y1,x2,y2,ms){
   return camTo({z,x:vw/(2*z)-cx,y:vh*.42/z-cy},ms||650);
 }
 // Safety net for every native gesture (pinch, wheel, trackpad): after Excalidraw moves the view, pull it back inside the sheet.
-function enforce(st,els){
+function enforce(st){
   if(!api||!st||!st.width)return;
   const k=clampCam({x:st.scrollX,y:st.scrollY,z:st.zoom.value},st.width,st.height,Math.max(botC(),reach),rgtC());
   if((Math.abs(k.x-st.scrollX)>.01||Math.abs(k.y-st.scrollY)>.01||Math.abs(k.z-st.zoom.value)>1e-4)&&!fixRaf)
     fixRaf=requestAnimationFrame(()=>{fixRaf=0;if(api)setCam(camOf(api.getAppState()));});
-  if(els&&!els.some(e=>isPage(e)&&!e.isDeleted)&&!pgRaf)   // the sheet can't be erased
-    pgRaf=requestAnimationFrame(()=>{pgRaf=0;if(api)api.updateScene({elements:withPages(live())});});
 }
 function onPages(e){const a=api.getAppState(),r=$("surface").getBoundingClientRect(),x=(e.clientX-r.left)/a.zoom.value-a.scrollX,y=(e.clientY-r.top)/a.zoom.value-a.scrollY;return x>=0&&y>=0&&x<=SW&&y<=SHEET_H;}
 function specs(){const m=new Map();live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;}
@@ -11501,25 +11506,25 @@ function uiLoop(){
     uiRaf=requestAnimationFrame(f);};
   uiRaf=requestAnimationFrame(f);
 }
-// A soft glowing halo (blurred light, no fill) around what the tutor is talking about.
-const glow={svg:null,sh:[],on:false,
+// A thin amber outline around what the tutor is talking about, with only a faint tint so the writing stays fully readable.
+// (No blur filter: it had to be re-rendered on every frame of a scroll or zoom.)
+const glow={svg:null,g:null,sh:[],on:false,key:"",
   set(list){const svg=this.svg||(this.svg=$("tglow"));if(!svg)return;this.clear();
-    const mk=(filter,op)=>{const g=document.createElementNS(SVGNS,"g");g.setAttribute("class","gl");if(filter)g.setAttribute("filter","url(#"+filter+")");g.setAttribute("opacity",op);svg.appendChild(g);return g;};
-    const g1=mk(null,".32"),g2=mk("tgb1",".9");this.gs=[g1,g2];
+    const g=this.g=document.createElementNS(SVGNS,"g");svg.appendChild(g);
     list.forEach(o=>{let sh=[];try{sh=ptrShapes(o.sp,o.part);}catch(e){}
-      sh.forEach(q=>[g1,g2].forEach((g,gi)=>{
-        const n=document.createElementNS(SVGNS,q.k==="box"?"rect":"polyline");
-        if(q.k==="box"){n.setAttribute("fill",gi?"#FDE68A":"#FBBF24");}
-        else{n.setAttribute("fill","none");n.setAttribute("stroke",gi?"#FDE68A":"#FBBF24");n.setAttribute("stroke-linecap","round");n.setAttribute("stroke-linejoin","round");}
-        g.appendChild(n);this.sh.push({n,q,gi});}));});
+      sh.forEach(q=>{const n=document.createElementNS(SVGNS,q.k==="box"?"rect":"polyline"),at=(k,v)=>n.setAttribute(k,v);
+        if(q.k==="box"){at("fill","#FBBF24");at("fill-opacity",".08");at("stroke","#F59E0B");at("stroke-width","1.5");}
+        else{at("fill","none");at("stroke","#FBBF24");at("stroke-opacity",".35");at("stroke-linecap","round");at("stroke-linejoin","round");}
+        g.appendChild(n);this.sh.push({n,q});});});
     if(this.sh.length){svg.style.display="block";this.on=true;uiLoop();}},
-  clear(){const svg=this.svg||(this.svg=$("tglow"));if(this.gs)this.gs.forEach(g=>g.remove());this.gs=null;this.sh=[];this.on=false;if(svg)svg.style.display="none";},
+  clear(){const svg=this.svg||(this.svg=$("tglow"));if(this.g)this.g.remove();this.g=null;this.sh=[];this.on=false;this.key="";if(svg)svg.style.display="none";},
   draw(a,r,z){const svg=this.svg;if(!svg)return;
-    const cp="inset("+r.top+"px "+(innerWidth-r.right)+"px "+(innerHeight-r.bottom)+"px "+r.left+"px)";if(cp!==this.cp){this.cp=cp;svg.style.clipPath=cp;}
+    const key=[a.scrollX,a.scrollY,z,r.left,r.top,r.width,r.height].join();if(key===this.key)return;this.key=key;   // only when the view moved
+    svg.style.clipPath="inset("+r.top+"px "+(innerWidth-r.right)+"px "+(innerHeight-r.bottom)+"px "+r.left+"px)";
     const X=x=>r.left+(x+a.scrollX)*z,Y=y=>r.top+(y+a.scrollY)*z;
-    this.sh.forEach(({n,q,gi})=>{
-      if(q.k==="box"){const pd=(q.pd||8)*z+(gi?0:6);n.setAttribute("x",X(q.x1)-pd);n.setAttribute("y",Y(q.y1)-pd);n.setAttribute("width",(q.x2-q.x1)*z+2*pd);n.setAttribute("height",(q.y2-q.y1)*z+2*pd);n.setAttribute("rx",Math.min(14,10*z+4));}
-      else{n.setAttribute("points",q.pts.map(p=>X(p[0])+","+Y(p[1])).join(" "));n.setAttribute("stroke-width",((q.w||2)+(gi?8:16))*z);}});}
+    this.sh.forEach(({n,q})=>{
+      if(q.k==="box"){const pd=Math.max(3,(q.pd||8)*z*.7);n.setAttribute("x",X(q.x1)-pd);n.setAttribute("y",Y(q.y1)-pd);n.setAttribute("width",(q.x2-q.x1)*z+2*pd);n.setAttribute("height",(q.y2-q.y1)*z+2*pd);n.setAttribute("rx",Math.min(8,6*z+2));}
+      else{n.setAttribute("points",q.pts.map(p=>X(p[0])+","+Y(p[1])).join(" "));n.setAttribute("stroke-width",(q.w||2)*z+5);}});}
 };
 // Path the pointer should TRACE once it has arrived, in scene coordinates: it follows a stroke, sweeps along a word/term like a finger
 // underlining it, runs down a table column or around a small shape, instead of just landing in the middle and sitting there.
@@ -12482,12 +12487,12 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
         ign.add(e.pointerId);if(cv(e))e.stopPropagation();return;}}
     pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(pts.size>=2){pan=null;e.stopPropagation();
-      if(pts.size===2&&api){const q=[...pts.values()],a=api.getAppState(),r=sf.getBoundingClientRect(),mx=(q[0].x+q[1].x)/2,my=(q[0].y+q[1].y)/2;
-        pinch={d:Math.hypot(q[0].x-q[1].x,q[0].y-q[1].y)||1,z:a.zoom.value,sx:(mx-r.left)/a.zoom.value-a.scrollX,sy:(my-r.top)/a.zoom.value-a.scrollY};}
+      if(pts.size===2&&api){const q=[...pts.values()],c=camOf(api.getAppState()),r=sf.getBoundingClientRect(),mx=(q[0].x+q[1].x)/2,my=(q[0].y+q[1].y)/2;
+        pinch={d:Math.hypot(q[0].x-q[1].x,q[0].y-q[1].y)||1,z:c.z,sx:(mx-r.left)/c.z-c.x,sy:(my-r.top)/c.z-c.y};}
       return;}
     if(api&&tools&&e.target.tagName==="CANVAS"&&!onPages(e)){e.stopPropagation();return;}
     if(tools||!api||e.target.tagName!=="CANVAS")return;
-    const a=api.getAppState();pan={id:e.pointerId,x:e.clientX,y:e.clientY,sx:a.scrollX,sy:a.scrollY,lx:e.clientX,ly:e.clientY,lt:performance.now(),vx:0,vy:0};e.stopPropagation();},true);
+    const c=camOf(api.getAppState());pan={id:e.pointerId,x:e.clientX,y:e.clientY,sx:c.x,sy:c.y,lx:e.clientX,ly:e.clientY,lt:performance.now(),vx:0,vy:0};e.stopPropagation();},true);
   sf.addEventListener("pointermove",e=>{
     if(ign.has(e.pointerId)){e.stopPropagation();return;}
     if(mode==="auto"&&isPen(e)&&!penId){const b=(e.buttons&32)===32;if(b!==barrel){barrel=b;ensureTool();}}   // eraser end / side button picked up while hovering
@@ -12498,7 +12503,7 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
       e.stopPropagation();return;}
     if(pts.size>1){e.stopPropagation();return;}
     if(!pan||e.pointerId!==pan.id||!api)return;
-    const a=api.getAppState(),z=a.zoom.value,now=performance.now(),dt=now-pan.lt;
+    const z=camOf(api.getAppState()).z,now=performance.now(),dt=now-pan.lt;
     setCam({x:pan.sx+(e.clientX-pan.x)/z,y:pan.sy+(e.clientY-pan.y)/z,z});
     if(dt>0){pan.vx=pan.vx*.5+((e.clientX-pan.lx)/z/dt)*.5;pan.vy=pan.vy*.5+((e.clientY-pan.ly)/z/dt)*.5;}
     pan.lx=e.clientX;pan.ly=e.clientY;pan.lt=now;e.stopPropagation();},true);
@@ -12507,11 +12512,19 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
     if(mode==="auto"&&isPen(e)){if(penId===e.pointerId){penId=0;barrel=false;penUpAt=performance.now();setTimeout(ensureTool,0);}return;}
     pts.delete(e.pointerId);const p=pan;pan=null;
     if(pinch){if(pts.size<2){pinch=null;
-      if(pts.size===1&&!tools&&api){const id=[...pts.keys()][0],v=pts.get(id),a=api.getAppState();   // one finger left: carry on panning with it
-        pan={id,x:v.x,y:v.y,sx:a.scrollX,sy:a.scrollY,lx:v.x,ly:v.y,lt:performance.now(),vx:0,vy:0};}}
+      if(pts.size===1&&!tools&&api){const id=[...pts.keys()][0],v=pts.get(id),c=camOf(api.getAppState());   // one finger left: carry on panning with it
+        pan={id,x:v.x,y:v.y,sx:c.x,sy:c.y,lx:v.x,ly:v.y,lt:performance.now(),vx:0,vy:0};}}
       return;}
     if(p&&e.type==="pointerup"&&api&&performance.now()-p.lt<90&&(Math.abs(p.vx)>.03||Math.abs(p.vy)>.03))glide(p.vx,p.vy);};
   window.addEventListener("pointerup",end,true);window.addEventListener("pointercancel",end,true);
+  // Safari also sends "gesture" events for a pinch, and Excalidraw zoomed on those too, fighting the zoom above.
+  // They stop here. A Mac trackpad pinch (no fingers on screen) is zoomed by us.
+  let gz=0;
+  ["gesturestart","gesturechange","gestureend"].forEach(t=>window.addEventListener(t,e=>{e.preventDefault();e.stopImmediatePropagation();
+    if(t==="gestureend"||!api||pts.size){gz=0;return;}
+    const a=api.getAppState(),c=camOf(a);if(t==="gesturestart"){stopMotion();gz=c.z;return;}
+    if(!gz)return;const r=sf.getBoundingClientRect(),px=(e.clientX||r.left+r.width/2)-r.left,py=(e.clientY||r.top+r.height/2)-r.top,z=zClamp(a.width,gz*e.scale);
+    setCam({z,x:px/z-(px/c.z-c.x),y:py/z-(py/c.z-c.y)});},{capture:true,passive:false}));
   window.addEventListener("blur",()=>{pts.clear();ign.clear();pan=pinch=null;penId=0;barrel=false;});
 })();
 // Full screen button (beside Exit Lesson): drives the page's own full-screen toggle, so it behaves exactly like it.
@@ -12616,11 +12629,11 @@ $("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new 
   api.updateScene({elements:live().concat(el),commitToHistory:true});};im.src=r.result;};r.readAsDataURL(f);e.target.value="";};
 
 /* ============ 7. SELECTION PANEL ============ */
-let _oc={els:null,sx:0,sy:0,z:0,sel:""};
-function onChange(els,st){enforce(st,els);
+let _oc={els:null,sx:0,sy:0,z:0,ci:false,sel:""};
+function onChange(els,st){enforce(st);
   const selKey=st&&st.selectedElementIds?Object.keys(st.selectedElementIds).filter(k=>st.selectedElementIds[k]).join(","):"";
-  const camOnly=st&&_oc.els===els&&selKey===_oc.sel&&(st.scrollX!==_oc.sx||st.scrollY!==_oc.sy||(st.zoom&&st.zoom.value!==_oc.z));
-  if(st){_oc={els,sx:st.scrollX,sy:st.scrollY,z:st.zoom&&st.zoom.value,sel:selKey};}
+  const camOnly=st&&_oc.els===els&&selKey===_oc.sel&&(st.scrollX!==_oc.sx||st.scrollY!==_oc.sy||(st.zoom&&st.zoom.value!==_oc.z)||!!st.shouldCacheIgnoreZoom!==_oc.ci);
+  if(st){_oc={els,sx:st.scrollX,sy:st.scrollY,z:st.zoom&&st.zoom.value,ci:!!st.shouldCacheIgnoreZoom,sel:selKey};}
   if(camOnly)return;   // only the view moved: nothing to save and the selection panel is unchanged
   schedule();if(mode==="auto"&&!penId&&st&&!st.newElement&&!st.editingElement)ensureTool();const s=selectionContext()[0],p=$("sel");
   if(!s||!s.kind){p.style.display="none";return;}p.style.display="block";
