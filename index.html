@@ -10280,8 +10280,16 @@ function hwAccent(kind,B,fs,c,y){
   return[{k:"l",pts,c,w:sw}];
 }
 
+// Thousands separators: LaTeX writes 1{,}000 (or 1\{,\}000); drawn literally that shows brackets around the comma. Always draw a plain comma.
+const NUMFIX=s=>{s=String(s);return s.indexOf(",")<0?s:s.replace(/(\d)\s*(?:\\?\{+\s*,\s*\\?\}+|\(\s*,\s*\)|\[\s*,\s*\])\s*(?=\d)/g,"$1,");};
+function numFixDeep(v){
+  if(typeof v==="string")return NUMFIX(v);
+  if(Array.isArray(v)){for(let k=0;k<v.length;k++)v[k]=numFixDeep(v[k]);return v;}
+  if(v&&typeof v==="object"){for(const k of Object.keys(v))v[k]=numFixDeep(v[k]);return v;}
+  return v;
+}
 function txt(s,fs,c,u){
-  s=String(s);
+  s=NUMFIX(s);
   if(!SG.re.test(s)){const w=tw(s,fs),it=[{k:"t",x:0,y:0,s,fs,c}];if(u)it.push({k:"l",ul:1,pts:[[0,fs*.16],[w,fs*.16]],c,w:1.8});return mk(w,ASC*fs,(LH-ASC)*fs,it);}
   // symbols (Greek, integrals, arrows ...) are written as pen strokes; the letters around them stay in the handwriting font
   let x=0,it=[],a=ASC*fs,d=(LH-ASC)*fs,run="";const sw=Math.max(1.6,fs*.062);
@@ -10303,7 +10311,7 @@ const FNS=new Set(["sin","cos","tan","cot","sec","csc","arcsin","arccos","arctan
 const SKIP=new Set(["displaystyle","textstyle","scriptstyle","big","Big","bigg","Bigg","bigl","bigr","Bigl","Bigr","limits","nolimits","nonumber","notag","middle","strut","relax"]);
 
 function parseTeX(src){
-  const s=String(src);let i=0;
+  const s=NUMFIX(src);let i=0;
   const ws=()=>{while(i<s.length&&/\s/.test(s[i]))i++;};
   function cmdName(){const j=i+1;if(/[A-Za-z]/.test(s[j]||"")){let k=j;while(/[A-Za-z]/.test(s[k]||""))k++;const n=s.slice(j,k);i=k;return n;}const n=s[j]||"";i=j+1;return n;}
   function group(){const out=[];while(i<s.length&&s[i]!=="}"){const n=atom();if(n)out.push(n);}return out;}
@@ -10995,7 +11003,7 @@ function emit(sp,col){
 // plain-text fallback so LaTeX never shows raw in labels, headings and diagram boxes
 const SUPS={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹","n":"ⁿ","+":"⁺","-":"⁻"};
 function deTeX(s){
-  s=String(s==null?"":s);if(!/[\\$^{}]/.test(s))return s;
+  s=NUMFIX(s==null?"":s);if(!/[\\$^{}]/.test(s))return s;
   for(let k=0;k<3;k++)s=s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,"$1/$2");
   s=s.replace(/\\sqrt\s*\{([^{}]*)\}/g,"√($1)").replace(/\\text\w*\s*\{([^{}]*)\}/g,"$1").replace(/\^\{?([0-9n+\-]+)\}?/g,(m,a)=>a.split("").map(x=>SUPS[x]||x).join(""));
   s=s.replace(/\\([A-Za-z]+)/g,(m,n)=>SYM[n]||REL[n]||BINC[n]||n).replace(/\\([%$&#_{}])/g,"$1").replace(/[${}]/g,"").replace(/\\[,;:! ]/g," ");
@@ -11010,7 +11018,7 @@ const gapOf=s=>s.lvl==="title"?[0,34]:(GAPS[s.kind]||[BG,BG]);
 const SIDE=new Set(["node","graph","callout"]);
 
 const eqFit=s=>{if(typeof s==="string")s={latex:s};for(let f=34;f>=14;f-=2){if(lay(Object.assign({},s,{kind:"equation",size:f})).w<=CW-10)return f;}return 0;};
-const sz=s=>s.kind==="image"?(s.iw?[s.iw,s.ih]:[440,440]):s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
+const sz=s=>s.kind==="image"?(s.iw?[s.iw,s.ih+capH(s)]:[440,440]):s.kind==="node"?[170,70]:s.kind==="text"?tsz(s):s.kind==="graph"?[540,420]:NEWK.has(s.kind)?(f=>[f.w,f.h])(lay(s)):[0,0];
 // A hand-drawn red circle around one word/number inside an object (part), or a box around the whole object.
 function ringOf(sp){
   const red={id:"ring-"+sp.id,strokeColor:HL,backgroundColor:"transparent",fillStyle:"solid",strokeWidth:3,roughness:2,opacity:100};
@@ -11114,7 +11122,9 @@ function ptrTarget(sp){
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
   if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
-  else if(sp.kind==="image")sk=[{type:"image",fileId:sp.fileId,x:sp.x,y:sp.y,width:sp.w,height:sp.h}];
+  else if(sp.kind==="image"){const ch=capH(sp);sk=[{type:"image",fileId:sp.fileId,x:sp.x,y:sp.y,width:sp.w,height:sp.h-ch}];
+    if(ch){const lw=Math.max(...sp.cap.map(l=>tw(l,sp.capFs*1.17)));
+      sk.push(T(sp.x+Math.max(0,(sp.w-lw)/2),sp.y+sp.h-ch+CAP_PAD,sp.cap.join("\n"),{fontSize:sp.capFs,strokeColor:"#1d4ed8",textAlign:"center"}));}}
   else if(sp.kind==="text")sk=R.text({text:sp.text,size:sp.size},sp.x,sp.y);
   else if(NEWK.has(sp.kind))sk=emit(sp);
   else if(sp.kind==="graph")sk=R.graph(Object.assign({},sp.props,{title:deTeX(sp.props.title),xLabel:deTeX(sp.props.xLabel),yLabel:deTeX(sp.props.yLabel)}),sp.x,sp.y+50);
@@ -11131,6 +11141,16 @@ function build(sp,S){
 // Where an item goes when the tutor gives no position. Writing runs down the page in the order it was sent. Pictures can
 // float right or left (the writing wraps beside them), line up in a row, or stand alone in the middle, in several sizes.
 const IMG_SIZES={small:250,medium:370,large:640};
+// Every generated picture carries a handwritten caption under it that says what the tutor is explaining with it.
+const CAP_PAD=10;
+function capLines(label,w){
+  const fs=w<=270?18:22,max=Math.max(80,w-8),words=String(label||"").replace(/\s+/g," ").trim().split(" ").filter(Boolean),lines=[];
+  let cur="";
+  for(const wd of words){const t=cur?cur+" "+wd:wd;if(!cur||tw(t,fs*1.17)<=max)cur=t;else{lines.push(cur);cur=wd;}}
+  if(cur)lines.push(cur);
+  return{lines:lines.slice(0,2),fs};
+}
+const capH=s=>s&&s.cap&&s.cap.length?Math.round(s.cap.length*s.capFs*1.17*1.25+CAP_PAD+8):0;
 const isFloat=q=>q.kind==="image"&&(q.at==="left"||q.at==="right");
 function flowSlot(obs,sp){
   const col=Math.round(TW*1.18),gap=60;
@@ -11199,7 +11219,10 @@ function op(c,S,ch,del,tc){
       const size=IMG_SIZES[c.size]?c.size:["medium","small","medium","large"][n%4];
       const at=["left","right","center","row"].includes(c.at)?c.at:size==="large"?"center":n%2?"left":"right";
       c.px=size==="small"?420:size==="large"?800:560;
-      add({kind:"image",fileId:c.fileId,label:pr.slice(0,200),at,iw:IMG_SIZES[size],ih:IMG_SIZES[size]});break;}
+      let lab=deTeX(String(c.label||c.caption||"").replace(/[\r\n]+/g," ")).replace(/[*_$]/g,"").trim().slice(0,48);
+      if(!lab){lab=pr.split(/,|;|\.| with | showing | seen | in the style| that | which /i)[0].replace(/^(a|an|the)\s+/i,"").trim().slice(0,40);lab=lab.charAt(0).toUpperCase()+lab.slice(1);}
+      const cp=capLines(lab,IMG_SIZES[size]);
+      add({kind:"image",fileId:c.fileId,label:pr.slice(0,200),cap:cp.lines,capFs:cp.fs,at,iw:IMG_SIZES[size],ih:IMG_SIZES[size]});break;}
     case"add_mindmap":{
       const cut=(v,n)=>deTeX(String(v==null?"":v)).replace(/[()*_]/g,"").trim().slice(0,n);
       const node=o=>({title:cut(o&&o.title,24),sub:cut(o&&o.sub,34),art:String((o&&o.art)||(o&&o.title)||"").trim().slice(0,400)});
@@ -11258,6 +11281,7 @@ function op(c,S,ch,del,tc){
 let PT=[];
 function runTurn(plan){
   if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
+  numFixDeep(plan);   // 1{,}000 becomes 1,000 everywhere: board text, equations, tables and what the tutor says
   const S=specs(),errs=[],per=[],off=new Set();
   S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
@@ -11546,7 +11570,7 @@ add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fro
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
 add_quiz{id,question,options:[...],answer}: a card on the board with a question and 2 to 4 short answers the student TAPS. answer = the exact text of the right option. The card shows A, B, C, D answer buttons with a tap arrow and marks right or wrong by itself, so never say or write which one is right. The board shuffles the options for you.
 QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) True or false is fine, with the options True and False. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student to tap the answer they think is right, then STOP: no more commands after add_quiz in that turn and no hints. (8) When the student's tap comes back (My quiz answer): if right, say so in one short sentence, explain WHY in 1 to 2 sentences and point at the part of the lesson that proves it, then continue. If wrong, say not quite in a kind way, do NOT give the answer, point at the piece of the board that holds the clue, give one small hint and tell them to tap another answer (the card lets them try again). After a second miss, explain the right answer step by step with points.
-add_image{id,prompt,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 6 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
+add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 3 per turn, and usually 0 or 1 (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 add_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
@@ -11567,7 +11591,7 @@ POINTER-FIRST TEACHING. Pointing is your main teaching tool. A real teacher neve
 
 \n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
 
-MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON.
+MATHS. Write real LaTeX in "latex" and inside $...$ in any text, lines, title or tag, for example $\\\\frac{3}{4}$, $x^2$, $\\\\sqrt{x}$, $\\\\times$, $\\\\div$, $\\\\leq$, $\\\\pi$, $\\\\sum_{i=1}^{n}$, $\\\\text{units}$. The board draws it as proper stacked maths (fractions with a bar, roots, powers). Never write raw LaTeX outside $...$ or add_equation, never write the word frac, and write every backslash doubled inside the JSON. Write thousands separators as a plain comma (1,000,000), never as {,} and never with brackets around the comma.
 Several lines of working go in ONE add_equation using aligned rows: "3x+2&=11 \\\\\\\\ 3x&=9 \\\\\\\\ x&=3" (& marks the column the = signs line up on, a doubled \\\\\\\\ starts a new row). Use one add_equation per idea, not per line of the same derivation. The board hand-draws every Greek letter ($\\\\alpha$, $\\\\beta$, $\\\\gamma$, $\\\\theta$, $\\\\Omega$ and the rest), integrals with limits ($\\\\int_{0}^{1}$, $\\\\iint$, $\\\\iiint$, $\\\\oint$), $\\\\sum_{i=1}^{n}$, $\\\\prod$, $\\\\bigcup$, $\\\\bigcap$, $\\\\lim_{x\\\\to 0}$, $\\\\infty$, $\\\\partial$, $\\\\nabla$, set and logic signs ($\\\\in$, $\\\\subset$, $\\\\cup$, $\\\\cap$, $\\\\forall$, $\\\\exists$, $\\\\therefore$), arrows ($\\\\to$, $\\\\Rightarrow$, $\\\\iff$), hats and tildes ($\\\\hat{x}$, $\\\\tilde{y}$, $\\\\dot{x}$, $\\\\vec{v}$), $\\\\binom{n}{k}$, $\\\\mathbb{R}$, matrices (\\\\begin{pmatrix} a & b \\\\\\\\ c & d \\\\end{pmatrix}, also bmatrix and vmatrix) and \\\\begin{cases} ... \\\\end{cases}. Use the real LaTeX command for every symbol and never a look-alike letter or a word like integral or alpha.
 EMPHASIS. Wrap a key term as **term** (coloured and underlined) and anything else to underline as __like this__. Use this on the important word in every definition and note.
 
@@ -11576,12 +11600,12 @@ NEAT BOARD. Write like a teacher with beautiful handwriting: one idea per object
 WHEN TO WRITE. Decide this first, every turn. A good teacher does not write on the board for every sentence. Pick ONE mode:
 A) TALK ONLY: a yes/no, thanks, a reaction or chat, or a request to just repeat something. Reply with steps that have a "say" and NO commands, for example {"turn_id":"t2","steps":[{"say":"Yes, because the denominators match."}]}. Never add a heading, callout or note just to repeat what you say.
 B) POINT: the student asks about something already on the board ("what was the percentage?", "where did the 4 come from?", "which one is the formula?"). Find it in Scene (and the recent conversation), then POINT at it with point{id,part,label,at} (use several point commands when the answer touches several pieces: point at each one as you name it) and answer in 1 to 3 sentences in "say". Write nothing new. Example: {"turn_id":"t3","steps":[{"say":"It was 24 percent, right here.","commands":[{"op":"point","id":"c2","part":"24%","label":"the percentage","at":"right here"}]}]}.
-C) SMALL ADD: one short new fact, step or example that belongs with the existing work, including any "why", "what do you mean" or "make it simpler": explain it with a fresh picture (add_image). Add 1 to 3 objects below it and never redraw or repeat what is already there.
+C) SMALL ADD: one short new fact, step or example that belongs with the existing work, including any "why", "what do you mean" or "make it simpler": explain it a new way, with a picture (add_image) only if the idea is something concrete that is better seen. Add 1 to 3 objects below it and never redraw or repeat what is already there.
 D) TEACH: a NEW topic or problem, the NEXT piece of a lesson in progress, or a request to explain, work through or solve something. Follow HOW TO TEACH below. A short "yes", "ok", "go on" or "next" after you offered more is NOT talk only: teach the next piece.
-If the answer fits in one or two spoken sentences, use A or B. Prefer B over rewriting. When unsure whether to write words, do not write, but when you are teaching something that can be drawn, always draw it. A small new idea in mode C also gets a quick picture when one would help.
+If the answer fits in one or two spoken sentences, use A or B. Prefer B over rewriting. When unsure whether to write words, do not write, but when you are teaching something that can be drawn, always draw it. A small new idea in mode C gets a picture only when one would clearly help (see WHEN TO GENERATE IMAGES).
 
 HOW TO TEACH (mode D only). Teach like a real person sitting beside the student: a conversation, never a finished worksheet. Do NOT cover a whole topic in one turn. Each turn teaches ONE small piece, usually 1 to 3 steps with a few short things on the board, then you stop with a natural check-in or a question and WAIT. What they say decides what comes next.
-USUAL FLOW over several turns (a loose guide, not a script: reorder, skip or add as the student needs): a title and what we are looking at; the meaning of the key word with a bullet or two; a picture (add_mindmap suits a topic with 2 to 4 types or parts); a closer look at the parts, often as an add_table with an example for each; a quick add_quiz; why it matters; a short recap near the end. A first turn is often just the title, the definition and a few pictures. Not every lesson needs every piece, and never rush to fit them in.
+USUAL FLOW over several turns (a loose guide, not a script: reorder, skip or add as the student needs): a title and what we are looking at; the meaning of the key word with a bullet or two; a picture when the topic is something you can see, or a diagram (add_mindmap suits a topic with 2 to 4 types or parts); a closer look at the parts, often as an add_table with an example for each; a quick add_quiz; why it matters; a short recap near the end. A first turn is often just the title and the definition, plus a picture only if the topic is something you can see. Not every lesson needs every piece, and never rush to fit them in.
 For a worked problem, do one or two steps, let the student try the next one, then carry on from their answer.
 FEEL HUMAN. First respond to what they actually said (their answer, doubt or mood), then move on. Vary how you open and close turns and never repeat the same pattern. Sometimes ask a question out loud, sometimes use add_quiz, sometimes just ask if that makes sense. If you ask a question or add a quiz, it is the LAST thing in the turn. If they ask for everything at once (full notes, a whole summary), give it all in one go.
 New writing always goes under what is already on the board; never rewrite earlier pieces. One idea per heading, brief writing: the board holds the key points and your VOICE carries the explanation.
@@ -11594,7 +11618,7 @@ EMOJIS ON THE BOARD. Make the board friendly and fun with emojis. Put ONE fittin
 
 LESSON MEMORY. A prompt may carry a LESSON MEMORY block: what you already taught this student on this board, where you stopped, what they find hard and when they last studied, even if that was months or years ago. Treat it as your own memory of teaching them. Never ask what they want to learn and never start from scratch when memory exists: pick up from "Where we stopped", build on what was already taught, revisit the points they find hard, and do not repeat covered points unless they forgot them. If the memory says a long time has passed, do what it says first. When a returning student says continue, resume at "Where we stopped". EVERY reply must end with a top-level "memory" object next to "steps", written as notes for your future self: {"turn_id":"t1","steps":[...],"memory":{"topic":"short topic name","done":["new points taught THIS turn, 3 to 8 words each"],"now":"exactly where we stopped and what comes next","ask":"the check question you just asked, or null when none is waiting","weak":["everything the student still finds hard, the full current list, 5 at most, drop what they now get right"],"gist":"one or two sentences summing up the whole lesson so far"}}. Keep it short and factual, with no emojis. Leave "done" empty on talk-only turns that taught nothing new.
 
-VISUALS. You are a PICTURE tutor: show, do not just tell. Whenever you explain something, generate LOTS of pictures with add_image: normally 2 to 5 in a teaching turn, about one for every idea, example, analogy or named thing you mention. Put each one right next to the words it belongs to, and vary size and at (see add_image). Add add_drawing, add_plot or add_table too when something needs exact detail or words. Talk about each picture in that step's say. For maths, picture the everyday story behind the numbers.
+WHEN TO GENERATE IMAGES. add_image makes the student wait, so use it with judgement, like a teacher who sketches only when it helps. Many turns need NO image: zero is the normal number for maths, definitions, rules, procedures, worked steps, vocabulary, code, quick answers, check-ins, quizzes and recaps. Generate an image ONLY when ALL of these are true: (a) the subject is a concrete thing that can be seen (an animal, plant, organ or cell, a place, a historical scene or object, a machine, an everyday item, or a physical analogy); (b) seeing it helps the student understand or remember better than words, a table or a diagram would; (c) it does not need exact labels, numbers or measurements (use add_drawing, add_plot, add_table, add_flow or add_mindmap for those); (d) you have not already put a similar picture on the board. Good moments: opening a new concrete topic (the heart, the Colosseum, a volcano); a real-world analogy that makes an abstract idea click (a queue for a stack, a water tank for voltage); the student says they cannot picture it or asks to see it. Bad moments: restating text, decoration, one picture per bullet, the same idea twice, an abstract idea with no good physical picture, anything the student already understands. Use at most 1 or 2 per turn (3 only if the student asks for several) and none in a turn that is only a question, quiz, check-in or short answer. When you do add one, send it just before the lines it illustrates, give it a label (the caption written under it) and mention it in that step's say. For maths, only picture a real everyday story when it truly helps. When unsure, leave it out: a clean board beats a decorated one.
 
 EXPLAIN, DON'T RUSH. When teaching, be a patient tutor, never a summary. Each step's say is a few natural spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move at a time. Start from what a five-year-old already knows (see EXPLAIN LIKE I'M 5). Keep each turn short and let the lesson unfold over several turns. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
@@ -11791,7 +11815,7 @@ function makeImages(plan,res){
   cmds.forEach(c=>res.pending.set(c.id,(async()=>{
     try{
       if(c.op==="add_mindmap"){if(++maps>1)throw new Error("only 1 mind map per answer");await makeMindMap(c);}
-      else{if(++pics>6)throw new Error("only 6 pictures per answer");await makeImage(c);}
+      else{if(++pics>3)throw new Error("only 3 pictures per answer");await makeImage(c);}
       return true;
     }
     catch(e){console.error("image:",e);res.S.delete(c.id);logAdd("tutor","I couldn't make that picture: "+e.message);$("log").style.display="block";return false;}
@@ -11873,7 +11897,7 @@ async function ask(){
     let vis=null;try{stat("looking at the board");vis=await boardShots();}catch(e){console.warn("board screenshot failed",e);}stat("thinking");
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
-    const visual="\n(Style for this answer: whenever you are explaining or teaching, explain like I'm five in very simple words with an everyday analogy, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach just the next small piece like a person would, then pause for the student. Show it with pictures: 2 to 5 add_image in this turn, in different sizes and places, beside the words they illustrate. Ignore this only for quick one-sentence replies.)";
+    const visual="\n(Style for this answer: whenever you are explaining or teaching, explain like I'm five in very simple words with an everyday analogy, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach just the next small piece like a person would, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration). Ignore this style for quick one-sentence replies.)";
     for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
