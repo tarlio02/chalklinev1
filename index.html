@@ -9855,6 +9855,20 @@ function logAdd(w,t){LOG.push([w,t]);$("log").innerHTML=LOG.map(m=>"<p><b>"+(m[0
 let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null, pendingNav=null;
 /* ===== Study-plan lessons: a board can be linked to one lesson of a plan (objectives + the student's own material) ===== */
 let lessonLink=null,lessonSrc=null;
+let epoch=0;   // bumped every time another lesson/board opens: anything started under an older epoch must stop touching the page
+function resetTutorSession(){
+  epoch++;
+  try{stopVoice();}catch(e){}
+  try{blockedText="";}catch(e){}
+  try{const t=$("saytxt");if(t)t.textContent="";}catch(e){}
+  try{LOG.length=0;const l=$("log");if(l){l.innerHTML="";l.style.display="none";}}catch(e){}
+  try{hideResume();}catch(e){}
+  try{lastPlan=null;autoNext=false;viaAuto=false;}catch(e){}
+  busy=false;try{$("send").disabled=false;$("q").value="";}catch(e){}
+  try{glow.clear();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
+  try{setBtn();}catch(e){}
+  try{stat("idle");}catch(e){}
+}
 const PK=(t,id)=>"chalkline:"+t+":"+sub+":"+id;
 function ovGet(k){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>{try{const q=r.result.transaction("kv","readonly").objectStore("kv").get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>res(null);}catch(e){res(null);}};r.onerror=()=>res(null);}catch(e){res(null);}});}
 async function rdKey(k){const v=localStorage.getItem(k);return v!==null?v:await ovGet(k);}
@@ -11551,6 +11565,7 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,tp:[],tr:null,mv:fal
     el.style.transition="opacity .25s";el.style.opacity="0";clearTimeout(this.ht);this.ht=setTimeout(()=>{if(!this.on)el.style.display="none";},280);}};
 async function playTurn(plan,res){glow.clear();try{await playTurn0(plan,res);}finally{pen.hide();setTimeout(()=>ptr.hide(),2200);}}
 async function playTurn0(plan,res){
+  const ep=epoch,us=o=>{if(ep===epoch)api.updateScene(o);};
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
@@ -11559,7 +11574,7 @@ async function playTurn0(plan,res){
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];const lastSpec=new Map(before);
   let camSaved=null;   // the view before the camera zoomed in on something being pointed at, so it can zoom back out afterwards
   
-  for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
+  for(let i=0;i<plan.steps.length;i++){if(ep!==epoch)return;const p=res.per[i];
     const waits=res.pending?[...p.changed].filter(x=>res.pending.has(x)):[];
     if(waits.length){stat("drawing a picture");const ok=await Promise.all(waits.map(x=>res.pending.get(x)));
       waits.forEach((x,k)=>{if(!ok[k]){p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);}});stat("idle");}
@@ -11584,18 +11599,18 @@ async function playTurn0(plan,res){
     p.changed.forEach(x=>{if(res.S.has(x)){shown.add(x);if(p.snap&&p.snap.has(x))lastSpec.set(x,p.snap.get(x));}});
     const reveal=(async()=>{ if(pts.length){await sleep(520);await pointAt(pts[0]);
         if(camSaved&&nw.length){const cs=camSaved;camSaved=null;await camTo(cs,500);try{focus(nw.filter(e=>!isRingEl(e)));}catch(e){}}}   // new writing is never left off screen
-      api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
+      us({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
       for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;if(isQuick(e)&&k<nw.length-1)continue;
         if(typed(e)){const full=e.text,ch=Math.max(1,Math.round(full.length/60));
-          for(let n=ch;n<full.length;n+=ch){api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});pen.at(e.x+e.width*n/full.length,e.y+e.height*.8);await sleep(cd*ch);}
+          for(let n=ch;n<full.length;n+=ch){us({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});pen.at(e.x+e.width*n/full.length,e.y+e.height*.8);await sleep(cd*ch);}
           pen.at(e.x+e.width,e.y+e.height*.8);}
         else{const ck=e.customData&&e.customData.chalk,kd=ck&&ck.kind,mode=isRingEl(e)?"ring":(kd==="graph"||kd==="node"||kd==="edge")?"slow":"fast";
-          did=isQuick(e)?false:await drawEl(e,pe=>api.updateScene({elements:keep().concat(prior,nw.slice(0,k),[pe]),commitToHistory:false}),mode);
+          did=isQuick(e)?false:await drawEl(e,pe=>us({elements:keep().concat(prior,nw.slice(0,k),[pe]),commitToHistory:false}),mode);
           if(!did)pen.at(e.x+e.width/2,e.y+e.height/2);}
-        api.updateScene({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
+        us({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
     })();
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,""),sT0=performance.now(),sEst=Math.max(2500,sayTxt.length*68);let talkDone=false;
     // how far the tutor has got through this step's speech (0..1): the real audio when the voice is on, otherwise a time estimate
@@ -11617,9 +11632,10 @@ async function playTurn0(plan,res){
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
       for(let j=0;j<autoPts.length;j++){const isQz=autoPts[j].sp.kind==="quiz";if(talkDone&&!isQz)break;await sleep(j?500:200);if(talkDone&&!isQz)break;await pointAt(autoPts[j]);}})();
     const talk=say(plan.steps[i].say).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
-    await Promise.all([reveal,more,auto,talk]);if(plan.steps[i].say)await sleep(650);
+    await Promise.all([reveal,more,auto,talk]);if(ep!==epoch)return;if(plan.steps[i].say)await sleep(650);
     {const nxP=res.per[i+1];if(camSaved&&!(nxP&&nxP.ptrs&&nxP.ptrs.length)){const cs=camSaved;camSaved=null;await camTo(cs,600);}}}
-  if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
+  if(ep!==epoch)return;
+  if(aff.size)us({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
   reach=0;
 }
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
@@ -12033,18 +12049,20 @@ async function boardShots(){
 }
 let autoNext=false,viaAuto=false;
 async function ask(){
+  const ep=epoch;
   const q=$("q").value.trim();if(!q||busy||!api)return;hideResume();busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
-    const hist=((mem&&mem.log.length)?mem.log.slice(-8):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
-    await FONT_READY;const lc=await lessonCtx();
-    let vis=null;try{stat("looking at the board");vis=await boardShots();}catch(e){console.warn("board screenshot failed",e);}stat("thinking");
+    const hist=((mem&&mem.log.length)?mem.log.slice(-10):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
+    await FONT_READY;const lc=await lessonCtx();if(ep!==epoch)return;
+    let vis=null;try{stat("looking at the board");vis=await boardShots();}catch(e){console.warn("board screenshot failed",e);}if(ep!==epoch)return;stat("thinking");
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");}
+    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
+    if(ep!==epoch)return;
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
-    try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));}catch(e){console.warn("memory",e);}
+    try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));memFallback(plan);}catch(e){console.warn("memory",e);}
     if(lessonLink){const st={};
       if(plan.subtopics&&typeof plan.subtopics==="object"){st.subtopics=plan.subtopics;st.outlined=true;}
       if(typeof plan.taughtUpTo==="number"&&plan.checking){const tn=Object.assign({},(planLesson(lessonLink.planId,lessonLink.lessonId)||{lesson:{}}).lesson.taughtN||{});tn[plan.checking]=plan.taughtUpTo;st.taughtN=tn;}
@@ -12054,17 +12072,20 @@ async function ask(){
     makeImages(plan,res);
     await playTurn(plan,res);
     await Promise.all([...res.pending.values()]);
+    if(ep!==epoch)return;
     saveNow();
     if(plan.advance&&lessonLink&&!viaAuto)autoNext=true;
-  }catch(e){console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
+  }catch(e){if(ep!==epoch)return;console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
+  if(ep!==epoch)return;
   busy=false;$("send").disabled=false;stat("idle");
   if(autoNext){autoNext=false;const c2=await lessonCtx();
     if(c2&&(c2.les.objectives||[]).some(x=>!(c2.les.covered||[]).includes(x.id))){viaAuto=true;$("q").value="Continue: teach the next uncovered objective now.";try{await ask();}finally{viaAuto=false;}}}
 }
 let greeted=false,me="";
 async function greet(){
+  const ep=epoch;
   const hr=new Date().getHours(),tod=hr<12?"morning":hr<18?"afternoon":"evening";let txt="";
-  stat("thinking");try{txt=await callLLM("You are Chalkline, a warm AI tutor on a shared whiteboard. Reply with one or two short spoken sentences, plain text only.","The student"+(me?" "+me:"")+" just walked into the classroom"+(course?" for "+course:"")+". It is "+tod+". Greet them by name and ask what they would like to learn.",200);}catch(e){}stat("idle");
+  stat("thinking");try{txt=await callLLM("You are Chalkline, a warm AI tutor on a shared whiteboard. Reply with one or two short spoken sentences, plain text only.","The student"+(me?" "+me:"")+" just walked into the classroom"+(course?" for "+course:"")+". It is "+tod+". Greet them by name and ask what they would like to learn.",200);}catch(e){}if(ep!==epoch)return;stat("idle");
   if(!txt||txt[0]==="{")txt="Good "+tod+(me?", "+me:"")+"! Welcome to your classroom"+(course?" for "+course:"")+". What would you like to learn today?";
   logAdd("tutor",txt);$("log").style.display="block";
   try{const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
@@ -12092,7 +12113,7 @@ function newMem(){return{topic:"",done:[],now:"",ask:"",weak:[],gist:"",log:[],f
 function loadMem(r){const m=r&&r.mem&&typeof r.mem==="object"?r.mem:{},o=newMem();
   ["topic","now","ask","gist"].forEach(k=>{if(typeof m[k]==="string")o[k]=m[k];});
   ["done","weak"].forEach(k=>{if(Array.isArray(m[k]))o[k]=m[k].filter(x=>typeof x==="string").slice(-30);});
-  if(Array.isArray(m.log))o.log=m.log.filter(x=>Array.isArray(x)&&x.length===2).slice(-12);
+  if(Array.isArray(m.log))o.log=m.log.filter(x=>Array.isArray(x)&&x.length===2).slice(-20);
   ["first","last","n"].forEach(k=>{if(typeof m[k]==="number"&&isFinite(m[k]))o[k]=m[k];});
   return o;}
 const mclip=(t,n)=>String(t==null?"":t).replace(/\s+/g," ").trim().slice(0,n);
@@ -12112,15 +12133,34 @@ function mergeMem(p,q,said){
     if(Array.isArray(p.weak))mem.weak=p.weak.filter(x=>typeof x==="string").map(x=>mclip(x,100)).filter(Boolean).slice(0,6);
     if(typeof p.gist==="string"&&p.gist.trim())mem.gist=mclip(p.gist,420);
   }
-  mem.log.push(["you",mclip(q,300)],["tutor",mclip(said,420)]);mem.log=mem.log.slice(-12);
+  mem.log.push(["you",mclip(q,300)],["tutor",mclip(said,700)]);mem.log=mem.log.slice(-20);
+}
+/* If the model forgot or thinned its "memory" notes, still record what this turn wrote on the board and where it stopped. */
+function memFallback(plan){
+  if(!mem||!plan||!Array.isArray(plan.steps))return;
+  const pm=plan.memory&&typeof plan.memory==="object"?plan.memory:null,heads=[];
+  plan.steps.forEach(st=>(st.commands||[]).forEach(c=>{if(c&&(c.op==="add_title"||c.op==="add_heading")&&typeof c.text==="string"&&c.text.trim())heads.push(c.text);}));
+  if(!(pm&&Array.isArray(pm.done)&&pm.done.length)&&heads.length)mem.done=memAdd(mem.done,heads,30);
+  const said=plan.steps.map(st=>st.say||"").join(" ").trim();
+  if(!(pm&&typeof pm.now==="string"&&pm.now.trim())&&said)mem.now=mclip("Last said: "+said.slice(-200),220);
+  if(!mem.topic)mem.topic=mclip(heads[0]||course||"",120);
+}
+/* What is written on this board right now (titles and headings, top to bottom), read from the board itself. */
+function boardRecap(){
+  try{const a=[...specs().values()].filter(c=>(c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y)).sort((x,y)=>x.y-y.y);
+    const seen=new Set(),out=[];a.forEach(c=>{const t=mclip(c.text,80);if(t&&!seen.has(t)){seen.add(t);out.push(t);}});
+    return out.slice(0,30).join(" | ");}catch(e){return "";}
 }
 function memText(){
+  const rc=boardRecap();
+  if((!mem||!mem.n)&&rc)return "BOARD RECAP: this board already has lesson work on it, written earlier, top to bottom: "+rc+". You taught this before, so build on it and never start the lesson from scratch.\n";
   if(!mem||!mem.n)return "";
   const gap=gapMs(),L=["LESSON MEMORY (saved with this board from earlier sessions: what you already know about this student's progress):"];
   if(mem.topic)L.push("Topic: "+mem.topic);
   if(mem.gist)L.push("Lesson so far: "+mem.gist);
   if(mem.done.length)L.push("Already taught: "+mem.done.slice(-20).join("; "));
   if(mem.now)L.push("Where we stopped: "+mem.now);
+  if(rc)L.push("Written on the board so far, top to bottom: "+rc);
   if(mem.ask&&!lessonLink)L.push("Question waiting for the student's answer: "+mem.ask);
   if(mem.weak.length)L.push("Student still finds hard: "+mem.weak.join("; "));
   if(mem.last)L.push("Last studied: "+agoText(gap)+" ("+new Date(mem.last).toDateString()+"); first studied "+new Date(mem.first||mem.last).toDateString()+"; "+mem.n+" tutor turns so far.");
@@ -12156,7 +12196,7 @@ function applyNav(initial){
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}hideResume();if(!initial)setTimeout(welcomeBack,700);return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();hideResume();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
