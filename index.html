@@ -11568,6 +11568,74 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,tp:[],tr:null,mv:fal
     const c=this.tr||(this.tr=$("ttrail"));if(c)c.style.display="none";
     el.style.transition="opacity .25s";el.style.opacity="0";clearTimeout(this.ht);this.ht=setTimeout(()=>{if(!this.on)el.style.display="none";},280);}};
 async function playTurn(plan,res){glow.clear();try{await playTurn0(plan,res);}finally{pen.hide();setTimeout(()=>ptr.hide(),2200);}}
+/* ===== MATHS SYNC: every number / symbol of an equation is written at the moment the voice says it =====
+   The voice (Kokoro) gives no word timings, so each spoken word gets a weight (syllables, digits, pauses at punctuation), the weights give an
+   estimated position in the speech, and the REAL audio clock (player.currentTime / duration) then releases each symbol when its word is reached. */
+const NUMW={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+const OPW={plus:"+",add:"+",added:"+",minus:"-",subtract:"-",subtracted:"-",negative:"-",times:"×",multiplied:"×",multiply:"×",divided:"÷",over:"/",equals:"=",equal:"=",squared:"²",cubed:"³"};
+const OPALT={"²":"2","³":"3"},SYMW={"+":1,"-":2,"−":2,"×":1.5,"÷":2,"=":2,"/":1.5,"^":1.5,"*":1.5,"²":2,"³":2};
+const isNumW=w=>Object.prototype.hasOwnProperty.call(NUMW,w);
+const sylls=w=>Math.max(1,((String(w).replace(/e$/,"").match(/[aeiouy]+/g))||[]).length);
+function numAt(ws,i){   // "twenty one" -> 21, "three hundred and five" -> 305, "three point five" -> 3.5
+  let j=i,cur=0,hund=0,tens=false,ones=false,hd=false,got=false;
+  for(;j<ws.length;j++){const w=ws[j];
+    if(isNumW(w)){const v=NUMW[w];
+      if(v>=20){if(tens||ones||cur)break;cur=v;tens=true;got=true;}
+      else if(v<10&&tens&&!ones){cur+=v;ones=true;}
+      else if(!tens&&!ones&&!cur){cur=v;ones=true;got=true;}
+      else break;}
+    else if(w==="hundred"&&got&&!hd&&cur>0&&cur<10&&!tens){hund=cur*100;cur=0;tens=ones=false;hd=true;}
+    else if(w==="and"&&hd&&j+1<ws.length&&isNumW(ws[j+1]))continue;
+    else break;}
+  if(!got)return null;
+  let v=String(hund+cur);
+  if(ws[j]==="point"&&isNumW(ws[j+1])&&NUMW[ws[j+1]]<10){v+=".";j++;while(j<ws.length&&isNumW(ws[j])&&NUMW[ws[j]]<10){v+=NUMW[ws[j]];j++;}}
+  let syl=0;for(let k=i;k<j;k++)syl+=sylls(ws[k]);
+  return{v,len:j-i,syl};
+}
+function mathSync(say,groups){   // groups: arrays of board elements (one array per equation) -> Map(elementId -> fraction of the speech 0..1), or an empty Map
+  const out=new Map();
+  try{
+    const raw=String(say||"").replace(/\*\*|__|\$/g," ").replace(/([A-Za-z])-(?=[A-Za-z])/g,"$1 ");
+    const parts=raw.match(/\d+(?:[.,]\d+)*|[A-Za-z]+(?:'[a-z]+)?|[+\-−×÷=\/^²³*]|[.,!?;:…]/g)||[],lw=parts.map(x=>x.toLowerCase());
+    const toks=[];let cum=0;
+    for(let i=0;i<parts.length;i++){
+      const pt=parts[i],w=lw[i];let wt=1,tok=null,alt=null,adv=1;
+      if(/^\d/.test(pt)){wt=Math.max(1,pt.replace(/\D/g,"").length*1.3);tok=pt.replace(/,/g,"");}
+      else if(/^[A-Za-z]/.test(pt)){
+        const n=numAt(lw,i);
+        if(n){wt=Math.max(1,n.syl);tok=n.v;adv=n.len;}
+        else{wt=sylls(w);if(OPW[w]){tok=OPW[w];alt=OPALT[tok]||null;}else if(w.length===1)tok=w;}}
+      else if(/[.!?]/.test(pt))wt=2.6;
+      else if(/[,;:…]/.test(pt))wt=1.3;
+      else{tok=pt==="−"?"-":pt==="*"?"×":pt;wt=SYMW[pt]||1;}
+      if(tok!=null)toks.push({t:tok,alt,at:cum});
+      if(adv>1){for(let k=1;k<adv;k++)wt+=sylls(lw[i+k]);i+=adv-1;}
+      cum+=wt;
+    }
+    if(!toks.length||cum<=0)return out;
+    const items=[];groups.forEach(g=>g.forEach(e=>items.push(e)));
+    const atomsOf=t=>String(t).replace(/[−–—]/g,"-").replace(/[·∙*]/g,"×").match(/\d+(?:\.\d+)?|[A-Za-z]|\S/g)||[];
+    let ptr=0;
+    const times=items.map(e=>{
+      if(!e||e.type!=="text"||!e.text||String(e.text).trim().length>6)return null;
+      let first=null;
+      for(const a of atomsOf(e.text)){
+        for(let j=ptr;j<Math.min(toks.length,ptr+10);j++){const T=toks[j];
+          if(T.t===a||T.alt===a){if(first==null)first=T.at/cum;ptr=j+1;break;}}}
+      return first;});
+    const anch=[];times.forEach((t,k)=>{if(t!=null)anch.push(k);});
+    if(!anch.length)return out;
+    let mx=0;anch.forEach(k=>{mx=Math.max(mx,times[k]);times[k]=mx;});   // never earlier than the symbol before it
+    for(let k=0;k<items.length;k++){
+      if(times[k]!=null)continue;
+      let a=-1,b=-1;for(let q=k-1;q>=0;q--)if(times[q]!=null){a=q;break;}for(let q=k+1;q<items.length;q++)if(times[q]!=null){b=q;break;}
+      if(a<0)times[k]=times[b];else if(b<0)times[k]=times[a];else times[k]=times[a]+(times[b]-times[a])*(k-a)/(b-a);
+    }
+    items.forEach((e,k)=>{if(e&&e.id)out.set(e.id,Math.min(1,Math.max(0,times[k])));});
+  }catch(err){console.warn("math sync",err);out.clear();}
+  return out;
+}
 async function playTurn0(plan,res){
   const ep=epoch,us=o=>{if(ep===epoch)api.updateScene(o);};
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
@@ -11599,8 +11667,17 @@ async function playTurn0(plan,res){
     // is NOT written again: compare it with how it was last shown, ignoring hl/ring/ptr.
     const isQ=x=>{const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !!(cur&&prev)&&strip(prev)===strip(cur);};
     const qSet=new Set([...p.changed].filter(isQ)),ownS=(x,sp)=>sp?build(sp,res.S):own(x);
-    const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nw0=[...p.changed].filter(x=>!qSet.has(x)).flatMap(x=>ownS(x,p.snap&&p.snap.get(x))),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),ringIds=new Set(qs.map(x=>"ring-"+x)),prior=priorAll.filter(e=>!isRingEl(e)),nw=nw0.concat(priorAll.filter(isRingEl));
+    const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nwG=[...p.changed].filter(x=>!qSet.has(x)).map(x=>({x,els:ownS(x,p.snap&&p.snap.get(x))})),nw0=nwG.flatMap(g=>g.els),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),ringIds=new Set(qs.map(x=>"ring-"+x)),prior=priorAll.filter(e=>!isRingEl(e)),nw=nw0.concat(priorAll.filter(isRingEl));
     p.changed.forEach(x=>{if(res.S.has(x)){shown.add(x);if(p.snap&&p.snap.has(x))lastSpec.set(x,p.snap.get(x));}});
+    const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,""),sT0=performance.now(),sEst=Math.max(2500,sayTxt.length*68);let talkDone=false;
+    // how far the tutor has got through this step's speech (0..1): the real audio when the voice is on, otherwise a time estimate
+    const frac=()=>{const el=performance.now()-sT0;
+      if(voiceOn&&sayTxt){if(talkDone||el>sEst+12000)return 1;return(player.duration>0&&!player.paused)?player.currentTime/player.duration:0;}
+      return Math.min(1,el/sEst);};
+    const SY=mathSync(sayTxt,nwG.filter(g=>{const sp=res.S.get(g.x);return sp&&sp.kind==="equation";}).map(g=>g.els));   // symbol -> point in the speech
+    // hold a symbol back until the voice reaches its word (a short lead lets the pen land as the word starts); never stall for long if the voice fails
+    const waitSpeech=async f=>{const dur=()=>voiceOn&&sayTxt&&player.duration>0?player.duration*1000:sEst,t0=performance.now();
+      while(ep===epoch&&!talkDone&&frac()<f-120/dur()&&performance.now()-t0<14000)await sleep(16);};
     const reveal=(async()=>{ if(pts.length){await sleep(520);await pointAt(pts[0]);
         if(camSaved&&nw.length){const cs=camSaved;camSaved=null;await camTo(cs,500);try{focus(nw.filter(e=>!isRingEl(e)));}catch(e){}}}   // new writing is never left off screen
       us({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
@@ -11608,19 +11685,15 @@ async function playTurn0(plan,res){
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
       for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;if(isQuick(e)&&k<nw.length-1)continue;
+        {const tf=SY.get(e.id);if(tf!=null){await waitSpeech(tf);if(ep!==epoch)return;}}
         if(typed(e)){const full=e.text,ch=Math.max(1,Math.round(full.length/60));
           for(let n=ch;n<full.length;n+=ch){us({elements:keep().concat(prior,nw.slice(0,k),[Object.assign({},e,{text:full.slice(0,n),originalText:full.slice(0,n),width:e.width*n/full.length})]),commitToHistory:false});pen.at(e.x+e.width*n/full.length,e.y+e.height*.8);await sleep(cd*ch);}
           pen.at(e.x+e.width,e.y+e.height*.8);}
         else{const ck=e.customData&&e.customData.chalk,kd=ck&&ck.kind,mode=isRingEl(e)?"ring":(kd==="graph"||kd==="node"||kd==="edge")?"slow":"fast";
           did=isQuick(e)?false:await drawEl(e,pe=>us({elements:keep().concat(prior,nw.slice(0,k),[pe]),commitToHistory:false}),mode);
           if(!did)pen.at(e.x+e.width/2,e.y+e.height/2);}
-        us({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(did?40:60);}
+        us({elements:keep().concat(prior,nw.slice(0,k+1)),commitToHistory:false});await sleep(SY.has(e.id)?0:(did?40:60));}
     })();
-    const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,""),sT0=performance.now(),sEst=Math.max(2500,sayTxt.length*68);let talkDone=false;
-    // how far the tutor has got through this step's speech (0..1): the real audio when the voice is on, otherwise a time estimate
-    const frac=()=>{const el=performance.now()-sT0;
-      if(voiceOn&&sayTxt){if(talkDone||el>sEst+12000)return 1;return(player.duration>0&&!player.paused)?player.currentTime/player.duration:0;}
-      return Math.min(1,el/sEst);};
     // where in the speech the pointer should arrive: at the phrase the tutor named in "at", otherwise spread evenly over the speech
     const when=(o,j)=>{const a=String(o.t.at||"").toLowerCase().replace(/\*\*|__|\$/g,"").trim(),k=a?sayLow.indexOf(a):-1;
       const f=k>=0?k/Math.max(1,sayLow.length):(j/Math.max(1,pts.length))*.9;return Math.max(0,f-900/sEst);};
