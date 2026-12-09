@@ -9678,6 +9678,21 @@ body.wb-ink #dink{display:flex}
 @media (max-height:520px){#dmode button small,#drawp .dn{display:none}#menu{padding:8px}}
 #log{right:calc(var(--sx) + var(--pad) + var(--av) + 22px);bottom:calc(var(--bo) + var(--ph) + var(--caph) + 14px);width:min(360px,calc(100vw - var(--av) - 56px));max-height:50vh;overflow:auto}
 #log p{margin:0 0 8px;line-height:1.4}#log b{color:var(--deep)}
+/* ===== Lesson-complete card: recap / exercise / next lesson / pause ===== */
+#lessondone{position:fixed;left:50%;bottom:calc(var(--bo,0px) + 16px);transform:translateX(-50%);z-index:2147482000;width:min(520px,calc(100vw - 24px));max-height:calc(100% - 24px);overflow:auto;box-sizing:border-box;background:#fff;border:2px solid var(--ring,#cbd5e1);border-radius:20px;padding:16px;box-shadow:0 14px 38px rgba(30,52,90,.28);color:var(--ink,#1D2330);font:13px/1.45 system-ui,sans-serif;animation:ldIn .28s ease both}
+@keyframes ldIn{from{opacity:0;transform:translateX(-50%) translateY(14px)}to{opacity:1;transform:translateX(-50%)}}
+#lessondone .ld-x{position:absolute;top:8px;right:10px;border:0;background:none;font-size:15px;color:#778;cursor:pointer;padding:4px 6px}
+#lessondone .ld-hi{font:700 17px "Source Serif 4",Georgia,serif;color:var(--deep,#1D2330);margin:0 24px 2px 0}
+#lessondone .ld-sub{margin:0 0 4px;color:#667;font-size:12px}
+#lessondone .ld-ask{margin:8px 0 10px;font-weight:600;font-size:13px}
+#lessondone .ld-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#lessondone .ld-grid button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1.5px solid var(--deep,#1D2330);background:#fff;color:var(--deep,#1D2330);border-radius:14px;padding:10px 12px;cursor:pointer;font:700 13px system-ui,sans-serif}
+#lessondone .ld-grid button small{font:400 11px/1.3 system-ui,sans-serif;color:#667}
+#lessondone .ld-grid button.go{background:var(--deep,#1D2330);color:#fff}
+#lessondone .ld-grid button.go small{color:#d6dbe6}
+#lessondone .ld-grid button:active{transform:scale(.98)}
+#lessondone .ld-end{margin:8px 0 0;font-size:12px;color:#2f9e6b;font-weight:600}
+@media (max-width:380px){#lessondone .ld-grid{grid-template-columns:1fr}}
 #resume{position:absolute;z-index:8;left:50%;transform:translateX(-50%);bottom:calc(var(--bo) + var(--ph) + var(--caph) + 14px);width:min(540px,calc(100vw - 28px));max-height:calc(var(--ah,100vh) - 190px);overflow:auto;box-sizing:border-box;background:#fff;border:2px solid var(--ring);border-radius:18px;padding:14px 16px 14px;box-shadow:0 10px 28px rgba(30,52,90,.22);font:13px/1.45 var(--mono);color:var(--ink);display:none}
 #resume.on{display:block;animation:rsIn .25s ease both}
 @keyframes rsIn{from{opacity:0;transform:translateX(-50%) translateY(10px)}to{opacity:1;transform:translateX(-50%)}}
@@ -9855,9 +9870,11 @@ function logAdd(w,t){LOG.push([w,t]);$("log").innerHTML=LOG.map(m=>"<p><b>"+(m[0
 let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null, pendingNav=null;
 /* ===== Study-plan lessons: a board can be linked to one lesson of a plan (objectives + the student's own material) ===== */
 let lessonLink=null,lessonSrc=null;
+let exState="",recapBack=false;   // exercise mode text for the tutor, and "show the finish card again after the recap"
 let epoch=0;   // bumped every time another lesson/board opens: anything started under an older epoch must stop touching the page
 function resetTutorSession(){
   epoch++;
+  exState="";recapBack=false;try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
   try{stopVoice();}catch(e){}
   try{blockedText="";}catch(e){}
   try{const t=$("saytxt");if(t)t.textContent="";}catch(e){}
@@ -9907,6 +9924,7 @@ async function lessonCtx(){
   else{const tn=(l.taughtN&&l.taughtN[nextO.id])||0,tot=(subs[nextO.id]||[]).length;
     state="STATE: the overview is on the board. Teach the next chunk of objective "+nextO.id+": "+nextO.text+" ("+(tot?tn+" of "+tot+" subtopics taught so far":"no subtopics listed")+"), stage 2 TEACH one part in full depth, with its own detailed drawing, and never skip a part.";}
   if(l.type==="revision"&&left.length)state=l.checking?"STATE: REVISION. You asked: \""+(l.checkQ||"(see recent conversation)")+"\". Treat the student's next message as the answer, mark it, then ask the next question.":"STATE: REVISION. Ask one question now on objective "+nextO.id+": "+nextO.text+".";
+  if(exState&&!left.length)state=exState;
   const text="LESSON PLAN CONTEXT (from the student's own study plan \""+p.title+"\""+(p.subject?" for "+p.subject:"")+"). This board is lesson "+l.n+" of "+(p.lessons||[]).length+".\n"+
     (me?"Student's first name: "+me+"\n":"")+"Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\n"+(subTxt?"Subtopics you wrote for each objective:\n"+subTxt+"\n":"")+"Plan outline: "+outline+"\n"+state+"\n"+
     (src?"SOURCE MATERIAL for this lesson (the student's upload \""+mt+"\"):\n\"\"\"\n"+src+"\n\"\"\"\n":(p.brief?"What the student said they want to learn: "+p.brief+"\n":""));
@@ -9983,6 +10001,44 @@ async function welcomeBack(){
     showResumeCard(card);logAdd("tutor",txt);
     try{const plan={steps:[{say:txt,commands:[]}]};lastPlan=plan;await FONT_READY;await playTurn(plan,runTurn(plan));}catch(e){console.warn("welcome back failed",e);try{await say(txt);}catch(_){}}
   }catch(e){console.warn("welcomeBack",e);}
+}
+
+/* ===== Lesson complete: recap / exercise / continue to the next lesson / pause here ===== */
+function nextPlanLesson(){
+  const o=lessonLink&&planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return null;
+  const ls=(o.plan.lessons||[]).slice().sort((a,b)=>(a.n||0)-(b.n||0)),i=ls.findIndex(x=>x.id===o.lesson.id);
+  if(i<0)return null;return ls.slice(i+1).find(x=>x.status!=="done")||null;
+}
+function hideLessonDone(){const c=$("lessondone");if(c)c.remove();}
+const EXERCISE_STATE="STATE: every objective of this lesson is covered and the student has asked for an EXERCISE. EXERCISE MODE rules. (1) If no exercise worksheet is on the board yet, write one now: a heading, then 10 numbered questions covering EVERY objective of this lesson (at least 2 per objective), easy to harder, mixing recall, explain-why, apply-it and (where the subject has numbers) calculation questions. Use a fresh empty area or page of the board so nothing overlaps. Put only the questions on the board, never the answers. Say aloud in one or two sentences that the student can answer in chat, one by one or several at once like '1 b, 2 true'. Then WAIT. Do not set 'checking', do not use 'advance' and do not teach new material. (2) When the student answers, mark ONLY the questions they answered: right, partly right or not yet, in one short line each. For a miss give the correct answer with a one-sentence reason and, if it helps, point at the matching part of the board. Keep a running score and say how many questions are still unanswered. (3) When all 10 are answered, give the final score, the strongest areas and what to revise, and end your spoken text with the exact words 'Exercise complete.' Never say those words before every question is marked.";
+function showLessonDone(kind){
+  if($("lessondone")||$("wrapup")||!lessonLink)return;
+  const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return;
+  const l=o.lesson,tot=(o.plan.lessons||[]).length,nx=nextPlanLesson(),nm=me?", "+me:"";
+  const title=kind==="recap"?"🔁 That's the recap"+nm+"!":kind==="exercise"?"👏 Exercise done"+nm+"!":"🎉 Lesson complete"+nm+"!";
+  const spoken=kind==="recap"?"That's the recap. What would you like to do next?":kind==="exercise"?"Nice work on the exercise. What would you like to do next?":"That's the whole lesson done, great work"+nm+"! Would you like a recap, an exercise, or shall we move on to the next lesson?";
+  const d=document.createElement("div");d.id="lessondone";d.setAttribute("role","dialog");d.setAttribute("aria-label","Lesson complete");
+  d.innerHTML='<button class="ld-x" type="button" aria-label="Close" data-a="close">✕</button><p class="ld-hi">'+title+'</p><p class="ld-sub">Lesson '+l.n+(tot?' of '+tot:'')+' · '+hx(l.title)+'</p><p class="ld-ask">What would you like to do next?</p>'+
+    '<div class="ld-grid">'+
+      '<button type="button" data-a="recap"><span>🔁 Recap</span><small>A quick summary of what we covered</small></button>'+
+      '<button type="button" data-a="exercise"><span>📝 '+(kind==="exercise"?'Another exercise':'Exercise')+'</span><small>10 practice questions on this lesson</small></button>'+
+      (nx?'<button type="button" class="go" data-a="next"><span>▶ Next lesson</span><small>Lesson '+nx.n+' · '+hx(shortT(nx.title,42))+'</small></button>':'<button type="button" class="go" data-a="pause"><span>🏁 Finish</span><small>That was the last lesson in this plan</small></button>')+
+      (nx?'<button type="button" data-a="pause"><span>⏸ Pause here</span><small>End the lesson and go back to the classroom</small></button>':'<button type="button" data-a="close"><span>✋ Stay on the board</span><small>Keep looking at the lesson</small></button>')+
+    '</div>'+(nx?'':'<p class="ld-end">🎓 You have finished every lesson in this plan.</p>');
+  (document.fullscreenElement||document.body).appendChild(d);
+  d.addEventListener("click",e=>{
+    const b=e.target.closest("button[data-a]");if(!b)return;const a=b.dataset.a;
+    try{stopVoice();}catch(x){}
+    if(a==="close"){hideLessonDone();return;}
+    if(a==="pause"){hideLessonDone();return leaveLesson({nav:"tutor",presetSubject:course||""});}
+    if(a==="next"){const n2=nextPlanLesson();hideLessonDone();if(!n2)return leaveLesson({nav:"tutor",presetSubject:course||""});
+      const ok=!!n2.boardId&&idx().some(x=>x.id===n2.boardId);
+      return leaveLesson(ok?{nav:"whiteboard",presetSubject:course||"",openBoard:n2.boardId,planId:lessonLink.planId,lessonId:n2.id}:{nav:"whiteboard",presetSubject:course||"",newLesson:true,planId:lessonLink.planId,lessonId:n2.id});}
+    if(busy)return;
+    if(a==="recap"){hideLessonDone();recapBack=true;exState="";$("q").value="Give me a short recap of this whole lesson: one line per objective, plus the one or two things most worth remembering. Do not start new material.";return ask();}
+    if(a==="exercise"){hideLessonDone();recapBack=false;exState=EXERCISE_STATE;$("q").value="Give me an exercise on this lesson: put a worksheet of 10 questions on the board.";return ask();}
+  });
+  try{logAdd("tutor",spoken);say(spoken);}catch(e){}
 }
 async function startPlanLesson(){saveLessonState({outlined:false,checking:null,checkQ:"",taughtN:{}});const c=await lessonCtx();if(!c)return greet();$("q").value="Start lesson: "+c.les.title;await ask();}
 
@@ -12245,7 +12301,8 @@ async function boardShots(){
 let autoNext=false,viaAuto=false;
 async function ask(){
   const ep=epoch;
-  const q=$("q").value.trim();if(!q||busy||!api)return;hideResume();busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
+  const q=$("q").value.trim();if(!q||busy||!api)return;
+  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
   try{
     const hist=((mem&&mem.log.length)?mem.log.slice(-10):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
     await FONT_READY;const lc=await lessonCtx();if(ep!==epoch)return;
@@ -12276,6 +12333,14 @@ async function ask(){
   if(pendingPick){autoNext=false;try{runPendingPick();}catch(e){console.warn("pending quiz tap",e);}return;}
   if(autoNext){autoNext=false;const c2=await lessonCtx();
     if(c2&&(c2.les.objectives||[]).some(x=>!(c2.les.covered||[]).includes(x.id))){viaAuto=true;$("q").value="Continue: teach the next uncovered objective now.";try{await ask();}finally{viaAuto=false;}}}
+  // Lesson just finished (this turn covered the last objective), or a recap / exercise we offered has ended: offer the next step.
+  try{
+    if(ep!==epoch||!lessonLink)return;
+    const i2=resumeInfo(),said=lastPlan&&lastPlan.steps?lastPlan.steps.map(st=>st.say||"").join(" "):"";
+    if(recapBack){recapBack=false;showLessonDone("recap");}
+    else if(exState&&/exercise complete/i.test(said)){exState="";showLessonDone("exercise");}
+    else if(i2&&i2.finished&&!wasDone&&!exState)showLessonDone("");
+  }catch(e){console.warn("lesson done card",e);}
 }
 let greeted=false,me="";
 async function greet(){
