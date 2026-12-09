@@ -10089,7 +10089,7 @@ const isPage=e=>!!(e&&e.customData&&e.customData.page);
 const rectsOfLive=()=>live().filter(e=>!e.isDeleted&&!isPage(e)&&!(chalk(e)&&chalk(e).kind==="edge")).map(e=>({id:e.id,x:e.x,y:e.y,w:e.width||0,h:e.height||0}));
 let _bc={a:null,t:0,b:0,r:0};
 const rightOf=els=>(els||[]).reduce((m,e)=>{if(!e||e.isDeleted||isPage(e))return m;const c=e.customData&&e.customData.chalk;return c&&c.kind==="edge"?m:Math.max(m,e.x+(e.width||0));},0);
-const extC=els=>{const n=performance.now();if(_bc.a===els&&n-_bc.t<300)return _bc;_bc={a:els,t:n,b:bottomOf(els),r:rightOf(els)};return _bc;};
+const extC=els=>{const n=performance.now(),cur=api?api.getSceneElements():els;if(_bc.a===cur&&n-_bc.t<2000)return _bc;_bc={a:cur,t:n,b:bottomOf(cur),r:rightOf(cur)};return _bc;};
 const botC=els=>extC(els).b, rgtC=els=>extC(els).r;
 const bottomOf=els=>(els||[]).reduce((m,e)=>{if(!e||e.isDeleted||isPage(e))return m;const c=e.customData&&e.customData.chalk;return c&&c.kind==="edge"?m:Math.max(m,e.y+(e.height||0));},0);
 function pageEls(){
@@ -10125,13 +10125,17 @@ function normalizeBoard(els){
 }
 
 // ---- bounded camera ----
-const camOf=a=>({x:a.scrollX,y:a.scrollY,z:a.zoom.value});
+let pendingCam=null,camFlushRaf=0;   // camera moves are collected and applied once per frame (touch/pen/wheel fire far more often than the screen refreshes)
+const camOf=a=>pendingCam?{x:pendingCam.x,y:pendingCam.y,z:pendingCam.z}:({x:a.scrollX,y:a.scrollY,z:a.zoom.value});
 let camAnim=0,fixRaf=0,pgRaf=0,reach=0;   // reach: how far down the tutor is about to write, so the camera may follow it before the writing exists
-function setCam(c){const a=api.getAppState(),k=clampCam(c,a.width,a.height,Math.max(botC(live()),reach),rgtC(live()));api.updateScene({appState:{scrollX:k.x,scrollY:k.y,zoom:{value:k.z}}});}
+function flushCam(){if(camFlushRaf){cancelAnimationFrame(camFlushRaf);camFlushRaf=0;}const k=pendingCam;pendingCam=null;if(!k||!api)return;
+  api.updateScene({appState:{scrollX:k.x,scrollY:k.y,zoom:{value:k.z}}});window.__camAt=performance.now();}
+function setCam(c,now){const a=api.getAppState(),e=live(),k=clampCam(c,a.width,a.height,Math.max(botC(e),reach),rgtC(e));
+  pendingCam=k;if(now){flushCam();return;}if(!camFlushRaf)camFlushRaf=requestAnimationFrame(()=>{camFlushRaf=0;flushCam();});}
 let camRes=null;   // resolves the move in progress, so anything waiting on it is never left hanging when a newer move takes over
 function camTo(c,ms){
   cancelAnimationFrame(camAnim);if(camRes){const r0=camRes;camRes=null;r0();}
-  if(!ms){setCam(c);return Promise.resolve();}
+  if(!ms){setCam(c,true);return Promise.resolve();}
   const s=camOf(api.getAppState()),t0=performance.now();
   return new Promise(res=>{camRes=res;
     const step=now=>{const k=Math.min(1,(now-t0)/ms),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
@@ -10170,7 +10174,7 @@ function camZoomOn(x1,y1,x2,y2,ms){
 // Safety net for every native gesture (pinch, wheel, trackpad): after Excalidraw moves the view, pull it back inside the sheet.
 function enforce(st,els){
   if(!api||!st||!st.width)return;
-  const k=clampCam({x:st.scrollX,y:st.scrollY,z:st.zoom.value},st.width,st.height,Math.max(botC(els),reach),rgtC(els));
+  const k=clampCam({x:st.scrollX,y:st.scrollY,z:st.zoom.value},st.width,st.height,Math.max(botC(),reach),rgtC());
   if((Math.abs(k.x-st.scrollX)>.01||Math.abs(k.y-st.scrollY)>.01||Math.abs(k.z-st.zoom.value)>1e-4)&&!fixRaf)
     fixRaf=requestAnimationFrame(()=>{fixRaf=0;if(api)setCam(camOf(api.getAppState()));});
   if(els&&!els.some(e=>isPage(e)&&!e.isDeleted)&&!pgRaf)   // the sheet can't be erased
@@ -12434,7 +12438,13 @@ $("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new 
   api.updateScene({elements:live().concat(el),commitToHistory:true});};im.src=r.result;};r.readAsDataURL(f);e.target.value="";};
 
 /* ============ 7. SELECTION PANEL ============ */
-function onChange(els,st){enforce(st,els);schedule();if(mode==="auto"&&!penId&&st&&!st.newElement&&!st.editingElement)ensureTool();const s=selectionContext()[0],p=$("sel");
+let _oc={els:null,sx:0,sy:0,z:0,sel:""};
+function onChange(els,st){enforce(st,els);
+  const selKey=st&&st.selectedElementIds?Object.keys(st.selectedElementIds).filter(k=>st.selectedElementIds[k]).join(","):"";
+  const camOnly=st&&_oc.els===els&&selKey===_oc.sel&&(st.scrollX!==_oc.sx||st.scrollY!==_oc.sy||(st.zoom&&st.zoom.value!==_oc.z));
+  if(st){_oc={els,sx:st.scrollX,sy:st.scrollY,z:st.zoom&&st.zoom.value,sel:selKey};}
+  if(camOnly)return;   // only the view moved: nothing to save and the selection panel is unchanged
+  schedule();if(mode==="auto"&&!penId&&st&&!st.newElement&&!st.editingElement)ensureTool();const s=selectionContext()[0],p=$("sel");
   if(!s||!s.kind){p.style.display="none";return;}p.style.display="block";
   p.innerHTML="<b>"+s.kind+"</b> · "+s.id+(s.kind==="equation"&&window.katex?"<div>"+katex.renderToString(s.label||"",{throwOnError:false})+"</div>":"")+"<div style='opacity:.6;margin-top:4px'>Ask the tutor about this</div>";}
 
@@ -12466,10 +12476,12 @@ function onChange(els,st){enforce(st,els);schedule();if(mode==="auto"&&!penId&&s
     wan=Math.random()<.3?null:{x:sr.left+sr.width*(.1+Math.random()*.8),y:sr.top+sr.height*(.1+Math.random()*.75)};}
   let last=performance.now(),nextBlink=last+2200,blinkAt=-1,dbl=false,nextSyl=0,mT=0;
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  let _ckAt=0,_ckRc=null,_ckRcT=0;
   function frame(now){
     requestAnimationFrame(frame);
     const dt=Math.min(.05,(now-last)/1000);last=now;
-    const rc=svg.getBoundingClientRect();if(!rc.width)return;
+    if(document.hidden||now-_ckAt<33||(window.__camAt&&now-window.__camAt<250))return;_ckAt=now;
+    if(!_ckRc||now-_ckRcT>500){_ckRc=svg.getBoundingClientRect();_ckRcT=now;}const rc=_ckRc;if(!rc.width)return;
     const k=rc.width/100;
     // 1. what to look at: the tutor's pencil, or your stylus, whichever moved last
     const aiF=ai.on&&now-ai.t<500,usF=now-usr.t<1400;let tgt=null,who="";
