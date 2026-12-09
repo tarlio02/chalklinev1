@@ -9864,7 +9864,7 @@ function resetTutorSession(){
   try{LOG.length=0;const l=$("log");if(l){l.innerHTML="";l.style.display="none";}}catch(e){}
   try{hideResume();}catch(e){}
   try{lastPlan=null;autoNext=false;viaAuto=false;}catch(e){}
-  busy=false;try{$("send").disabled=false;$("q").value="";}catch(e){}
+  busy=false;pendingPick=null;try{$("send").disabled=false;$("q").value="";}catch(e){}
   try{glow.clear();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{setBtn();}catch(e){}
   try{stat("idle");}catch(e){}
@@ -10968,9 +10968,13 @@ function quizAt(cx,cy){
   const el=live().find(e=>!e.isDeleted&&e.customData&&e.customData.opt!=null&&x>=e.x&&x<=e.x+e.width&&y>=e.y&&y<=e.y+e.height);
   return el?{el,sp:chalk(el),opt:el.customData.opt}:null;
 }
+var pendingPick=null;   // a tap made while the tutor was still writing: applied as soon as the turn ends
+function runPendingPick(){const pk=pendingPick;pendingPick=null;if(!pk||!api||busy)return;
+  const el=live().find(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.id===pk.id&&e.customData.opt===pk.opt;});
+  if(el)quizPick({el,sp:chalk(el),opt:pk.opt});}
 function quizPick(hit){
   if(!hit)return;
-  if(busy){stat("answer when I finish writing");return;}
+  if(busy){pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");return;}
   const d=hit.sp.data,o=hit.opt,old=d.picked||[];
   if(old.indexOf(d.answer)>=0||old.indexOf(o)>=0)return;
   const item=lay(hit.sp).it.find(i=>i.opt===o);if(!item)return;
@@ -10987,15 +10991,24 @@ function quizPick(hit){
   box.value="My quiz answer: "+d.opts[o]+" (the card shows it is "+(right?"right":"wrong")+")";
   ask();box.value=draft;   // keep whatever the student was typing
 }
-(function(){let tap=null;
-  window.addEventListener("pointerdown",e=>{tap=null;const sf=$("surface");
-    if(tools||!api||!e.isPrimary||!sf||!sf.contains(e.target)||e.target.tagName!=="CANVAS"||!quizAt(e.clientX,e.clientY))return;
-    tap={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};
+(function(){let down=null,lastAt=0,hv=0;
+  const inSurf=e=>{const sf=$("surface");if(!sf||!api)return false;const r=sf.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;};
+  const overUi=e=>{const t=e.target;return !!(t&&t.closest&&t.closest("button,a,input,textarea,select,#sel,#say,#saytxt,.pop,#wrapup,#resume"));};
+  window.addEventListener("pointerdown",e=>{down=null;
+    if(tools||!api||!e.isPrimary||(e.pointerType==="mouse"&&e.button!==0)||!inSurf(e)||overUi(e)||!quizAt(e.clientX,e.clientY))return;
+    down={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};
     if(e.pointerType==="pen")e.stopPropagation();   // a stylus tap on an answer must not leave an ink dot
   },true);
-  window.addEventListener("pointerup",e=>{const t=tap;tap=null;
-    if(!t||e.pointerId!==t.id||Math.hypot(e.clientX-t.x,e.clientY-t.y)>10||performance.now()-t.t>700)return;
+  window.addEventListener("pointerup",e=>{const d=down;down=null;
+    if(!d||e.pointerId!==d.id||Math.hypot(e.clientX-d.x,e.clientY-d.y)>10||performance.now()-d.t>900)return;
+    const now=performance.now();if(now-lastAt<250)return;lastAt=now;
     quizPick(quizAt(e.clientX,e.clientY));},true);
+  // mouse: a hand cursor over the answers shows they can be clicked
+  window.addEventListener("pointermove",e=>{if(e.pointerType!=="mouse"||tools||!api||e.buttons)return;
+    const now=performance.now();if(now-hv<60)return;hv=now;const t=e.target;if(!t||t.tagName!=="CANVAS")return;
+    const on=inSurf(e)&&!!quizAt(e.clientX,e.clientY);
+    if(on){if(t.dataset.qcur===undefined)t.dataset.qcur=t.style.cursor||"";t.style.cursor="pointer";}
+    else if(t.dataset.qcur!==undefined){t.style.cursor=t.dataset.qcur;delete t.dataset.qcur;}},{capture:true,passive:true});
 })();
 
 /* ---- number lines: ticks, points, and intervals with open or closed ends ---- */
@@ -11346,7 +11359,10 @@ function op(c,S,ch,del,tc){
     case"add_quiz":{
       const q=String(c.question||c.text||"").trim().slice(0,260);
       const seen=new Set(),raw=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).trim().slice(0,40)).filter(o=>{const k=o.toLowerCase();if(!o||seen.has(k))return false;seen.add(k);return true;}).slice(0,4);
-      const ans=typeof c.answer==="number"?c.answer:raw.findIndex(o=>o.toLowerCase()===String(c.answer==null?"":c.answer).trim().slice(0,40).toLowerCase());
+      const ansTxt=String(c.answer==null?"":c.answer).trim().slice(0,40).toLowerCase();
+      let ans=raw.findIndex(o=>o.toLowerCase()===ansTxt);   // the answer is the option TEXT, even when that text is a number
+      if(ans<0&&/^[a-d]$/.test(ansTxt))ans=ansTxt.charCodeAt(0)-97;
+      if(ans<0&&typeof c.answer==="number")ans=c.answer;
       if(!q||raw.length<2||!Number.isInteger(ans)||ans<0||ans>=raw.length)throw new Error("add_quiz needs a question, 2 to 4 different options and answer = the exact text of the right option");
       // the right answer must not always sit in the same place: shuffle (seeded by the question so a replay gives the same card),
       // except for numbers, true/false and options like "both" or "none of the above", which keep their natural order
@@ -11958,6 +11974,22 @@ async function illustrate(c,plan,ctx,sayTxt){
   if(!d||missing(d).length)return null;
   return d;
 }
+const QSOLVE_SYS="You are a meticulous examiner checking a multiple-choice question for a university course. Solve it yourself from scratch, step by step, BEFORE choosing. Reply with ONE JSON object and nothing else: {\"working\":\"your short working\",\"answer\":\"the exact text of the single correct option, copied from the list\"}.";
+async function verifyQuizzes(plan){
+  const jobs=[];
+  (plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_quiz"&&jobs.length<2)jobs.push(c);}));
+  if(!jobs.length)return;
+  stat("checking the quiz answer");
+  await Promise.all(jobs.map(async c=>{
+    try{
+      const opts=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).trim().slice(0,40)).filter(Boolean),q=String(c.question||c.text||"").trim();
+      if(!q||opts.length<2)return;
+      const o=await callLLM(QSOLVE_SYS,"Question: "+q+"\nOptions:\n"+opts.map(x=>"- "+x).join("\n"),1500,t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON");return parsePlan(t.slice(i,j+1));},.1);
+      const hit=o?opts.findIndex(x=>x.toLowerCase()===String(o.answer==null?"":o.answer).trim().slice(0,40).toLowerCase()):-1;
+      if(hit>=0)c.answer=opts[hit];   // the careful independent solve decides which option is marked right
+    }catch(e){console.warn("quiz check",e);}
+  }));
+}
 async function refineDrawings(plan,ctx){
   const jobs=[];
   (plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>6&&jobs.length<3)jobs.push({c,say:st.say});}));
@@ -12207,7 +12239,7 @@ async function ask(){
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;try{await refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
+    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;try{await refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}try{await verifyQuizzes(plan);}catch(e){console.warn("quiz check",e);}if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
     if(ep!==epoch)return;
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
@@ -12227,6 +12259,7 @@ async function ask(){
   }catch(e){if(ep!==epoch)return;console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   if(ep!==epoch)return;
   busy=false;$("send").disabled=false;stat("idle");
+  if(pendingPick){autoNext=false;try{runPendingPick();}catch(e){console.warn("pending quiz tap",e);}return;}
   if(autoNext){autoNext=false;const c2=await lessonCtx();
     if(c2&&(c2.les.objectives||[]).some(x=>!(c2.les.covered||[]).includes(x.id))){viaAuto=true;$("q").value="Continue: teach the next uncovered objective now.";try{await ask();}finally{viaAuto=false;}}}
 }
