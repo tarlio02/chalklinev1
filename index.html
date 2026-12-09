@@ -10055,13 +10055,16 @@ function normalizeBoard(els){
 const camOf=a=>({x:a.scrollX,y:a.scrollY,z:a.zoom.value});
 let camAnim=0,fixRaf=0,pgRaf=0,reach=0;   // reach: how far down the tutor is about to write, so the camera may follow it before the writing exists
 function setCam(c){const a=api.getAppState(),k=clampCam(c,a.width,a.height,Math.max(botC(live()),reach),rgtC(live()));api.updateScene({appState:{scrollX:k.x,scrollY:k.y,zoom:{value:k.z}}});}
+let camRes=null;   // resolves the move in progress, so anything waiting on it is never left hanging when a newer move takes over
 function camTo(c,ms){
-  cancelAnimationFrame(camAnim);
-  if(!ms){setCam(c);return;}
+  cancelAnimationFrame(camAnim);if(camRes){const r0=camRes;camRes=null;r0();}
+  if(!ms){setCam(c);return Promise.resolve();}
   const s=camOf(api.getAppState()),t0=performance.now();
-  const step=now=>{const k=Math.min(1,(now-t0)/ms),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
-    setCam({x:s.x+(c.x-s.x)*e,y:s.y+(c.y-s.y)*e,z:s.z+(c.z-s.z)*e});if(k<1)camAnim=requestAnimationFrame(step);};
-  camAnim=requestAnimationFrame(step);
+  return new Promise(res=>{camRes=res;
+    const step=now=>{const k=Math.min(1,(now-t0)/ms),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+      setCam({x:s.x+(c.x-s.x)*e,y:s.y+(c.y-s.y)*e,z:s.z+(c.z-s.z)*e});
+      if(k<1)camAnim=requestAnimationFrame(step);else{if(camRes===res)camRes=null;res();}};
+    camAnim=requestAnimationFrame(step);});
 }
 // Default view: the whole width of the sheet if that is readable, otherwise the writing column, at the top.
 function goHome(ms){
@@ -10075,6 +10078,21 @@ function camFocus(x1,y1,x2,y2){
   const z=Math.min(c.z,vw/(x2-x1+2*pad),vh/(y2-y1+2*pad)),mx=Math.max(24,vw*.08/z),my=Math.max(24,vh*.1/z);
   if(z>=c.z-1e-6&&x1>=-c.x+mx&&x2<=-c.x+vw/c.z-mx&&y1>=-c.y+my&&y2<=-c.y+vh/c.z-my)return;   // already comfortably in view
   camTo({z,x:vw/(2*z)-(x1+x2)/2,y:vh/(2*z)-(y1+y2)/2},450);
+}
+// Zoom IN on what the tutor is pointing at so the student sees it big and close (zooms out only if it does not fit).
+// A tiny target (one number, a dot on a curve) gets a minimum patch of surrounding context so it never fills the whole screen.
+// Returns a promise that resolves when the move is done.
+const ZPOINT=2.4;
+function camZoomOn(x1,y1,x2,y2,ms){
+  const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height;
+  if(!(vw>0)||!(vh>0))return Promise.resolve();
+  const cx=(x1+x2)/2,cy=(y1+y2)/2,pad=70,w=Math.max(x2-x1+2*pad,520),h=Math.max(y2-y1+2*pad,340);
+  let z=zClamp(vw,Math.min(vw/w,vh/h,ZPOINT));
+  // already about this close and the target sits comfortably on screen: leave the camera alone (no jitter between neighbouring points)
+  if(Math.abs(z-c.z)/c.z<.12){const sx=(cx+c.x)*c.z,sy=(cy+c.y)*c.z;
+    if(sx>vw*.2&&sx<vw*.8&&sy>vh*.15&&sy<vh*.65)return Promise.resolve();z=c.z;}
+  // the target sits a little above the middle so the caption and Chalky at the bottom never cover it
+  return camTo({z,x:vw/(2*z)-cx,y:vh*.42/z-cy},ms||650);
 }
 // Safety net for every native gesture (pinch, wheel, trackpad): after Excalidraw moves the view, pull it back inside the sheet.
 function enforce(st,els){
@@ -11119,6 +11137,11 @@ function ptrTarget(sp){
   }catch(e){}
   return{x:sp.x+sp.w/2,y:sp.y+sp.h/2};
 }
+// The exact area the tutor is pointing at (a word, a table cell, a curve, a spot), in scene coordinates: what the camera zooms in on.
+function ptrRegion(sp){
+  try{const bb=shapesBox(ptrShapes(sp,sp.ptr===true?"":String(sp.ptr||"")));if(bb)return bb;}catch(e){}
+  return{x1:sp.x,y1:sp.y,x2:sp.x+sp.w,y2:sp.y+sp.h};
+}
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
   if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
@@ -11430,6 +11453,7 @@ async function playTurn0(plan,res){
   const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;return JSON.stringify(o);};
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];const lastSpec=new Map(before);
+  let camSaved=null;   // the view before the camera zoomed in on something being pointed at, so it can zoom back out afterwards
   
   for(let i=0;i<plan.steps.length;i++){const p=res.per[i];
     const waits=res.pending?[...p.changed].filter(x=>res.pending.has(x)):[];
@@ -11438,7 +11462,12 @@ async function playTurn0(plan,res){
     const pts=(p.ptrs||[]).map(t=>({t,sp:res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy}):null})).filter(o=>o.sp);
     [...p.changed].forEach(x=>{const h=res.S.get(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
     if(hlAcc.length&&!pts.length)glow.set(hlAcc);
-    const pointAt=async o=>{await ptr.go(ptrTarget(o.sp),o.t.label);glow.set(hlAcc.concat([{sp:o.sp,part:o.sp.ptr===true?"":(o.sp.ptr?String(o.sp.ptr):"")}]));
+    const pointAt=async o=>{
+      // the board zooms IN on exactly what is being pointed at while the pointer glides there
+      let zoomed=Promise.resolve();
+      try{const bb=ptrRegion(o.sp);if(bb){if(!camSaved)camSaved=camOf(api.getAppState());zoomed=camZoomOn(bb.x1,bb.y1,bb.x2,bb.y2,650);}}catch(e){console.warn("zoom failed",e);}
+      await ptr.go(ptrTarget(o.sp),o.t.label);await Promise.race([zoomed,sleep(900)]);
+      glow.set(hlAcc.concat([{sp:o.sp,part:o.sp.ptr===true?"":(o.sp.ptr?String(o.sp.ptr):"")}]));
       const pa=ptrPath(o.sp);if(pa)await ptr.trace(pa);
       if(o.sp.kind==="quiz"){await sleep(200);ptr.tap();await sleep(450);ptr.tap();await sleep(350);}};
     if(pts.length)focus(pts.flatMap(o=>own(o.sp.id)));else{ptr.hide();const fe=[...p.touched].filter(x=>res.S.has(x)).flatMap(own);if(fe.length)focus(fe);}
@@ -11449,7 +11478,9 @@ async function playTurn0(plan,res){
     const qSet=new Set([...p.changed].filter(isQ)),ownS=(x,sp)=>sp?build(sp,res.S):own(x);
     const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nw0=[...p.changed].filter(x=>!qSet.has(x)).flatMap(x=>ownS(x,p.snap&&p.snap.get(x))),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),ringIds=new Set(qs.map(x=>"ring-"+x)),prior=priorAll.filter(e=>!isRingEl(e)),nw=nw0.concat(priorAll.filter(isRingEl));
     p.changed.forEach(x=>{if(res.S.has(x)){shown.add(x);if(p.snap&&p.snap.has(x))lastSpec.set(x,p.snap.get(x));}});
-    const reveal=(async()=>{ if(pts.length){await sleep(520);await pointAt(pts[0]);} api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
+    const reveal=(async()=>{ if(pts.length){await sleep(520);await pointAt(pts[0]);
+        if(camSaved&&nw.length){const cs=camSaved;camSaved=null;await camTo(cs,500);try{focus(nw.filter(e=>!isRingEl(e)));}catch(e){}}}   // new writing is never left off screen
+      api.updateScene({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
       const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
@@ -11482,7 +11513,8 @@ async function playTurn0(plan,res){
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
       for(let j=0;j<autoPts.length;j++){const isQz=autoPts[j].sp.kind==="quiz";if(talkDone&&!isQz)break;await sleep(j?500:200);if(talkDone&&!isQz)break;await pointAt(autoPts[j]);}})();
     const talk=say(plan.steps[i].say).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
-    await Promise.all([reveal,more,auto,talk]);if(plan.steps[i].say)await sleep(650);}
+    await Promise.all([reveal,more,auto,talk]);if(plan.steps[i].say)await sleep(650);
+    {const nxP=res.per[i+1];if(camSaved&&!(nxP&&nxP.ptrs&&nxP.ptrs.length)){const cs=camSaved;camSaved=null;await camTo(cs,600);}}}
   if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
   reach=0;
 }
@@ -11588,6 +11620,7 @@ POINTER-FIRST TEACHING. Pointing is your main teaching tool. A real teacher neve
 9) Pointing replaces circling. Prefer several point commands over one circle; keep circle only for a final answer you want boxed.
 10) Point-only steps are good: a step with say plus point commands and NO new writing is the right way to re-teach, compare two things already on the board, or show where an answer came from. Rewrite nothing that is already on the board.
 11) Point at things that really exist in the Scene and screenshots, and never at the same thing twice in a row. Name the part precisely (copy the part name or the exact word) so the pointer lands exactly where you are looking.
+12) The board ZOOMS IN by itself on whatever you point at, so the student sees it big and close, and zooms back out when you move on. So point at the SMALLEST exact piece you are talking about (a part name, the exact word or number, or fx and fy for a spot) instead of the whole object, and say what to look at in that same step. Leave part out only when the whole object really is what you mean.
 
 \n\nTAKE YOUR TIME. Teach slowly and patiently. For anything visual (a game tree, a diagram, a graph, a table, a process) first draw it, then walk through it in SEPARATE steps, one piece at a time: say what to look at, point at it, explain it in 2 to 4 sentences, then move to the next piece. Never explain a whole diagram in one step. For a game tree, name every branch and node when you draw it, then point at the root, then each branch in turn, then the leaf values, then the path that gets chosen, saying why at each point. Pause on the important parts and say them in plain words before moving on.
 
