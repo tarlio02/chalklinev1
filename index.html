@@ -10824,24 +10824,39 @@ function mkTable(c){
 
 /* ---- quiz card: a question with answers the student taps ---- */
 function layQuiz(d){
-  const fs=24,fo=22,MAXW=680,P=22,BH=46,it=[],picked=d.picked||[];
+  // A card that looks tappable: header strip, big stacked answer buttons with A/B/C/D badges and a chevron, and a status line
+  // underneath that says what to do (tap), what happened (not quite, try again) or that it is solved.
+  const fs=24,fo=22,MAXW=700,MINW=500,P=24,BH=58,GAP=12,it=[],picked=d.picked||[],opts=d.opts||[];
+  const solved=picked.indexOf(d.answer)>=0,missed=picked.length>0&&!solved;
+  const AC=solved?"#15803d":missed?"#b91c1c":"#2563eb",SOFT=solved?"#bbf7d0":missed?"#fecaca":"#bfdbfe";
   const q=stack(flowItems(inlineItems(d.q,fs,INK),MAXW,fs),.2*fs);
-  mv(q.it,P,P+q.a).forEach(i=>it.push(i));
-  let x=P,y=P+q.a+q.d+22,W=Math.min(MAXW,q.w);
-  (d.opts||[]).forEach((o,i)=>{
-    const state=picked.indexOf(i)<0?null:i===d.answer?"right":"wrong",col=state==="right"?"#15803d":state==="wrong"?"#b91c1c":INK;
-    const b=lblBox(o,fo,col),bw=Math.min(MAXW,Math.max(112,b.w+66));
-    if(x+bw>P+MAXW&&x>P){x=P;y+=BH+12;}
-    it.push({k:"r",x,y,w:bw,h:BH,c:state?col:"#94a3b8",bg:state==="right"?"#dcfce7":state==="wrong"?"#fee2e2":"#ffffff",opt:i,nm:"o"+i});
-    putLbl(b,state?x+42:x+bw/2,y+BH/2,state?"left":"center").forEach(t=>{t.nm="o"+i;it.push(t);});
-    const cy=y+BH/2;
-    if(state==="right")it.push({k:"l",pts:[[x+15,cy],[x+21,cy+7],[x+32,cy-8]],c:col,w:2.6});
-    if(state==="wrong")it.push({k:"l",pts:[[x+16,cy-7],[x+30,cy+7]],c:col,w:2.6},{k:"l",pts:[[x+30,cy-7],[x+16,cy+7]],c:col,w:2.6});
-    x+=bw+12;W=Math.max(W,x-12-P);
+  const st=opts.map((o,i)=>{const pk=picked.indexOf(i)>=0,state=!pk?null:i===d.answer?"right":"wrong",dim=!pk&&solved;
+    const col=state==="right"?"#15803d":state==="wrong"?"#b91c1c":dim?"#94a3b8":INK;
+    return{i,state,dim,col,b:lblBox(o,fo,col)};});
+  const RW=Math.min(MAXW,Math.max(MINW,q.w,...st.map(o=>o.b.w+112)));
+  // header
+  putLbl(lblBox(solved?"CORRECT":missed?"NOT QUITE":"QUICK CHECK",16,AC),P,P+10,"left").forEach(i=>it.push(i));
+  if(!solved)putLbl(lblBox(missed?"try another answer":"tap an answer",16,AC),P+RW,P+10,"right").forEach(i=>it.push(i));
+  it.push({k:"l",pts:[[P,P+28],[P+RW,P+28]],c:SOFT,w:2.5});
+  let y=P+28+16;
+  mv(q.it,P,y+q.a).forEach(i=>it.push(i));
+  y+=q.a+q.d+22;
+  st.forEach(o=>{
+    const{i,state,dim,col,b}=o,cy=y+BH/2,bx=P+12+17,nm="o"+i;
+    it.push({k:"r",x:P,y,w:RW,h:BH,c:state?col:dim?"#e2e8f0":"#60a5fa",bg:state==="right"?"#dcfce7":state==="wrong"?"#fee2e2":dim?"#f8fafc":"#ffffff",sw:state?3:2.5,opt:i,nm});
+    it.push({k:"e",x:P+12,y:y+(BH-34)/2,w:34,h:34,c:state?col:dim?"#cbd5e1":"#2563eb",bg:state==="right"?"#16a34a":state==="wrong"?"#dc2626":dim?"#f1f5f9":"#dbeafe",sw:2,nm});
+    if(state==="right")it.push({k:"l",pts:[[bx-7,cy],[bx-2,cy+6],[bx+8,cy-6]],c:"#ffffff",w:3.4,nm});
+    else if(state==="wrong"){it.push({k:"l",pts:[[bx-6,cy-6],[bx+6,cy+6]],c:"#ffffff",w:3.4,nm},{k:"l",pts:[[bx+6,cy-6],[bx-6,cy+6]],c:"#ffffff",w:3.4,nm});}
+    else putLbl(lblBox("ABCD"[i]||String(i+1),20,dim?"#94a3b8":"#1d4ed8"),bx,cy,"center").forEach(t=>{t.nm=nm;it.push(t);});
+    putLbl(b,P+60,cy,"left").forEach(t=>{t.nm=nm;it.push(t);});
+    if(!state&&!dim)it.push({k:"l",pts:[[P+RW-32,cy-9],[P+RW-21,cy],[P+RW-32,cy+9]],c:"#2563eb",w:3.2,nm});
+    y+=BH+GAP;
   });
-  const H=y+BH+P;
-  it.unshift({k:"r",x:0,y:0,w:W+2*P,h:H,c:"#cbd5e1",bg:"#ffffff"});
-  return mk(W+2*P,0,H,it);
+  const msg=solved?(picked.length===1?"Correct, first try!":"Correct! You got it."):missed?"Not quite. Tap another answer.":"Tap the answer you think is right.";
+  putLbl(lblBox(msg,19,AC),P,y+8,"left").forEach(i=>it.push(i));
+  const H=y+26+P;
+  it.unshift({k:"r",x:0,y:0,w:RW+2*P,h:H,c:solved?"#86efac":missed?"#fca5a5":"#93c5fd",bg:"#fbfdff",sw:3});
+  return mk(RW+2*P,0,H,it);
 }
 const quizLabel=d=>("quiz"+(d.picked.length?" (student picked "+d.picked.map(i=>d.opts[i]+": "+(i===d.answer?"right":"wrong")).join(", ")+")":"")+": "+d.q).slice(0,300);
 // the answer button under a screen point, if any
@@ -11194,10 +11209,19 @@ function op(c,S,ch,del,tc){
       const iw=Math.min(CW,900);
       add({kind:"image",fileId:c.fileId,iw,ih:Math.round(iw*mapHeight(m.branches.length)/MAP_W),label:("Mind map "+m.center.title+": "+m.branches.map(b=>b.title).join(", ")).slice(0,200)});break;}
     case"add_quiz":{
-      const q=String(c.question||c.text||"").trim().slice(0,260),opts=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).trim().slice(0,40)).filter(Boolean).slice(0,4);
-      const ans=typeof c.answer==="number"?c.answer:opts.findIndex(o=>o.toLowerCase()===String(c.answer==null?"":c.answer).trim().slice(0,40).toLowerCase());
-      if(!q||opts.length<2||!Number.isInteger(ans)||ans<0||ans>=opts.length)throw new Error("add_quiz needs a question, 2 to 4 options and answer = the exact text of the right option");
-      const data={q,opts,answer:ans,picked:[]};add({kind:"quiz",data,label:quizLabel(data)});break;}
+      const q=String(c.question||c.text||"").trim().slice(0,260);
+      const seen=new Set(),raw=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).trim().slice(0,40)).filter(o=>{const k=o.toLowerCase();if(!o||seen.has(k))return false;seen.add(k);return true;}).slice(0,4);
+      const ans=typeof c.answer==="number"?c.answer:raw.findIndex(o=>o.toLowerCase()===String(c.answer==null?"":c.answer).trim().slice(0,40).toLowerCase());
+      if(!q||raw.length<2||!Number.isInteger(ans)||ans<0||ans>=raw.length)throw new Error("add_quiz needs a question, 2 to 4 different options and answer = the exact text of the right option");
+      // the right answer must not always sit in the same place: shuffle (seeded by the question so a replay gives the same card),
+      // except for numbers, true/false and options like "both" or "none of the above", which keep their natural order
+      const keep=raw.every(o=>/^[-+]?[\d.,\/%$\s]+[A-Za-z]{0,6}$/.test(o))||raw.every(o=>/^(true|false|yes|no)\.?$/i.test(o))||raw.some(o=>/\b(above|both|neither|all of|none of)\b/i.test(o));
+      let opts=raw,ai=ans;
+      if(!keep){let h=2166136261;for(const ch of q){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}
+        const rnd=()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return(h>>>0)/4294967296;};
+        const idx=raw.map((_,k)=>k);for(let k=idx.length-1;k>0;k--){const m=Math.floor(rnd()*(k+1));[idx[k],idx[m]]=[idx[m],idx[k]];}
+        opts=idx.map(k=>raw[k]);ai=idx.indexOf(ans);}
+      const data={q,opts,answer:ai,picked:[]};add({kind:"quiz",data,label:quizLabel(data)});break;}
     case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
     case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
@@ -11391,7 +11415,8 @@ async function playTurn0(plan,res){
     [...p.changed].forEach(x=>{const h=res.S.get(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
     if(hlAcc.length&&!pts.length)glow.set(hlAcc);
     const pointAt=async o=>{await ptr.go(ptrTarget(o.sp),o.t.label);glow.set(hlAcc.concat([{sp:o.sp,part:o.sp.ptr===true?"":(o.sp.ptr?String(o.sp.ptr):"")}]));
-      const pa=ptrPath(o.sp);if(pa)await ptr.trace(pa);};
+      const pa=ptrPath(o.sp);if(pa)await ptr.trace(pa);
+      if(o.sp.kind==="quiz"){await sleep(200);ptr.tap();await sleep(450);ptr.tap();await sleep(350);}};
     if(pts.length)focus(pts.flatMap(o=>own(o.sp.id)));else{ptr.hide();const fe=[...p.touched].filter(x=>res.S.has(x)).flatMap(own);if(fe.length)focus(fe);}
     p.deleted.forEach(x=>{shown.delete(x);lastSpec.delete(x);});
     // An object that was already drawn (earlier in this turn or before it) and only got a pointer, highlight or circle in this step
@@ -11427,9 +11452,11 @@ async function playTurn0(plan,res){
         const gap=700-(performance.now()-last);if(gap>0)await sleep(gap);
         await pointAt(o);last=performance.now();}})();
     const AUTOSKIP=new Set(["title","heading","rule","divider","edge","text"]);
-    const autoPts=pts.length||!sayTxt?[]:[...p.changed].filter(x=>!qSet.has(x)&&res.S.has(x)&&!AUTOSKIP.has(res.S.get(x).kind)).slice(0,3).map(x=>({t:{label:"",at:""},sp:Object.assign({},res.S.get(x),{ptr:true,ring:null,ptrXY:null})}));
+    const newIds=[...p.changed].filter(x=>!qSet.has(x)&&res.S.has(x)),mkA=(x,label)=>({t:{label,at:""},sp:Object.assign({},res.S.get(x),{ptr:true,ring:null,ptrXY:null})});
+    // a new quiz card always gets the pointer: it lands on the answers and taps twice so the student sees they can tap one
+    const autoPts=(pts.length||!sayTxt?[]:newIds.filter(x=>{const k=res.S.get(x).kind;return !AUTOSKIP.has(k)&&k!=="quiz";}).slice(0,3).map(x=>mkA(x,""))).concat(newIds.filter(x=>res.S.get(x).kind==="quiz").slice(-1).map(x=>mkA(x,"Tap your answer")));
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
-      for(let j=0;j<autoPts.length;j++){if(talkDone)break;await sleep(j?500:200);if(talkDone)break;await pointAt(autoPts[j]);}})();
+      for(let j=0;j<autoPts.length;j++){const isQz=autoPts[j].sp.kind==="quiz";if(talkDone&&!isQz)break;await sleep(j?500:200);if(talkDone&&!isQz)break;await pointAt(autoPts[j]);}})();
     const talk=say(plan.steps[i].say).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
     await Promise.all([reveal,more,auto,talk]);if(plan.steps[i].say)await sleep(650);}
   if(aff.size)api.updateScene({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
@@ -11517,7 +11544,8 @@ add_plot{id,fns:[{f:"x^2-4",color?,label?}],xmin?,xmax?,ymin?,ymax?,title?,xLabe
 add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the header (header:false for none). Up to 12 rows and 6 columns; cells hold short text or $maths$. Use it for comparisons, tables of values and truth tables.
 add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
-add_quiz{id,question,options:[...],answer}: a card on the board with a question and 2 to 4 short answers the student TAPS. answer = the exact text of the right option; vary where it sits. The card marks right or wrong by itself, so never say or write which one is right.
+add_quiz{id,question,options:[...],answer}: a card on the board with a question and 2 to 4 short answers the student TAPS. answer = the exact text of the right option. The card shows A, B, C, D answer buttons with a tap arrow and marks right or wrong by itself, so never say or write which one is right. The board shuffles the options for you.
+QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) True or false is fine, with the options True and False. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student to tap the answer they think is right, then STOP: no more commands after add_quiz in that turn and no hints. (8) When the student's tap comes back (My quiz answer): if right, say so in one short sentence, explain WHY in 1 to 2 sentences and point at the part of the lesson that proves it, then continue. If wrong, say not quite in a kind way, do NOT give the answer, point at the piece of the board that holds the clue, give one small hint and tell them to tap another answer (the card lets them try again). After a second miss, explain the right answer step by step with points.
 add_image{id,prompt,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 6 per turn. Never use it for maths, graphs, labelled diagrams or anything needing exact detail or text (use add_drawing, add_plot or add_table). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 add_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
