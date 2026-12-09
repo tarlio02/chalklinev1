@@ -11895,6 +11895,78 @@ function parsePlan(t){
   const fix=v=>typeof v==="string"?v.replace(/\f/g,"\\f").replace(/\t/g,"\\t").replace(/\x08/g,"\\b").replace(/\r/g,"\\r").replace(/\n(?=(eq|abla|otin|ot\b|u\b))/g,"\\n"):Array.isArray(v)?v.map(fix):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(e=>[e[0],fix(e[1])])):v;
   return fix(o);
 }
+/* ===== DIAGRAM STUDIO: every hand-drawn diagram is redrawn by a dedicated "illustrator" call, then checked by LOOKING at a rendering of it ===== */
+const DRAW_SYS=`You are a master scientific illustrator and technical draughtsman. You draw ONE diagram for a whiteboard lesson as a JSON list of vector items. It must look like a figure from a good university textbook: accurate, balanced, clean, detailed and fully labelled. Reply with ONE JSON object and nothing else: {"title":"short title","w":760,"h":520,"items":[...]}.
+
+THE CANVAS. w x h (min 200 x 120, max 900 x 640). (0,0) is the TOP-LEFT, x goes right, y goes DOWN. Items are drawn in order (first = at the back). Items (at most 110), each with optional color (black red blue green orange purple teal gray yellow pink brown, or hex), width (1 to 6), dash:true, name (short, unique), label:"text" (written inside the middle of the shape): {t:"line",pts:[[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?} (x,y = top-left) {t:"circle",x,y,r,fill?} (centre) {t:"ellipse",x,y,w,h,fill?} (centre) {t:"poly",pts:[...],fill?} (closed) {t:"curve",pts:[...]} (smooth curve through the points; repeat the first point at the end to close it) {t:"arc",x,y,r,from,to} (degrees, 0 = right, 90 = up, counter-clockwise) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,onOneSide,onOtherSide]} {t:"text",x,y,text,size?,anchor?} (x,y = the MIDDLE of the text; size 15 to 18). fill is a colour name (a soft shade is drawn).
+
+HOW TO DRAW WELL.
+1. COMPOSE FIRST. Pick the canvas (760 x 520 for most diagrams, 900 x 600 for complex anatomy, 560 x 380 for something simple). Put the MAIN OBJECT in the middle 60% of the width and 80% of the height, big and clear. Keep the left 20% and right 20% as label columns. Everything stays at least 20 units inside the canvas.
+2. SHAPES. Organic outlines are {t:"curve"} through 10 to 16 points you compute so they are smooth and well proportioned (closed: repeat the first point). Regular shapes use exact geometry. Anything symmetric must be exactly symmetric (mirror x about the centre line). Use soft fills to separate regions, and a darker or different colour for inner parts. Draw big back parts first and small front parts last. Add real structure: inner parts, sub-structures, surfaces, a few thin parallel lines for shading, thin dashed construction lines.
+3. LABELS. Every important part gets ONE label, 1 to 3 words, a {t:"text"} item size 15 or 16 in a label column, with a thin gray leader line {t:"line"} from the label to the part ending in a small {t:"dot"} ON the part. Labels in a column are at least 30 units apart, in the same top-to-bottom order as the parts they name, so leader lines never cross each other, other labels or the text. Labels never touch a line or each other. Use the label property only for text that sits INSIDE a big shape. The title goes in "title", never as an item.
+4. ACCURACY comes before beauty. Draw exactly the parts the subject really has, with the right number, order, relative sizes and positions (four heart chambers, three electron shells, a lens in the middle of its axis). Work out every coordinate with arithmetic, never by eye: a point at angle a from (x,y) at distance r is (x + r*cos a, y - r*sin a). Equal things are equal, parallel things are parallel, right angles are square (use rightangle). Arrows point the way things really flow or act, and their length is proportional to their size. Names, symbols and values in labels are spelled and written correctly.
+5. DETAIL. A main diagram has 35 to 90 items; a simple figure 12 to 30. Detail is real structure, never clutter.
+6. COLOUR. Restrained: black outlines, three to five soft fills, red for hot or oxygenated or positive, blue for cold or deoxygenated or negative, green for plants.
+
+RECIPES.
+- Animal cell: large organic outline (curve, pink fill); nucleus (circle with a double outline, a nucleolus dot, small pores); several mitochondria (ellipses with 2 or 3 inner curved cristae lines); rough ER (stacked wavy curves beside the nucleus with tiny dots as ribosomes); Golgi (4 or 5 stacked curved lines); lysosomes and vacuoles (small circles); cytoplasm dots. Plant cell: add a thick cell wall around the membrane, chloroplasts (green ellipses with stacked lines), one large central vacuole.
+- Heart: four chambers with the right ones blue and the left ones red, thicker left ventricle wall, septum, valves, aorta arching over, pulmonary artery, pulmonary veins, vena cavae; arrows for blood flow.
+- Circuit: a closed rectangle of lines; battery = a long thin line plus a short thick line; resistor = zigzag line of 6 teeth; lamp = circle with a cross; switch = a gap with a tilted line; ammeter or voltmeter = circle with A or V; arrows for conventional current.
+- Forces: the object as a rect; arrows start at the point where each force acts; weight down, normal force perpendicular to the surface, friction along the surface, drawn to scale; each labelled with its symbol (W, N, F, f). Inclined plane: a right-angled triangle, the angle marked with an arc and named, the block as a tilted square placed ON the slope with computed corners, components along and across the slope.
+- Rays and optics: horizontal principal axis, a lens as a thin tall double-curved shape at the centre, F and 2F marked with dots on both sides, the object as an arrow, three principal rays (parallel through F, through the centre, through F to parallel).
+- Waves: a curve through points every 15 degrees from y = cy - A*sin(x); wavelength with a double arrow, amplitude with a vertical double arrow, crest and trough labelled.
+- Atom: nucleus circle labelled with protons and neutrons, dashed circular shells of radii about 55, 95 and 135, electrons as dots at computed angles on the shells (2, 8, 8).
+- Cycles (water, carbon, nitrogen) and food webs: simple pictorial scenery (sun, cloud, hills, sea) with big labelled arrows between stages, laid out around a circle.
+- Timelines: one long arrow with tick marks and dots, labels alternating above and below.
+- Geometry: exact coordinates, vertices named A B C, sides and angles labelled, right angles marked.
+- Anatomy, plants, organs, apparatus and anything else: build the real outline first, then the inner parts in their true places, then labels in columns with leader lines.`;
+function partsFor(plan,id){const out=new Set(),walk=o=>{if(!o||typeof o!=="object")return;if(Array.isArray(o)){o.forEach(walk);return;}
+  if(o.id===id&&typeof o.part==="string"&&o.part.trim())out.add(o.part.trim());Object.values(o).forEach(walk);};
+  (plan.steps||[]).forEach(walk);return[...out];}
+const parseDraw=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the drawing reply");
+  const o=parsePlan(t.slice(i,j+1));if(!o||!Array.isArray(o.items)||o.items.length<5)throw new Error("the drawing has no items");return o;};
+async function drawingShot(d){
+  if(!L||!L.exportToCanvas||VIS_OFF)return null;await FONT_READY;
+  const els=build({kind:"drawing",id:"__draft",data:d,x:0,y:0},new Map());if(!els.length)return null;
+  const cv=await L.exportToCanvas({elements:els,appState:{exportBackground:true,viewBackgroundColor:"#ffffff",exportWithDarkMode:false},files:null,exportPadding:16,
+    getDimensions:(w,h)=>{const k=Math.min(1.6,1400/Math.max(w,h,1));return{width:Math.max(1,Math.round(w*k)),height:Math.max(1,Math.round(h*k)),scale:k};}});
+  return cv.toDataURL("image/jpeg",.88);
+}
+const lowNames=items=>new Set((items||[]).map(x=>String((x&&x.name)||"").trim().slice(0,20).toLowerCase()).filter(Boolean));
+async function illustrate(c,plan,ctx,sayTxt){
+  const need=partsFor(plan,c.id);
+  if(need.some(x=>/^p\d+$/i.test(x)))return null;   // the lesson points at items by position: redrawing would break that
+  const W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),draft=JSON.stringify(c.items).slice(0,6000);
+  const missing=d=>need.filter(x=>!lowNames(d.items).has(x.slice(0,20).toLowerCase()));
+  const ask1="Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nDiagram to draw: "+(c.title||c.id||"diagram")+"\nWhat the tutor says while drawing it: "+String(sayTxt||"").slice(0,600)+
+    (need.length?"\nThe lesson will point at these parts by NAME, so give each one its own item with exactly this \"name\": "+need.join(", ")+".":"")+
+    "\nThe tutor's rough draft (canvas "+W0+" x "+H0+"), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
+    "\nNow draw the final diagram, following every rule.";
+  let d=null;
+  try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2);const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
+  catch(e){console.warn("illustrator pass failed",e);}
+  if(d){   // second pass: look at the picture and fix what is wrong with it
+    try{const url=await drawingShot(d);
+      if(url){const ask2="Here is a rendering of a draft diagram (attached image) and its JSON ("+d.w+" x "+d.h+"). Inspect it like a strict art editor and fix EVERY problem: labels that overlap lines or each other, labels far from what they name, leader lines that cross, shapes that are lopsided, crooked or badly proportioned, missing or wrong parts, labels that are wrong or unreadable, empty areas or crowding, anything outside the canvas."+
+          (missing(d).length?" These part names are still missing and must each be an item with exactly this \"name\": "+missing(d).join(", ")+".":"")+
+          "\n@@VIS@@\nJSON:\n"+JSON.stringify(d.items).slice(0,9000)+"\nReturn the corrected, complete drawing as {\"title\",\"w\",\"h\",\"items\"}. If it is already excellent, return it unchanged.";
+        const o2=await callLLM(DRAW_SYS,ask2,7000,parseDraw,.2,{urls:[url],note:"The attached image is the current rendering of the draft diagram."});
+        const sp2=mkDrawing(Object.assign({},c,{id:c.id,items:o2.items,w:o2.w||d.w,h:o2.h||d.h,title:o2.title||d.title}));
+        if(!missing(sp2.data).length||missing(d).length)d=sp2.data;}}
+    catch(e){console.warn("diagram review pass failed",e);}
+  }
+  if(!d||missing(d).length)return null;
+  return d;
+}
+async function refineDrawings(plan,ctx){
+  const jobs=[];
+  (plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>6&&jobs.length<3)jobs.push({c,say:st.say});}));
+  if(!jobs.length)return;
+  stat("drawing the diagram carefully");
+  const to=ms=>new Promise(r=>setTimeout(()=>r(null),ms));
+  const done=await Promise.all(jobs.map(j=>Promise.race([illustrate(j.c,plan,ctx,j.say).catch(e=>{console.warn("illustrate",e);return null;}),to(100000)])));
+  done.forEach((d,k)=>{if(!d)return;const c=jobs[k].c;c.items=d.items;c.w=d.w;c.h=d.h;if(d.title)c.title=d.title;});
+}
 async function askModel(prompt,vis){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=parsePlan(t.slice(i,j+1));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
@@ -12135,7 +12207,7 @@ async function ask(){
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
+    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;try{await refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
     if(ep!==epoch)return;
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
