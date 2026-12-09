@@ -3368,7 +3368,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone):|progress:(?:xp|stats|mistakes|concept-meta|topics):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone):|progress:(?:xp|stats|mistakes|concept-meta|topics|awards):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -3411,7 +3411,7 @@ const isProgressKey = k => k.indexOf('chalkline:progress:') === 0;
 function mergeProgress(key, a, b){
   try{
     if(key.indexOf('chalkline:progress:xp:') === 0){
-      return String(Math.max(parseInt(a,10) || 0, parseInt(b,10) || 0));
+      return String(Math.max(parseFloat(a) || 0, parseFloat(b) || 0));
     }
     const A = JSON.parse(a), B = JSON.parse(b);
     if(key.indexOf('chalkline:progress:stats:') === 0){
@@ -6955,6 +6955,7 @@ body{background:#FFFFFF !important}
 .eg-ring .mid span{ font-size:15px; color:var(--eg-mut); }
 .eg-ring .mid strong{ font-family:'Fraunces','Source Serif 4',Georgia,serif; font-size:clamp(52px,8vw,66px); line-height:1; font-weight:600; color:var(--eg-tx); }
 .eg-xpline{ text-align:center; font-size:17px; font-weight:600; }
+.eg-parts{ font-size:12.5px; margin-top:3px; opacity:.85; }
 .eg-xpline b{ color:var(--eg-ac); font-weight:600; }
 .eg-sub{ text-align:center; font-size:14px; color:var(--eg-mut); margin-top:6px; }
 /* streak */
@@ -9902,6 +9903,7 @@ dcRender();
   /* ================= Chalkline Intelligence Engine + learning dashboard =================
      The engine turns what the student has already done into a knowledge profile, and the
      dashboard at the top of the home page is drawn from that profile.
+       progress:awards:<sub>  { 'quiz:<id>' | 'lesson:<plan>:<lesson>': { s:course, x:xp } }   one-time XP for finishing a quiz (20, +20 at 80%+) or a lesson (50); answers are +10 right, -2.5 wrong
        progress:topics:<sub>  { subject: { topic: { c, t, last, r } } }   written by the quiz page
          c = correct, t = answered, last = last answered (ms), r = last 10 results ('1' right, '0' wrong)
        progress:stats / progress:xp / progress:mistakes / activity:<sub> / plan:<sub>:<id>   already existed
@@ -9923,6 +9925,7 @@ dcRender();
     const levelAt = n => 40 * (n - 1) * (n - 1);
     const rankOf = xp => { let r = PG_LEVELS[0].label; PG_LEVELS.forEach(l => { if(xp >= l.min) r = l.label; }); return r; };
     const esc = s => escapeHtmlHome(String(s == null ? '' : s));
+    const fmt = n => Number(n).toLocaleString(undefined, { maximumFractionDigits:1 });
 
     function estimate(e){
       const s = String(e.r || '');
@@ -9993,22 +9996,48 @@ dcRender();
     async function load(sub){
       const g = async k => { try{ const r = await window.storage.get(k, false); return r ? r.value : null; }catch(e){ return null; } };
       const j = (s, d) => { try{ const v = s ? JSON.parse(s) : d; return v == null ? d : v; }catch(e){ return d; } };
-      const res = await Promise.all([g('progress:xp:' + sub), g('progress:stats:' + sub), g('progress:topics:' + sub), g('progress:mistakes:' + sub)]);
+      const res = await Promise.all([g('progress:xp:' + sub), g('progress:stats:' + sub), g('progress:topics:' + sub), g('progress:mistakes:' + sub), g('progress:awards:' + sub)]);
       let days = {}; try{ days = await ccLoadLog(sub); }catch(e){}
       const plans = [];
       try{
         const ls = await window.storage.list('plan:' + sub + ':', false);
         for(const key of (ls.keys || [])){ const r = await g(key); if(r){ try{ plans.push(JSON.parse(r)); }catch(e){} } }
       }catch(e){}
-      return { xp:parseInt(res[0], 10) || 0, stats:j(res[1], {}), topics:j(res[2], {}), mistakes:j(res[3], []), days:days, plans:plans };
+      return { xp:parseFloat(res[0]) || 0, stats:j(res[1], {}), topics:j(res[2], {}), mistakes:j(res[3], []), awards:j(res[4], {}), days:days, plans:plans };
     }
 
-    // Everything except XP (account-wide) is limited to the open course.
+    const LESSON_XP = 50;
+    // Finished lessons earn XP once. Run on every dashboard load so every page that completes a lesson is covered.
+    async function reconcile(sub, raw){
+      let add = 0; const aw = raw.awards || (raw.awards = {});
+      (raw.plans || []).forEach(p => (p.lessons || []).forEach(l => {
+        if(!l || l.status !== 'done') return;
+        const k = 'lesson:' + p.id + ':' + l.id; if(aw[k]) return;
+        aw[k] = { s:p.subject || 'Unsorted', x:LESSON_XP }; add += LESSON_XP;
+      }));
+      if(!add) return;
+      try{
+        await window.storage.set('progress:awards:' + sub, JSON.stringify(aw), false);
+        await window.storage.set('progress:xp:' + sub, String((raw.xp || 0) + add), false);
+        raw.xp = (raw.xp || 0) + add;
+        try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
+      }catch(e){ console.error('lesson xp save failed:', e); }
+    }
+
+    // Everything on the dashboard, XP included, is limited to the open course.
     function scope(raw, name){
       const topics = {}; if(raw.topics && raw.topics[name]) topics[name] = raw.topics[name];
       const days = {};
       Object.keys(raw.days || {}).forEach(dk => { const a = (raw.days[dk] || []).filter(e => (e.subject || 'Unsorted') === name); if(a.length) days[dk] = a; });
-      return Object.assign({}, raw, { topics:topics, days:days,
+      // Answer XP is exact from the course's stats: +10 per right answer, -2.5 per wrong one. A course's total never drops below 0.
+      const st = (raw.stats || {})[name] || { correct:0, total:0 };
+      const stats = {}; stats[name] = st;
+      const parts = { ans:st.correct * 10 - (st.total - st.correct) * 2.5, les:0, quiz:0 };
+      Object.keys(raw.awards || {}).forEach(k => {
+        const a = raw.awards[k]; if(!a || (a.s || 'Unsorted') !== name) return;
+        if(k.indexOf('lesson:') === 0) parts.les += a.x || 0; else parts.quiz += a.x || 0;
+      });
+      return Object.assign({}, raw, { topics:topics, days:days, stats:stats, parts:parts, xp:Math.max(0, parts.ans + parts.les + parts.quiz),
         mistakes:(raw.mistakes || []).filter(m => (m.subject || 'Unsorted') === name),
         plans:(raw.plans || []).filter(p => (p.subject || 'Unsorted') === name) });
     }
@@ -10043,7 +10072,7 @@ dcRender();
       if(top && top.status === 'weak') next = { kind:'revise', t:top };
       else if(nl) next = { kind:'lesson', nl:nl };
       else if(top) next = { kind:'revise', t:top };
-      return { xp:raw.xp, level:lv, rank:rankOf(raw.xp), pct:Math.max(0, Math.min(1, (raw.xp - lo) / (hi - lo))), toNext:hi - raw.xp,
+      return { xp:raw.xp, parts:raw.parts || { ans:raw.xp, les:0, quiz:0 }, level:lv, rank:rankOf(raw.xp), pct:Math.max(0, Math.min(1, (raw.xp - lo) / (hi - lo))), toNext:hi - raw.xp,
                topics:topics, plan:plan, weak:weak, next:next, heat:h };
     }
 
@@ -10079,8 +10108,9 @@ dcRender();
         '<div class="eg-ring"><svg viewBox="0 0 200 200"><defs><linearGradient id="eg-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#60A5FA"/><stop offset="1" stop-color="#2563EB"/></linearGradient></defs>' +
         '<circle class="trk" cx="100" cy="100" r="' + R + '"/><circle class="bar" id="eg-bar" cx="100" cy="100" r="' + R + '" stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + C.toFixed(1) + '" data-off="' + (C * (1 - P.pct)).toFixed(1) + '"/></svg>' +
         '<div class="mid"><span>Level</span><strong>' + P.level + '</strong>' + STAR.replace('margin-top:10px', 'margin-top:6px') + '</div></div>' +
-        '<div class="eg-xpline">Level ' + P.level + ' <span style="opacity:.5">\u00b7</span> <b>' + P.xp.toLocaleString() + ' XP</b></div>' +
-        '<div class="eg-sub">' + P.toNext.toLocaleString() + ' XP to Level ' + (P.level + 1) + ' \u00b7 ' + esc(P.rank) + '</div></div>';
+        '<div class="eg-xpline">Level ' + P.level + ' <span style="opacity:.5">\u00b7</span> <b>' + fmt(P.xp) + ' XP</b></div>' +
+        '<div class="eg-sub">' + fmt(P.toNext) + ' XP to Level ' + (P.level + 1) + ' \u00b7 ' + esc(P.rank) + '</div>' +
+        '<div class="eg-sub eg-parts">Answers ' + fmt(P.parts.ans) + ' \u00b7 Lessons ' + fmt(P.parts.les) + ' \u00b7 Quizzes ' + fmt(P.parts.quiz) + '</div></div>';
       // streak card
       let hm = '';
       for(let d = 0; d < 7; d++){ hm += '<span class="dl">' + DAYS[d] + '</span>'; P.heat.cells[d].forEach(c => { hm += '<i class="c' + (c.lv ? ' l' + c.lv : '') + (c.fut ? ' fut' : '') + '"></i>'; }); }
@@ -10139,7 +10169,7 @@ dcRender();
       if(!homeShellUser || !course){ host.className = ''; host.innerHTML = ''; return; }
       const my = ++req;
       let P;
-      try{ P = build(scope(await load(homeShellUser.sub), course)); }catch(e){ console.error('Dashboard failed:', e); return; }
+      try{ const raw = await load(homeShellUser.sub); await reconcile(homeShellUser.sub, raw); P = build(scope(raw, course)); }catch(e){ console.error('Dashboard failed:', e); return; }
       if(my !== req || !homeShellUser || openCourseName !== course) return;
       host.innerHTML = render(P, course);
       host.className = 'on';
@@ -23913,12 +23943,12 @@ async function pgRecordAnswer(subject, question, correct, meta){
   const sub = quizUser.sub;
   const subj = subject || 'Unsorted';
   let xp = 0, stats = {};
-  try{ const r = await window.storage.get('progress:xp:' + sub); if(r) xp = parseInt(r.value, 10) || 0; }catch(e){}
+  try{ const r = await window.storage.get('progress:xp:' + sub); if(r) xp = parseFloat(r.value) || 0; }catch(e){}
   try{ const r = await window.storage.get('progress:stats:' + sub); if(r) stats = JSON.parse(r.value) || {}; }catch(e){}
   if(!stats[subj]) stats[subj] = { correct: 0, total: 0 };
   stats[subj].total++;
   if(correct){ stats[subj].correct++; xp += 10; }
-  else{ xp += 2; }
+  else{ xp = Math.max(0, xp - 2.5); }
   try{
     await window.storage.set('progress:xp:' + sub, String(xp), false);
     await window.storage.set('progress:stats:' + sub, JSON.stringify(stats), false);
@@ -23946,6 +23976,21 @@ async function pgRecordAnswer(subject, question, correct, meta){
   try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
 }
 
+// One-time XP award keyed by quiz or lesson (progress:awards:<sub>), counted toward that course and the account total.
+async function pgAward(key, subject, xpGain){
+  if(!quizUser || !key || !xpGain) return;
+  const sub = quizUser.sub;
+  try{
+    const r = await window.storage.get('progress:awards:' + sub);
+    let aw = {}; if(r) aw = JSON.parse(r.value) || {};
+    if(aw[key]) return;
+    aw[key] = { s: subject || 'Unsorted', x: xpGain };
+    await window.storage.set('progress:awards:' + sub, JSON.stringify(aw), false);
+    let xp = 0; const rx = await window.storage.get('progress:xp:' + sub); if(rx) xp = parseFloat(rx.value) || 0;
+    await window.storage.set('progress:xp:' + sub, String(xp + xpGain), false);
+    try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
+  }catch(e){ console.error('award failed:', e); }
+}
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
 function escapeHtmlQZ(str){ const d=document.createElement('div'); d.textContent=str; return d.innerHTML; }
 
@@ -25244,6 +25289,7 @@ async function finishQuiz(){
   const total = currentQuestions.length;
   const score = scoreFromAnswers();
   const pct = total ? Math.round((score/total)*100) : 0;
+  if(total) pgAward('quiz:' + currentQuizId, currentSubject, 20 + (pct >= 80 ? 20 : 0));
   document.getElementById('qz-score-text').textContent = score + '/' + total;
   document.getElementById('qz-score-ring').style.setProperty('--p', pct);
   document.getElementById('qz-results-title').textContent = currentQuizTitle;
