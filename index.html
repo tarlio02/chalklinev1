@@ -11934,7 +11934,10 @@ function dPrim(it,W,H){
     case"ellipse":{const w=nz(it.w,120,4,2*W),h=nz(it.h,70,4,2*H);out.push({k:"e",x:X-w/2,y:Y-h/2,w,h,c,bg:fillOf(it.fill),sw});lab(X,Y);break;}
     case"poly":case"polygon":case"triangle":{const p=PS(it.pts);if(p.length<3)break;out.push({k:"l",pts:p.concat([p[0]]),c,w:sw,bg:fillOf(it.fill),dash});
       let cx=0,cy=0;p.forEach(q=>{cx+=q[0];cy+=q[1];});lab(cx/p.length,cy/p.length);break;}
-    case"curve":{const p=PS(it.pts);if(p.length<2)break;out.push({k:"l",pts:p.length>2?smooth(p,10):p,c,w:sw,dash});break;}
+    case"curve":{const p=PS(it.pts);if(p.length<2)break;const n0=p.length,cl=n0>=4&&Math.hypot(p[0][0]-p[n0-1][0],p[0][1]-p[n0-1][1])<1;
+      if(cl){const Q=p.slice(0,-1),N=Q.length,o=[];for(let i=0;i<N;i++)o.push.apply(o,smooth([Q[(i-1+N)%N],Q[i],Q[(i+1)%N],Q[(i+2)%N]],10).slice(10,20));o.push(o[0].slice());   // closed outline: smooth all the way round, no kink at the join
+        out.push({k:"l",pts:o,c,w:sw,dash,bg:fillOf(it.fill)});lab(Q.reduce((a,q)=>a+q[0],0)/N,Q.reduce((a,q)=>a+q[1],0)/N);}
+      else out.push({k:"l",pts:n0>2?smooth(p,10):p,c,w:sw,dash});break;}
     case"arc":{const r=nz(it.r,30,2,600);let a0=nz(it.from,0,-720,720),a1=nz(it.to,90,-720,720);if(a1<a0)a1+=360;
       const n=Math.max(6,Math.ceil((a1-a0)/6)),p=[];for(let k=0;k<=n;k++){const a=(a0+(a1-a0)*k/n)*Math.PI/180;p.push([X+r*Math.cos(a),Y-r*Math.sin(a)]);}
       out.push({k:"l",pts:p,c,w:sw,dash});const m=(a0+a1)/360*Math.PI;lab(X+(r+18)*Math.cos(m),Y-(r+18)*Math.sin(m));break;}
@@ -11943,7 +11946,108 @@ function dPrim(it,W,H){
       out.push({k:"l",pts:[[v[0]+u1[0]*s,v[1]+u1[1]*s],[v[0]+(u1[0]+u2[0])*s,v[1]+(u1[1]+u2[1])*s],[v[0]+u2[0]*s,v[1]+u2[1]*s]],c,w:sw});break;}
     case"text":{const s=it.text!=null?it.text:it.label;if(s==null||String(s)==="")break;
       putLbl(lblBox(s,fs,c),X,Y,String(it.anchor||"center").toLowerCase()).forEach(i=>{i.lb=1;out.push(i);});break;}
+    default:smartPrim(t,it,W,H,{c,sw,dash,fs,lab,P,PS,X,Y,out});
   }
+  return out;
+}
+/* ---- SMART ITEMS: the program computes the exact geometry (trigonometry, symbols, spacing), so the model only says WHAT and WHERE ---- */
+// u runs along from->to, v runs across it (v<0 = left of the direction of travel, i.e. above a left-to-right wire)
+function alongF(a,b){const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,ux=(b[0]-a[0])/L,uy=(b[1]-a[1])/L;return{L,f:(u,v)=>[a[0]+ux*u-uy*v,a[1]+uy*u+ux*v]};}
+function smartPrim(t,it,W,H,k){
+  const{c,sw,dash,lab,P,X,Y,out}=k,line=(pts,o)=>out.push(Object.assign({k:"l",pts,c,w:sw},o||{})),D=Math.PI/180;
+  const a=P(it.from||(Array.isArray(it.pts)?it.pts[0]:null)),b=P(it.to||(Array.isArray(it.pts)?it.pts[it.pts.length-1]:null));
+  const comp=(S,draw,lv)=>{if(!a||!b)return;const g=alongF(a,b),m=g.L/2;S=Math.min(S,g.L*.8);
+    line([g.f(0,0),g.f(m-S/2,0)]);line([g.f(m+S/2,0),g.f(g.L,0)]);draw(g,m,S);const q=g.f(m,-(lv||26));lab(q[0],q[1]);};
+  switch(t){
+    case"resistor":comp(48,(g,m,S)=>{const n=6,A=nz(it.amp,8,3,20),p=[g.f(m-S/2,0)];for(let i=0;i<n;i++)p.push(g.f(m-S/2+S*(i+.5)/n,(i%2?1:-1)*A));p.push(g.f(m+S/2,0));line(p);});break;
+    case"cell":case"battery":{const n=Math.round(nz(it.cells,t==="battery"?2:1,1,4));comp(16*n-8,(g,m,S)=>{const u0=m-S/2;
+      for(let i=0;i<n;i++){const u=u0+16*i;line([g.f(u,-16),g.f(u,16)]);line([g.f(u+8,-8),g.f(u+8,8)],{w:sw+2.6});if(i<n-1)line([g.f(u+8,0),g.f(u+16,0)],{dash:1});}},28);break;}
+    case"capacitor":comp(10,(g,m)=>{line([g.f(m-5,-16),g.f(m-5,16)]);line([g.f(m+5,-16),g.f(m+5,16)]);},28);break;
+    case"lamp":case"bulb":comp(26,(g,m)=>{const o=g.f(m,0);out.push({k:"e",x:o[0]-13,y:o[1]-13,w:26,h:26,c,bg:fillOf(it.fill),sw});
+      line([g.f(m-9,-9),g.f(m+9,9)]);line([g.f(m-9,9),g.f(m+9,-9)]);},30);break;
+    case"meter":comp(28,(g,m)=>{const o=g.f(m,0);out.push({k:"e",x:o[0]-14,y:o[1]-14,w:28,h:28,c,bg:fillOf(it.fill)||"#ffffff",sw});
+      out.push.apply(out,putLbl(txt(String(it.kind||"A").slice(0,2),18,c),o[0],o[1],"center"));},30);break;
+    case"switch":comp(36,(g,m)=>{const d=p=>out.push({k:"e",x:p[0]-3.5,y:p[1]-3.5,w:7,h:7,c,bg:c,sw:1.2});const p0=g.f(m-18,0),p1=g.f(m+18,0);
+      d(p0);d(p1);line([p0,it.closed?p1:g.f(m+15,-16)]);},30);break;
+    case"spring":{if(!a||!b)break;const g=alongF(a,b),n=Math.round(nz(it.coils,8,3,20)),A=nz(it.amp,10,3,30),e=Math.min(16,g.L*.12),S=g.L-2*e,p=[g.f(0,0),g.f(e,0)];
+      for(let i=0;i<2*n;i++)p.push(g.f(e+S*(i+.5)/(2*n),(i%2?1:-1)*A));p.push(g.f(g.L-e,0),g.f(g.L,0));line(p,{dash});const q=g.f(g.L/2,-(A+18));lab(q[0],q[1]);break;}
+    case"wave":{if(!a||!b)break;const g=alongF(a,b),A=nz(it.amp,20,1,300),cy=nz(it.cycles,2,.25,20),ph=nz(it.phase,0,-720,720)*D,n=Math.min(480,Math.ceil(cy*36)),p=[];
+      for(let i=0;i<=n;i++){const s2=i/n;p.push(g.f(g.L*s2,-A*Math.sin(2*Math.PI*cy*s2+ph)));}line(p,{dash});const q=g.f(g.L,-(A+16));lab(q[0],q[1]);break;}
+    case"dim":{if(!a||!b)break;const g=alongF(a,b),off=nz(it.off,0,-400,400),A2=g.f(0,off),B2=g.f(g.L,off),w1=Math.min(sw,1.8),tk=7;
+      if(off){line([a,g.f(0,off+Math.sign(off)*6)],{w:1,dash:1,c:inkOf("gray")});line([b,g.f(g.L,off+Math.sign(off)*6)],{w:1,dash:1,c:inkOf("gray")});}
+      line([A2,B2],{w:w1});out.push(arrowHead(A2,B2,10,c,w1),arrowHead(B2,A2,10,c,w1));line([g.f(0,off-tk),g.f(0,off+tk)],{w:w1});line([g.f(g.L,off-tk),g.f(g.L,off+tk)],{w:w1});
+      const q=g.f(g.L/2,off+(off>0?18:-18));lab(q[0],q[1]);break;}
+    case"angle":{const p=k.PS(it.pts);if(p.length<3)break;const V=p[0],ang=q=>Math.atan2(V[1]-q[1],q[0]-V[0])/D;let a0=ang(p[1]),sw0=((ang(p[2])-a0)%360+360)%360;
+      if(sw0>180){a0=ang(p[2]);sw0=360-sw0;}const r=nz(it.r,28,8,200);
+      if(Math.abs(sw0-90)<1.5&&!it.arc){const s=Math.min(r*.6,18),u1=[Math.cos(a0*D),-Math.sin(a0*D)],u2=[Math.cos((a0+90)*D),-Math.sin((a0+90)*D)];
+        line([[V[0]+u1[0]*s,V[1]+u1[1]*s],[V[0]+(u1[0]+u2[0])*s,V[1]+(u1[1]+u2[1])*s],[V[0]+u2[0]*s,V[1]+u2[1]*s]]);}
+      else{const n=Math.max(6,Math.ceil(sw0/5)),q=[];for(let i=0;i<=n;i++){const t2=(a0+sw0*i/n)*D;q.push([V[0]+r*Math.cos(t2),V[1]-r*Math.sin(t2)]);}line(q);}
+      const mid=(a0+sw0/2)*D,lr=r+16;lab(V[0]+lr*Math.cos(mid),V[1]-lr*Math.sin(mid));break;}
+    case"regular":{const n=Math.round(nz(it.n,6,3,16)),r=nz(it.r,60,4,600),rot=nz(it.rot,270-180/n,-720,720),p=[];
+      for(let i=0;i<n;i++){const t2=(rot+360*i/n)*D;p.push([X+r*Math.cos(t2),Y-r*Math.sin(t2)]);}line(p.concat([p[0]]),{bg:fillOf(it.fill),dash});lab(X,Y);break;}
+    case"orbit":{const r=nz(it.r,60,4,600),n=Math.round(nz(it.n,0,0,40)),o=nz(it.offset,90,-720,720),dc=inkOf(it.dotColor,c);
+      out.push({k:"e",x:X-r,y:Y-r,w:2*r,h:2*r,c,sw:Math.min(sw,1.8),dash:it.solid?0:1});
+      for(let i=0;i<n;i++){const t2=(o+360*i/n)*D,x=X+r*Math.cos(t2),y=Y-r*Math.sin(t2);out.push({k:"e",x:x-5,y:y-5,w:10,h:10,c:dc,bg:dc,sw:1.2});}
+      lab(X+r*.72+14,Y-r*.72-12);break;}
+    case"lens":{const h=nz(it.h,160,20,600),w=nz(it.w,Math.max(16,h*.16),6,200),cc=/concave|diverg/i.test(String(it.kind||"")),p=[],N=18;
+      if(!cc){for(let i=0;i<=N;i++){const s2=i/N;p.push([X-w/2*Math.sin(Math.PI*s2),Y-h/2+h*s2]);}for(let i=N;i>=0;i--){const s2=i/N;p.push([X+w/2*Math.sin(Math.PI*s2),Y-h/2+h*s2]);}}
+      else{for(let i=0;i<=N;i++){const s2=i/N;p.push([X+w/2-w*.4*Math.sin(Math.PI*s2),Y-h/2+h*s2]);}for(let i=N;i>=0;i--){const s2=i/N;p.push([X-w/2+w*.4*Math.sin(Math.PI*s2),Y-h/2+h*s2]);}}
+      line(p.concat([p[0]]),{bg:fillOf(it.fill||"blue")});lab(X,Y-h/2-16);break;}
+    case"axes":{const o=P(it.o||[X,Y]);if(!o)break;const xl=nz(it.xlen,200,10,2*W),yl=nz(it.ylen,150,10,2*H),xn=nz(it.xneg,0,0,2*W),yn=nz(it.yneg,0,0,2*H),w1=Math.min(sw,2);
+      const xa=[o[0]-xn,o[1]],xb=[o[0]+xl,o[1]],ya=[o[0],o[1]+yn],yb=[o[0],o[1]-yl];line([xa,xb],{w:w1});out.push(arrowHead(xa,xb,12,c,w1));line([ya,yb],{w:w1});out.push(arrowHead(ya,yb,12,c,w1));
+      const L2=(s,x,y,an)=>{if(s!=null&&String(s)!=="")putLbl(lblBox(s,16,c),x,y,an).forEach(i=>{i.lb=1;out.push(i);});};
+      L2(it.xlabel,xb[0]-4,xb[1]+18,"right");L2(it.ylabel,yb[0]+10,yb[1]+4,"left");if(it.origin!==false&&(xn||yn))L2(it.origin||"O",o[0]-12,o[1]+14,"center");break;}
+    case"fn":{let f;try{f=compileFn(it.f);}catch(e){break;}const bx=Array.isArray(it.box)?it.box.map(v=>+v):[W*.1,H*.1,W*.8,H*.8];if(bx.length<4||bx.some(v=>!isFinite(v)))break;
+      const d0=Array.isArray(it.dom)?+it.dom[0]:-5,d1=Array.isArray(it.dom)?+it.dom[1]:5;if(!(d1>d0))break;const N=240,xs=[],ys=[];
+      for(let i=0;i<=N;i++){const x=d0+(d1-d0)*i/N,y=f(x);xs.push(x);ys.push(isFinite(y)?y:NaN);}
+      let r0,r1;if(Array.isArray(it.range)&&+it.range[1]>+it.range[0]){r0=+it.range[0];r1=+it.range[1];}else{const v=ys.filter(isFinite).sort((p,q)=>p-q);if(!v.length)break;r0=v[Math.floor(v.length*.02)];r1=v[Math.ceil(v.length*.98)-1];if(it.axes){r0=Math.min(r0,0);r1=Math.max(r1,0);}const pd=(r1-r0||1)*.08;r0-=pd;r1+=pd;}
+      const MX=x=>bx[0]+(x-d0)/(d1-d0)*bx[2],MY=y=>bx[1]+bx[3]-(y-r0)/(r1-r0)*bx[3];
+      if(it.axes){const ax=Math.min(bx[1]+bx[3],Math.max(bx[1],MY(0))),ay=Math.min(bx[0]+bx[2],Math.max(bx[0],MX(0))),ac=inkOf("black"),xa=[bx[0],ax],xb=[bx[0]+bx[2]+10,ax],ya=[ay,bx[1]+bx[3]],yb=[ay,bx[1]-10];
+        out.push({k:"l",pts:[xa,xb],c:ac,w:1.8},arrowHead(xa,xb,11,ac,1.8),{k:"l",pts:[ya,yb],c:ac,w:1.8},arrowHead(ya,yb,11,ac,1.8));
+        const L2=(s,x,y,an)=>{if(s!=null&&String(s)!=="")putLbl(lblBox(s,16,ac),x,y,an).forEach(i=>{i.lb=1;out.push(i);});};L2(it.xlabel||"x",xb[0],xb[1]+18,"right");L2(it.ylabel||"y",yb[0]+10,yb[1]+6,"left");}
+      let seg=[];const flush=()=>{if(seg.length>1)line(seg,{dash});seg=[];};
+      for(let i=0;i<=N;i++){const y=ys[i];if(!isFinite(y)||y<r0-(r1-r0)*.02||y>r1+(r1-r0)*.02){flush();continue;}seg.push([MX(xs[i]),MY(y)]);}flush();
+      if(it.label!=null){let i=N;while(i>0&&!(isFinite(ys[i])&&ys[i]>=r0&&ys[i]<=r1))i--;lab(MX(xs[i])-8,MY(ys[i])-16);}break;}
+  }
+}
+// {t:"mirror",of:[names],x:axis} (or y:axis) redraws the named items reflected, so left/right halves are exactly symmetric.
+function mirrorItems(m,all){
+  const names=new Set([].concat(m.of||[]).map(v=>String(v).slice(0,20).toLowerCase())),ax=isFinite(+m.x)&&m.x!==""&&m.x!=null?+m.x:null,ay=ax==null&&isFinite(+m.y)&&m.y!=null?+m.y:null;
+  if(ax==null&&ay==null)return[];const mx=v=>ax!=null?2*ax-v:v,my=v=>ay!=null?2*ay-v:v,mp=p=>Array.isArray(p)?[mx(+p[0]),my(+p[1])]:p,out=[];
+  all.forEach(q=>{if(!q||!names.has(String(q.name||"").slice(0,20).toLowerCase()))return;const t=String(q.t||q.type||"").toLowerCase();
+    if(t==="mirror"||t==="label"||t==="fn"||t==="axes"||(t==="text"&&!m.keepLabels))return;const o=Object.assign({},q);delete o.name;if(!m.keepLabels)delete o.label;
+    if(Array.isArray(o.pts))o.pts=o.pts.map(mp);["from","to","o"].forEach(k=>{if(Array.isArray(o[k]))o[k]=mp(o[k]);});
+    if(t==="rect"){if(ax!=null)o.x=2*ax-(+o.x)-(+o.w);if(ay!=null)o.y=2*ay-(+o.y)-(+o.h);}else if(o.x!=null&&o.y!=null){o.x=mx(+o.x);o.y=my(+o.y);}
+    if(t==="arc"){const a0=+o.from,a1=+o.to;if(ax!=null){o.from=180-a1;o.to=180-a0;}else{o.from=-a1;o.to=-a0;}}
+    if(t==="regular"&&o.rot!=null)o.rot=ax!=null?180-(+o.rot):-(+o.rot);
+    if(t==="text"&&ax!=null)o.anchor=o.anchor==="left"?"right":o.anchor==="right"?"left":o.anchor;
+    if(t==="wave"&&o.phase!=null)o.phase=+o.phase;
+    out.push(o);});
+  return out;
+}
+// {t:"label",text,to:[x,y]}: callout labels. The program stacks them in tidy columns beside the picture, in the same order as the parts
+// they name (so leader lines never cross), keeps them inside the canvas and joins each to its part with a thin leader arrow.
+function placeCallouts(defer,cv,W,H){
+  const m=8,fs=16,G={x1:1e9,y1:1e9,x2:-1e9,y2:-1e9};
+  cv.forEach(i=>{if(i.lb||i.k==="t")return;const b=boxOfItems([i]);G.x1=Math.min(G.x1,b.x1);G.y1=Math.min(G.y1,b.y1);G.x2=Math.max(G.x2,b.x2);G.y2=Math.max(G.y2,b.y2);});
+  if(!(G.x2>G.x1&&G.y2>G.y1)){G.x1=W*.3;G.x2=W*.7;G.y1=H*.15;G.y2=H*.85;}
+  G.x1=Math.max(0,G.x1);G.y1=Math.max(0,G.y1);G.x2=Math.min(W,G.x2);G.y2=Math.min(H,G.y2);
+  const cx=(G.x1+G.x2)/2,out=[];
+  const Ls=defer.map(o=>{const p=o.p,to=[+p.to[0],+p.to[1]],b=lblBox(p.text,fs,INK);let side=String(p.side||"").toLowerCase();
+    if(!/^(left|right|top|bottom)$/.test(side))side=to[0]<cx?"left":"right";return{o,to,side,w:b.w,h:b.a+b.d};});
+  const emit=(l,x,y,an,from)=>{const p=l.o.p;out.push({nm:l.o.nm,p:{t:"text",x,y,text:p.text,size:fs,anchor:an,color:p.color}});
+    if(Math.hypot(l.to[0]-from[0],l.to[1]-from[1])>14)out.push({nm:l.o.nm,p:{t:"line",pts:[from,l.to],color:"gray",width:1.5}});};
+  const spread=(v,gapOf,lo,hi)=>{for(let i=0;i<v.length;i++)v[i]=Math.max(v[i],i?v[i-1]+gapOf(i):lo(0));
+    for(let i=v.length-1;i>=0;i--)v[i]=Math.min(v[i],i<v.length-1?v[i+1]-gapOf(i+1):hi(i));for(let i=0;i<v.length;i++)v[i]=Math.max(v[i],lo(i));return v;};
+  ["left","right"].forEach(sd=>{const g=Ls.filter(l=>l.side===sd).sort((p,q)=>p.to[1]-q.to[1]);if(!g.length)return;
+    const mw=Math.max.apply(null,g.map(l=>l.w)),mh=Math.max.apply(null,g.map(l=>l.h)),gap=Math.min(mh+12,(H-2*m)/g.length);
+    const colX=sd==="left"?Math.max(m+mw,Math.min(G.x1-18,W/2)):Math.min(W-m-mw,Math.max(G.x2+18,W/2));
+    const ys=spread(g.map(l=>l.to[1]),()=>gap,()=>m+mh/2,()=>H-m-mh/2);
+    g.forEach((l,i)=>emit(l,colX,ys[i],sd==="left"?"right":"left",[sd==="left"?colX+6:colX-6,ys[i]]));});
+  ["top","bottom"].forEach(sd=>{const g=Ls.filter(l=>l.side===sd).sort((p,q)=>p.to[0]-q.to[0]);if(!g.length)return;
+    const mh=Math.max.apply(null,g.map(l=>l.h)),y=sd==="top"?Math.max(m+mh/2,G.y1-22):Math.min(H-m-mh/2,G.y2+22);
+    const xs=spread(g.map(l=>l.to[0]),i=>(g[i-1].w+g[i].w)/2+14,i=>m+g[i].w/2,i=>W-m-g[i].w/2);
+    g.forEach((l,i)=>emit(l,xs[i],y,"center",[xs[i],sd==="top"?y+mh/2+5:y-mh/2-5]));});
   return out;
 }
 function boxOfItems(its){
@@ -12047,29 +12151,56 @@ function layoutLabels(srcs,cv,W,H){
 function layDrawing(d){
   const W=nz(d.w,560,200,900),H=nz(d.h,380,120,640);let top=[],y0=0,cv=[];const groups=[];
   if(d.title){const tb=txt(deTeX(String(d.title)).slice(0,70),30,TITLEC,true);top=mv(tb.it,0,tb.a);y0=tb.a+tb.d+14;}
-  const srcs=[];
-  (d.items||[]).forEach((p,idx)=>{try{
-    const nm=p&&p.name?String(p.name).slice(0,20):"p"+(idx+1),lb=[],its=[];   // every item can be pointed at: its own name, or p1, p2... by position
+  const srcs=[],all=d.items||[],defer=[];
+  const add=(p,nm)=>{const lb=[],its=[];
     dPrim(p||{},W,H).forEach(i=>{i.nm=nm;cv.push(i);its.push(i);if(i.lb)lb.push(i);});
     srcs.push({p:p||{},t:String((p&&(p.t||p.type))||"").toLowerCase(),items:its,lb});
-    if(lb.length)groups.push(lb);
+    if(lb.length)groups.push(lb);};
+  all.forEach((p,idx)=>{try{
+    const nm=p&&p.name?String(p.name).slice(0,20):"p"+(idx+1),t=String((p&&(p.t||p.type))||"").toLowerCase();   // every item can be pointed at: its own name, or p1, p2... by position
+    if(t==="label"){defer.push({p,nm});return;}
+    if(t==="mirror"){mirrorItems(p,all).forEach(q=>{try{add(q,nm);}catch(e){}});return;}
+    add(p,nm);
   }catch(e){}});
+  if(defer.length){try{placeCallouts(defer,cv,W,H).forEach(x=>add(x.p,x.nm));}catch(e){console.warn("callout labels failed",e);}}
   try{layoutLabels(srcs,cv,W,H);}catch(e){console.warn("label layout failed",e);try{placeLabels(groups,W,H);}catch(e2){}}
   return mk(W,0,y0+H,top.concat(mv(cv,0,y0)));
 }
 // Check a drawing before it is accepted: unknown or incomplete items and off-canvas coordinates used to vanish silently.
-const DR_TYPES={line:1,arrow:1,rect:1,circle:1,ellipse:1,poly:1,polygon:1,triangle:1,curve:1,arc:1,dot:1,rightangle:1,text:1};
+const DR_TYPES={line:1,arrow:1,rect:1,circle:1,ellipse:1,poly:1,polygon:1,triangle:1,curve:1,arc:1,dot:1,rightangle:1,text:1,
+  label:1,angle:1,dim:1,regular:1,orbit:1,wave:1,spring:1,resistor:1,cell:1,battery:1,lamp:1,bulb:1,switch:1,meter:1,capacitor:1,lens:1,fn:1,axes:1,mirror:1};
+const DR_TWO={dim:1,wave:1,spring:1,resistor:1,cell:1,battery:1,lamp:1,bulb:1,switch:1,meter:1,capacitor:1};
+// A point may also be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up): the program does the trigonometry exactly.
+const polarPt=p=>{if(p&&typeof p==="object"&&!Array.isArray(p)){const c=Array.isArray(p.c)?p.c:Array.isArray(p.at)?p.at:null,a=+p.a,r=+p.r;
+  if(c&&isFinite(+c[0])&&isFinite(+c[1])&&isFinite(a)&&isFinite(r))return[+c[0]+r*Math.cos(a*Math.PI/180),+c[1]-r*Math.sin(a*Math.PI/180)];}return p;};
+function normPts(it){const o=Object.assign({},it);["from","to","o"].forEach(k=>{if(o[k]!=null)o[k]=polarPt(o[k]);});if(Array.isArray(o.pts))o.pts=o.pts.map(polarPt);return o;}
+// nearly level or upright straight lines (within 2 degrees) are made exactly level or upright
+const snapHV=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1];if(dy&&Math.abs(dy)<=Math.abs(dx)*.035)return[b[0],a[1]];if(dx&&Math.abs(dx)<=Math.abs(dy)*.035)return[a[0],b[1]];return b;};
 function checkDrawing(items,W,H,id){
   const bad=[],good=[];let moved=0;const M=6,num=v=>v!=null&&v!==""&&isFinite(+v),pt=p=>Array.isArray(p)&&p.length>=2&&num(p[0])&&num(p[1]);
-  items.forEach((it,i)=>{
+  items.forEach((it0,i)=>{const it=normPts(it0);
     const t=String(it.t||it.type||"").toLowerCase(),o=Object.assign({},it);let why="",mv=false;
     const fp=p=>{if(!pt(p))return p;const a=+p[0],b=+p[1],x=Math.min(W-M,Math.max(M,a)),y=Math.min(H-M,Math.max(M,b));if(x!==a||y!==b)mv=true;return[x,y];};
     const fps=a=>Array.isArray(a)?a.map(fp):a,fxy=()=>{const a=+o.x,b=+o.y,x=Math.min(W-M,Math.max(M,a)),y=Math.min(H-M,Math.max(M,b));if(x!==a||y!==b)mv=true;o.x=x;o.y=y;};
     if(!DR_TYPES[t])why="unknown type \""+(it.t||it.type||"")+"\"";
     else if(t==="line"||t==="curve"){const p=Array.isArray(it.pts)?it.pts:(t==="line"&&it.from&&it.to?[it.from,it.to]:null);
-      if(!p||p.filter(pt).length<2)why="needs pts with at least 2 [x,y] points";else{o.pts=fps(p.filter(pt));delete o.from;delete o.to;}}
+      if(!p||p.filter(pt).length<2)why="needs pts with at least 2 [x,y] points";else{o.pts=fps(p.filter(pt));delete o.from;delete o.to;
+        if(t==="line"&&o.pts.length===2)o.pts[1]=snapHV(o.pts[0],o.pts[1]);
+        else if(t==="curve"&&o.pts.length>=4){const f=o.pts[0],l=o.pts[o.pts.length-1];if(Math.hypot(f[0]-l[0],f[1]-l[1])<8)o.pts[o.pts.length-1]=f.slice();}}}
     else if(t==="arrow"){const pp=Array.isArray(it.pts)?it.pts:[],a=it.from||pp[0],b=it.to||pp[pp.length-1];
-      if(!pt(a)||!pt(b))why="needs from:[x,y] and to:[x,y]";else{o.from=fp(a);o.to=fp(b);delete o.pts;}}
+      if(!pt(a)||!pt(b))why="needs from:[x,y] and to:[x,y]";else{o.from=fp(a);o.to=snapHV(o.from,fp(b));delete o.pts;}}
+    else if(DR_TWO[t]){const pp=Array.isArray(it.pts)?it.pts:[],a=it.from||pp[0],b=it.to||pp[pp.length-1];
+      if(!pt(a)||!pt(b))why="needs from:[x,y] and to:[x,y]";else{o.from=fp(a);o.to=t==="wave"?fp(b):snapHV(o.from,fp(b));delete o.pts;}}
+    else if(t==="label"){const tx=it.text!=null?it.text:it.label,tp=it.to||it.at;
+      if(tx==null||String(tx)==="")why="needs text";else if(!pt(tp))why="needs to:[x,y], the point ON the part it names";else{o.text=String(tx).slice(0,60);delete o.label;delete o.at;o.to=fp(tp);}}
+    else if(t==="angle"){if(!Array.isArray(it.pts)||it.pts.filter(pt).length<3)why="needs pts: [vertex, pointOnOneArm, pointOnOtherArm]";else o.pts=fps(it.pts.filter(pt));}
+    else if(t==="regular"||t==="orbit"){if(!num(it.x)||!num(it.y)||!num(it.r))why="needs numeric x, y and r";else fxy();}
+    else if(t==="lens"){if(!num(it.x)||!num(it.y))why="needs numeric x and y (the centre)";else fxy();}
+    else if(t==="axes"){const o0=it.o||(num(it.x)&&num(it.y)?[it.x,it.y]:null);if(!pt(o0))why="needs o:[x,y], the origin";else o.o=fp(o0);}
+    else if(t==="fn"){try{compileFn(it.f);}catch(e){why="f: "+e.message;}
+      if(!why&&!(Array.isArray(it.box)&&it.box.length>=4&&it.box.every(num)))why="needs box:[x,y,w,h], the canvas area for the graph";
+      else if(!why&&Array.isArray(it.dom)&&!(num(it.dom[0])&&num(it.dom[1])&&+it.dom[1]>+it.dom[0]))why="dom must be [xmin,xmax] with xmin < xmax";}
+    else if(t==="mirror"){if(!(Array.isArray(it.of)?it.of.length:it.of))why="needs of:[names of the items to reflect]";else if(!num(it.x)&&!num(it.y))why="needs x (a vertical mirror line) or y (a horizontal one)";}
     else if(t==="poly"||t==="polygon"||t==="triangle"){if(!Array.isArray(it.pts)||it.pts.filter(pt).length<3)why="needs pts with at least 3 [x,y] points";else o.pts=fps(it.pts.filter(pt));}
     else if(t==="rightangle"){if(!Array.isArray(it.pts)||it.pts.filter(pt).length<3)why="needs pts: [corner, pointOnOneSide, pointOnOtherSide]";else o.pts=fps(it.pts.filter(pt));}
     else if(t==="rect"||t==="ellipse"){if(!num(it.x)||!num(it.y)||!num(it.w)||!num(it.h))why="needs numeric x, y, w and h";else fxy();}
@@ -12087,7 +12218,7 @@ function checkDrawing(items,W,H,id){
 function mkDrawing(c){
   if(!Array.isArray(c.items)||!c.items.length)throw new Error("add_drawing needs an items list");
   const W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(c.items.filter(x=>x&&typeof x==="object").slice(0,110),W0,H0,c.id)};
-  const tx=d.items.map(x=>x.t==="text"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
+  const tx=d.items.map(x=>x.t==="text"||x.t==="label"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
 }
 
@@ -12435,7 +12566,7 @@ function emit(sp,col){
     if(i.k==="t")out.push(Object.assign({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc},qid(i)));
     else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},qid(i)));}
     else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,roundness:i.sq?null:{type:3}},i.opt!=null?{opt:i.opt}:{},qid(i)));
-    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0},qid(i)));
+    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},qid(i)));
   });
   return out;
 }
@@ -12745,7 +12876,7 @@ function op(c,S,ch,del,tc){
 // The tutor is told to send it; this adds it when it forgot, naming the same labels that are in the drawing.
 const GRAPHY=/\b(graphs?|plots?|curves?|axes|axis|charts?|histograms?|scatter|regression|distributions?|supply|demand|equilibri\w*|phillips|is-?lm|ad-?as|lras|sras|isoquants?|indifference|budget (line|constraint)|ppf|ppc|production possibilit\w*|marginal (cost|revenue)|tables?|number lines?|timelines?|venn|equations?|formulas?|slope|gradient|trend|bell|probability tree|game tree|payoff|cash ?flows?|balance sheets?|ledger)\b|\by\s*=|f\(x\)/i;
 function drawingGraphy(c){
-  const labs=(Array.isArray(c.items)?c.items:[]).map(p=>p&&typeof p==="object"?(p.t==="text"?p.text:p.label):null).filter(x=>typeof x==="string");
+  const labs=(Array.isArray(c.items)?c.items:[]).map(p=>p&&typeof p==="object"?(p.t==="text"||p.t==="label"?p.text:p.label):null).filter(x=>typeof x==="string");
   if(GRAPHY.test([c.title].concat(labs).filter(x=>typeof x==="string").join(" ")))return true;
   return labs.filter(x=>/^(x|y|q|p|t|price|quantity|time|output|income|inflation|unemployment|gdp|mc|ac|atc|mr|ar|d|s|ad|as|0|o)$/i.test(x.trim())).length>=3;
 }
@@ -13221,7 +13352,7 @@ async function playTurn0(plan,res){
   
   for(let i=0;i<plan.steps.length;i++){if(ep!==epoch)return;const p=res.per[i];
     const waits=res.pending?[...p.changed].filter(x=>res.pending.has(x)):[];
-    if(waits.length){stat("drawing a picture");const ok=await Promise.all(waits.map(x=>res.pending.get(x)));
+    if(waits.length){waits.forEach(x=>{const u=res.urge&&res.urge.get(x);if(u)try{u();}catch(e){}});stat("drawing a picture");const ok=await Promise.all(waits.map(x=>res.pending.get(x)));
       waits.forEach((x,k)=>{if(!ok[k]){p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);}});stat("idle");}
     const pts0=(p.ptrs||[]).map(t=>({t,sp:res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null}):null})).filter(o=>o.sp);
     // POINTER AUTOPILOT: the tutor's own point commands, plus a point on every board word, number, cell or label it names, in the order it says them
@@ -13408,8 +13539,8 @@ add_divider{id}: a thin rule between two big sections.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
 add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
 PICTURES. Draw instead of describing whenever a picture would teach better. Every picture is drawn live, stroke by stroke, and the board places it for you (never give coordinates for the object itself).
-add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself: geometry, force and physics diagrams, circuits, cells and biology, maps, timelines, anything. The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 110) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and make every picture richly DETAILED: a large picture has 30 to 80 items and a small one 12 to 24. Detail means real structure, not clutter: draw every part the subject really has (inner parts, sub-structures, supports, surfaces, scale ticks), use soft fills to separate regions, add thin dashed construction lines and leader lines, show shading with a few thin parallel lines, and label every part (labels stay short and clear of the lines). LABELS AND ARROWS. Every part, side, angle and force is named by a short label joined to it with a thin gray leader arrow whose tip touches that part ({t:"arrow",from:[next to the label],to:[on the part],color:"gray",width:1.5}); labels may only sit directly on a shape when they fit completely inside it. No two labels or arrows may overlap each other or cross the text. Give every item a short unique name; an item without a name is called p1, p2, p3... by its position in items (the first item is p1), so you can point at it later.
-DRAWING ACCURACY. A picture must be exactly right before it is pretty. (1) Work out every coordinate with arithmetic, never by eye: write down the canvas size, choose a scale, then compute each point. For a line of length L at angle a above the horizontal from (x,y) the end is (x+L*cos a, y-L*sin a) because y goes DOWN. A 3-4-5 triangle at scale 60 has legs 180 and 240 and hypotenuse 300. Equal sides, equal radii, parallel lines and right angles must really be equal, parallel and square (mark right angles with rightangle). (2) Keep everything inside the canvas with at least 20 units of margin and use most of the canvas; a point outside 0..w or 0..h is an error and the drawing is rejected. (3) Draw what the maths says: a force starts where it acts and points the way it acts, with its length in proportion to its size; perpendicular means perpendicular; an angle is marked with an arc at its vertex and named; walls, ground, pulleys and axes are drawn; parts that touch really touch. (4) Label EVERYTHING that matters, exactly once, with the correct symbol or value (vertices A B C, side lengths, angle values, force names, axis names, units, parts of a cell or circuit) and nothing that is not in the picture. Place each label 15 to 25 units beside the thing it names, never on top of a line, never over another label, never at the canvas edge. For a {t:"text"} item x,y is the middle of the label. Keep a label to at most 3 words or one formula. (5) Use add_plot for any graph of a function and add_table for tables of values; draw axes and curves by hand only when the shape is not a function of x. (6) Before you send it, check each item once: right shape, right place, right label, inside the canvas, no overlaps.
+add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself: geometry, force and physics diagrams, circuits, cells and biology, maps, timelines, anything. The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 110) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). SMART ITEMS (the program computes their exact geometry, so they are always correct; ALWAYS prefer them to building the same thing from lines): {t:"label",text,to:[x,y],side?} a part label: to is a point exactly ON the part; the program stacks all labels in neat columns beside the picture in the right order, keeps them apart and draws the leader arrows, so never place label text or leader lines yourself. {t:"angle",pts:[vertex,pointOnArm1,pointOnArm2],label?,r?} the angle mark between two arms (a square mark when it is 90 degrees). {t:"dim",from,to,off?,label} a measurement double arrow with end ticks, offset off units sideways (a length, wavelength, distance). {t:"regular",x,y,r,n,fill?} a regular polygon with n sides (flat base). {t:"orbit",x,y,r,n} a dashed circular shell with n evenly spaced electrons. {t:"wave",from,to,amp,cycles,phase?} an exact sine wave along any line. {t:"spring",from,to,coils?}. {t:"lens",x,y,h,kind:"convex"|"concave"}. {t:"axes",o:[x,y],xlen,ylen,xneg?,yneg?,xlabel,ylabel}. {t:"fn",f:"sin(x)",dom:[xmin,xmax],box:[x,y,w,h],axes?:true,xlabel?,ylabel?} an exact curve of a function drawn into a box of the canvas. Circuit symbols placed on a wire from one point to another, with the wire leads included: {t:"resistor",from,to} {t:"cell",from,to,cells?} (long + plate faces from) {t:"battery",from,to} {t:"lamp",from,to} {t:"switch",from,to,closed?} {t:"meter",from,to,kind:"A"|"V"} {t:"capacitor",from,to}; join them with plain {t:"line"} wires so the circuit is one closed loop. {t:"mirror",of:[names],x} redraws the named items reflected in the vertical line at x (or y for a horizontal line), so both halves are exactly symmetric: draw one half, then mirror it. Any point may be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up), and the program works out where it is, so you never need sin and cos yourself. Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and make every picture richly DETAILED: a large picture has 30 to 80 items and a small one 12 to 24. Detail means real structure, not clutter: draw every part the subject really has (inner parts, sub-structures, supports, surfaces, scale ticks), use soft fills to separate regions, add thin dashed construction lines and leader lines, show shading with a few thin parallel lines, and label every part (labels stay short and clear of the lines). LABELS AND ARROWS. Every part, side, angle and force is named by a short label joined to it with a thin gray leader arrow whose tip touches that part ({t:"arrow",from:[next to the label],to:[on the part],color:"gray",width:1.5}); labels may only sit directly on a shape when they fit completely inside it. No two labels or arrows may overlap each other or cross the text. Give every item a short unique name; an item without a name is called p1, p2, p3... by its position in items (the first item is p1), so you can point at it later.
+DRAWING ACCURACY. A picture must be exactly right before it is pretty. (1) Work out every coordinate with arithmetic, never by eye: write down the canvas size, choose a scale, then compute each point. For a line of length L at angle a above the horizontal from (x,y) the end is (x+L*cos a, y-L*sin a) because y goes DOWN. A 3-4-5 triangle at scale 60 has legs 180 and 240 and hypotenuse 300. Equal sides, equal radii, parallel lines and right angles must really be equal, parallel and square (mark right angles with rightangle). (2) Keep everything inside the canvas with at least 20 units of margin and use most of the canvas; a point outside 0..w or 0..h is an error and the drawing is rejected. (3) Draw what the maths says: a force starts where it acts and points the way it acts, with its length in proportion to its size; perpendicular means perpendicular; an angle is marked with an arc at its vertex and named; walls, ground, pulleys and axes are drawn; parts that touch really touch. (4) Label every PART of a thing with a {t:"label",text,to} item (the program lays them out perfectly); points, vertices and values on a geometry or physics figure can be short text items beside them. Label EVERYTHING that matters, exactly once, with the correct symbol or value (vertices A B C, side lengths, angle values, force names, axis names, units, parts of a cell or circuit) and nothing that is not in the picture. Place each label 15 to 25 units beside the thing it names, never on top of a line, never over another label, never at the canvas edge. For a {t:"text"} item x,y is the middle of the label. Keep a label to at most 3 words or one formula. (5) Use add_plot for any graph of a function and add_table for tables of values; draw axes and curves by hand only when the shape is not a function of x. (6) Before you send it, check each item once: right shape, right place, right label, inside the canvas, no overlaps.
 add_plot{id,fns:[{f:"x^2-4",color?,label?}],xmin?,xmax?,ymin?,ymax?,title?,xLabel?,yLabel?,points?:[{x,y,label?}],w?,h?}: an exact graph of 1 to 4 functions of x, with axes, numbered ticks and a light grid. f may use x + - * / ^ ( ) pi e sin cos tan asin acos atan sqrt abs ln log exp, for example "2*x+1", "sin(x)", "e^(-x)". The default view is x from -5 to 5; set xmin/xmax (and ymin/ymax) to show what matters. points marks named points (intersections, roots, vertices) with dashed guide lines. Use add_plot for every function, line, parabola, wave or curve; use add_graph only for supply and demand style lines.
 add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the header (header:false for none). Up to 12 rows and 6 columns; cells hold short text or $maths$. Use it for comparisons, tables of values and truth tables.
 add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
@@ -13524,27 +13655,32 @@ function parsePlan(t){
 /* ===== DIAGRAM STUDIO: every hand-drawn diagram is redrawn by a dedicated "illustrator" call, then checked by LOOKING at a rendering of it ===== */
 const DRAW_SYS=`You are a master scientific illustrator and technical draughtsman. You draw ONE diagram for a whiteboard lesson as a JSON list of vector items. It must look like a figure from a good university textbook: accurate, balanced, clean, detailed and fully labelled. Reply with ONE JSON object and nothing else: {"title":"short title","w":760,"h":520,"items":[...]}.
 
-THE CANVAS. w x h (min 200 x 120, max 900 x 640). (0,0) is the TOP-LEFT, x goes right, y goes DOWN. Items are drawn in order (first = at the back). Items (at most 110), each with optional color (black red blue green orange purple teal gray yellow pink brown, or hex), width (1 to 6), dash:true, name (short, unique), label:"text" (written inside the middle of the shape): {t:"line",pts:[[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?} (x,y = top-left) {t:"circle",x,y,r,fill?} (centre) {t:"ellipse",x,y,w,h,fill?} (centre) {t:"poly",pts:[...],fill?} (closed) {t:"curve",pts:[...]} (smooth curve through the points; repeat the first point at the end to close it) {t:"arc",x,y,r,from,to} (degrees, 0 = right, 90 = up, counter-clockwise) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,onOneSide,onOtherSide]} {t:"text",x,y,text,size?,anchor?} (x,y = the MIDDLE of the text; size 15 to 18). fill is a colour name (a soft shade is drawn).
+THE CANVAS. w x h (min 200 x 120, max 900 x 640). (0,0) is the TOP-LEFT, x goes right, y goes DOWN. Items are drawn in order (first = at the back). Items (at most 110; a smart item counts as one), each with optional color (black red blue green orange purple teal gray yellow pink brown, or hex), width (1 to 6), dash:true, name (short, unique), label:"text" (written inside the middle of the shape): {t:"line",pts:[[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?} (x,y = top-left) {t:"circle",x,y,r,fill?} (centre) {t:"ellipse",x,y,w,h,fill?} (centre) {t:"poly",pts:[...],fill?} (closed) {t:"curve",pts:[...]} (smooth curve through the points; repeat the first point at the end to close it) {t:"arc",x,y,r,from,to} (degrees, 0 = right, 90 = up, counter-clockwise) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,onOneSide,onOtherSide]} {t:"text",x,y,text,size?,anchor?} (x,y = the MIDDLE of the text; size 15 to 18). fill is a colour name (a soft shade is drawn). A closed {t:"curve"} (first point repeated at the end) is smoothed all the way round and takes fill.
+
+SMART ITEMS (the program computes their exact geometry, so they are always correct; ALWAYS prefer them to building the same thing from lines): {t:"label",text,to:[x,y],side?} a part label: to is a point exactly ON the part; the program stacks all labels in neat columns beside the picture in the right order, keeps them apart and draws the leader arrows, so never place label text or leader lines yourself. {t:"angle",pts:[vertex,pointOnArm1,pointOnArm2],label?,r?} the angle mark between two arms (a square mark when it is 90 degrees). {t:"dim",from,to,off?,label} a measurement double arrow with end ticks, offset off units sideways (a length, wavelength, distance). {t:"regular",x,y,r,n,fill?} a regular polygon with n sides (flat base). {t:"orbit",x,y,r,n} a dashed circular shell with n evenly spaced electrons. {t:"wave",from,to,amp,cycles,phase?} an exact sine wave along any line. {t:"spring",from,to,coils?}. {t:"lens",x,y,h,kind:"convex"|"concave"}. {t:"axes",o:[x,y],xlen,ylen,xneg?,yneg?,xlabel,ylabel}. {t:"fn",f:"sin(x)",dom:[xmin,xmax],box:[x,y,w,h],axes?:true,xlabel?,ylabel?} an exact curve of a function drawn into a box of the canvas. Circuit symbols placed on a wire from one point to another, with the wire leads included: {t:"resistor",from,to} {t:"cell",from,to,cells?} (long + plate faces from) {t:"battery",from,to} {t:"lamp",from,to} {t:"switch",from,to,closed?} {t:"meter",from,to,kind:"A"|"V"} {t:"capacitor",from,to}; join them with plain {t:"line"} wires so the circuit is one closed loop. {t:"mirror",of:[names],x} redraws the named items reflected in the vertical line at x (or y for a horizontal line), so both halves are exactly symmetric: draw one half, then mirror it. Any point may be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up), and the program works out where it is, so you never need sin and cos yourself.
 
 HOW TO DRAW WELL.
 1. COMPOSE FIRST. Pick the canvas (760 x 520 for most diagrams, 900 x 600 for complex anatomy, 560 x 380 for something simple). Put the MAIN OBJECT in the middle 60% of the width and 80% of the height, big and clear. Keep the left 20% and right 20% as label columns. Everything stays at least 20 units inside the canvas.
 2. SHAPES. Organic outlines are {t:"curve"} through 10 to 16 points you compute so they are smooth and well proportioned (closed: repeat the first point). Regular shapes use exact geometry. Anything symmetric must be exactly symmetric (mirror x about the centre line). Use soft fills to separate regions, and a darker or different colour for inner parts. Draw big back parts first and small front parts last. Add real structure: inner parts, sub-structures, surfaces, a few thin parallel lines for shading, thin dashed construction lines.
-3. LABELS. Every important part gets ONE label, 1 to 3 words, a {t:"text"} item size 15 or 16 in a label column, with a thin gray leader line {t:"line"} from the label to the part ending in a small {t:"dot"} ON the part. Labels in a column are at least 30 units apart, in the same top-to-bottom order as the parts they name, so leader lines never cross each other, other labels or the text. Labels never touch a line or each other. EVERY label that is not inside its shape is joined to its part by a thin gray leader (a {t:"arrow",from:[label edge],to:[point ON the part],color:"gray",width:1.5} or a {t:"line"}; the program adds the arrowhead), starting 4 to 8 units from the label text and ending ON the part it names, never on a neighbouring part. One label per leader, one leader per label, and a label never sits on top of a line, a shape edge or another label. Use the label property only for text that sits INSIDE a big shape. The title goes in "title", never as an item.
-4. ACCURACY comes before beauty. Draw exactly the parts the subject really has, with the right number, order, relative sizes and positions (four heart chambers, three electron shells, a lens in the middle of its axis). Work out every coordinate with arithmetic, never by eye: a point at angle a from (x,y) at distance r is (x + r*cos a, y - r*sin a). Equal things are equal, parallel things are parallel, right angles are square (use rightangle). Arrows point the way things really flow or act, and their length is proportional to their size. Names, symbols and values in labels are spelled and written correctly.
+3. LABELS. Every important part gets exactly ONE {t:"label",text,to} item with to ON that part (inside a small part, on the edge of a big one): this is the only way to label parts. Use side:"top" or "bottom" only when the left and right are full. The older manual method follows, for rare cases only: a {t:"text"} item size 15 or 16 in a label column, with a thin gray leader line {t:"line"} from the label to the part ending in a small {t:"dot"} ON the part. Labels in a column are at least 30 units apart, in the same top-to-bottom order as the parts they name, so leader lines never cross each other, other labels or the text. Labels never touch a line or each other. EVERY label that is not inside its shape is joined to its part by a thin gray leader (a {t:"arrow",from:[label edge],to:[point ON the part],color:"gray",width:1.5} or a {t:"line"}; the program adds the arrowhead), starting 4 to 8 units from the label text and ending ON the part it names, never on a neighbouring part. One label per leader, one leader per label, and a label never sits on top of a line, a shape edge or another label. Use the label property only for text that sits INSIDE a big shape. The title goes in "title", never as an item.
+4. ACCURACY comes before beauty. Draw exactly the parts the subject really has, with the right number, order, relative sizes and positions (four heart chambers, three electron shells, a lens in the middle of its axis). Work out every coordinate with arithmetic, never by eye; for any point at an angle use the polar form {c:[x,y],a,r} instead of computing it, and use the smart items for angles, waves, springs, lenses, shells, polygons, measurements and circuit symbols. Equal things are equal, parallel things are parallel, right angles are square (use rightangle). Arrows point the way things really flow or act, and their length is proportional to their size. Names, symbols and values in labels are spelled and written correctly.
 5. DETAIL. A main diagram has 35 to 90 items; a simple figure 12 to 30. Detail is real structure, never clutter.
 6. COLOUR. Restrained: black outlines, three to five soft fills, red for hot or oxygenated or positive, blue for cold or deoxygenated or negative, green for plants.
 
 RECIPES.
 - Animal cell: large organic outline (curve, pink fill); nucleus (circle with a double outline, a nucleolus dot, small pores); several mitochondria (ellipses with 2 or 3 inner curved cristae lines); rough ER (stacked wavy curves beside the nucleus with tiny dots as ribosomes); Golgi (4 or 5 stacked curved lines); lysosomes and vacuoles (small circles); cytoplasm dots. Plant cell: add a thick cell wall around the membrane, chloroplasts (green ellipses with stacked lines), one large central vacuole.
 - Heart: four chambers with the right ones blue and the left ones red, thicker left ventricle wall, septum, valves, aorta arching over, pulmonary artery, pulmonary veins, vena cavae; arrows for blood flow.
-- Circuit: a closed rectangle of lines; battery = a long thin line plus a short thick line; resistor = zigzag line of 6 teeth; lamp = circle with a cross; switch = a gap with a tilted line; ammeter or voltmeter = circle with A or V; arrows for conventional current.
+- Circuit: pick the corners of a rectangle; each side is either a plain {t:"line"} wire or a smart symbol (cell, resistor, lamp, switch, meter, capacitor) running from one corner to the next or between two points on that side; parallel branches are extra rectangles sharing a side; junction dots; small arrows beside the wire for conventional current (+ to -).
 - Forces: the object as a rect; arrows start at the point where each force acts; weight down, normal force perpendicular to the surface, friction along the surface, drawn to scale; each labelled with its symbol (W, N, F, f). Inclined plane: a right-angled triangle, the angle marked with an arc and named, the block as a tilted square placed ON the slope with computed corners, components along and across the slope.
-- Rays and optics: horizontal principal axis, a lens as a thin tall double-curved shape at the centre, F and 2F marked with dots on both sides, the object as an arrow, three principal rays (parallel through F, through the centre, through F to parallel).
-- Waves: a curve through points every 15 degrees from y = cy - A*sin(x); wavelength with a double arrow, amplitude with a vertical double arrow, crest and trough labelled.
-- Atom: nucleus circle labelled with protons and neutrons, dashed circular shells of radii about 55, 95 and 135, electrons as dots at computed angles on the shells (2, 8, 8).
+- Rays and optics: horizontal principal axis, a {t:"lens"} at the centre, F and 2F marked with dots on both sides, the object as an arrow, three principal rays (parallel through F, through the centre, through F to parallel).
+- Waves: a {t:"wave"} along a dashed equilibrium line; wavelength as a {t:"dim"} from crest to crest, amplitude as a vertical {t:"dim"}; crest and trough as label items.
+- Atom: nucleus circle with small red (proton) and gray (neutron) dots inside; one {t:"orbit"} per shell (radii about 55, 95, 135) with the right number of electrons (2, 8, 8 ...).
+- Springs, pendulums, pulleys: {t:"spring"}; a pendulum string as a line to a polar point {c:pivot,a:-90+angle,r:length} with an {t:"angle"} at the pivot and a dashed vertical.
+- Symmetric things (heart outline, lungs, kidneys, leaves, a face, a bridge): draw the left half with names, then {t:"mirror",of:[those names],x:centre}.
 - Cycles (water, carbon, nitrogen) and food webs: simple pictorial scenery (sun, cloud, hills, sea) with big labelled arrows between stages, laid out around a circle.
 - Timelines: one long arrow with tick marks and dots, labels alternating above and below.
-- Geometry: exact coordinates, vertices named A B C, sides and angles labelled, right angles marked.
+- Geometry: exact coordinates (polar points for anything at an angle), vertices named A B C with text items just outside each vertex, every angle as an {t:"angle"} item with its value, side lengths as {t:"dim"} or text beside the side's midpoint, regular shapes as {t:"regular"}.
+- Graphs inside a picture (a wave on a screen, a speed-time sketch): {t:"fn"} with axes:true; a whole graph on its own is add_plot instead.
 - Anatomy, plants, organs, apparatus and anything else: build the real outline first, then the inner parts in their true places, then labels in columns with leader lines.`;
 function partsFor(plan,id){const out=new Set(),walk=o=>{if(!o||typeof o!=="object")return;if(Array.isArray(o)){o.forEach(walk);return;}
   if(o.id===id&&typeof o.part==="string"&&o.part.trim())out.add(o.part.trim());Object.values(o).forEach(walk);};
@@ -13566,12 +13702,12 @@ async function illustrate(c,plan,ctx,sayTxt,first){
   const missing=d=>need.filter(x=>!lowNames(d.items).has(x.slice(0,20).toLowerCase()));
   const ask1="Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nDiagram to draw: "+(c.title||c.id||"diagram")+"\nWhat the tutor says while drawing it: "+String(sayTxt||"").slice(0,600)+
     (need.length?"\nThe lesson will point at these parts by NAME, so give each one its own item with exactly this \"name\": "+need.join(", ")+".":"")+
-    "\nThe tutor's rough draft (canvas "+W0+" x "+H0+"), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
+    "\nThe canvas is FIXED at w "+W0+" x h "+H0+": use exactly these values for w and h.\nThe tutor's rough draft (same canvas), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
     "\nNow draw the final diagram, following every rule.";
   let d=null;
   try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2);const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
   catch(e){console.warn("illustrator pass failed",e);}
-  if(first&&d&&!missing(d).length)first.d=d;   // usable even if the review pass takes too long
+  if(first&&d&&!missing(d).length){first.d=d;if(first.onFirst)try{first.onFirst();}catch(e){}}   // usable even if the review pass takes too long
   if(d){   // second pass: look at the picture and fix what is wrong with it
     try{const url=await drawingShot(d);
       if(url){const ask2="Here is a rendering of a draft diagram (attached image) and its JSON ("+d.w+" x "+d.h+"). Inspect it like a strict art editor and fix EVERY problem: labels that overlap lines or each other, labels far from what they name, leader lines that cross, shapes that are lopsided, crooked or badly proportioned, missing or wrong parts, labels that are wrong or unreadable, empty areas or crowding, anything outside the canvas."+
@@ -13611,6 +13747,56 @@ async function refineDrawings(plan,ctx){
     const full=await Promise.race([illustrate(j.c,plan,ctx,j.say,first).catch(e=>{console.warn("illustrate",e);return null;}),to(14000)]);
     return full||first.d||null;}));
   done.forEach((d,k)=>{if(!d)return;const c=jobs[k].c;c.items=d.items;c.w=d.w;c.h=d.h;if(d.title)c.title=d.title;});
+}
+/* ===== SPEED: the diagram studio and the quiz check run in the BACKGROUND while the tutor already talks and writes.
+   Playback only waits for a diagram or quiz when it reaches that very step (res.pending, like AI pictures), and if a
+   diagram is needed right away it takes the illustrator's first pass instead of waiting for the review pass. ===== */
+function scaleItems(items,k,dx,dy){const P=q=>Array.isArray(q)&&q.length>=2&&isFinite(+q[0])&&isFinite(+q[1])?[+q[0]*k+dx,+q[1]*k+dy]:q;
+  return items.map(it0=>{const it=normPts(it0),o=Object.assign({},it);
+    if(Array.isArray(o.pts))o.pts=o.pts.map(P);["from","to","o"].forEach(f=>{if(o[f]!=null)o[f]=P(o[f]);});
+    if(isFinite(+o.x)&&o.x!==""&&o.x!=null)o.x=+o.x*k+dx;if(isFinite(+o.y)&&o.y!==""&&o.y!=null)o.y=+o.y*k+dy;
+    ["w","h","r","amp","off","xlen","ylen","xneg","yneg"].forEach(f=>{if(o[f]!=null&&isFinite(+o[f]))o[f]=+o[f]*k;});
+    if(Array.isArray(o.box)&&o.box.length>=4)o.box=[+o.box[0]*k+dx,+o.box[1]*k+dy,+o.box[2]*k,+o.box[3]*k];
+    return o;});}
+const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>6&&jobs.length<3&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
+// Before the board is laid out: give each diagram that will be redrawn a full-size canvas (the draft is scaled up to fill it),
+// so the finished diagram can later drop into exactly the same box without moving anything below it.
+function prepDrawings(plan){refineJobs(plan).forEach(j=>{const c=j.c,W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),k=Math.min(760/W0,640/H0,900/W0);
+  if(k>1.05){c.items=scaleItems(c.items.filter(x=>x&&typeof x==="object"),k,0,0);c.w=Math.round(W0*k);c.h=Math.round(H0*k);}c.__studio=1;});}
+function swapDrawing(res,c,d){try{
+  const sp=res.S.get(c.id);if(!sp||sp.kind!=="drawing")return;const old=sp.data,W=old.w,H=old.h;let items=d.items;
+  if(d.w!==W||d.h!==H){const k=Math.min(W/d.w,H/d.h);items=scaleItems(items,k,(W-d.w*k)/2,(H-d.h*k)/2);}
+  const n=mkDrawing({id:c.id,items,w:W,h:H,title:old.title}),test=Object.assign({},sp,{data:n.data,label:n.label}),z=sz(test);
+  if(Math.abs(z[0]-sp.w)>1||Math.abs(z[1]-sp.h)>1){console.warn("studio: size changed, keeping the draft");return;}
+  const upd=o=>{if(o&&o.data===old){o.data=n.data;o.label=n.label;}};upd(sp);res.per.forEach(p=>p.snap&&upd(p.snap.get(c.id)));
+  c.items=n.data.items;
+}catch(e){console.warn("studio swap",e);}}
+function bgStudio(plan,res,ctx){
+  const jobs=refineJobs(plan).filter(j=>res.S.has(j.c.id));if(!jobs.length)return;
+  res.pending=res.pending||new Map();res.urge=res.urge||new Map();
+  jobs.forEach(j=>{let done=false,urged=false,ok;const first={},pr=new Promise(r=>ok=r);
+    const finish=d=>{if(done)return;done=true;if(d)swapDrawing(res,j.c,d);ok(true);};
+    setTimeout(()=>finish(first.d||null),14000);
+    first.onFirst=()=>{if(urged)finish(first.d);};
+    res.urge.set(j.c.id,()=>{urged=true;if(first.d)finish(first.d);});
+    illustrate(j.c,plan,ctx,j.say,first).then(d=>finish(d||first.d||null),e=>{console.warn("illustrate",e);finish(first.d||null);});
+    res.pending.set(j.c.id,pr);});
+}
+async function verifyOne(c){
+  const opts=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).trim().slice(0,300)).filter(Boolean),q=String(c.question||c.text||"").trim();
+  if(!q||opts.length<2)return;
+  const o=await callLLM(QSOLVE_SYS,"Question: "+q+"\nOptions:\n"+opts.map(x=>"- "+x).join("\n"),1500,t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON");return parsePlan(t.slice(i,j+1));},.1);
+  const hit=o?opts.findIndex(x=>x.toLowerCase()===String(o.answer==null?"":o.answer).trim().slice(0,300).toLowerCase()):-1;
+  if(hit>=0)c.answer=opts[hit];
+}
+function bgQuizzes(plan,res){
+  const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_quiz"&&jobs.length<2&&res.S.has(c.id))jobs.push(c);}));if(!jobs.length)return;
+  res.pending=res.pending||new Map();
+  jobs.forEach(c=>{const prev=res.pending.get(c.id);
+    res.pending.set(c.id,Promise.race([verifyOne(c).catch(e=>console.warn("quiz check",e)),sleep(8000)]).then(()=>{try{
+      const sp=res.S.get(c.id),a=String(c.answer==null?"":c.answer).trim().slice(0,300).toLowerCase(),i=sp&&sp.data?sp.data.opts.findIndex(o=>String(o).toLowerCase()===a):-1;
+      if(i>=0&&i!==sp.data.answer){sp.data.answer=i;const lb=quizLabel(sp.data);sp.label=lb;res.per.forEach(p=>{const s2=p.snap&&p.snap.get(c.id);if(s2&&s2.data===sp.data)s2.label=lb;});}
+    }catch(e){console.warn("quiz answer update",e);}return prev?prev:true;}));});
 }
 async function askModel(prompt,vis){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
@@ -13764,7 +13950,7 @@ async function makeMindMap(c){
 }
 function makeImages(plan,res){
   const cmds=plan.steps.flatMap(s=>s.commands||[]).filter(c=>c&&(c.op==="add_image"||c.op==="add_mindmap")&&res.S.has(c.id));
-  res.pending=new Map();let maps=0,pics=0,dpics=0;
+  res.pending=res.pending||new Map();let maps=0,pics=0,dpics=0;
   cmds.forEach(c=>res.pending.set(c.id,(async()=>{
     try{
       if(c.op==="add_mindmap"){if(++maps>1)throw new Error("only 1 mind map per answer");await makeMindMap(c);}
@@ -13775,7 +13961,7 @@ function makeImages(plan,res){
   })()));
 }
 function partsOf(s){try{
-  if(s.kind==="drawing")return(s.data.items||[]).slice(0,70).map((p,i)=>{const lb=p.t==="text"?p.text:p.label;return(p.name?String(p.name).slice(0,20):"p"+(i+1))+":"+String(p.t||p.type||"?")+(lb!=null&&lb!==""?" '"+String(lb).slice(0,18)+"'":"");});
+  if(s.kind==="drawing")return(s.data.items||[]).slice(0,70).map((p,i)=>{const lb=p.t==="text"||p.t==="label"?p.text:p.label;return(p.name?String(p.name).slice(0,20):"p"+(i+1))+":"+String(p.t||p.type||"?")+(lb!=null&&lb!==""?" '"+String(lb).slice(0,18)+"'":"");});
   if(s.kind==="flow")return(s.data.nodes||[]).slice(0,10).map((n,i)=>"n"+i+":"+String(n).slice(0,18));
   if(s.kind==="quiz")return(s.data.opts||[]).map((o,i)=>"o"+i+":"+String(o).slice(0,18));
   if(s.kind==="table"){const r=s.data.rows||[];return["rows r0..r"+(r.length-1)+", columns c0..c"+(Math.max(1,...r.map(x=>x.length))-1)+", cell r1c2; header: "+(r[0]||[]).join(" | ").slice(0,70)];}
@@ -13848,13 +14034,15 @@ async function ask(){
   const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;pendQ=q.slice(0,2000);$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}fillerStart(q);
   try{
     const hist=((mem&&mem.log.length)?mem.log.slice(-10):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
-    await FONT_READY;const lc=await lessonCtx();if(ep!==epoch)return;
+    await FONT_READY;
     let vis=null;const needVis=!(viaAuto||/^(Start lesson:|Continue:|My quiz answer|Give me an exercise|Give me a short recap|I'm back)/i.test(q));   // the screenshot is only worth its delay when the student may be asking about what is already on the board
-    if(needVis){try{stat("looking at the board");vis=await boardShots();}catch(e){console.warn("board screenshot failed",e);}}if(ep!==epoch)return;stat("thinking");
+    const shotP=needVis?boardShots().catch(e=>{console.warn("board screenshot failed",e);return null;}):null;   // taken while the lesson context loads
+    const lc=await lessonCtx();if(ep!==epoch)return;
+    if(shotP){stat("looking at the board");vis=await shotP;}if(ep!==epoch)return;stat("thinking");
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);await Promise.all([refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title}).catch(e=>console.warn("diagram studio",e)),Promise.race([verifyQuizzes(plan),sleep(8000)]).catch(e=>console.warn("quiz check",e))]);if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
+    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
     if(ep!==epoch)return;
     fillerStop();lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
@@ -13866,6 +14054,8 @@ async function ask(){
       if("checking" in plan){st.checking=plan.checking||null;st.checkQ=plan.checking?String(plan.checkQuestion||"").slice(0,400):"";}
       if(Object.keys(st).length)saveLessonState(st);}
     if(plan.covered)markCovered(plan.covered);
+    try{bgStudio(plan,res,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}
+    try{bgQuizzes(plan,res);}catch(e){console.warn("quiz check",e);}
     makeImages(plan,res);
     await playTurn(plan,res);
     await Promise.all([...res.pending.values()]);
