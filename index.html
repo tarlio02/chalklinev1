@@ -12288,15 +12288,27 @@ function quizAt(cx,cy){
   return el?{el,sp:chalk(el),opt:el.customData.opt}:null;
 }
 var pendingPick=null;   // a tap made while the tutor was still writing: applied as soon as the turn ends
-function runPendingPick(){const pk=pendingPick;pendingPick=null;if(!pk||!api||busy)return;
-  const el=live().find(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.id===pk.id&&e.customData.opt===pk.opt;});
-  if(el)quizPick({el,sp:chalk(el),opt:pk.opt});}
+var pickTimer=null;
+// A tap made while the tutor is busy must never wait forever: apply it the moment the tutor is free, and if the turn in progress is stuck, end it after 40s.
+function armPickWatch(){clearInterval(pickTimer);const t0=Date.now();pickTimer=setInterval(()=>{
+  if(!pendingPick){clearInterval(pickTimer);return;}
+  if(!busy){clearInterval(pickTimer);try{runPendingPick();}catch(e){console.warn("pending quiz tap",e);}return;}
+  if(Date.now()-t0>40000){clearInterval(pickTimer);
+    epoch++;busy=false;try{stopVoice();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}try{$("send").disabled=false;}catch(e){}stat("idle");
+    try{runPendingPick();}catch(e){console.warn("pending quiz tap",e);}}
+},400);}
+function runPendingPick(){const pk=pendingPick;pendingPick=null;clearInterval(pickTimer);if(!pk||!api||busy)return;
+  let el=live().find(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.id===pk.id&&e.customData&&e.customData.opt===pk.opt;});
+  if(!el){   // the tutor redrew the card meanwhile: use the same answer on the newest quiz card
+    el=live().filter(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.kind==="quiz"&&e.customData&&e.customData.opt===pk.opt;}).sort((a,b)=>b.y-a.y)[0];}
+  if(el)quizPick({el,sp:chalk(el),opt:pk.opt});
+  else{stat("idle");try{logAdd("tutor","I missed that tap. Please tap your answer again.");$("log").style.display="block";}catch(e){}}}
 function quizPick(hit){
   if(!hit)return;
-  if(busy){pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");return;}
+  if(busy){pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");armPickWatch();return;}
   const d=hit.sp.data,o=hit.opt,old=d.picked||[];
-  if(old.indexOf(d.answer)>=0||old.indexOf(o)>=0)return;
-  const item=lay(hit.sp).it.find(i=>i.opt===o);if(!item)return;
+  if(old.indexOf(d.answer)>=0||old.indexOf(o)>=0){stat("idle");return;}
+  const item=lay(hit.sp).it.find(i=>i.opt===o);if(!item){stat("idle");return;}
   const data=Object.assign({},d,{picked:old.concat(o)});
   // measured from the button that was tapped, so a card the student has moved stays where they put it
   const sp=Object.assign({},hit.sp,{x:hit.el.x-item.x,y:hit.el.y-item.y,data,label:quizLabel(data),hl:false,ring:null,ptr:null,ptrXY:null});
@@ -12305,7 +12317,7 @@ function quizPick(hit){
   saveNow();
   const right=o===d.answer,cards=[...S.values()].filter(v=>v.kind==="quiz").sort((m,n)=>m.y-n.y);
   // an older card just marks itself; the newest one is a live question, so the tutor hears the answer and carries on
-  if(!cards.length||cards[cards.length-1].id!==sp.id)return;
+  if(!cards.length||cards[cards.length-1].id!==sp.id){stat("idle");return;}
   const box=$("q"),draft=box.value;
   box.value="My quiz answer: "+d.opts[o]+" (the card shows it is "+(right?"right":"wrong")+")";
   ask();box.value=draft;   // keep whatever the student was typing
@@ -12471,6 +12483,7 @@ const nmOk=(nm,pt)=>{if(!nm)return false;nm=String(nm).toLowerCase();pt=String(p
 function wordBox(sp,part){
   try{
     if(!part||!NEWK.has(sp.kind))return null;
+    const px=pSentX(sp,part);if(px){const b=px.box;return{x1:sp.x+b.x1,y1:sp.y+b.y1,x2:sp.x+b.x2,y2:sp.y+b.y2,pd:Math.max(3,(b.y2-b.y1)*.12),words:px.words,rows:px.rows.map(r=>({x1:sp.x+r.x1,y1:sp.y+r.y1,x2:sp.x+r.x2,y2:sp.y+r.y2}))};}
     const ps=pSpan(sp,part);if(ps)return{x1:sp.x+ps.x1,y1:sp.y+ps.y1,x2:sp.x+ps.x2,y2:sp.y+ps.y2,pd:Math.max(3,(ps.y2-ps.y1)*.18)};
     const want=String(part).toLowerCase().replace(/\s+/g,""),flat=s=>String(s).replace(/\s+/g,"");if(!want)return null;
     const ts=lay(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
@@ -12503,11 +12516,11 @@ function labelShapes(sp,pt){
 // The pieces that glow when the tutor points: boxes (text, shapes) and strokes (drawn lines), in scene coordinates.
 function ptrShapes(sp,pt){
   const out=[];pt=pt||"";
-  if(!pt&&sp.ptrBox){const b=sp.ptrBox;out.push({k:"box",x1:sp.x+b[0],y1:sp.y+b[1],x2:sp.x+b[2],y2:sp.y+b[3],pd:Math.max(5,Math.min(14,(b[3]-b[1])*.2))});return out;}   // an exact word / number / cell measured on the board
+  if(!pt&&sp.ptrBox){const b=sp.ptrBox;out.push({k:"box",x1:sp.x+b[0],y1:sp.y+b[1],x2:sp.x+b[2],y2:sp.y+b[3],pd:Math.max(5,Math.min(14,(b[3]-b[1])*.2)),words:sp.ptrWords,rows:sp.ptrRows?sp.ptrRows.map(r=>({x1:sp.x+r.x1,y1:sp.y+r.y1,x2:sp.x+r.x2,y2:sp.y+r.y2})):undefined});return out;}   // an exact word / number / cell measured on the board
   if(!pt&&sp.ptrXY){const cx=sp.x+sp.ptrXY[0]*sp.w,cy=sp.y+sp.ptrXY[1]*sp.h,r=Math.max(26,Math.min(60,Math.min(sp.w,sp.h)*.1));out.push({k:"box",x1:cx-r,y1:cy-r,x2:cx+r,y2:cy+r,pd:2});return out;}
   let its=pt?lay(sp).it.filter(i=>nmOk(i.nm,pt)):[];
   if(pt&&!its.length)its=labelShapes(sp,pt);
-  if(pt&&!its.length){const wb=wordBox(sp,pt);if(wb){out.push({k:"box",x1:wb.x1,y1:wb.y1,x2:wb.x2,y2:wb.y2,pd:wb.pd});return out;}}
+  if(pt&&!its.length){const wb=wordBox(sp,pt);if(wb){out.push({k:"box",x1:wb.x1,y1:wb.y1,x2:wb.x2,y2:wb.y2,pd:wb.pd,rows:wb.rows,words:wb.words});return out;}}
   if(!its.length){out.push({k:"box",x1:sp.x,y1:sp.y,x2:sp.x+sp.w,y2:sp.y+sp.h,pd:10});return out;}
   let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9,box=false;
   its.forEach(i=>{
@@ -12529,6 +12542,7 @@ function ptrTarget(sp){
       if(sp.ptr===true&&sp.ptrXY)return{x:sp.x+sp.ptrXY[0]*sp.w,y:sp.y+sp.ptrXY[1]*sp.h};   // an exact spot the tutor read off the screenshot
       const sh=ptrShapes(sp,sp.ptr===true?"":String(sp.ptr)),bb=shapesBox(sh);
       if(bb){
+        const b0=sh[0];if(b0&&b0.k==="box"&&b0.rows&&b0.rows.length)return{x:b0.rows[0].x1+4,y:b0.rows[0].y2-3};
         // an open stroke (line, arrow, curve, angle) is pointed at ON the stroke, at its middle, not at the middle of its bounding box (which can be empty space)
         const ls=sh.filter(o=>o.k==="line");
         if(ls.length&&ls.length===sh.length){
@@ -12849,6 +12863,7 @@ function ptrPath(sp){
     if(!sp||!sp.ptr)return null;
     if(sp.ptr===true&&sp.ptrXY){const cx=sp.x+sp.ptrXY[0]*sp.w,cy=sp.y+sp.ptrXY[1]*sp.h;return[{x:cx-14,y:cy-6},{x:cx+14,y:cy+6},{x:cx-10,y:cy+8},{x:cx,y:cy}];}   // a little circling wiggle on a spot
     const sh=ptrShapes(sp,sp.ptr===true?"":String(sp.ptr));if(!sh.length)return null;
+    const b0=sh[0];if(b0&&b0.k==="box"&&b0.rows&&b0.rows.length){const o2=[];b0.rows.forEach(r=>{o2.push({x:r.x1+4,y:r.y2-3});o2.push({x:r.x2-4,y:r.y2-3});});o2.dur=Math.max(700,Math.min(6000,(b0.words||3)*300));return o2;}
     const ls=sh.filter(o=>o.k==="line");
     if(ls.length&&ls.length===sh.length){let best=ls[0],bl=-1;
       ls.forEach(o=>{let L=0;for(let i=1;i<o.pts.length;i++)L+=Math.hypot(o.pts[i][0]-o.pts[i-1][0],o.pts[i][1]-o.pts[i-1][1]);if(L>bl){bl=L;best=o;}});
@@ -12873,20 +12888,20 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,tp:[],tr:null,mv:fal
     if(!this.on){this.cx=innerWidth-130;this.cy=innerHeight-180;this.tp=[];el.style.transform="translate("+this.cx+"px,"+this.cy+"px)";el.style.display="block";this.on=true;}
     this.tgt=t;el.classList.remove("hov");this.mv=true;
     await new Promise(res=>{this.arrived=res;uiLoop();setTimeout(()=>{if(this.arrived===res){this.arrived=null;res();}},2800);});
-    this.tap();await sleep(fast?100:260);},
+    this.tap();await sleep(fast?60:150);},
   // Follow a path (scene points) at a finger-like pace; resolves when it has been traced (or after a cap).
   async trace(path){if(!path||path.length<2||!this.on)return;
     let L=0;for(let i=1;i<path.length;i++)L+=Math.hypot(path[i].x-path[i-1].x,path[i].y-path[i-1].y);if(L<12)return;
-    const dur=Math.max(550,Math.min(1900,L/230*1000)),t0=performance.now(),seg=[0];
+    const dur=path.dur>0?path.dur:Math.max(450,Math.min(2200,L/420*1000)),t0=performance.now(),seg=[0];
     for(let i=1;i<path.length;i++)seg.push(seg[i-1]+Math.hypot(path[i].x-path[i-1].x,path[i].y-path[i-1].y));
     await new Promise(res=>{const f=now=>{if(!this.on){res();return;}
       const k=Math.min(1,(now-t0)/dur),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2,d=e*L;let i=1;while(i<seg.length-1&&seg[i]<d)i++;
       const q=Math.min(1,(d-seg[i-1])/Math.max(1e-6,seg[i]-seg[i-1]));
       this.tgt={x:path[i-1].x+(path[i].x-path[i-1].x)*q,y:path[i-1].y+(path[i].y-path[i-1].y)*q};
       if(k<1)requestAnimationFrame(f);else res();};requestAnimationFrame(f);});
-    await sleep(180);},
+    await sleep(90);},
   step(a,r,z,dt){const t=this.tgt;if(!t||!this.el)return;
-    const tx=r.left+(t.x+a.scrollX)*z,ty=r.top+(t.y+a.scrollY)*z,k=1-Math.exp(-dt*7.5);
+    const tx=r.left+(t.x+a.scrollX)*z,ty=r.top+(t.y+a.scrollY)*z,k=1-Math.exp(-dt*15);
     this.cx+=(tx-this.cx)*k;this.cy+=(ty-this.cy)*k;
     const dist=Math.hypot(tx-this.cx,ty-this.cy);
     if(dist<1.5){this.cx=tx;this.cy=ty;if(this.mv){this.mv=false;this.el.classList.add("hov");}if(this.arrived){const f=this.arrived;this.arrived=null;f();}}
@@ -13011,6 +13026,42 @@ function pBoxOf(atoms){
   return x1>x2?null:{x1,y1,x2,y2};
 }
 // the exact words/numbers of `part`, as a box relative to the object (null if they are not there)
+const PROSE=new Set(["rich","callout","heading"]);
+// Grow a matched word / phrase to the WHOLE sentence it sits in (up to 3 lines), so the pointer sweeps the sentence, not one word.
+function pSentFrom(rows,ri,k,len){
+  const flat=[];rows.forEach((r,i)=>r.forEach(a=>flat.push({a,i})));
+  let s=0;for(let i=0;i<ri;i++)s+=rows[i].length;s+=k;
+  const e=s+len-1,endsS=f=>/^["'\u201d\u2019)\]]*(?:[.!?:;\u2026])/.test(String(f.a.item.s).slice(f.a.b));
+  let s2=s;while(s2>0&&!endsS(flat[s2-1])&&s-s2<40)s2--;
+  let e2=e;while(e2<flat.length-1&&!endsS(flat[e2])&&e2-s2<40)e2++;
+  if(s2===s&&e2===e)return null;
+  const r0=flat[s2].i;while(e2>s2&&flat[e2].i-r0>2)e2--;
+  const by=new Map();for(let i=s2;i<=e2;i++){const f=flat[i];if(!by.has(f.i))by.set(f.i,[]);by.get(f.i).push(f.a);}
+  const rb=[];by.forEach(as=>{const b=pBoxOf(as);if(b)rb.push(b);});if(!rb.length)return null;
+  return{box:{x1:Math.min(...rb.map(b=>b.x1)),y1:Math.min(...rb.map(b=>b.y1)),x2:Math.max(...rb.map(b=>b.x2)),y2:Math.max(...rb.map(b=>b.y2))},rows:rb,words:e2-s2+1};
+}
+const pSortRows=sp=>pRows(sp).sort((a,b)=>a[0].item.y-b[0].item.y);
+function pSentX(sp,part){
+  try{
+    if(!sp||!PROSE.has(sp.kind))return null;
+    const w=pWant(part);if(!w.length||(w.length===1&&/\d/.test(w[0])))return null;
+    const rows=pSortRows(sp);
+    for(let ri=0;ri<rows.length;ri++){const row=rows[ri];
+      for(let k=0;k+w.length<=row.length;k++){
+        let ok=true;for(let q=0;q<w.length;q++)if(row[k+q].n!==w[q]){ok=false;break;}
+        if(ok)return pSentFrom(rows,ri,k,w.length);}}
+  }catch(e){}
+  return null;
+}
+function pSentOfAtoms(sp,atoms){
+  try{
+    if(!sp||!PROSE.has(sp.kind)||!atoms.length||(atoms.length===1&&/\d/.test(atoms[0].n)))return null;
+    const rows=pSortRows(sp),a0=atoms[0];
+    for(let ri=0;ri<rows.length;ri++)for(let k=0;k+atoms.length<=rows[ri].length;k++){const t=rows[ri][k];
+      if(t.a===a0.a&&t.item.x===a0.item.x&&t.item.y===a0.item.y)return pSentFrom(rows,ri,k,atoms.length);}
+  }catch(e){}
+  return null;
+}
 function pSpan(sp,part){
   try{
     const w=pWant(part);if(!w.length)return null;
@@ -13146,12 +13197,12 @@ function smartPts(pts0,say,res,vis,isNew){
     });
     const ap=taken.map(m=>{
       const c=m.e.c,sp0=res.S.get(c.sp.id)||c.sp,atoms=m.e.row.slice(m.e.k,m.e.k+m.e.len);
-      let ptr=true,box=null;
+      let ptr=true,box=null,prow=null,pw=0;
       if(atoms[0].nm!=null&&String(atoms[0].nm)!==""&&atoms.every(a=>String(a.nm)===String(atoms[0].nm)))ptr=String(atoms[0].nm);
-      else{const b=pBoxOf(atoms);if(b)box=[b.x1,b.y1,b.x2,b.y2];}
+      else{const b=pBoxOf(atoms);if(b)box=[b.x1,b.y1,b.x2,b.y2];const ex=pSentOfAtoms(sp0,atoms);if(ex){box=[ex.box.x1,ex.box.y1,ex.box.x2,ex.box.y2];prow=ex.rows;pw=ex.words;}}
       if(ptr===true&&!box)return null;
       return{t:{id:sp0.id,label:"",at:low.slice(m.pos,m.end),ptr,ring:null,xy:null,box,auto:true,posf:m.pos/L},
-        sp:Object.assign({},sp0,{ptr,ring:null,ptrXY:null,ptrBox:box}),auto:true,late:!!isNew(sp0.id)};
+        sp:Object.assign({},sp0,{ptr,ring:null,ptrXY:null,ptrBox:box,ptrRows:prow,ptrWords:pw}),auto:true,late:!!isNew(sp0.id)};
     }).filter(Boolean);
     const all=ex.concat(ap).sort((a,b)=>a.t.posf-b.t.posf);
     return all.filter((o,k)=>{const q=all[k-1];return !(o.auto&&q&&q.t.id===o.t.id&&String(q.t.ptr)===String(o.t.ptr)&&JSON.stringify(q.t.box)===JSON.stringify(o.t.box));});
@@ -13163,7 +13214,7 @@ async function playTurn0(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
-  const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;return JSON.stringify(o);};
+  const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;delete o.ptrRows;delete o.ptrWords;return JSON.stringify(o);};
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];const lastSpec=new Map(before);
   let camSaved=null;   // the view before the camera zoomed in on something being pointed at, so it can zoom back out afterwards
@@ -13182,10 +13233,10 @@ async function playTurn0(plan,res){
     const pointAt=async(o,fast)=>{
       // the board zooms IN on exactly what is being pointed at while the pointer glides there (quicker when the speech is already ahead of the pointer)
       let zoomed=Promise.resolve();
-      try{const bb=ptrRegion(o.sp);if(bb){if(!camSaved)camSaved=camOf(api.getAppState());zoomed=camZoomOn(bb.x1,bb.y1,bb.x2,bb.y2,fast?420:650);}}catch(e){console.warn("zoom failed",e);}
-      await ptr.go(ptrTarget(o.sp),o.t.label,fast);await Promise.race([zoomed,sleep(fast?600:900)]);
+      try{const bb=ptrRegion(o.sp);if(bb){if(!camSaved)camSaved=camOf(api.getAppState());zoomed=camZoomOn(bb.x1,bb.y1,bb.x2,bb.y2,fast?300:480);}}catch(e){console.warn("zoom failed",e);}
+      await ptr.go(ptrTarget(o.sp),o.t.label,fast);await Promise.race([zoomed,sleep(fast?400:650)]);
       glow.set(hlAcc.concat([{sp:o.sp,part:o.sp.ptr===true?"":(o.sp.ptr?String(o.sp.ptr):"")}]));
-      const pa=fast?null:ptrPath(o.sp);if(pa)await ptr.trace(pa);
+      const pa=ptrPath(o.sp);if(pa&&(!fast||pa.dur)){if(fast&&pa.dur)pa.dur=Math.max(500,pa.dur*.45);await ptr.trace(pa);}
       if(o.sp.kind==="quiz"&&!o.auto){await sleep(200);ptr.tap();await sleep(450);ptr.tap();await sleep(350);}};
     if(pts.length)focus(pts.slice(0,2).flatMap(o=>own(o.sp.id)));else{ptr.hide();const fe=[...p.touched].filter(x=>res.S.has(x)).flatMap(own);if(fe.length)focus(fe);}
     p.deleted.forEach(x=>{shown.delete(x);lastSpec.delete(x);});
@@ -13228,7 +13279,7 @@ async function playTurn0(plan,res){
       for(let j=lead?1:0;j<pts.length;j++){const o=pts[j],want=when(o,j);
         while(frac()<want&&frac()<1)await sleep(70);
         const behind=frac()>want+.05&&j<pts.length-1;   // the voice is already past this word: hurry (no tracing, short glide) so the pointer catches up
-        const gap=(behind?160:700)-(performance.now()-last);if(gap>0)await sleep(gap);
+        const gap=(behind?120:450)-(performance.now()-last);if(gap>0)await sleep(gap);
         await pointAt(o,behind);last=performance.now();}})();
     const AUTOSKIP=new Set(["title","heading","rule","divider","edge","text"]);
     const newIds=[...p.changed].filter(x=>!qSet.has(x)&&res.S.has(x)),mkA=(x,label)=>({t:{label,at:""},sp:Object.assign({},res.S.get(x),{ptr:true,ring:null,ptrXY:null})});
@@ -13377,7 +13428,7 @@ NEAT BOARD. Write like a teacher with beautiful handwriting: one idea per object
 
 WHEN TO WRITE. Decide this first, every turn. A good teacher does not write on the board for every sentence. Pick ONE mode:
 A) TALK ONLY: a yes/no, thanks, a reaction or chat, or a request to just repeat something. Reply with steps that have a "say" and NO commands, for example {"turn_id":"t2","steps":[{"say":"Yes, because the denominators match."}]}. Never add a heading, callout or note just to repeat what you say.
-B) POINT: the student asks about something already on the board ("what was the percentage?", "where did the 4 come from?", "which one is the formula?"). Find it in Scene (and the recent conversation), then POINT at it with point{id,part,label,at} (use several point commands when the answer touches several pieces: point at each one as you name it) and answer in 1 to 3 sentences in "say". Write nothing new. Example: {"turn_id":"t3","steps":[{"say":"It was 24 percent, right here.","commands":[{"op":"point","id":"c2","part":"24%","label":"the percentage","at":"right here"}]}]}.
+B) POINT: the student asks about something already on the board ("what was the percentage?", "where did the 4 come from?", "which one is the formula?"). Find it in Scene (and the recent conversation), then POINT at it with point{id,part,label,at} (use several point commands when the answer touches several pieces: point at each one as you name it; when the answer is about a whole sentence, line or idea, set part to the FIRST WORDS of that sentence so the pointer sweeps the whole sentence, never just one word of it) and answer in 1 to 3 sentences in "say". Write nothing new. Example: {"turn_id":"t3","steps":[{"say":"It was 24 percent, right here.","commands":[{"op":"point","id":"c2","part":"24%","label":"the percentage","at":"right here"}]}]}.
 C) SMALL ADD: one short new fact, step or example that belongs with the existing work, including any "why", "what do you mean" or "make it simpler": explain it a new way, with a picture (add_image) only if the idea is something concrete that is better seen. Add 1 to 3 objects below it and never redraw or repeat what is already there.
 D) TEACH: a NEW topic or problem, the NEXT piece of a lesson in progress, or a request to explain, work through or solve something. Follow HOW TO TEACH below. A short "yes", "ok", "go on" or "next" after you offered more is NOT talk only: teach the next piece.
 If the answer fits in one or two spoken sentences, use A or B. Prefer B over rewriting. When unsure whether to write words, do not write, but when you are teaching something that can be drawn, always draw it. A small new idea in mode C gets a picture only when one would clearly help (see WHEN TO GENERATE IMAGES).
