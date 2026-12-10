@@ -10272,8 +10272,54 @@ function catMakeLessons(s, sys, cur){
   lessons.forEach(l => { while(cur.getDay() === 0 || cur.getDay() === 6) cur.setDate(cur.getDate() + 1); l.date = catYmd(cur); l.time = '18:00'; cur.setDate(cur.getDate() + 1); });
   return lessons;
 }
+/* One catalogue curriculum per course. Adding a course that already had its plan used to seed a second, identical plan,
+   so the classroom listed the same lessons twice. Copies are merged: the plan with the most progress stays and picks up
+   any lesson progress (done, started, linked board) from the copies, which are then removed. */
+function catPlanDupKey(p){ return p && p.kind === 'catalog' && p.catalog ? String(p.subject || '').trim().toLowerCase() + '|' + p.catalog.system + '|' + p.catalog.subject : null; }
+function catLessonScore(l){ return !l ? 0 : l.status === 'done' ? 3 : (l.status === 'doing' || l.boardId || (l.covered || []).length || l.outlined) ? 1 : 0; }
+function catMergeDupPlans(plans){
+  const groups = new Map();
+  plans.forEach(p => { const k = catPlanDupKey(p); if(!k) return; if(!groups.has(k)) groups.set(k, []); groups.get(k).push(p); });
+  const drop = new Set(), changed = new Set();
+  groups.forEach(g => {
+    if(g.length < 2) return;
+    const sc = p => (p.lessons || []).reduce((n, l) => n + catLessonScore(l), 0);
+    g.sort((a, b) => (sc(b) - sc(a)) || ((a.createdAt || 0) - (b.createdAt || 0)));
+    const keep = g[0];
+    g.slice(1).forEach(d => {
+      drop.add(d.id);
+      (d.lessons || []).forEach(dl => {
+        if(!catLessonScore(dl)) return;
+        const kl = (keep.lessons || []).find(x => x.id === dl.id && x.title === dl.title) || (keep.lessons || []).find(x => x.title === dl.title);
+        if(!kl || catLessonScore(kl) >= catLessonScore(dl)) return;
+        ['status', 'covered', 'boardId', 'doneAt', 'outlined', 'outline'].forEach(f => { if(dl[f] !== undefined) kl[f] = dl[f]; });
+        changed.add(keep.id);
+      });
+    });
+  });
+  return { keep:plans.filter(p => !drop.has(p.id)), drop, changed };
+}
+async function catDedupePlans(){
+  const sub = homeShellUser && homeShellUser.sub; if(!sub || !window.storage) return false;
+  const ls = await window.storage.list('plan:' + sub + ':', false), plans = [], keyOf = {};
+  for(const key of ((ls && ls.keys) || [])){
+    try{ const r = await window.storage.get(key, false); const p = r && JSON.parse(r.value); if(p && p.id){ plans.push(p); keyOf[p.id] = key; } }catch(e){}
+  }
+  const m = catMergeDupPlans(plans); if(!m.drop.size) return false;
+  for(const p of m.keep) if(m.changed.has(p.id)){ p.updatedAt = Date.now(); try{ await window.storage.set(keyOf[p.id], JSON.stringify(p), false); }catch(e){} }
+  for(const id of m.drop){ try{ await window.storage.delete(keyOf[id], false); }catch(e){} }
+  return true;
+}
 async function catSeedPlan(s, name){
   const sub = homeShellUser.sub, sys = catSysById[s.sys];
+  // Already has this curriculum (the course was added before): keep that plan and its progress instead of seeding a copy.
+  try{
+    const want = catPlanDupKey({ kind:'catalog', subject:name, catalog:{ system:s.sys, subject:s.name } });
+    const ls = await window.storage.list('plan:' + sub + ':', false);
+    for(const key of ((ls && ls.keys) || [])){
+      try{ const r = await window.storage.get(key, false); if(r && catPlanDupKey(JSON.parse(r.value)) === want){ try{ ccRefreshPlanned(); }catch(e){} return; } }catch(e){}
+    }
+  }catch(e){}
   // one lesson per weekday from tomorrow, evenings; the student can reschedule from the plan page
   const d = new Date(); d.setHours(0, 0, 0, 0); const start = new Date(d); start.setDate(start.getDate() + 1);
   const cur = new Date(start);
@@ -10291,7 +10337,9 @@ async function catSeedPlan(s, name){
 async function catUpgradePlans(){
   try{
     const sub = homeShellUser && homeShellUser.sub; if(!sub || !window.storage) return;
-    const ls = await window.storage.list('plan:' + sub + ':', false); let changed = false;
+    let changed = false;
+    try{ changed = await catDedupePlans(); }catch(e){ console.warn('catDedupePlans', e); }
+    const ls = await window.storage.list('plan:' + sub + ':', false);
     for(const key of ((ls && ls.keys) || [])){
       let plan; try{ const r = await window.storage.get(key, false); plan = JSON.parse(r.value); }catch(e){ continue; }
       if(!plan || plan.kind !== 'catalog' || plan.catV >= 3 || !plan.catalog) continue;
@@ -17115,7 +17163,26 @@ async function loadPlans(){
     if(o && o.id) out.push(o);
   }
   out.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  return out;
+  return dedupePlans(out);
+}
+/* Same catalogue curriculum saved twice for one course: show it once (the copy with the most progress,
+   with lesson progress from the other copy folded in). The Dashboard also removes the extra copy for good. */
+function dedupePlans(plans){
+  const key = p => p && p.kind === 'catalog' && p.catalog ? norm(p.subject) + '|' + p.catalog.system + '|' + p.catalog.subject : null;
+  const score = l => !l ? 0 : l.status === 'done' ? 3 : (l.status === 'doing' || l.boardId || (l.covered || []).length || l.outlined) ? 1 : 0;
+  const total = p => (p.lessons || []).reduce((n, l) => n + score(l), 0);
+  const groups = new Map(); plans.forEach(p => { const k = key(p); if(k){ if(!groups.has(k)) groups.set(k, []); groups.get(k).push(p); } });
+  const drop = new Set();
+  groups.forEach(g => {
+    if(g.length < 2) return;
+    g.sort((a, b) => (total(b) - total(a)) || ((a.createdAt || 0) - (b.createdAt || 0)));
+    g.slice(1).forEach(d => { drop.add(d.id); (d.lessons || []).forEach(dl => {
+      if(!score(dl)) return;
+      const kl = (g[0].lessons || []).find(x => x.id === dl.id && x.title === dl.title) || (g[0].lessons || []).find(x => x.title === dl.title);
+      if(kl && score(kl) < score(dl)) ['status', 'covered', 'boardId', 'doneAt', 'outlined', 'outline'].forEach(f => { if(dl[f] !== undefined) kl[f] = dl[f]; });
+    }); });
+  });
+  return plans.filter(p => !drop.has(p.id));
 }
 function fmtPlanDate(d){
   const x = String(d || '').split('-').map(Number);
@@ -18483,12 +18550,21 @@ async function loadKind(kind){
 }
 async function loadAll(){
   if(!sub){ S.plans = []; S.mats = []; S.courses = []; S.exams = {}; return; }
-  S.plans = await loadKind('plan'); S.mats = await loadKind('material');
+  S.plans = dedupeCatPlans(await loadKind('plan')); S.mats = await loadKind('material');
   const cs = jparse(await store.get('courses:' + sub));
   S.courses = Array.isArray(cs) ? cs.filter(x => typeof x === 'string' && x !== 'Unsorted') : [];
   S.plans.concat(S.mats).forEach(x => { if(x.subject && x.subject !== 'Unsorted' && S.courses.indexOf(x.subject) < 0) S.courses.push(x.subject); });
   if(S.subject && S.courses.indexOf(S.subject) < 0) S.courses.push(S.subject);
   S.exams = jparse(await store.get('exam:' + sub)) || {};
+}
+// Same catalogue curriculum saved twice for one course: list it once (the copy with the most progress).
+function dedupeCatPlans(plans){
+  const key = p => p && p.kind === 'catalog' && p.catalog ? String(p.subject || '').trim().toLowerCase() + '|' + p.catalog.system + '|' + p.catalog.subject : null;
+  const score = l => l.status === 'done' ? 3 : (l.status === 'doing' || l.boardId || (l.covered || []).length || l.outlined) ? 1 : 0;
+  const total = p => (p.lessons || []).reduce((n, l) => n + score(l), 0);
+  const best = new Map();
+  plans.forEach(p => { const k = key(p); if(!k) return; const b = best.get(k); if(!b || total(p) > total(b) || (total(p) === total(b) && (p.createdAt || 0) < (b.createdAt || 0))) best.set(k, p); });
+  return plans.filter(p => { const k = key(p); return !k || best.get(k) === p; });
 }
 async function savePlan(p){
   p.updatedAt = Date.now();
