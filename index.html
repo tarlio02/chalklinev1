@@ -10769,6 +10769,10 @@ body.wb-ink #dink{display:flex}
 @keyframes tbob{0%,100%{transform:translate(0,0) rotate(0deg)}50%{transform:translate(3px,4px) rotate(-5deg)}}
 #tptr .tap{position:absolute;left:-26px;top:-26px;width:52px;height:52px;border-radius:50%;border:4px solid #E11D48;background:rgba(225,29,72,.18);opacity:0;pointer-events:none}
 #tptr .tap.go{animation:ttap .6s ease-out}
+.tcover{position:fixed;pointer-events:auto;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;background:#FEF08A;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.22),inset 0 -6px 10px rgba(202,138,4,.12);transform:rotate(-1.2deg);animation:tcvpop .32s cubic-bezier(.2,1.4,.4,1) both;transition:opacity .28s,transform .28s;font-family:-apple-system,Segoe UI,Arial,sans-serif;color:#854d0e;overflow:hidden}
+.tcover b{font-size:22px;line-height:1;font-weight:900}.tcover span{font-size:10.5px;font-weight:700;letter-spacing:.3px;opacity:.8;white-space:nowrap}
+.tcover.sm span{display:none}.tcover.sm b{font-size:16px}.tcover.off{opacity:0;transform:rotate(-1.2deg) translateY(-10px) scale(.95)}
+@keyframes tcvpop{from{opacity:0;transform:rotate(-6deg) scale(.7)}to{opacity:1;transform:rotate(-1.2deg) scale(1)}}
 @keyframes ttap{0%{transform:scale(.2);opacity:.95}70%{opacity:.5}100%{transform:scale(1.5);opacity:0}}
 #tptr .tl{left:30px;top:26px;font:700 13px var(--mono);padding:4px 12px;letter-spacing:.2px;animation:tlpop .28s cubic-bezier(.2,1.4,.4,1)}
 @keyframes tlpop{0%{transform:scale(.6) translateY(4px);opacity:0}100%{transform:none;opacity:1}}
@@ -10935,7 +10939,7 @@ function resetTutorSession(){
   try{hideResume();}catch(e){}
   try{lastPlan=null;autoNext=false;viaAuto=false;}catch(e){}
   busy=false;pendingPick=null;try{$("send").disabled=false;$("q").value="";}catch(e){}
-  try{glow.clear();}catch(e){}try{ann.clear();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
+  try{glow.clear();}catch(e){}try{ann.clear(true);}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{setBtn();}catch(e){}
   try{stat("idle");}catch(e){}
 }
@@ -11746,7 +11750,7 @@ function clampCam(c,vw,vh,bot,rgt){
   if(!(vw>0))return{z:c.z,x:c.x,y:c.y};
   // The view always stays on the sheet. At the default zoom the whole writing column fits, so the board only scrolls up and down;
   // sideways movement only exists once you zoom in (or if something was written to the right of the column).
-  const mz=minZoom(vw),z=zClamp(vw,c.z),w=vw/z,h=vh/z,SH=Math.min(SHEET_H,Math.max((bot||0)+EXTRA,vh/mz)),R=Math.min(SW,Math.max(TW+2*M,(rgt||0)+M));
+  const mz=minZoom(vw),z=zClamp(vw,c.z),w=vw/z,h=vh/z,SH=Math.min(SHEET_H,Math.max((bot||0)+EXTRA,vh/mz)),R=Math.min(SW,Math.max(TW+2*M,M+Math.round(TW*1.18)+10,(rgt||0)+M));
   return{z,x:w>=SW?(w-SW)/2:Math.min(0,Math.max(w-R,c.x)),y:h>=SH?(h-SH)/2:Math.min(0,Math.max(h-SH,c.y))};
 }
 // Word-wrap writing to a readable column so a line never runs off the sheet.
@@ -11845,18 +11849,35 @@ function camTo(c,ms){
     camAnim=requestAnimationFrame(step);});
 }
 // Default view: the whole width of the sheet if that is readable, otherwise the writing column, at the top.
+// PORTRAIT (a phone or tablet held upright): the writing column fills the width with slim margins and is a little larger
+// (the writing never runs off the side). Landscape is unchanged.
+const isPortrait=(vw,vh)=>vh>vw*1.05;
+// (the writing column is TW*1.18 wide on the board; it must still fit the width exactly, so nothing is ever cut off)
+const PORT_PAD=10,COLW=Math.round(TW*1.18);
+function homeZ(vw,vh){return isPortrait(vw,vh)?Math.max(minZoom(vw),Math.min(.72,vw/(COLW+2*PORT_PAD))):Math.max(minZoom(vw),Math.min(.55,vw/(TW+2*M)));}
+const homeX=(vw,z,vh)=>vh!=null&&isPortrait(vw,vh)?-(M-PORT_PAD):(vw/z<TW+2*M-1?-(M-PORT_PAD):0);
+let lastPort=null;
 function goHome(ms){
   const a=api&&api.getAppState();if(!a||!a.width)return false;
-  reach=0;camTo({x:0,y:0,z:Math.max(minZoom(a.width),Math.min(.55,a.width/(TW+2*M)))},ms||0);return true;
+  const z=homeZ(a.width,a.height);lastPort=isPortrait(a.width,a.height);
+  reach=0;camTo({x:homeX(a.width,z,a.height),y:0,z},ms||0);return true;
 }
+// turning the device over: the view takes the right size for the new shape, keeping the same place on the board
+(function(){let t=0;const re=()=>{clearTimeout(t);t=setTimeout(()=>{try{if(!api)return;const a=api.getAppState();if(!a.width||!a.height)return;
+  const port=isPortrait(a.width,a.height);if(lastPort===null){lastPort=port;return;}if(port===lastPort)return;lastPort=port;
+  const c=camOf(a),z=homeZ(a.width,a.height);camTo({x:homeX(a.width,z,a.height),y:c.y,z},0);}catch(e){}},260);};
+  addEventListener("resize",re);addEventListener("orientationchange",re);try{parent.addEventListener("resize",re);}catch(e){}})();
 function homeSoon(){let n=0;const iv=setInterval(()=>{if((api&&goHome(0))||++n>50)clearInterval(iv);},80);}
 // Bring a region into view (zoom out only if it does not fit), through the clamp.
 function camFocus(x1,y1,x2,y2){
-  const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height,pad=48;
-  const z=Math.min(c.z,vw/(x2-x1+2*pad),vh/(y2-y1+2*pad)),mx=Math.max(24,vw*.08/z),my=Math.max(24,vh*.1/z);
+  const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height,pad=isPortrait(vw,vh)?PORT_PAD:48;   // upright phone: only zoom out if the writing truly does not fit
+  const z=Math.min(c.z,vw/(x2-x1+2*pad),vh/(y2-y1+2*pad)),mx=isPortrait(vw,vh)?Math.min(PORT_PAD,Math.max(0,(vw/z-(x2-x1))/2)):Math.max(24,vw*.08/z),my=Math.max(24,vh*.1/z);
   if(z>=c.z-1e-6&&x1>=-c.x+mx&&x2<=-c.x+vw/c.z-mx&&y1>=-c.y+my&&y2<=-c.y+vh/c.z-my)return;   // already comfortably in view
-  camTo({z,x:vw/(2*z)-(x1+x2)/2,y:vh/(2*z)-(y1+y2)/2},450);
+  camTo({z,x:panX(c.x,z,vw,x1,x2,mx),y:vh/(2*z)-(y1+y2)/2},450);
 }
+// Sideways, the camera moves only as far as it must to show [x1,x2] (so the writing column keeps its place, and on a phone
+// held upright no line gets cut off at the right); something wider than the screen is centred.
+function panX(cx,z,vw,x1,x2,m){const lo=m-x1,hi=vw/z-x2-m;return lo<=hi?Math.min(Math.max(cx,lo),hi):vw/(2*z)-(x1+x2)/2;}
 // Zoom IN on what the tutor is pointing at so the student sees it big and close (zooms out only if it does not fit).
 // A tiny target (one number, a dot on a curve) gets a minimum patch of surrounding context so it never fills the whole screen.
 // Returns a promise that resolves when the move is done.
@@ -11865,14 +11886,15 @@ function camZoomOn(x1,y1,x2,y2,ms){
   const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height;
   if(!(vw>0)||!(vh>0))return Promise.resolve();
   const cx=(x1+x2)/2,cy=(y1+y2)/2,pad=100,w=Math.max(x2-x1+2*pad,1000),h=Math.max(y2-y1+2*pad,620);
-  // a gentle zoom: never more than ~1.35x the zoom at which the whole writing column fits the screen, so the pointed-at part is clear but surrounded by context
-  const colZ=vw/(TW+2*M);
-  let z=zClamp(vw,Math.min(vw/w,vh/h,ZPOINT,Math.max(c.z,colZ*1.35)));
+  // a VERY slight zoom: at most ~10% closer than the normal view, so the student keeps the whole picture and the board never lurches;
+  // mostly the camera just glides so the pointed-at part is comfortably on screen
+  const hz=homeZ(vw,vh);
+  let z=zClamp(vw,Math.min(vw/w,vh/h,ZPOINT,Math.max(c.z,hz*1.1)));
   // already about this close and the target sits comfortably on screen: leave the camera alone (no jitter between neighbouring points)
   if(Math.abs(z-c.z)/c.z<.12){const sx=(cx+c.x)*c.z,sy=(cy+c.y)*c.z;
-    if(sx>vw*.2&&sx<vw*.8&&sy>vh*.15&&sy<vh*.65)return Promise.resolve();z=c.z;}
+    if(sx>vw*.12&&sx<vw*.88&&sy>vh*.12&&sy<vh*.7)return Promise.resolve();z=c.z;}
   // the target sits a little above the middle so the caption and Chalky at the bottom never cover it
-  return camTo({z,x:vw/(2*z)-cx,y:vh*.42/z-cy},ms||650);
+  return camTo({z,x:z===c.z?panX(c.x,z,vw,x1,x2,Math.max(16,vw*.06/z)):vw/(2*z)-cx,y:vh*.42/z-cy},ms||650);
 }
 // Safety net for every native gesture (pinch, wheel, trackpad): after Excalidraw moves the view, pull it back inside the sheet.
 function enforce(st){
@@ -12407,6 +12429,7 @@ function dPrim(it,W,H){
       const n=Math.max(6,Math.ceil((a1-a0)/6)),p=[];for(let k=0;k<=n;k++){const a=(a0+(a1-a0)*k/n)*Math.PI/180;p.push([X+r*Math.cos(a),Y-r*Math.sin(a)]);}
       out.push({k:"l",pts:p,c,w:sw,dash});const m=(a0+a1)/360*Math.PI;lab(X+(r+18)*Math.cos(m),Y-(r+18)*Math.sin(m));break;}
     case"dot":{out.push({k:"e",x:X-5,y:Y-5,w:10,h:10,c,bg:c,sw:1.5});lab(X+12,Y-14,"left");break;}
+    case"picture":{if(it.fileId)out.push({k:"img",x:X,y:Y,w:nz(it.w,200,10,2*W),h:nz(it.h,200,10,2*H),fileId:String(it.fileId)});break;}
     case"rightangle":{const p=PS(it.pts);if(p.length<3)break;const v=p[0],u1=unit2(v,p[1]),u2=unit2(v,p[2]),s=nz(it.size,16,6,40);
       out.push({k:"l",pts:[[v[0]+u1[0]*s,v[1]+u1[1]*s],[v[0]+(u1[0]+u2[0])*s,v[1]+(u1[1]+u2[1])*s],[v[0]+u2[0]*s,v[1]+u2[1]*s]],c,w:sw});break;}
     case"text":{const s=it.text!=null?it.text:it.label;if(s==null||String(s)==="")break;
@@ -12501,7 +12524,7 @@ function placeCallouts(defer,cv,W,H){
   const Ls=defer.map(o=>{const p=o.p,to=[+p.to[0],+p.to[1]],b=lblBox(p.text,fs,INK);let side=String(p.side||"").toLowerCase();
     if(!/^(left|right|top|bottom)$/.test(side))side=to[0]<cx?"left":"right";return{o,to,side,w:b.w,h:b.a+b.d};});
   const emit=(l,x,y,an,from)=>{const p=l.o.p;out.push({nm:l.o.nm,p:{t:"text",x,y,text:p.text,size:fs,anchor:an,color:p.color}});
-    if(Math.hypot(l.to[0]-from[0],l.to[1]-from[1])>14)out.push({nm:l.o.nm,p:{t:"line",pts:[from,l.to],color:"gray",width:1.5}});};
+    if(Math.hypot(l.to[0]-from[0],l.to[1]-from[1])>14){if(p.halo)out.push({nm:l.o.nm,p:{t:"line",pts:[from,l.to],color:"#ffffff",width:4.5}});out.push({nm:l.o.nm,p:{t:"line",pts:[from,l.to],color:p.lc||"gray",width:p.lw||1.5}});}};
   const spread=(v,gapOf,lo,hi)=>{for(let i=0;i<v.length;i++)v[i]=Math.max(v[i],i?v[i-1]+gapOf(i):lo(0));
     for(let i=v.length-1;i>=0;i--)v[i]=Math.min(v[i],i<v.length-1?v[i+1]-gapOf(i+1):hi(i));for(let i=0;i<v.length;i++)v[i]=Math.max(v[i],lo(i));return v;};
   ["left","right"].forEach(sd=>{const g=Ls.filter(l=>l.side===sd).sort((p,q)=>p.to[1]-q.to[1]);if(!g.length)return;
@@ -12633,7 +12656,7 @@ function layDrawing(d){
 }
 // Check a drawing before it is accepted: unknown or incomplete items and off-canvas coordinates used to vanish silently.
 const DR_TYPES={line:1,arrow:1,rect:1,circle:1,ellipse:1,poly:1,polygon:1,triangle:1,curve:1,arc:1,dot:1,rightangle:1,text:1,
-  label:1,angle:1,dim:1,regular:1,orbit:1,wave:1,spring:1,resistor:1,cell:1,battery:1,lamp:1,bulb:1,switch:1,meter:1,capacitor:1,lens:1,fn:1,axes:1,mirror:1};
+  label:1,angle:1,dim:1,regular:1,orbit:1,wave:1,spring:1,resistor:1,cell:1,battery:1,lamp:1,bulb:1,switch:1,meter:1,capacitor:1,lens:1,fn:1,axes:1,mirror:1,picture:1};
 const DR_TWO={dim:1,wave:1,spring:1,resistor:1,cell:1,battery:1,lamp:1,bulb:1,switch:1,meter:1,capacitor:1};
 // A point may also be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up): the program does the trigonometry exactly.
 const polarPt=p=>{if(p&&typeof p==="object"&&!Array.isArray(p)){const c=Array.isArray(p.c)?p.c:Array.isArray(p.at)?p.at:null,a=+p.a,r=+p.r;
@@ -12671,6 +12694,7 @@ function checkDrawing(items,W,H,id){
     else if(t==="rect"||t==="ellipse"){if(!num(it.x)||!num(it.y)||!num(it.w)||!num(it.h))why="needs numeric x, y, w and h";else fxy();}
     else if(t==="circle"||t==="arc"){if(!num(it.x)||!num(it.y)||!num(it.r))why="needs numeric x, y and r";else fxy();}
     else if(t==="dot"){if(!num(it.x)||!num(it.y))why="needs numeric x and y";else fxy();}
+    else if(t==="picture"){if(!it.fileId||!num(it.x)||!num(it.y)||!num(it.w)||!num(it.h))why="not allowed here";}
     else if(t==="text"){const tx=it.text!=null?it.text:it.label;if(tx==null||String(tx)==="")why="needs text";else if(!num(it.x)||!num(it.y))why="needs numeric x and y";else fxy();}
     if(why)bad.push("item "+(i+1)+" ("+(t||"?")+"): "+why);else{good.push(o);if(mv)moved++;}
   });
@@ -13101,8 +13125,10 @@ function expandTemplates(c){
 function mkDrawing(c){
   if(!Array.isArray(c.items)||!c.items.length)throw new Error("add_drawing needs an items list");
   c=expandTemplates(c);   // {t:"template",...} becomes the full hand-built diagram
-  const W0=nz(c.w,560,200,c.__tpl?1080:900),H0=nz(c.h,380,120,c.__tpl?720:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(c.items.filter(x=>x&&typeof x==="object").slice(0,c.__tpl?400:110),W0,H0,c.id)};
-  if(c.__tpl)d.tpl=1;
+  const big=c.__tpl||c.__ill,its0=c.items.filter(x=>x&&typeof x==="object"&&(c.__ill||String(x.t||x.type||"").toLowerCase()!=="picture"));   // painted pictures only come from add_illustration
+  if(!its0.length)throw new Error("add_drawing needs an items list");
+  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?720:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__tpl?400:110),W0,H0,c.id)};
+  if(big)d.tpl=1;if(c.__ill)d.ill=1;
   const tx=d.items.map(x=>x.t==="text"||x.t==="label"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
 }
@@ -13452,6 +13478,7 @@ function emit(sp,col){
     else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},qid(i)));}
     else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,roundness:i.sq?null:{type:3}},i.opt!=null?{opt:i.opt}:{},qid(i)));
     else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},qid(i)));
+    else if(i.k==="img"&&i.fileId)out.push({type:"image",fileId:i.fileId,x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h});   // the painted part of a labelled illustration
   });
   return out;
 }
@@ -13666,13 +13693,40 @@ function place(S,sp,c,mv){
 }
 const ptxt=(v,n)=>v==null||v===""?"":deTeX(String(v)).replace(/\s+/g," ").trim().slice(0,n);
 // where one point command lands: a named part, an exact word, a spot (fx, fy), a fuzzy match, or a ring as the last resort
-function resolvePt(s,part,fx,fy){const pt=part!=null?String(part).trim().slice(0,40):"";fx=fx!=null?+fx:NaN;fy=fy!=null?+fy:NaN;
+function resolvePt(s,part,fx,fy,nth,read){const pt=part!=null?String(part).trim().slice(0,60):"";fx=fx!=null?+fx:NaN;fy=fy!=null?+fy:NaN;
   const xy=isFinite(fx)&&isFinite(fy)?[Math.min(1,Math.max(0,fx)),Math.min(1,Math.max(0,fy))]:null;
-  if(!pt)return{ptr:true,xy,box:null,ring:null};
-  if(NEWK.has(s.kind)&&(lay(s).it.some(i=>nmOk(i.nm,pt))||labelShapes(s,pt).length||wordBox(s,pt)))return{ptr:pt,xy:null,box:null,ring:null};
+  const boxed=(b,rows,words)=>({ptr:true,xy:null,box:[b.x1,b.y1,b.x2,b.y2],ring:null,rows:rows||null,words:words||0});
+  if(!pt){if(read&&NEWK.has(s.kind)){const rr=pAllRows(s,8);if(rr.length)return boxed({x1:Math.min(...rr.map(b=>b.x1)),y1:Math.min(...rr.map(b=>b.y1)),x2:Math.max(...rr.map(b=>b.x2)),y2:Math.max(...rr.map(b=>b.y2))},rr,99);}
+    return{ptr:true,xy,box:null,ring:null};}
+  if(NEWK.has(s.kind)){
+    if(lay(s).it.some(i=>nmOk(i.nm,pt))||labelShapes(s,pt).length)return{ptr:pt,xy:null,box:null,ring:null};   // a named piece: drawing item, flow box, table cell
+    if(read){const sx=pSentX(s,pt);if(sx)return boxed(sx.box,sx.rows,sx.words);}   // reading: the whole sentence it sits in
+    const ex=pSpanX(s,pt,nth);if(ex)return boxed(ex.box,ex.rows,ex.words);   // EXACTLY these words / numbers (the nth time they appear)
+    if(wordBox(s,pt))return{ptr:pt,xy:null,box:null,ring:null};}
   if(xy)return{ptr:true,xy,box:null,ring:null};
   const fz=NEWK.has(s.kind)?pFuzzy(s,pt):null;if(fz)return{ptr:true,xy:null,box:[fz.x1,fz.y1,fz.x2,fz.y2],ring:null};
   return{ptr:null,xy:null,box:null,ring:pt};}
+// One or more pointer stops on object s. parts:[...] walks several pieces in order with numbered badges 1, 2, 3...; note, mark and
+// label explain each stop; hl = a highlighter colour; read = the finger reads along the words as they are spoken; spot = spotlight;
+// nth = which appearance of a repeated word or number; span = also take in everything down to another object (a group of lines).
+function addPts(c,s,id,S){
+  const seq=Array.isArray(c.parts)&&c.parts.length?c.parts.slice(0,10).map(q=>q&&typeof q==="object"?q:{part:q}):[c],many=seq.length>1;
+  const sp2=c.span!=null&&S.has(String(c.span))?S.get(String(c.span)):null;
+  seq.forEach((q,k)=>{
+    const read=!!(q.read!=null?q.read:c.read),hl=hlKey(q.hl!=null?q.hl:(q.color!=null&&c.op==="highlight"?q.color:c.hl)),pk=normP(q.part);
+    // the same word pointed at again in this step, with no nth: move on to its NEXT appearance (walking along an equation)
+    let nth=q.nth!=null?q.nth:(many?null:c.nth);
+    if(nth==null&&pk){const prev=PT.filter(t=>t.id===id&&t.pk===pk&&!t.nthSet).length;if(prev)nth=prev+1;}
+    let r;
+    if(sp2&&sp2.kind!=="edge"&&!many){const x1=Math.min(s.x,sp2.x),y1=Math.min(s.y,sp2.y),x2=Math.max(s.x+s.w,sp2.x+sp2.w),y2=Math.max(s.y+s.h,sp2.y+sp2.h);
+      r={ptr:true,xy:null,box:[x1-s.x,y1-s.y,x2-s.x,y2-s.y],ring:null,rows:null,words:0};}
+    else r=resolvePt(s,q.part,q.fx,q.fy,nth,read);
+    s.ptrXY=r.xy;s.ptrBox=r.box;if(r.ptr)s.ptr=r.ptr;if(r.ring)s.ring=r.ring;
+    const mk=String(q.mark||(many?"":c.mark)||"").toLowerCase();
+    PT.push({id,label:ptxt(q.label!=null?q.label:(many?"":c.label),40),ptr:r.ptr||null,ring:r.ring||null,xy:r.xy,box:r.box,rows:r.rows||null,words:r.words||0,
+      at:q.at!=null?String(q.at).slice(0,80):(k?"":(c.at!=null?String(c.at).slice(0,80):"")),
+      note:ptxt(q.note!=null?q.note:(many?"":c.note),110),mark:MARKS[mk]?mk:"",n:many?k+1:0,hl,read,spot:!!(q.spot!=null?q.spot:c.spot),pk,nthSet:q.nth!=null||(!many&&c.nth!=null)});});
+}
 function op(c,S,ch,del,tc){
   if(!c||typeof c.op!=="string")throw new Error("missing op");
   if(c.op==="connect"&&c.id==null&&c.from&&c.from.id!=null)c.id=String(c.from.id);
@@ -13688,7 +13742,12 @@ function op(c,S,ch,del,tc){
     case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
     case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
-    case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");if(!c.fileId)c.fileId="gen"+uid()+uid();
+    case"add_illustration":{if(!String(c.prompt||c.subject||"").trim())throw new Error("prompt required: what to illustrate");add(illSpec(c,S));break;}
+    case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");
+      if(c.diagram||c.of){   // the detailed picture of a drawn diagram is a LABELLED ILLUSTRATION: painted without words, labelled by the board
+        const ref0=c.of?S.get(c.of):null;if(c.of&&!(ref0&&ref0.kind==="drawing"))throw new Error("add_image of: "+c.of+" is not a drawing on the board");
+        c.diagram=true;add(illSpec(c,S));break;}
+      if(!c.fileId)c.fileId="gen"+uid()+uid();
       const n=[...S.values()].filter(v=>v.kind==="image"&&v.at).length;
       const size=IMG_SIZES[c.size]?c.size:["medium","small","medium","large"][n%4];
       const at=["left","right","center","row"].includes(c.at)?c.at:size==="large"?"center":n%2?"left":"right";
@@ -13736,7 +13795,15 @@ function op(c,S,ch,del,tc){
       const data={q,opts,answer:ai,picked:[]};add({kind:"quiz",data,label:quizLabel(data)});break;}
     case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
-    case"connect":need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
+    case"connect":
+      // the teaching arrow (from:{id,part}, to:{id,part}): drawn live over the board, writes nothing. (It used to be caught by the
+      // flow-chart connector below and rejected, which cost a whole retry of the reply.)
+      if((c.from&&typeof c.from==="object")||(c.to&&typeof c.to==="object")){const f=c.from&&typeof c.from==="object"?c.from:{id:c.from},t=c.to&&typeof c.to==="object"?c.to:{id:c.to};
+        if(!t.id)throw new Error("connect needs to:{id,part}");const A=need(String(f.id||id)),B=need(String(t.id));if(A.kind==="edge"||B.kind==="edge")throw new Error("cannot connect a connector");
+        const ra=resolvePt(A,f.part,f.fx,f.fy,f.nth),rb=resolvePt(B,t.part,t.fx,t.fy,t.nth),en=(sp,r)=>({id:sp.id,ptr:r.ptr||(r.ring?null:true),ring:r.ring||null,xy:r.xy,box:r.box,rows:r.rows||null,words:r.words||0});
+        PT.push(Object.assign(en(A,ra),{kind:"connect",to:en(B,rb),label:ptxt(c.label,40),note:ptxt(c.note,110),at:c.at!=null?String(c.at).slice(0,80):"",mark:"",n:0}));
+        if(tc){tc.add(A.id);tc.add(B.id);}break;}
+      need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
     case"update":{const s=Object.assign({},need(id)),oh=s.h,str=(k,n)=>String(c[k]).slice(0,n||300);
       if(s.kind==="edge"){if(c.label!=null)s.label=deTeX(str("label",80));}
       else{
@@ -13755,21 +13822,11 @@ function op(c,S,ch,del,tc){
       S.set(id,s);ch.add(id);break;}
     case"move":{const s=Object.assign({},need(id));place(S,s,c,true);S.set(id,s);ch.add(id);break;}
     case"delete":need(id);S.delete(id);del.add(id);ch.delete(id);S.forEach((e,k)=>{if(e.kind==="edge"&&(e.from===id||e.to===id)){S.delete(k);del.add(k);ch.delete(k);}});break;
-    case"highlight":S.set(id,Object.assign({},need(id),{hl:c.on!==false}));ch.add(id);break;
+    case"highlight":{const s=Object.assign({},need(id));if(s.kind==="edge")throw new Error("cannot highlight a connector");if(c.on===false)break;
+      addPts(Object.assign({},c,{hl:hlKey(c.color!=null?c.color:(c.hl!=null?c.hl:true))||"yellow"}),s,id,S);S.set(id,s);ch.add(id);tc.add(id);break;}
     case"circle":{const s=Object.assign({},need(id));if(s.kind==="edge")throw new Error("cannot circle a connector");const pt=c.part!=null?String(c.part).trim().slice(0,40):"";s.ring=pt||true;S.set(id,s);ch.add(id);break;}
     case"point":{const s=Object.assign({},need(id));if(s.kind==="edge")throw new Error("cannot point at a connector");
-      // parts:[...] walks several pieces in order with numbered badges 1, 2, 3...; note, mark and label explain each stop
-      const seq=Array.isArray(c.parts)&&c.parts.length?c.parts.slice(0,8).map(q=>q&&typeof q==="object"?q:{part:q}):[c],many=seq.length>1;
-      seq.forEach((q,k)=>{const r=resolvePt(s,q.part,q.fx,q.fy);s.ptrXY=r.xy;s.ptrBox=r.box;if(r.ptr)s.ptr=r.ptr;if(r.ring)s.ring=r.ring;
-        const mk=String(q.mark||(many?"":c.mark)||"").toLowerCase();
-        PT.push({id,label:ptxt(q.label!=null?q.label:(many?"":c.label),40),ptr:r.ptr||null,ring:r.ring||null,xy:r.xy,box:r.box,at:q.at!=null?String(q.at).slice(0,80):(k?"":(c.at!=null?String(c.at).slice(0,80):"")),
-          note:ptxt(q.note!=null?q.note:(many?"":c.note),110),mark:MARKS[mk]?mk:"",n:many?k+1:0});});
-      S.set(id,s);ch.add(id);tc.add(id);break;}
-    case"connect":{const f=c.from&&typeof c.from==="object"?c.from:{},t=c.to&&typeof c.to==="object"?c.to:{};
-      if(!t.id)throw new Error("connect needs to:{id,part}");const A=need(String(f.id||id)),B=need(String(t.id));if(A.kind==="edge"||B.kind==="edge")throw new Error("cannot connect a connector");
-      const ra=resolvePt(A,f.part,f.fx,f.fy),rb=resolvePt(B,t.part,t.fx,t.fy),en=(sp,r)=>({id:sp.id,ptr:r.ptr||(r.ring?null:true),ring:r.ring||null,xy:r.xy,box:r.box});
-      PT.push(Object.assign(en(A,ra),{kind:"connect",to:en(B,rb),label:ptxt(c.label,40),note:ptxt(c.note,110),at:c.at!=null?String(c.at).slice(0,80):"",mark:"",n:0}));
-      tc.add(A.id);tc.add(B.id);break;}
+      addPts(c,s,id,S);S.set(id,s);ch.add(id);tc.add(id);break;}
     case"focus":need(id);if(tc)tc.add(id);break;
     default:throw new Error("unknown op "+c.op);
   }
@@ -13787,26 +13844,39 @@ function stripGraphPics(plan){
   const bad=new Set();
   plan.steps.forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&typeof c.id==="string"&&drawingGraphy(c)){bad.add(c.id);c.nopic=true;}}));
   plan.steps.forEach(st=>{if(!Array.isArray(st.commands))return;
-    st.commands=st.commands.filter(c=>!(c&&c.op==="add_image"&&((c.of&&bad.has(c.of))||((c.diagram||c.of)&&GRAPHY.test(String(c.prompt||"")+" "+String(c.label||""))))));});
+    st.commands=st.commands.filter(c=>!(c&&(c.op==="add_image"||c.op==="add_illustration")&&((c.of&&bad.has(c.of))||((c.diagram||c.of)&&GRAPHY.test(String(c.prompt||"")+" "+String(c.label||""))))));});
 }
 function addDiagramPics(plan){
   const have=new Set();
-  plan.steps.forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_image"&&c.of)have.add(c.of);}));
+  plan.steps.forEach(st=>(st.commands||[]).forEach(c=>{if(c&&(c.op==="add_image"||c.op==="add_illustration")&&c.of)have.add(c.of);}));
   plan.steps.forEach(st=>{
     const cm=st.commands;if(!Array.isArray(cm))return;
     for(let i=0;i<cm.length;i++){
       const c=cm[i];if(!c||c.op!=="add_drawing"||c.nopic||drawingGraphy(c)||typeof c.id!=="string"||have.has(c.id))continue;
+      const tp=(Array.isArray(c.items)?c.items:[]).find(x=>x&&/^template$/i.test(String(x.t||x.type||"")));
+      if(tp){   // a template of a real thing gets a labelled illustration of the real thing; schematic templates (graphs, circuits, rays, forces...) get none
+        const sj=tplSubject(tp);if(!sj)continue;
+        cm.splice(i+1,0,{op:"add_image",id:c.id.slice(0,35)+"_pic",of:c.id,diagram:true,label:((String(c.title||"").replace(/[$\\]/g,"").trim()||sj.split(/[:,]/)[0]).slice(0,36)+" in detail").slice(0,48),prompt:sj});
+        have.add(c.id);i++;continue;}
       const labs=[];(Array.isArray(c.items)?c.items:[]).forEach(p=>{
         if(!p||typeof p!=="object")return;let t=p.t==="text"?p.text:p.label;if(t==null)return;
         t=String(t).replace(/\$[^$]*\$/g,"").replace(/[\\{}^_]/g,"").replace(/\s+/g," ").trim();
         if(t.length>=2&&t.length<=30&&!/^[\d.\-+=\s]+$/.test(t)&&!labs.includes(t))labs.push(t);});
       const title=String(c.title||"").replace(/[$\\]/g,"").trim().slice(0,60);
-      cm.splice(i+1,0,{op:"add_image",id:c.id.slice(0,35)+"_pic",of:c.id,diagram:true,label:title?("Detailed "+title).slice(0,48):"Detailed labelled diagram",
-        prompt:(title||"The diagram")+": the same diagram as a highly detailed, accurate, fully labelled picture."+(labs.length?" Print exactly these labels, spelled correctly: "+labs.slice(0,12).join(", ")+".":"")});
+      cm.splice(i+1,0,{op:"add_image",id:c.id.slice(0,35)+"_pic",of:c.id,diagram:true,label:title?(title.slice(0,36)+" in detail"):"The real thing in detail",
+        prompt:title||"The diagram",labels:labs.slice(0,12)});
       have.add(c.id);i++;
     }
   });
 }
+// what the real thing looks like, for the labelled illustration beside a template (null = a schematic that needs no picture)
+function tplSubject(tp){const n=String(tp.name||"").toLowerCase().replace(/[\s-]+/g,"_"),k=String(tp.kind||"").toLowerCase();
+  if(n==="plate_boundary")return/constr|diverg/.test(k)?"a cross-section of a constructive (divergent) plate boundary: a mid-ocean ridge where magma rises between two oceanic plates moving apart":/conserv|transform/.test(k)?"a block diagram of a conservative (transform) plate boundary: two plates sliding past each other along a fault, with offset ground":"a cross-section of a destructive (convergent) plate boundary: a dense oceanic plate sinking under a continental plate, an ocean trench, melting rock and a volcanic mountain range";
+  return({water_cycle:"the water cycle in a landscape: the sun, the sea, water vapour rising, clouds over mountains, rain and snow falling, a river and groundwater flowing back to the sea",
+    volcano:"a cross-section of a composite volcano: the magma chamber deep below, the main vent and a side vent, the crater, alternating layers of ash and lava, an ash cloud",
+    animal_cell:"a typical animal cell in cross-section with its nucleus, nucleolus, mitochondria, rough and smooth endoplasmic reticulum, Golgi apparatus, ribosomes, lysosomes and cell membrane",
+    plant_cell:"a typical plant cell in cross-section with its cell wall, cell membrane, large central vacuole, chloroplasts, nucleus, mitochondria and cytoplasm",
+    heart:"a human heart cut open in a front view, showing the four chambers, the valves, the septum, the aorta, the pulmonary artery and veins and the venae cavae"})[n]||null;}
 let PT=[];
 function runTurn(plan){
   if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
@@ -13892,15 +13962,31 @@ const glow={svg:null,g:null,sh:[],on:false,key:"",
 };
 /* ===== EXPLAINING POINTER: pen marks, numbered badges, note bubbles and "this comes from that" connector arrows, drawn on a
    see-through layer over the board (never saved to it). Everything is stored in board coordinates and redrawn when the view moves. ===== */
-const MARKS={circle:1,underline:1,box:1,cross:1,tick:1,arrow:1};
-const ann={svg:null,nb:null,items:[],on:false,key:"",note0:null,
+const MARKS={circle:1,underline:1,box:1,cross:1,tick:1,arrow:1,double:1,wavy:1,star:1,question:1,cancel:1,brace:1,cover:1};
+// highlighter pens: real translucent marker colours (drawn with "multiply", so the writing under them stays crisp and dark)
+const HLC={yellow:"#FDE047",green:"#86EFAC",pink:"#F9A8D4",blue:"#93C5FD",orange:"#FDBA74",purple:"#C4B5FD"};
+const hlKey=v=>{if(v==null||v===false||v==="")return"";if(v===true)return"yellow";const k=String(v).toLowerCase().trim();return HLC[k]?k:(/^(on|yes|true|1)$/.test(k)?"yellow":"");};
+const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:null,
   ok(){this.svg=this.svg||$("tann");this.nb=this.nb||$("tnotes");return!!(this.svg&&this.nb);},
+  // the highlighter layer sits UNDER the pointer and the marks and blends like ink on paper
+  hlLayer(){if(this.hs&&this.hs.isConnected)return this.hs;const v=document.createElementNS(SVGNS,"svg");v.id="thl";v.setAttribute("xmlns",SVGNS);
+    v.style.cssText="position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:58;pointer-events:none;overflow:visible;mix-blend-mode:multiply;display:none";
+    document.body.appendChild(v);return this.hs=v;},
   add(o){this.items.push(o);this.on=true;this.svg.style.display="block";this.key="";uiLoop();},
   el(tag,at,cls){const n=document.createElementNS(SVGNS,tag);Object.keys(at||{}).forEach(k=>n.setAttribute(k,at[k]));if(cls)n.setAttribute("class",cls);this.svg.appendChild(n);return n;},
-  mark(sp,kind){if(!this.ok()||!MARKS[kind])return;let bb;try{bb=ptrRegion(sp);}catch(e){return;}
-    const col=kind==="cross"?"#dc2626":kind==="tick"?"#16a34a":"#E11D48";
-    this.add({k:"mark",kind,bb,n:this.el("path",{stroke:col,"stroke-width":kind==="cross"||kind==="tick"?"4.5":"3.5",pathLength:"1"},"dr")});},
-  badge(sp,num){if(!this.ok())return;let bb;try{bb=ptrRegion(sp);}catch(e){return;}
+  mark(sp,kind,bb0){if(!this.ok()||!MARKS[kind])return;let bb=bb0;if(!bb)try{bb=ptrRegion(sp);}catch(e){return;}
+    if(kind==="cover")return this.cover(bb);
+    if(kind==="question"||kind==="star"){   // a symbol that pops up at the top-right corner of the piece
+      const pos=this.el("g",{}),g=document.createElementNS(SVGNS,"g");g.setAttribute("class","bd");pos.appendChild(g);
+      if(kind==="question"){const c=document.createElementNS(SVGNS,"circle"),t=document.createElementNS(SVGNS,"text");
+        c.setAttribute("r","13");c.setAttribute("fill","#F97316");c.setAttribute("stroke","#fff");c.setAttribute("stroke-width","2");
+        t.setAttribute("fill","#fff");t.setAttribute("font-size","17");t.setAttribute("font-weight","800");t.setAttribute("text-anchor","middle");t.setAttribute("dy","6");t.setAttribute("font-family","-apple-system,Segoe UI,Arial,sans-serif");t.textContent="?";g.appendChild(c);g.appendChild(t);}
+      else{const p=document.createElementNS(SVGNS,"path"),P=[];for(let i=0;i<10;i++){const r=i%2?6.5:15,a=-Math.PI/2+i*Math.PI/5;P.push((r*Math.cos(a)).toFixed(1)+" "+(r*Math.sin(a)).toFixed(1));}
+        p.setAttribute("d","M"+P.join(" L")+"Z");p.style.cssText="fill:#FBBF24;stroke:#B45309;stroke-width:1.6;stroke-linejoin:round";g.appendChild(p);}
+      this.add({k:"badge",corner:"tr",bb,n:pos});return;}
+    const col={cross:"#dc2626",tick:"#16a34a",cancel:"#2563EB",wavy:"#EA580C",brace:"#7C3AED",double:"#E11D48"}[kind]||"#E11D48";
+    this.add({k:"mark",kind,bb,n:this.el("path",{stroke:col,"stroke-width":kind==="cross"||kind==="tick"?"4.5":kind==="cancel"?"4":"3.5",pathLength:"1"},"dr"+(kind==="wavy"||kind==="brace"?" slow":""))});},
+  badge(sp,num,bb0){if(!this.ok())return;let bb=bb0;if(!bb)try{bb=ptrRegion(sp);}catch(e){return;}
     const pos=this.el("g",{}),g=document.createElementNS(SVGNS,"g"),c=document.createElementNS(SVGNS,"circle"),t=document.createElementNS(SVGNS,"text");g.setAttribute("class","bd");pos.appendChild(g);   // the outer group is placed, the inner one pops in
     c.setAttribute("r","12");c.setAttribute("fill","#E11D48");c.setAttribute("stroke","#fff");c.setAttribute("stroke-width","2");
     t.setAttribute("fill","#fff");t.setAttribute("font-size","13");t.setAttribute("font-weight","700");t.setAttribute("text-anchor","middle");t.setAttribute("dy","4.5");t.setAttribute("font-family","-apple-system,Segoe UI,Arial,sans-serif");t.textContent=String(num);
@@ -13909,6 +13995,21 @@ const ann={svg:null,nb:null,items:[],on:false,key:"",note0:null,
     const d=document.createElement("div");d.className="tnote"+(cx?" cx":"");d.textContent=text;this.nb.appendChild(d);
     const o={k:"note",bb,el:d};this.note0=o;this.add(o);},
   dropNote(){const o=this.note0;if(!o)return;this.note0=null;this.items=this.items.filter(x=>x!==o);o.el.style.opacity="0";setTimeout(()=>o.el.remove(),260);},
+  // HIGHLIGHTER: a marker stroke over each line of the exact words, drawn left to right (dur ms) like a real highlighter pen.
+  // With words (reading mode) it grows word by word as the tutor reads them: set it.done = how many words have been read.
+  hl(rows,col,dur,words){if(!this.ok()||!rows||!rows.length)return null;const L=this.hlLayer();L.style.display="block";
+    const g=document.createElementNS(SVGNS,"g");L.appendChild(g);
+    const ps=rows.map(()=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("fill",col);n.setAttribute("fill-opacity",".66");
+      n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".66");n.setAttribute("stroke-width","1.5");n.setAttribute("stroke-linejoin","round");g.appendChild(n);return n;});
+    const it={k:"hl",rows:rows.map(r=>({x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2})),g,ps,t0:performance.now(),dur:Math.max(120,dur||500),keep:true,words:words||null,done:0,tilt:(Math.random()-.5)*2.4};
+    this.add(it);return it;},
+  // SPOTLIGHT: everything except the piece dims a little, so the eye goes straight to it
+  spot(bb){if(!this.ok())return;this.unspot();const n=this.el("path",{});n.style.cssText="fill:#0f172a;fill-opacity:.2;fill-rule:evenodd;stroke:none;opacity:0;transition:opacity .35s";
+    const o={k:"spot",bb,n};this.spot0=o;this.add(o);requestAnimationFrame(()=>{n.style.opacity="1";});},
+  unspot(){const o=this.spot0;if(!o)return;this.spot0=null;o.n.style.opacity="0";setTimeout(()=>{o.n.remove();this.items=this.items.filter(x=>x!==o);this.key="";},360);},
+  // COVER: a sticky note hides the piece ("what goes here?") until the student answers, or taps it to peek
+  cover(bb){if(!this.ok())return;const d=document.createElement("div");d.className="tcover";d.innerHTML="<b>?</b><span>tap to reveal</span>";this.nb.appendChild(d);
+    const o={k:"cover",bb,el:d,keep:true};d.onclick=()=>{d.classList.add("off");setTimeout(()=>{d.remove();this.items=this.items.filter(x=>x!==o);},300);};this.add(o);},
   // a curved arrow from A to B (board coordinates); returns the path for the pointer to ride along
   connect(A,B,label){if(!this.ok())return null;const dx=B.x-A.x,dy=B.y-A.y,L=Math.hypot(dx,dy);if(L<8)return null;
     const bend=Math.min(140,L*.28),C={x:(A.x+B.x)/2-dy/L*bend,y:(A.y+B.y)/2+dx/L*bend},o={k:"link",A,B,C,
@@ -13916,30 +14017,67 @@ const ann={svg:null,nb:null,items:[],on:false,key:"",note0:null,
     if(label){const d=document.createElement("div");d.className="tclab";d.textContent=label;this.nb.appendChild(d);o.lab=d;}
     this.add(o);setTimeout(()=>{if(o.h)o.h.setAttribute("opacity","1");},850);
     const pts=[];for(let i=0;i<=24;i++){const t=i/24,u=1-t;pts.push({x:u*u*A.x+2*u*t*C.x+t*t*B.x,y:u*u*A.y+2*u*t*C.y+t*t*B.y});}pts.dur=900;return pts;},
-  clear(){if(this.svg)while(this.svg.firstChild)this.svg.firstChild.remove();if(this.nb)this.nb.innerHTML="";this.items=[];this.note0=null;this.on=false;this.key="";if(this.svg)this.svg.style.display="none";},
-  draw(a,r,z){const key=[a.scrollX,a.scrollY,z,r.left,r.top,r.width,r.height,this.items.length].join();if(key===this.key)return;this.key=key;
+  // all=true: everything goes (a new turn, a new board). Otherwise highlighter strokes and covers stay until the student replies.
+  clear(all){const gone=o=>{["n","h","g","el","lab"].forEach(k=>{try{if(o[k])o[k].remove();}catch(e){}});};
+    const keep=all?[]:this.items.filter(o=>o.keep);this.items.filter(o=>keep.indexOf(o)<0).forEach(gone);
+    if(all){if(this.svg)while(this.svg.firstChild)this.svg.firstChild.remove();if(this.nb)this.nb.innerHTML="";if(this.hs)while(this.hs.firstChild)this.hs.firstChild.remove();}
+    this.items=keep;this.note0=null;this.spot0=null;this.key="";this.on=keep.length>0;
+    if(!keep.some(o=>o.k!=="hl")&&this.svg)this.svg.style.display=keep.length?"block":"none";
+    if(this.hs&&!keep.some(o=>o.k==="hl"))this.hs.style.display="none";if(this.on)uiLoop();},
+  draw(a,r,z){const now=performance.now(),moving=this.items.some(o=>(o.k==="hl"&&(now-o.t0<o.dur+40||o.dirty)));
+    const key=[a.scrollX,a.scrollY,z,r.left,r.top,r.width,r.height,this.items.length].join();if(key===this.key&&!moving)return;this.key=key;
     const X=x=>r.left+(x+a.scrollX)*z,Y=y=>r.top+(y+a.scrollY)*z,f=v=>Math.round(v*10)/10;
-    this.svg.style.clipPath="inset("+r.top+"px "+(innerWidth-r.right)+"px "+(innerHeight-r.bottom)+"px "+r.left+"px)";
+    const clip="inset("+r.top+"px "+(innerWidth-r.right)+"px "+(innerHeight-r.bottom)+"px "+r.left+"px)";this.svg.style.clipPath=clip;if(this.hs)this.hs.style.clipPath=clip;
     this.items.forEach(o=>{
+      if(o.k==="hl"){o.dirty=false;
+        const tot=o.rows.reduce((n,q)=>n+Math.max(0,q.x2-q.x1),0),p=o.words?1:Math.min(1,(now-o.t0)/o.dur),ez=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2;let left=tot*ez;
+        o.rows.forEach((q,i)=>{const n=o.ps[i];let x2c;
+          if(o.words){x2c=-1e9;for(let w=0;w<o.done&&w<o.words.length;w++){const W=o.words[w];if(W.row===i)x2c=Math.max(x2c,W.x2);}if(x2c<q.x1){n.setAttribute("d","");return;}x2c=Math.min(q.x2,x2c);}
+          else{const wd=Math.max(0,q.x2-q.x1),take=Math.min(wd,left);left-=take;if(take<=.5){n.setAttribute("d","");return;}x2c=q.x1+take;}
+          const h=(q.y2-q.y1)*z,mh=h*.8,yc=(Y(q.y1)+Y(q.y2))/2+h*.05,x1=X(q.x1)-3,x2=X(x2c)+3,t=o.tilt;
+          n.setAttribute("d","M"+f(x1+1.5)+" "+f(yc-mh/2+t)+" L"+f(x2)+" "+f(yc-mh/2-t)+" L"+f(x2-1.5)+" "+f(yc+mh/2-t)+" L"+f(x1)+" "+f(yc+mh/2+t)+"Z");});
+        return;}
+      if(o.k==="spot"){const b=o.bb,pd=12*Math.max(.6,z),x1=X(b.x1)-pd,y1=Y(b.y1)-pd,x2=X(b.x2)+pd,y2=Y(b.y2)+pd,rr=Math.min(14,(y2-y1)/2);
+        o.n.setAttribute("d","M-50 -50 H"+(innerWidth+50)+" V"+(innerHeight+50)+" H-50 Z M"+f(x1+rr)+" "+f(y1)+" H"+f(x2-rr)+" Q"+f(x2)+" "+f(y1)+" "+f(x2)+" "+f(y1+rr)+" V"+f(y2-rr)+" Q"+f(x2)+" "+f(y2)+" "+f(x2-rr)+" "+f(y2)+" H"+f(x1+rr)+" Q"+f(x1)+" "+f(y2)+" "+f(x1)+" "+f(y2-rr)+" V"+f(y1+rr)+" Q"+f(x1)+" "+f(y1)+" "+f(x1+rr)+" "+f(y1)+"Z");return;}
+      if(o.k==="cover"){const b=o.bb,el=o.el,cw=Math.max(34,(b.x2-b.x1)*z+8),ch=Math.max(30,(b.y2-b.y1)*z+8),ccx=(X(b.x1)+X(b.x2))/2,ccy=(Y(b.y1)+Y(b.y2))/2;
+        el.style.left=f(ccx-cw/2)+"px";el.style.top=f(ccy-ch/2)+"px";el.style.width=f(cw)+"px";el.style.height=f(ch)+"px";
+        el.classList.toggle("sm",(b.y2-b.y1)*z<46||(b.x2-b.x1)*z<90);return;}
       if(o.k==="link"){const A=[X(o.A.x),Y(o.A.y)],B=[X(o.B.x),Y(o.B.y)],C=[X(o.C.x),Y(o.C.y)];o.n.setAttribute("d","M"+f(A[0])+" "+f(A[1])+" Q"+f(C[0])+" "+f(C[1])+" "+f(B[0])+" "+f(B[1]));
         const th=Math.atan2(B[1]-C[1],B[0]-C[0]),hl=14;o.h.setAttribute("d","M"+f(B[0]-hl*Math.cos(th-.45))+" "+f(B[1]-hl*Math.sin(th-.45))+" L"+f(B[0])+" "+f(B[1])+" L"+f(B[0]-hl*Math.cos(th+.45))+" "+f(B[1]-hl*Math.sin(th+.45)));
         if(o.lab){o.lab.style.left=f(.25*A[0]+.5*C[0]+.25*B[0])+"px";o.lab.style.top=f(.25*A[1]+.5*C[1]+.25*B[1])+"px";}return;}
       const b=o.bb,x1=X(b.x1),y1=Y(b.y1),x2=X(b.x2),y2=Y(b.y2),w=x2-x1,h=y2-y1,cx=(x1+x2)/2,cy=(y1+y2)/2;
-      if(o.k==="badge"){o.n.setAttribute("transform","translate("+f(x1-8)+","+f(y1-8)+")");return;}
+      if(o.k==="badge"){o.n.setAttribute("transform","translate("+(o.corner==="tr"?f(x2+10)+","+f(y1-6):f(x1-8)+","+f(y1-8))+")");return;}
       if(o.k==="note"){const el=o.el,bw=el.offsetWidth,bh=el.offsetHeight,lx=Math.max(r.left+6,Math.min(r.right-bw-6,cx-bw/2)),up=y1-bh-16>r.top+4;
         el.classList.toggle("up",up);el.classList.toggle("dn",!up);el.style.left=f(lx)+"px";el.style.top=f(up?y1-bh-16:y2+58)+"px";
         el.style.setProperty("--tx",f(Math.max(14,Math.min(bw-14,cx-lx)))+"px");return;}
       const pd=6,P=[];let d="";
       if(o.kind==="circle"){const rx=w/2+pd+4,ry=h/2+pd+4;for(let i=0;i<=40;i++){const t=(-28+i*(372/40))*Math.PI/180,k=1+.035*Math.sin(i*1.7);P.push([cx+rx*k*Math.cos(t),cy-ry*k*Math.sin(t)]);}}
       else if(o.kind==="underline"){d="M"+f(x1-2)+" "+f(y2+pd)+" Q"+f(cx)+" "+f(y2+pd+5)+" "+f(x2+4)+" "+f(y2+pd-1);}
+      else if(o.kind==="double"){d="M"+f(x1-2)+" "+f(y2+pd)+" Q"+f(cx)+" "+f(y2+pd+3)+" "+f(x2+4)+" "+f(y2+pd-1)+" M"+f(x1)+" "+f(y2+pd+7)+" Q"+f(cx)+" "+f(y2+pd+10)+" "+f(x2+2)+" "+f(y2+pd+6);}
+      else if(o.kind==="wavy"){const n=Math.max(4,Math.round(w/14)),st=(w+6)/n;d="M"+f(x1-3)+" "+f(y2+pd+2);for(let i=0;i<n;i++)d+=" Q"+f(x1-3+st*(i+.5))+" "+f(y2+pd+(i%2?8:-4))+" "+f(x1-3+st*(i+1))+" "+f(y2+pd+2);}
       else if(o.kind==="box"){const a1=x1-pd,b1=y1-pd,a2=x2+pd,b2=y2+pd;P.push([a1,b1],[a2,b1],[a2,b2],[a1,b2],[a1,b1-2]);}
       else if(o.kind==="cross"){d="M"+f(x1-2)+" "+f(y1-2)+" L"+f(x2+2)+" "+f(y2+2)+" M"+f(x2+2)+" "+f(y1-2)+" L"+f(x1-2)+" "+f(y2+2);}
+      else if(o.kind==="cancel"){d="M"+f(x1-3)+" "+f(y2+3)+" L"+f(x2+3)+" "+f(y1-3);}   // these cancel out: one stroke through
       else if(o.kind==="tick"){const k=Math.max(18,Math.min(42,h));d="M"+f(x2+8)+" "+f(cy)+" L"+f(x2+8+k*.35)+" "+f(cy+k*.4)+" L"+f(x2+8+k*.95)+" "+f(cy-k*.55);}
+      else if(o.kind==="brace"){const bx=x2+12,dep=Math.max(9,Math.min(18,h*.12)),t1=y1-2,t2=y2+2,mid=(t1+t2)/2;   // a curly brace down the right side: "these lines belong together"
+        d="M"+f(bx)+" "+f(t1)+" Q"+f(bx+dep)+" "+f(t1)+" "+f(bx+dep)+" "+f(t1+dep)+" L"+f(bx+dep)+" "+f(mid-dep)+" Q"+f(bx+dep)+" "+f(mid)+" "+f(bx+2*dep)+" "+f(mid)+" Q"+f(bx+dep)+" "+f(mid)+" "+f(bx+dep)+" "+f(mid+dep)+" L"+f(bx+dep)+" "+f(t2-dep)+" Q"+f(bx+dep)+" "+f(t2)+" "+f(bx)+" "+f(t2);}
       else if(o.kind==="arrow"){const ax=x1-66,ay=cy-22,bx=x1-8,by=cy,th=Math.atan2(by-(ay+20),bx-(ax+30));   // comes in from the left, clear of any numbered badge
         d="M"+f(ax)+" "+f(ay)+" Q"+f(ax+30)+" "+f(ay+20)+" "+f(bx)+" "+f(by)+" M"+f(bx-14*Math.cos(th-.5))+" "+f(by-14*Math.sin(th-.5))+" L"+f(bx)+" "+f(by)+" L"+f(bx-14*Math.cos(th+.5))+" "+f(by-14*Math.sin(th+.5));}
       if(P.length)d="M"+P.map(q=>f(q[0])+" "+f(q[1])).join(" L");
       o.n.setAttribute("d",d);});}
 };
+// the lines of a pointed-at piece, in scene coordinates (what the highlighter covers and the finger reads along)
+function hlRowsOf(sp){try{const sh=ptrShapes(sp,sp.ptr===true?"":String(sp.ptr||"")),b0=sh[0];
+  if(b0&&b0.k==="box"&&b0.rows&&b0.rows.length)return b0.rows.map(q=>({x1:q.x1,y1:q.y1,x2:q.x2,y2:q.y2}));
+  const bb=shapesBox(sh);if(!bb)return[];
+  if(sh.every(q=>q.k==="box")&&bb.y2-bb.y1<160)return[{x1:bb.x1,y1:bb.y1,x2:bb.x2,y2:bb.y2}];
+  // a tall area (a picture, a whole table): the highlighter washes over it as a soft band of rows
+  const n=Math.max(1,Math.min(8,Math.round((bb.y2-bb.y1)/70))),hh=(bb.y2-bb.y1)/n,out=[];for(let i=0;i<n;i++)out.push({x1:bb.x1,y1:bb.y1+i*hh,x2:bb.x2,y2:bb.y1+(i+1)*hh});return out;}catch(e){return[];}}
+// every word / number inside those lines, in reading order, in scene coordinates (for reading along)
+function readWords(sp,rows){const out=[];try{const lr=pLineRows(sp);
+  lr.forEach(row=>row.forEach(a=>{const b=pBoxOf([a]);if(!b)return;const x1=sp.x+b.x1,y1=sp.y+b.y1,x2=sp.x+b.x2,y2=sp.y+b.y2,cx=(x1+x2)/2,cy=(y1+y2)/2;
+    const ri=rows.findIndex(q=>cx>=q.x1-2&&cx<=q.x2+2&&cy>=q.y1-4&&cy<=q.y2+4);if(ri>=0)out.push({n:a.n,x1,y1,x2,y2,row:ri});}));
+  out.sort((p,q)=>(p.row-q.row)||(p.x1-q.x1));}catch(e){}return out;}
 // Path the pointer should TRACE once it has arrived, in scene coordinates: it follows a stroke, sweeps along a word/term like a finger
 // underlining it, runs down a table column or around a small shape, instead of just landing in the middle and sitting there.
 function ptrPath(sp){
@@ -13971,8 +14109,16 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,tp:[],tr:null,mv:fal
     tl.textContent=label||"";tl.style.display=label?"block":"none";
     if(!this.on){this.cx=innerWidth-130;this.cy=innerHeight-180;this.tp=[];el.style.transform="translate("+this.cx+"px,"+this.cy+"px)";el.style.display="block";this.on=true;}
     this.tgt=t;el.classList.remove("hov");this.mv=true;
+    // a HAND, not a magnet: the pointer travels on a gentle arc, speeds up and slows down smoothly (longer trips take a little
+    // longer), and comes to rest exactly on the target
+    try{const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value,sx=(this.cx-r.left)/z-a.scrollX,sy=(this.cy-r.top)/z-a.scrollY,dx=t.x-sx,dy=t.y-sy,d=Math.hypot(dx,dy),dpx=d*z;
+      if(dpx>18){let px=-dy/d,py=dx/d;if(py>0){px=-px;py=-py;}const bend=Math.min(d*.16,110/z)*(dpx<120?.5:1);
+        this.fly={s:{x:sx,y:sy},c:{x:(sx+t.x)/2+px*bend,y:(sy+t.y)/2+py*bend},e:t,t0:performance.now(),dur:Math.max(260,Math.min(780,230+dpx*.42))*(fast?.62:1)};}
+      else this.fly=null;}catch(e){this.fly=null;}
     await new Promise(res=>{this.arrived=res;uiLoop();setTimeout(()=>{if(this.arrived===res){this.arrived=null;res();}},2800);});
     this.tap();await sleep(fast?60:150);},
+  // glide to a spot without the arrival tap (reading along words, sliding along a line)
+  slide(t){if(!this.on)return;this.fly=null;this.tgt=t;uiLoop();},
   // Follow a path (scene points) at a finger-like pace; resolves when it has been traced (or after a cap).
   async trace(path){if(!path||path.length<2||!this.on)return;
     let L=0;for(let i=1;i<path.length;i++)L+=Math.hypot(path[i].x-path[i-1].x,path[i].y-path[i-1].y);if(L<12)return;
@@ -13985,8 +14131,12 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,tp:[],tr:null,mv:fal
       if(k<1)requestAnimationFrame(f);else res();};requestAnimationFrame(f);});
     await sleep(90);},
   step(a,r,z,dt){const t=this.tgt;if(!t||!this.el)return;
-    const tx=r.left+(t.x+a.scrollX)*z,ty=r.top+(t.y+a.scrollY)*z,k=1-Math.exp(-dt*15);
-    this.cx+=(tx-this.cx)*k;this.cy+=(ty-this.cy)*k;
+    const tx=r.left+(t.x+a.scrollX)*z,ty=r.top+(t.y+a.scrollY)*z,k=1-Math.exp(-dt*(this.fast2?24:15));
+    const F=this.fly;
+    if(F&&F.e===t){const u=Math.min(1,(performance.now()-F.t0)/F.dur),e=u*u*u*(10-15*u+6*u*u),v=1-e,   // minimum-jerk timing along a curved path
+        bx=v*v*F.s.x+2*v*e*F.c.x+e*e*t.x,by=v*v*F.s.y+2*v*e*F.c.y+e*e*t.y;
+      this.cx=r.left+(bx+a.scrollX)*z;this.cy=r.top+(by+a.scrollY)*z;if(u>=1)this.fly=null;}
+    else{if(F)this.fly=null;this.cx+=(tx-this.cx)*k;this.cy+=(ty-this.cy)*k;}
     const dist=Math.hypot(tx-this.cx,ty-this.cy);
     if(dist<1.5){this.cx=tx;this.cy=ty;if(this.mv){this.mv=false;this.el.classList.add("hov");}if(this.arrived){const f=this.arrived;this.arrived=null;f();}}
     this.el.style.transform="translate("+this.cx+"px,"+this.cy+"px)";
@@ -14000,10 +14150,23 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,arrived:null,tp:[],tr:null,mv:fal
     for(let i=0;i<N;i++){const d=c.children[i],p=T[i-(N-T.length)];
       if(!p||!live){d.style.opacity="0";continue;}
       const f=(i+1)/N;d.style.opacity=String(.38*f);d.style.transform="translate("+p[0]+"px,"+p[1]+"px) scale("+(.25+.75*f)+")";}},
-  hide(){const el=this.el||(this.el=$("tptr"));if(!el)return;this.on=false;this.tgt=null;this.arrived=null;this.mv=false;this.tp=[];
+  hide(){const el=this.el||(this.el=$("tptr"));if(!el)return;this.on=false;this.tgt=null;this.arrived=null;this.mv=false;this.tp=[];this.fly=null;
     const c=this.tr||(this.tr=$("ttrail"));if(c)c.style.display="none";
     el.style.transition="opacity .25s";el.style.opacity="0";clearTimeout(this.ht);this.ht=setTimeout(()=>{if(!this.on)el.style.display="none";},280);}};
-async function playTurn(plan,res){glow.clear();ann.clear();try{await playTurn0(plan,res);}finally{pen.hide();const e0=epoch;setTimeout(()=>{ptr.hide();if(e0===epoch&&!busy)ann.clear();},2200);}}
+let curFinish=null;
+// Leaving the lesson (Exit Lesson, going to another page, closing it): the tutor stops talking AT ONCE, nothing it had planned
+// carries on in the background, and the board is left complete.
+function hushTutor(){
+  const fin=curFinish;curFinish=null;if(fin)try{fin();}catch(e){}
+  autoNext=false;viaAuto=false;pendingPick=null;try{clearInterval(pickTimer);}catch(e){}
+  try{if(micRec)micStop(false);}catch(e){}
+  epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
+  try{glow.clear();ann.clear(true);}catch(e){}try{camStop();}catch(e){}
+  try{$("send").disabled=false;}catch(e){}try{stat("idle");}catch(e){}try{saveNow();}catch(e){}
+}
+let turnSeq=0;
+async function playTurn(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);try{await playTurn0(plan,res);}finally{pen.hide();const e0=epoch;
+  setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
 /* ===== MATHS SYNC: every number / symbol of an equation is written at the moment the voice says it =====
    The voice (Kokoro) gives no word timings, so each spoken word gets a weight (syllables, digits, pauses at punctuation), the weights give an
    estimated position in the speech, and the REAL audio clock (player.currentTime / duration) then releases each symbol when its word is reached. */
@@ -14135,8 +14298,10 @@ function pSentFrom(rows,ri,k,len){
   const flat=[];rows.forEach((r,i)=>r.forEach(a=>flat.push({a,i})));
   let s=0;for(let i=0;i<ri;i++)s+=rows[i].length;s+=k;
   const e=s+len-1,endsS=f=>/^["'\u201d\u2019)\]]*(?:[.!?:;\u2026])/.test(String(f.a.item.s).slice(f.a.b));
-  let s2=s;while(s2>0&&!endsS(flat[s2-1])&&s-s2<40)s2--;
-  let e2=e;while(e2<flat.length-1&&!endsS(flat[e2])&&e2-s2<40)e2++;
+  // a sentence never runs into a title, a tag or a heading: writing of another size or colour ends it
+  const same=(f,g)=>Math.abs(f.a.item.fs-g.a.item.fs)<=g.a.item.fs*.08&&String(f.a.item.c||"")===String(g.a.item.c||"");
+  let s2=s;while(s2>0&&!endsS(flat[s2-1])&&same(flat[s2-1],flat[s])&&s-s2<40)s2--;
+  let e2=e;while(e2<flat.length-1&&!endsS(flat[e2])&&same(flat[e2+1],flat[e])&&e2-s2<40)e2++;
   if(s2===s&&e2===e)return null;
   const r0=flat[s2].i;while(e2>s2&&flat[e2].i-r0>2)e2--;
   const by=new Map();for(let i=s2;i<=e2;i++){const f=flat[i];if(!by.has(f.i))by.set(f.i,[]);by.get(f.i).push(f.a);}
@@ -14175,6 +14340,39 @@ function pSpan(sp,part){
   }catch(e){}
   return null;
 }
+// Rows for EXACT matching: superscripts and subscripts (smaller writing just above or below a line) join the line they belong to,
+// in true left-to-right order, so "x^2", "x²" or "a_1" are found where they really are.
+function pLineRows(sp){
+  try{
+    const rows=pSortRows(sp).map(r=>({at:r.slice(),fs:Math.max(...r.map(a=>a.item.fs)),y:r[0].item.y,
+      x1:Math.min(...r.map(a=>a.item.x)),x2:Math.max(...r.map(a=>a.item.x+tw(String(a.item.s),a.item.fs)))}));
+    const dead=new Set();
+    rows.forEach((R,i)=>{let best=null,bj=-1;
+      rows.forEach((H,j)=>{if(j===i||dead.has(j)||H.fs*.86<R.fs||Math.abs(H.y-R.y)>.8*H.fs||R.x2<H.x1-H.fs||R.x1>H.x2+H.fs)return;
+        if(!best||Math.abs(H.y-R.y)<Math.abs(best.y-R.y)){best=H;bj=j;}});
+      if(best&&!dead.has(i)){best.at.push(...R.at);dead.add(i);}});
+    const ax=a=>a.item.x+tw(String(a.item.s).slice(0,a.a),a.item.fs);
+    return rows.filter((R,i)=>!dead.has(i)).map(R=>R.at.sort((p,q)=>ax(p)-ax(q)));
+  }catch(e){return[];}
+}
+// The EXACT words / numbers of `part` (nth = which appearance, 1 = first), even when they run onto the next line.
+// Returns the box, one box per line, the word count and how many times it appears ({..., count}); null if it is not there.
+function pSpanX(sp,part,nth){
+  try{
+    const w=pWant(part);if(!w.length)return null;
+    const rows=pLineRows(sp),flat=[];rows.forEach((r,ri)=>r.forEach(a=>flat.push({a,ri})));
+    const hits=[];
+    for(let k=0;k+w.length<=flat.length;k++){let ok=true;for(let q=0;q<w.length;q++)if(flat[k+q].a.n!==w[q]){ok=false;break;}
+      if(ok&&flat[k+w.length-1].ri-flat[k].ri<=2)hits.push(k);}
+    if(!hits.length)return null;
+    const n=Math.max(1,Math.round(+nth||1)),k=hits[(n-1)%hits.length];
+    const by=new Map();for(let q=0;q<w.length;q++){const f=flat[k+q];if(!by.has(f.ri))by.set(f.ri,[]);by.get(f.ri).push(f.a);}
+    const rb=[];by.forEach(as=>{const b=pBoxOf(as);if(b)rb.push(b);});if(!rb.length)return null;
+    return{box:{x1:Math.min(...rb.map(b=>b.x1)),y1:Math.min(...rb.map(b=>b.y1)),x2:Math.max(...rb.map(b=>b.x2)),y2:Math.max(...rb.map(b=>b.y2))},rows:rb,words:w.length,count:hits.length};
+  }catch(e){return null;}
+}
+// every line of an object's writing (for reading a whole short text aloud), as boxes relative to the object
+function pAllRows(sp,max){try{return pLineRows(sp).slice(0,max||8).map(r=>pBoxOf(r)).filter(Boolean);}catch(e){return[];}}
 const pEq=(a,b)=>a===b||(a.length>=5&&b.length>=5&&(a.startsWith(b)||b.startsWith(a)));
 const pSig=n=>/\d/.test(n)||(n.length>=3&&!PSTOP.has(n));
 // the best match for a part the tutor named loosely: the longest run of its words that really is on the board
@@ -14317,6 +14515,11 @@ async function playTurn0(plan,res){
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
+  // if the turn is cut short (Exit Lesson, leaving the page, the student speaking), the rest of what it was writing appears at once, silently
+  const fin=()=>{if(ep!==epoch)return;try{const files=api.getFiles(),ids=[...aff].filter(x=>res.S.has(x));
+    const els=ids.flatMap(x=>{const b=own(x);return b.some(e=>e.type==="image"&&!files[e.fileId])?(shown.has(x)?b.filter(e=>e.type!=="image"):[]):b;});   // a picture still being made is left out
+    api.updateScene({elements:keep().concat(els),commitToHistory:true});}catch(e){console.warn("finish turn",e);}};
+  curFinish=fin;
   const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;delete o.ptrRows;delete o.ptrWords;return JSON.stringify(o);};
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];const lastSpec=new Map(before);
@@ -14327,7 +14530,7 @@ async function playTurn0(plan,res){
     if(waits.length){waits.forEach(x=>{const u=res.urge&&res.urge.get(x);if(u)try{u();}catch(e){}});stat("drawing a picture");const ok=await Promise.all(waits.map(x=>res.pending.get(x)));
       waits.forEach((x,k)=>{if(!ok[k]){p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);}});stat("idle");}
     ann.clear();   // marks, badges and notes belong to the step they explain
-    const spOf=t=>res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null}):null;
+    const spOf=t=>res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null,ptrRows:t.rows||null,ptrWords:t.words||0}):null;
     const pts0=(p.ptrs||[]).map(t=>({t,sp:spOf(t),sp2:t.to?spOf(t.to):null})).filter(o=>o.sp&&(!o.t.to||o.sp2));
     // POINTER AUTOPILOT: the tutor's own point commands, plus a point on every board word, number, cell or label it names, in the order it says them
     const wasNew=x=>{if(!p.changed.has(x))return false;const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !(cur&&prev&&strip(prev)===strip(cur));};
@@ -14335,21 +14538,43 @@ async function playTurn0(plan,res){
     const pts=smartPts(pts0,plan.steps[i].say,res,visIds.map((x,ix)=>({sp:res.S.get(x),order:ix,hot:p.changed.has(x)})),wasNew);
     [...p.changed].forEach(x=>{const h=res.S.get(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
     if(hlAcc.length&&!pts.length)glow.set(hlAcc);
-    const pointAt=async(o,fast)=>{
-      // the board zooms IN on exactly what is being pointed at while the pointer glides there (quicker when the speech is already ahead of the pointer)
-      let zoomed=Promise.resolve();
-      try{let bb=ptrRegion(o.sp);if(o.sp2){const b2=ptrRegion(o.sp2);bb={x1:Math.min(bb.x1,b2.x1),y1:Math.min(bb.y1,b2.y1),x2:Math.max(bb.x2,b2.x2),y2:Math.max(bb.y2,b2.y2)};}   // a connection: frame both ends
+    // READING ALONG: the finger moves under each word exactly as the voice says it (and with a highlighter, the colour follows the finger)
+    const readAlong=async(o,hc,fast)=>{
+      const rows=hlRowsOf(o.sp);if(!rows.length)return;const words=readWords(o.sp,rows);if(!words.length)return;
+      const it=hc?ann.hl(rows,hc,1,words):null;
+      const L=Math.max(1,sayLow.length);let st=o.t.posf!=null?Math.round(o.t.posf*L):pLoc(sayLow,o.t.at);if(st<0)st=0;
+      const toks=[...sayLow.slice(st).matchAll(P_ATOM)].map(m=>({n:pNorm(m[0]),i:st+m.index}));
+      const tm=words.map(()=>null);let j=0;
+      words.forEach((w,k)=>{for(let q=j;q<Math.min(toks.length,j+8);q++)if(toks[q].n===w.n){tm[k]=toks[q].i/L;j=q+1;break;}});
+      if(!tm.some(v=>v!=null))words.forEach((w,k)=>{tm[k]=Math.min(1,(st+k*6)/L);});
+      for(let k=0;k<tm.length;k++){if(tm[k]!=null)continue;let a=-1,b=-1;for(let q=k-1;q>=0;q--)if(tm[q]!=null){a=q;break;}for(let q=k+1;q<tm.length;q++)if(tm[q]!=null){b=q;break;}
+        tm[k]=a<0?tm[b]:b<0?Math.min(1,tm[a]+(k-a)*4/L):tm[a]+(tm[b]-tm[a])*(k-a)/(b-a);}
+      for(let k=0;k<words.length;k++){if(ep!==epoch)return;const w=words[k];
+        if(fast)await sleep(80);else{const t0=performance.now();while(ep===epoch&&frac()<1&&frac()<tm[k]-.003&&performance.now()-t0<9000)await sleep(25);if(frac()>=1)await sleep(70);}
+        ptr.slide({x:w.x2-2,y:w.y2-3});if(it){it.done=k+1;it.dirty=true;ann.key="";}}
+      await sleep(220);};
+    // HIGHLIGHTER: the pointer becomes the pen and sweeps a marker stroke along each line of the exact words, left to right
+    const sweepHL=async(o,hc,fast)=>{const rows=hlRowsOf(o.sp);
+      for(const q of rows){if(ep!==epoch)return;const W=q.x2-q.x1,dur=Math.max(260,Math.min(1500,240+W*2.2))*(fast?.6:1),yb=q.y2-3;
+        ann.hl([q],hc,dur);const pa=[{x:q.x1+2,y:yb},{x:q.x2-2,y:yb}];pa.dur=dur;await ptr.trace(pa);}};
+    const pointAt=async(o,fast)=>{if(ep!==epoch)return;   // the lesson was left or interrupted: the pointer never moves again for this turn
+      // the board glides (and leans in very slightly) so what is being pointed at is comfortably in view
+      let zoomed=Promise.resolve(),bb=null;
+      try{bb=ptrRegion(o.sp);if(o.sp2){const b2=ptrRegion(o.sp2);bb={x1:Math.min(bb.x1,b2.x1),y1:Math.min(bb.y1,b2.y1),x2:Math.max(bb.x2,b2.x2),y2:Math.max(bb.y2,b2.y2)};}   // a connection: frame both ends
         if(bb){if(!camSaved)camSaved=camOf(api.getAppState());zoomed=camZoomOn(bb.x1,bb.y1,bb.x2,bb.y2,fast?300:480);}}catch(e){console.warn("zoom failed",e);}
       ann.dropNote();
-      const gp=sp=>({sp,part:sp.ptr===true?"":(sp.ptr?String(sp.ptr):"")});
-      await ptr.go(ptrTarget(o.sp),o.sp2?"":o.t.label,fast);await Promise.race([zoomed,sleep(fast?400:650)]);
-      glow.set(hlAcc.concat([gp(o.sp)]));
+      if(o.t.spot&&bb&&!o.sp2)ann.spot(bb);else ann.unspot();
+      const gp=sp=>({sp,part:sp.ptr===true?"":(sp.ptr?String(sp.ptr):"")}),hc=o.t.hl&&HLC[o.t.hl]?HLC[o.t.hl]:null;
+      await ptr.go(ptrTarget(o.sp),o.sp2?"":o.t.label,fast);await Promise.race([zoomed,sleep(fast?250:420)]);if(ep!==epoch)return;
+      glow.set(hlAcc.concat(hc||o.t.read?[]:[gp(o.sp)]));   // a highlighter stroke or a reading finger IS the emphasis: no outline on top of it
       if(o.t.n)ann.badge(o.sp,o.t.n);if(o.t.mark)ann.mark(o.sp,o.t.mark);
       if(o.sp2){   // "this comes from / leads to that": a curved arrow is drawn from A to B while the pointer rides along it
         const path=ann.connect(ptrTarget(o.sp),ptrTarget(o.sp2),o.t.label);if(path){if(fast)path.dur=600;await ptr.trace(path);}
         glow.set(hlAcc.concat([gp(o.sp),gp(o.sp2)]));if(o.t.note)ann.note(o.sp2,o.t.note,true);}
       else{if(o.t.note)ann.note(o.sp,o.t.note);
-        const pa=ptrPath(o.sp);if(pa&&(!fast||pa.dur)&&o.t.mark!=="underline"){if(fast&&pa.dur)pa.dur=Math.max(500,pa.dur*.45);await ptr.trace(pa);}}
+        if(o.t.read)await readAlong(o,hc,fast);
+        else if(hc)await sweepHL(o,hc,fast);
+        else{const pa=ptrPath(o.sp);if(pa&&(!fast||pa.dur)&&o.t.mark!=="underline"&&o.t.mark!=="cover"){if(fast&&pa.dur)pa.dur=Math.max(500,pa.dur*.45);await ptr.trace(pa);}}}
       if(o.sp.kind==="quiz"&&!o.auto){await sleep(200);ptr.tap();await sleep(450);ptr.tap();await sleep(350);}};
     if(pts.length)focus(pts.slice(0,2).flatMap(o=>own(o.sp.id)));else{ptr.hide();const fe=[...p.touched].filter(x=>res.S.has(x)).flatMap(own);if(fe.length)focus(fe);}
     p.deleted.forEach(x=>{shown.delete(x);lastSpec.delete(x);});
@@ -14396,7 +14621,7 @@ async function playTurn0(plan,res){
       const f=k>=0?k/Math.max(1,sayLow.length):(j/Math.max(1,pts.length))*.9;return Math.max(0,f-900/sEst);};
     const more=(async()=>{await reveal;let last=performance.now();
       for(let j=lead?1:0;j<pts.length;j++){const o=pts[j],want=when(o,j);
-        while(frac()<want&&frac()<1)await sleep(70);
+        while(ep===epoch&&frac()<want&&frac()<1)await sleep(70);if(ep!==epoch)return;
         const behind=frac()>want+.05&&j<pts.length-1;   // the voice is already past this word: hurry (no tracing, short glide) so the pointer catches up
         const gap=(behind?120:450)-(performance.now()-last);if(gap>0)await sleep(gap);
         await pointAt(o,behind);last=performance.now();}})();
@@ -14411,7 +14636,7 @@ async function playTurn0(plan,res){
     {const nxP=res.per[i+1];if(camSaved&&!(nxP&&nxP.ptrs&&nxP.ptrs.length)){const cs=camSaved;camSaved=null;await camTo(cs,600);}}}
   if(ep!==epoch)return;
   if(aff.size)us({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
-  reach=0;
+  reach=0;if(curFinish===fin)curFinish=null;
 }
 async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(plan);if(res.errs.length){logAdd("tutor",res.errs[0]);return;}snapVersion();await playTurn(plan,res);}
 
@@ -14493,19 +14718,9 @@ const FILL_Q=["Let me check your answer.","Okay, let me see how you did."];
 let fillerActive=false,fillerTok=0,fillerP=null,fillerPlaying=false,fillerLast="";
 const pickFill=a=>{const c=a.filter(x=>x!==fillerLast),t=c[Math.floor(Math.random()*c.length)]||a[0];fillerLast=t;return t;};
 function fillerStop(){fillerActive=false;fillerTok++;}
-function fillerStart(q){
-  if(!voiceOn)return;const tok=++fillerTok;fillerActive=true;
-  (async()=>{
-    const quiz=/^My quiz answer/.test(String(q||""));
-    await sleep(2200);
-    for(let n=0;n<3&&fillerActive&&tok===fillerTok&&voiceOn;n++){
-      const p=say(pickFill(n===0?(quiz?FILL_Q:FILL_A):FILL_B),true);fillerP=p;
-      await p;if(fillerP===p)fillerP=null;
-      if(!(fillerActive&&tok===fillerTok))break;
-      await sleep(9000);
-    }
-  })().catch(e=>console.warn("filler",e));
-}
+// No spoken fillers while the tutor is thinking ("Hmm, let me think about that", "Still working on it"...): it stays quiet
+// and the status line shows that it is thinking. The first thing the student hears is the real explanation.
+function fillerStart(q){fillerTok++;fillerActive=false;fillerP=null;}
 function say(t,isF){
   if(!isF&&fillerP&&fillerPlaying){const fp=fillerP;return fp.then(()=>say(t));}   // let a filler that is already talking finish its few words
   if(!t||!voiceOn){$("saytxt").textContent=t||"";return Promise.resolve();}
@@ -14547,6 +14762,7 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let micRec=null,voiceQ=false;
 function interruptTurn(){   // the student wants to talk: stop the tutor where it is
   if(!busy){try{stopVoice();}catch(e){}return;}
+  {const fin=curFinish;curFinish=null;if(fin)try{fin();}catch(e){}}
   epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{glow.clear();ann.clear();}catch(e){}try{$("send").disabled=false;}catch(e){}stat("idle");
 }
@@ -14601,11 +14817,12 @@ add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fro
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
 add_quiz{id,question,options:[...],answer}: a card on the board with a question and 2 to 4 short answers the student TAPS. answer = the exact text of the right option. The card shows A, B, C, D answer buttons with a tap arrow and marks right or wrong by itself, so never say or write which one is right. The board shuffles the options for you.
 QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) True or false is fine, with the options True and False. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student to tap the answer they think is right, then STOP: no more commands after add_quiz in that turn and no hints. (8) When the student's tap comes back (My quiz answer): if right, say so in one short sentence, explain WHY in 1 to 2 sentences and point at the part of the lesson that proves it, then continue. If wrong, say not quite in a kind way, do NOT give the answer, point at the piece of the board that holds the clue, give one small hint and tell them to tap another answer (the card lets them try again). After a second miss, give a stronger hint (point at the clue and name the rule) and let them tap again; only after a third miss explain the right answer step by step with points, asking them to supply the small pieces.
-add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 3 per turn, and usually 0 or 1, but ALWAYS one for every scene you ask the student to imagine (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs or tables (use add_drawing, add_plot or add_table), and never for a labelled diagram EXCEPT the DIAGRAM PICTURE: add_image with diagram:true and of:the drawing id, sent right after each add_drawing diagram (see DIAGRAM PICTURE RULE). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
+add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 3 per turn, and usually 0 or 1, but ALWAYS one for every scene you ask the student to imagine (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs or tables (use add_drawing, add_plot or add_table), and never for a labelled picture of a real thing: use add_illustration for that, or the DIAGRAM PICTURE (add_image with diagram:true, of:the drawing id and labels, sent right after each add_drawing diagram; see DIAGRAM PICTURE RULE). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
+add_illustration{id,prompt,labels:[...],title}: a LABELLED ILLUSTRATION, the best way to show a complex REAL thing. The board paints a detailed, accurate textbook illustration of it with no words, then finds every part you list and writes each label itself, spelled exactly, in neat columns with a leader line and a dot ON the part. prompt = the subject as it really looks, with its view and its main parts (for example "a human eye cut in half from the side, showing the cornea, iris, pupil, lens, retina and optic nerve"); never ask for labels or text in it. labels = the exact part names to label (3 to 12, short, correctly spelled, each one really visible in that view). title = a short caption (under 48 characters). Every label is a named part: point{id,part:"retina"} points at it, and saying its name points at it too. USE IT INSTEAD OF add_drawing (no hand-drawn sketch, and then no DIAGRAM PICTURE either) whenever the subject is a complex real object, organism or landscape that no diagram template covers and that lines and curves cannot draw well: anatomy (eye, ear, brain, skin, kidney, nephron, lungs, alveoli, tooth, skeleton, joint, digestive system, neuron, sperm and egg), plants (flower, leaf cross-section, root, seed), organisms, landforms and geography (meander, waterfall, glacier, coastline, river valley, soil profile, rock cycle scene), apparatus and machines (microscope, Bunsen burner, distillation, electrolysis cell, electric motor, generator, transformer, engine, pulley system), buildings and historical objects. Keep add_drawing for templates, geometry, graphs, schematics, circuits, forces, rays and simple shapes. It takes a few seconds like any picture and counts as a picture (at most 3 per turn).
 add_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
-update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,on?}. On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
+update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,part?,nth?,color?,at?,label?,note?,parts?} (a real highlighter pen over exactly those words, default color yellow, the same as point with hl). On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
-focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,fx?,fy?,label?,at?,note?,mark?,parts?}: your TEACHING POINTER. It can EXPLAIN, not just point: note = a short explanation bubble (6 to 16 words) that pops up beside the piece while you talk, saying WHY it matters or what it means ("this minus sign flips when we divide by a negative"); mark = a pen mark drawn on it: "circle" (look here), "underline" (the key word), "box" (the result or rule), "arrow" (start here), "cross" (a mistake, in red) or "tick" (correct, in green); parts = a list of pieces walked IN ORDER with numbered badges 1, 2, 3 (each item {part,at,label?,note?,mark?}), perfect for the steps of a process, the order of operations, a cycle or a sequence of lines. Marks, badges and notes stay up for the rest of the step and clear on the next one.
+focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,nth?,fx?,fy?,label?,at?,note?,mark?,hl?,read?,spot?,span?,parts?}: your TEACHING POINTER, used like a real tutor's finger, pen and highlighter together. It can EXPLAIN, not just point: note = a short explanation bubble (6 to 16 words) that pops up beside the piece while you talk, saying WHY it matters or what it means ("this minus sign flips when we divide by a negative"); mark = a pen mark drawn on it: "circle" (look here), "underline" (the key word), "double" (double underline: the final answer), "wavy" (wavy underline: careful, a common trap), "box" (the result or rule), "arrow" (start here), "cancel" (one stroke through: these cancel out), "cross" (a mistake, in red), "tick" (correct, in green), "star" (important), "question" (a ? beside it: what is this?), "brace" (a curly bracket down its right side: these lines belong together, use it with span) or "cover" (a sticky note hides it so the student has to work it out; the student can tap it to peek and it stays until they reply: use it when you ask them for the next step or the answer); hl = a HIGHLIGHTER pen colour, "yellow", "green", "pink", "blue", "orange" or "purple": the pointer sweeps a real marker stroke over exactly those words as you speak and it stays until the student replies; colour-code with it like a tutor does (one colour per idea: the given values blue, the unknown pink, every x term yellow and every constant green, a key term yellow); read:true = the finger reads along under the words, word by word, in time with your voice, while you read them aloud (say the same words in say; add hl and the highlighter follows the finger): use it for a definition, a rule, a question or a sentence of notes; spot:true = a spotlight dims everything else for this point (a busy board); nth = which one when the same word or number appears more than once (1 = the first, 2 = the second); with no nth, pointing at the same part again in the same step moves on to its next appearance, so walking along an equation just works; span = another object's id: the point and its mark cover everything from this object down to that one (a group of lines of working, with "brace" or "box"); part is matched EXACTLY, so give the exact words or number as written ("subtract 7", "3x", "19") and only those light up, never the whole sentence; parts = a list of pieces walked IN ORDER with numbered badges 1, 2, 3 (each item {part,at,label?,note?,mark?}), perfect for the steps of a process, the order of operations, a cycle or a sequence of lines. Marks, badges and notes stay up for the rest of the step and clear on the next one.
 connect{from:{id,part?,fx?,fy?},to:{id,part?,fx?,fy?},label,at,note?}: a curved arrow drawn live from one piece to another, anywhere on the board, with the pointer riding along it and a 1 to 4 word label on the arrow ("divide both sides", "comes from", "causes", "same value"). Use it to show WHERE SOMETHING CAME FROM (a number in the answer back to the line it came from, a term to the rule that produced it), cause and effect, a symbol to its meaning, a label to the part of a diagram, or before and after. It writes nothing on the board and does not count towards the command limit. You are given screenshots of the real board, so look at them and point at exactly what you see. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. The Scene lists the pieces of every drawing, flow and table under parts: copy a name from there as part (a drawing item by its name such as p3, flow boxes n0, n1..., table cells r1c2, rows r1, columns c2); for a word or number inside text or an equation give that exact word or number. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. fx and fy (numbers from 0 to 1) are optional: when the thing has no name (a spot inside a picture, a point on a curve, a region), leave part out and give fx (across: 0 = left edge of the object, 1 = right edge) and fy (down: 0 = top edge, 1 = bottom edge) measured from the screenshot, and the pointer lands exactly there. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.
 
 POINTER-FIRST TEACHING. Pointing is your main teaching tool. A real teacher never explains a board without a finger on it, and the student learns far more when they SEE what you mean. These rules apply to every mode and every step.
@@ -14614,6 +14831,7 @@ POINTER-FIRST TEACHING. Pointing is your main teaching tool. A real teacher neve
 3) The point commands go in the SAME ORDER as the words in say. Give every one an at phrase copied exactly from say, and a 2 to 5 word label such as the numerator, we subtract here, this is x, same number again.
 4) After you write something new, point at its key parts while you explain it. Never write and then only talk. A fresh picture gets a guided tour: point at the first thing to look at, then the next, then the next.
 5) Reach back. In a recap, in a why, when the student is confused or when a new idea builds on an old one, scroll back and point at the earlier line (use its id from the Scene) before you explain. Connect ideas with a connect command from the cause to the effect (or from where a value came from to where it is used) and say so this leads to this.
+6) Use your hands like a real tutor. Read a definition, rule or question aloud with read:true. Highlight (hl) the key words of a rule, the given values and the unknown, colour-coded, 1 to 3 highlights in a step and never everything. Cancel terms with mark "cancel", box or double-underline a final answer, wavy-underline a trap, brace a group of working lines (span + "brace"). When the next step or the answer is already on the board and you ask the student to work it out, hide it with mark "cover" instead of saying it. Spotlight (spot) when the board is busy.
 6) When the student is wrong or unsure, point at the exact piece that caused it with mark "circle" (or "cross" on a wrong line of their working) and a note that asks the guiding question, and say why. Do not just tell them the answer. When they get it right, point at their result with mark "tick".
 7) Before you ask a question or quiz, point at what it is about. After a quiz answer, point at the right option and at the part of the lesson that proves it.
 8) Use fx and fy for things with no name: a spot on a curve, a region of a picture, a gap between two parts, an intercept, an angle.
@@ -14654,7 +14872,7 @@ HOW YOU SOUND. Every "say" is read aloud, so write it the way an upbeat, energet
 
 EXPLAIN IN PLAIN WORDS, AND NEVER ANNOUNCE HOW YOU ARE EXPLAINING. (1) Just explain: use the simplest everyday words and short sentences of about 8 to 12 words, with no jargon in the first sentence of a step. (2) Make each new idea clear with one everyday comparison (sharing sweets, building with blocks, a see-saw, filling a bath, a pizza cut into slices) woven into the explanation itself, saying how it matches the idea. (3) Give ONE new idea per step, and when a technical word appears say what it means right then in plain words. (4) Follow straight on with the proper name and exact definition as the next natural sentence, and put it in a definition callout, so the student learns the real exam word. (5) NEVER say or write phrases such as here is the kid version, the simple version, the easy version, like you are five, in kid words, kid-friendly, in simple terms, or here is the proper term. Do not label or introduce the simple explanation at all: just teach it naturally, like a good lecturer, and never mention that you are simplifying. (6) Never be babyish and never be wrong: it must stay TRUE and university level, and worked examples keep every line of correct working. (7) For hard topics climb a ladder (everyday story, then picture, then the real rule, then a check question) without naming the rungs. This overrides any urge to sound formal or academic.
 IMAGINE MEANS SHOW A PICTURE. Whenever your say asks the student to imagine, picture, or think of a scene or everyday situation (a shop shelf, a see-saw, a pizza cut in slices, a queue, a water tank), you MUST put a generated picture of that exact scene on the board with add_image in the SAME step, sent just before the lines it illustrates, with a short label, and mention it in say. One picture for one scene; for a little story with several scenes, give each scene its own picture in the step where you reach it (2 or 3 pictures in all). Never say imagine, picture this or think of this without a generated picture. This rule overrides every limit below on how many images to use.
-DIAGRAM PICTURE RULE. EVERY time you draw a diagram with add_drawing (a real thing or process: anatomy, a cell, an organ, a plant, a circuit, an apparatus, a force or physics set-up, a machine, a map, a structure), you MUST send an add_image straight after it in the SAME step with of set to that drawing id and diagram set to true, so the student sees your drawing AND a highly detailed, fully labelled picture of the real thing side by side (the board puts them next to each other, or one under the other when the drawing is wide). The prompt must name the subject and list the exact labels to print, the same names as in your drawing (up to 12, short, common, correctly spelled words), and ask for a highly detailed, accurate, fully labelled textbook diagram. The label is a short caption such as Detailed labelled heart. Mention both in say (my sketch and the detailed labelled picture). This applies ONLY to add_drawing diagrams of real things. A graph drawn with add_drawing (axes, curves, supply and demand, Phillips, IS-LM, cost curves, distributions, regression, any x-y sketch) is NOT a diagram: set nopic to true and send NO picture for it. Never to graphs (add_plot), tables (add_table), flowcharts (add_flow), mind maps or number lines, and not to drawings of pure maths shapes with no real object (triangles, angles, circles): set nopic to true on those add_drawing commands. These pictures are extra: they do not count towards the limit of images per turn, and they override every other rule about images.
+DIAGRAM PICTURE RULE. EVERY time you draw a diagram with add_drawing (a real thing or process: anatomy, a cell, an organ, a plant, a circuit, an apparatus, a force or physics set-up, a machine, a map, a structure), you MUST send an add_image straight after it in the SAME step with of set to that drawing id and diagram set to true, so the student sees your drawing AND a highly detailed, fully labelled picture of the real thing side by side (the board puts them next to each other, or one under the other when the drawing is wide). prompt = the subject as it really looks (the view and its main parts, no label words needed); labels = the exact part names, the same names as in your drawing (up to 12, short, correctly spelled). The board paints the picture with no words and writes your labels on it itself, spelled exactly, with a leader line and a dot on each part, and each label is a named part you can point at (point{id:"the picture id",part:"left ventricle"}). The label is a short caption such as Detailed labelled heart. Mention both in say (my sketch and the detailed labelled picture). This applies ONLY to add_drawing diagrams of real things. A graph drawn with add_drawing (axes, curves, supply and demand, Phillips, IS-LM, cost curves, distributions, regression, any x-y sketch) is NOT a diagram: set nopic to true and send NO picture for it. Never to graphs (add_plot), tables (add_table), flowcharts (add_flow), mind maps or number lines, and not to drawings of pure maths shapes with no real object (triangles, angles, circles): set nopic to true on those add_drawing commands. These pictures are extra: they do not count towards the limit of images per turn, and they override every other rule about images.
 
 EMOJIS ON THE BOARD. Make the board friendly and fun with emojis. Put ONE fitting emoji at the start of the title and of every heading (for example "🍕 Fractions as pizza slices"), at the start of bullet lines in add_note and add_callout where it helps (✅ a correct step, ⚠️ a mistake, 💡 the key idea, 🎯 the answer, ❓ a check question), and as small icon labels inside drawings with {t:"text"} items (a 🌞 for the sun, a 🍎 for an apple). Rules: at most one emoji per line; pick one that matches the meaning; NEVER put an emoji inside $...$, inside an add_equation latex field, inside an id, or inside the "say" text (that is read aloud, so it would be spoken or garbled). Emojis decorate real writing, they never replace it.
 
@@ -14816,7 +15034,7 @@ function scaleItems(items,k,dx,dy){const P=q=>Array.isArray(q)&&q.length>=2&&isF
     ["w","h","r","amp","off","xlen","ylen","xneg","yneg"].forEach(f=>{if(o[f]!=null&&isFinite(+o[f]))o[f]=+o[f]*k;});
     if(Array.isArray(o.box)&&o.box.length>=4)o.box=[+o.box[0]*k+dx,+o.box[1]*k+dy,+o.box[2]*k,+o.box[3]*k];
     return o;});}
-const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>6&&!c.items.some(x=>x&&/^template$/i.test(String(x.t||x.type||"")))&&jobs.length<3&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
+const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>6&&!c.items.some(x=>x&&/^(template|picture)$/i.test(String(x.t||x.type||"")))&&jobs.length<3&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
 // Before the board is laid out: give each diagram that will be redrawn a full-size canvas (the draft is scaled up to fill it),
 // so the finished diagram can later drop into exactly the same box without moving anything below it.
 function prepDrawings(plan){refineJobs(plan).forEach(j=>{const c=j.c,W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),k=Math.min(760/W0,640/H0,900/W0);
@@ -14933,12 +15151,12 @@ function whiteToAlpha(cv){
   }
   ctx.putImageData(im,0,0);
 }
-async function fetchArt(prompt,diag){
+async function fetchArt(prompt,diag,raw){
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),60000);
   try{
-    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:imgPrompt(prompt,diag)}),signal:ac.signal}),raw=await r.text();
-    let d=null;try{d=JSON.parse(raw);}catch(e){}
-    if(!r.ok||!d||!d.image){const er=new Error("HTTP "+r.status+": "+errText(d,raw));er.status=r.status;throw er;}
+    const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({prompt:raw?String(prompt).slice(0,1500):imgPrompt(prompt,diag)}),signal:ac.signal}),txt=await r.text();
+    let d=null;try{d=JSON.parse(txt);}catch(e){}
+    if(!r.ok||!d||!d.image){const er=new Error("HTTP "+r.status+": "+errText(d,txt));er.status=r.status;throw er;}
     const im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(new Error("unreadable image"));im.src=d.image;});
     const S=800,cv=document.createElement("canvas");cv.width=cv.height=S;const cx=cv.getContext("2d",{willReadFrequently:true});cx.fillStyle="#fff";cx.fillRect(0,0,S,S);
     const nw=im.naturalWidth||S,nh=im.naturalHeight||S,sc=Math.min(S/nw,S/nh),dw=nw*sc,dh=nh*sc;cx.imageSmoothingQuality="high";cx.drawImage(im,(S-dw)/2,(S-dh)/2,dw,dh);
@@ -15035,12 +15253,172 @@ async function makeMindMap(c){
   if(url.indexOf("data:image/webp")!==0){const g=cv.getContext("2d");g.globalCompositeOperation="destination-over";g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);url=cv.toDataURL("image/jpeg",.88);mime="image/jpeg";}
   api.addFiles([{id:c.fileId,dataURL:url,mimeType:mime,created:Date.now()}]);
 }
+/* ===== LABELLED ILLUSTRATIONS. The image model paints a detailed textbook illustration with NO words in it at all (what it is
+   good at; the words it prints are garbled), a vision model looks at it through a numbered measuring grid and says where each
+   named part is, and the board writes every label itself: spelled exactly, stacked in neat columns beside the picture, with a
+   leader line and a dot ON the part. Each label is a named part of the drawing, so the pointer can point at it. It is made in the
+   background like the other pictures; the canvas size is fixed up front, so nothing below it moves when it arrives. ===== */
+const ILL_MAX=12;
+const illClean=t=>deTeX(String(t==null?"":t)).replace(/[\p{Extended_Pictographic}️‍]/gu,"").replace(/[*_$`#]/g,"").replace(/\s+/g," ").trim();
+function illLabels(c,S){
+  let L=Array.isArray(c.labels)?c.labels:Array.isArray(c.parts)?c.parts:typeof c.labels==="string"?c.labels.split(/[,;\n]/):[];
+  let fromDr=false;
+  if(!L.length&&c.of){const dr=S.get(c.of);if(dr&&dr.kind==="drawing"){fromDr=true;L=((dr.data&&dr.data.items)||[]).map(p=>p&&(p.t==="label"||p.t==="text"?p.text:p.label));}}
+  if(!L.length){const m=/labels?\b[^:.]{0,40}:\s*([^.]+)/i.exec(String(c.prompt||""));if(m)L=m[1].split(/,|;|\band\b/);}
+  const seen=new Set(),out=[];
+  L.forEach(x=>{let t=illClean(x&&typeof x==="object"?(x.text||x.name||x.label):x).replace(/^(\d+[.)]|[-–•])\s*/,"");
+    {const b=t.replace(/\s*\([^()]*\)\s*$/,"");if(b.length>=3)t=b;}   // "Aorta (to body)" -> "Aorta": the label names the part, the tutor explains it
+    t=t.slice(0,32);const k=t.toLowerCase();
+    if(t.length<2||/^[\d\s.,+\-=×%°/()]+$/.test(t)||(fromDr&&/[:=]/.test(t))||seen.has(k))return;seen.add(k);out.push(t);});
+  return out.slice(0,ILL_MAX);
+}
+function illSubject(c,S){
+  const dr=c.of?S.get(c.of):null,ttl=dr&&dr.kind==="drawing"&&dr.data&&dr.data.title?illClean(dr.data.title):"";
+  let s=illClean(c.subject||c.prompt||"");
+  s=s.split(/(?<=[.!?])\s+/).filter(x=>!/\b(print|spell\w*)\b/i.test(x)).join(" ")
+    .replace(/,?\s*(with\s+)?no\s+(words|labels?|text|captions?|letters)(\s*(,|or|and)\s*(words|labels?|text|captions?|letters))*/gi,"")
+    .replace(/\b(the )?same (diagram|drawing|picture) as\b/gi,"")
+    .replace(/\b(an?\s+)?((textbook|university|scientific|detailed|simple|labell?ed|accurate|clear),?\s+)*(diagram|picture|illustration|drawing|image)\s+(of|showing)\s+/gi,m=>/showing\s*$/i.test(m)?"":"")
+    .replace(/\b(highly |very )?(detailed|accurate),?\s*/gi,"")
+    .replace(/\b(fully |clearly |neatly )?label(l)?ed\b/gi,"").replace(/\b(with |and )?(its |the )?(labels|captions?)\b/gi,"")
+    .replace(/\b(textbook |university )?(diagram|picture|illustration)\b/gi,"")
+    .replace(/\s+([,.:;])/g,"$1").replace(/([,.:;])(\s*[,.:;])+/g,"$1").replace(/^[\s,.:;-]+/,"")
+    .replace(/(\s+(a|an|the|or|and|with|of|in|as))+\s*[,.:;-]*\s*$/i,"").replace(/[\s,.:;-]+$/,"").replace(/\s{2,}/g," ").trim();
+  const good=(s.match(/[A-Za-z][A-Za-z-]{2,}/g)||[]).filter(w=>!/^(the|and|with|for|from|this|that|its|same|as)$/i.test(w));
+  if(good.length<2)s=ttl||good.join(" ");
+  return (s||ttl||"the subject").slice(0,300);
+}
+function illSpec(c,S){
+  const labels=illLabels(c,S);let subject=illSubject(c,S);
+  if(subject==="the subject"&&labels.length)subject="the real thing that has these parts: "+labels.slice(0,6).join(", ");
+  const mw=labels.length?Math.max(...labels.map(t=>lblBox(t,16,INK).w)):0;
+  const g=labels.length?Math.round(Math.max(120,Math.min(240,mw+46))):16;
+  const PW=Math.min(560,960-2*g),PH=labels.length>8?540:500,W=PW+2*g,H=PH+16;
+  const tt=(illClean(c.title||c.label||c.caption||"")||subject.charAt(0).toUpperCase()+subject.slice(1)).slice(0,48);
+  if(!c.fileId)c.fileId="gen"+uid()+uid();
+  const box={x:g,y:8,w:PW,h:PH},cx=box.x+PW/2,cy=box.y+PH/2;
+  // until the picture arrives, every label is a placeholder at the centre: the parts already exist by name, so point commands
+  // in this very reply can name them (nothing is shown before the real picture and labels replace these)
+  const items=[{t:"picture",name:"picture",fileId:c.fileId,x:box.x,y:box.y,w:PW,h:PH}].concat(labels.map((t,k)=>({t:"label",name:t.toLowerCase().slice(0,20),text:t,to:[cx,cy],side:k%2?"right":"left"})));
+  c.__ill={labels,subject,W,H,box,title:tt};
+  const sp=mkDrawing({id:c.id,__ill:1,w:W,h:H,title:tt,items});
+  sp.label=("labelled illustration: "+tt+(labels.length?" - "+labels.join(", "):"")).slice(0,140);
+  return sp;
+}
+const ILL_PRE="A highly detailed, accurate scientific illustration of ";
+const ILL_POST=" Drawn like a colour plate in a modern university textbook: clean confident dark outlines, soft flat colour fills with gentle shading, fine realistic structure and correct proportions, every part distinct and easy to see. The whole subject is large and centred on a plain pure white (#FFFFFF) background with an empty margin all round. ABSOLUTELY NO TEXT OF ANY KIND: no labels, no letters, no words, no numbers, no leader lines, no pointer lines, no arrows, no caption, no title, no legend, no key. No border, no frame, no watermark. Not a photograph, not a 3D render.";
+function illPrompt(m){
+  const subj=m.subject.replace(/\s{2,}/g," ").trim().slice(0,400);
+  return ILL_PRE+subj+(m.labels.length?". It clearly shows each of these parts in its true place: "+m.labels.join(", ").slice(0,500):"")+"."+ILL_POST;
+}
+// a copy of the picture (on white) with a numbered 10% grid in a margin around it, so the model can read positions off it
+function illGridShot(src,cr){
+  const S=760,k=S/Math.max(cr[2],cr[3]),w=Math.round(cr[2]*k),h=Math.round(cr[3]*k),ml=36,mt=26,mr=14,mb=14;
+  const cv=document.createElement("canvas");cv.width=w+ml+mr;cv.height=h+mt+mb;const g=cv.getContext("2d");
+  g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);g.imageSmoothingQuality="high";g.drawImage(src,cr[0],cr[1],cr[2],cr[3],ml,mt,w,h);
+  g.lineWidth=1;g.font="600 12px Arial,sans-serif";g.textBaseline="middle";
+  for(let i=0;i<=10;i++){const x=Math.round(ml+w*i/10)+.5,y=Math.round(mt+h*i/10)+.5;
+    g.strokeStyle=i%5?"rgba(37,99,235,.30)":"rgba(37,99,235,.55)";
+    g.beginPath();g.moveTo(x,mt);g.lineTo(x,mt+h);g.stroke();g.beginPath();g.moveTo(ml,y);g.lineTo(ml+w,y);g.stroke();
+    g.fillStyle="#1d4ed8";g.textAlign="center";g.fillText(String(i*10),x,mt/2+1);g.textAlign="right";g.fillText(String(i*10),ml-5,y);}
+  return cv.toDataURL("image/jpeg",.9);
+}
+const ILL_LOC_SYS="You are a precise scientific-illustration analyst. You find exactly where named parts are drawn in a picture. Reply with JSON only.";
+async function illLocate(src,cr,m){
+  const url=illGridShot(src,cr);
+  const prompt="This picture is an illustration of "+m.subject+". A thin blue measuring grid is drawn over it: a line every 10%, numbered 0 to 100 along the TOP for x (left to right) and down the LEFT side for y (top to bottom).\n"+
+    "Find each part listed below in the picture and give ONE point that lies ON that part, read off the grid as percentages (0 to 100, one decimal allowed; interpolate between the lines):\n"+
+    "- a small part: its middle;\n- a large part: a point well inside its visible area, near its middle, that is not covered by another part;\n"+
+    "- an outline, wall, skin, membrane, layer or tube: a point ON that outline, layer or tube itself, never the middle of what it surrounds.\n"+
+    "Use what is really drawn in THIS picture, not where the part usually is. If a part is truly not shown, give null for x and y.\n"+
+    "Parts:\n"+m.labels.map((t,i)=>(i+1)+". "+t).join("\n")+
+    "\nReply with ONLY this JSON, one entry per part in the same order: {\"parts\":[{\"n\":1,\"x\":12.5,\"y\":40},...]}";
+  const body={max_tokens:1600,temperature:0,vision:true,messages:[{role:"system",content:ILL_LOC_SYS},{role:"user",content:[{type:"text",text:prompt},{type:"image_url",image_url:{url}}]}]};
+  if(thinkOK)body.reasoning_effort=THINK;
+  const pick=d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
+  const num=v=>{const x=parseFloat(v);return isFinite(x)?x:NaN;};
+  const val=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON");
+    const o=JSON.parse(t.slice(i,j+1)),a=Array.isArray(o.parts)?o.parts:null;if(!a)throw new Error("no parts list");
+    const out=m.labels.map(()=>null);
+    a.forEach((q,k)=>{if(!q||typeof q!=="object")return;const n=isFinite(+q.n)&&+q.n>=1?Math.round(+q.n)-1:k,x=num(q.x),y=num(q.y);
+      if(n>=out.length||!isFinite(x)||!isFinite(y))return;out[n]=[Math.min(100,Math.max(0,x)),Math.min(100,Math.max(0,y))];});
+    if(out.filter(Boolean).length<Math.ceil(out.length/2))throw new Error("most parts were not found");
+    return out;};
+  for(let a=0;a<3;a++){
+    try{return await viaProvider("DeepInfra","/deepinfra",body,pick,val);}
+    catch(e){const msg=String((e&&e.message)||""),st=/HTTP (\d{3})/.exec(msg),code=st?+st[1]:0;
+      if(body.reasoning_effort&&(code===400||code===422)&&/reasoning/i.test(msg)){thinkOK=false;delete body.reasoning_effort;continue;}
+      if(a>=1||(code>=400&&code<500&&code!==429))throw e;}
+  }
+  throw new Error("could not locate the parts");
+}
+// a point that landed on the empty paper next to a part moves onto the nearest ink
+function illSnap(D,w,h,px,py,R){
+  const ink=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&D[(y*w+x)*4+3]>8;   // anything that is not the cleared-away paper
+  px=Math.round(px);py=Math.round(py);if(ink(px,py))return[px,py];
+  for(let r=2;r<=R;r+=2){let best=null;
+    for(let dy=-r;dy<=r;dy+=2)for(let dx=-r;dx<=r;dx+=2){if(Math.abs(dx)!==r&&Math.abs(dy)!==r)continue;if(ink(px+dx,py+dy)){const d=dx*dx+dy*dy;if(!best||d<best.d)best={d,x:px+dx,y:py+dy};}}
+    if(best)return[best.x,best.y];}
+  return[px,py];
+}
+function illSwap(res,c,items){
+  const sp=res.S.get(c.id);if(!sp||sp.kind!=="drawing")return false;const old=sp.data;
+  const n=mkDrawing({id:c.id,__ill:1,w:old.w,h:old.h,title:old.title,items}),z=sz(Object.assign({},sp,{data:n.data}));
+  if(Math.abs(z[0]-sp.w)>1||Math.abs(z[1]-sp.h)>1){console.warn("illustration: the size changed");return false;}
+  const labs=items.filter(i=>i.t==="label").map(i=>i.text),lb=("labelled illustration: "+(old.title||"")+(labs.length?" - "+labs.join(", "):"")).slice(0,140);
+  const upd=o=>{if(o&&o.data===old){o.data=n.data;o.label=lb;}};upd(sp);res.per.forEach(p=>p.snap&&upd(p.snap.get(c.id)));
+  return true;
+}
+async function makeIllustration(c,res){
+  const m=c.__ill;let art;
+  try{art=await fetchArt(illPrompt(m),false,true);}
+  catch(e){if(e.name==="AbortError"||(e.status>=400&&e.status<500&&e.status!==429))throw e;await sleep(1500);art=await fetchArt(illPrompt(m),false,true);}
+  const onWhite=document.createElement("canvas");onWhite.width=art.width;onWhite.height=art.height;onWhite.getContext("2d").drawImage(art,0,0);
+  try{whiteToAlpha(art);}catch(e){console.warn("background removal failed",e);}
+  const ib=inkBox(art),A=art.width,B=art.height;
+  if(ib[2]<20||ib[3]<20)throw new Error("the picture came back empty");
+  // where the painted part goes: as big as fits in the picture area, centred across and close under the title
+  const bx=m.box,k=Math.min(bx.w/ib[2],bx.h/ib[3]),fw=ib[2]*k,fh=ib[3]*k,fx=bx.x+(bx.w-fw)/2,fy=bx.y+Math.min(14,(bx.h-fh)/2);
+  // the file holds exactly the inked part, so its shape matches the picture item
+  const sc=Math.min(1.25,1100/Math.max(ib[2],ib[3])),out=document.createElement("canvas");out.width=Math.max(1,Math.round(ib[2]*sc));out.height=Math.max(1,Math.round(ib[3]*sc));
+  {const g=out.getContext("2d");g.imageSmoothingQuality="high";g.drawImage(art,ib[0],ib[1],ib[2],ib[3],0,0,out.width,out.height);}
+  // find the parts (in the background of the background: a failure just leaves a key of the parts instead of leader lines)
+  let at=null;
+  if(m.labels.length&&!VIS_OFF){
+    const mg=Math.round(Math.max(ib[2],ib[3])*.03),cr=[Math.max(0,ib[0]-mg),Math.max(0,ib[1]-mg),0,0];
+    cr[2]=Math.min(A,ib[0]+ib[2]+mg)-cr[0];cr[3]=Math.min(B,ib[1]+ib[3]+mg)-cr[1];
+    try{at=await Promise.race([illLocate(onWhite,cr,m),sleep(30000).then(()=>{throw new Error("timed out");})]);
+      at=at.map(p=>p?[cr[0]+p[0]/100*cr[2],cr[1]+p[1]/100*cr[3]]:null);}
+    catch(e){console.warn("illustration: could not find the parts",e);at=null;}
+  }
+  const items=[{t:"picture",name:"picture",fileId:c.fileId,x:fx,y:fy,w:fw,h:fh}];
+  if(at){
+    const D=art.getContext("2d",{willReadFrequently:true}).getImageData(0,0,A,B).data,R=Math.round(Math.max(ib[2],ib[3])*.05);
+    const P=[];m.labels.forEach((t,i)=>{const q=at[i];if(!q)return;const s=illSnap(D,A,B,q[0],q[1],R);
+      P.push({t,x:Math.min(fx+fw,Math.max(fx,fx+(s[0]-ib[0])*k)),y:Math.min(fy+fh,Math.max(fy,fy+(s[1]-ib[1])*k))});});
+    // labels go to the nearer side; if one side gets far more, the parts nearest the middle cross over to the other
+    const mid=fx+fw/2;P.forEach(p=>{p.side=p.x<mid?"left":"right";});
+    for(let n=0;n<ILL_MAX;n++){const L=P.filter(p=>p.side==="left"),Rt=P.filter(p=>p.side==="right");if(Math.abs(L.length-Rt.length)<=2)break;
+      const big=L.length>Rt.length?L:Rt;big.sort((a,b)=>Math.abs(a.x-mid)-Math.abs(b.x-mid));big[0].side=big[0].side==="left"?"right":"left";}
+    P.forEach(p=>{const nm=p.t.toLowerCase().slice(0,20);
+      items.push({t:"circle",name:nm,x:p.x,y:p.y,r:3.6,fill:"#0f172a",color:"#ffffff",width:1.4},{t:"label",name:nm,text:p.t,to:[p.x,p.y],side:p.side,lc:"#1e293b",lw:1.5,halo:1});});
+  }
+  else if(m.labels.length){   // no positions: a tidy key of the parts the picture shows, in the left margin
+    const x0=8;items.push({t:"text",name:"key",x:x0,y:bx.y+14,text:"Shows:",size:16,anchor:"left",color:"#3730a3"});
+    m.labels.forEach((t,i)=>items.push({t:"text",name:t.toLowerCase().slice(0,20),x:x0,y:bx.y+44+i*28,text:"• "+t,size:15,anchor:"left"}));
+  }
+  let url=out.toDataURL("image/webp",.9),mime="image/webp";
+  if(url.indexOf("data:image/webp")!==0){const g=out.getContext("2d");g.globalCompositeOperation="destination-over";g.fillStyle="#fff";g.fillRect(0,0,out.width,out.height);url=out.toDataURL("image/jpeg",.88);mime="image/jpeg";}
+  api.addFiles([{id:c.fileId,dataURL:url,mimeType:mime,created:Date.now()}]);
+  if(!illSwap(res,c,items))throw new Error("the labels could not be placed");
+}
 function makeImages(plan,res){
-  const cmds=plan.steps.flatMap(s=>s.commands||[]).filter(c=>c&&(c.op==="add_image"||c.op==="add_mindmap")&&res.S.has(c.id));
+  const cmds=plan.steps.flatMap(s=>s.commands||[]).filter(c=>c&&(c.op==="add_image"||c.op==="add_mindmap"||c.op==="add_illustration")&&res.S.has(c.id));
   res.pending=res.pending||new Map();let maps=0,pics=0,dpics=0;
   cmds.forEach(c=>res.pending.set(c.id,(async()=>{
     try{
       if(c.op==="add_mindmap"){if(++maps>1)throw new Error("only 1 mind map per answer");await makeMindMap(c);}
+      else if(c.__ill){if(++dpics>3)throw new Error("only 3 labelled illustrations per answer");await makeIllustration(c,res);}
       else{if(c.diagram){if(++dpics>3)throw new Error("only 3 diagram pictures per answer");}else if(++pics>3)throw new Error("only 3 pictures per answer");await makeImage(c);}
       return true;
     }
@@ -15116,6 +15494,9 @@ async function boardShots(){
 }
 let autoNext=false,viaAuto=false;
 async function ask(){
+  // a turn that is still playing without holding the board (the greeting): finish it at once, silently, so two turns never
+  // talk over each other or fight over the board (its last redraw used to wipe out the new answer)
+  if(!busy&&curFinish&&api&&$("q").value.trim()){const f=curFinish;curFinish=null;try{f();}catch(e){}epoch++;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();ptr.hide();}catch(e){}}
   const ep=epoch;
   const q=$("q").value.trim();if(!q||busy||!api){voiceQ=false;return;}
   const spoken=voiceQ;voiceQ=false;
@@ -15129,7 +15510,7 @@ async function ask(){
     if(shotP){stat("looking at the board");vis=await shotP;}if(ep!==epoch)return;stat("thinking");
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q;
     let plan,res,hint="";
-    const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
+    const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, apparatus, machine, map, structure); when no diagram template fits a complex real thing, show it with ONE add_illustration (a labelled illustration) instead of a hand-drawn sketch, but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
     for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
       if(!res.errs.length){const me=a===0?mathErrors(plan):[];if(!me.length)break;
         console.warn("arithmetic mistakes, asking for a fix",me);hint="\nYour last reply had ARITHMETIC MISTAKES. Recompute every number step by step, fix the board AND the spoken words (say must match the corrected numbers), and resend the whole reply: "+me.join("; ");if(ep!==epoch)return;continue;}
@@ -15174,6 +15555,7 @@ async function greet(){
   const hr=new Date().getHours(),tod=hr<12?"morning":hr<18?"afternoon":"evening";let txt="";
   stat("thinking");try{txt=await callLLM("You are Chalkline, an upbeat, energetic AI tutor on a shared whiteboard. Reply with one or two short, lively spoken sentences, plain text only.","The student"+(me?" "+me:"")+" just walked into the classroom"+(course?" for "+course:"")+". It is "+tod+". Greet them by name and ask what they would like to learn.",200);}catch(e){}if(ep!==epoch)return;stat("idle");
   if(!txt||txt[0]==="{")txt="Good "+tod+(me?", "+me:"")+"! Great to have you in the classroom"+(course?" for "+course:"")+". So, what are we diving into today?";
+  if(ep!==epoch||busy)return;   // the student already asked something (or left): no greeting over the top of it
   logAdd("tutor",txt);$("log").style.display="block";
   try{const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
     const plan={steps:[{say:txt,commands:empty?[{op:"add_title",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!"},{op:"add_text",id:"topic",text:String(course||"What shall we learn today?").slice(0,60),size:30}]:[]}]};
@@ -15515,9 +15897,10 @@ function cleanNotes(t){
     if(T==="BR")return"<br>";return"<"+tg+at+">"+walk(c)+"</"+tg+">";}).join("");
   return walk(doc.body);
 }
-function leaveLesson(msg){visitSec=0;saveNow();cloudSoon(true);parent.postMessage(msg||{nav:"home",openCourse:course||undefined},"*");}
+function leaveLesson(msg){hushTutor();visitSec=0;saveNow();cloudSoon(true);parent.postMessage(msg||{nav:"home",openCourse:course||undefined},"*");}
 function showWrapUp(){
   if($("wrapup"))return;
+  hushTutor();   // Exit Lesson: the tutor stops talking straight away
   saveNow();
   const f=lessonFacts(),empty=!f.topics.length&&f.board.length<80,off=empty?" disabled":"";
   let total=0;try{total=+localStorage.getItem(timeKey())||0;}catch(e){}
@@ -15728,8 +16111,11 @@ function adoptSub(ns,nm){
 }
 new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(!d||!d.chalklineAuth)return;
   const ns=(d.user&&d.user.sub)||"anon",nm=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";
-  if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount).then(()=>setTimeout(()=>{try{if(voiceOn)[].concat(FILL_A,FILL_B,FILL_Q).forEach(ttsWarm);}catch(e){}},3000));
-window.addEventListener("pagehide",()=>{saveNow();cloudSoon(true);});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
+  if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount).then(()=>{});
+window.addEventListener("pagehide",()=>{try{hushTutor();}catch(e){}saveNow();cloudSoon(true);});
+// the app keeps this page loaded in the background when another page is opened: the tutor must fall silent the moment it is hidden
+try{const fe=window.frameElement;if(fe&&window.MutationObserver){let was=fe.classList.contains("active");
+  new MutationObserver(()=>{const now=fe.classList.contains("active");if(was&&!now)try{hushTutor();}catch(e){}was=now;}).observe(fe,{attributes:true,attributeFilter:["class","style","hidden"]});}}catch(e){}document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
 try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("unload",()=>parent.removeEventListener("pagehide",bye));}catch(e){}
 window.chalkWB={localTurn,specs};
 
