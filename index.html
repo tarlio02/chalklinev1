@@ -3603,6 +3603,30 @@ async function nmDispatchMerge(full, value){   // note open in the editor: hand 
   const base = await nmGetBase(full); if(!base) return;
   try{ frames.notes.contentWindow.postMessage({ chalklineNoteMerge:true, key:full.slice(10), remote:value, base }, '*'); }catch(e){}
 }
+// A refresh can happen before the newest lesson work has uploaded, so on first load the whiteboard and plan data are
+// compared instead of replaced. Returns the value to keep on this device, or null to take the cloud copy.
+async function newerHere(key, local, cloud, sub, meta, cloudKeys){
+  const scene = 'chalkline:scene:' + sub + ':';
+  try{
+    if(key.indexOf('chalkline:plan:' + sub + ':') === 0) return (JSON.parse(local).updatedAt || 0) > (JSON.parse(cloud).updatedAt || 0) ? local : null;
+    if(key.indexOf(scene) !== 0) return null;
+    if(key === scene + 'index'){
+      if(meta[key] && meta[key].h === fnv(local)) return null;
+      const mine = new Map(JSON.parse(local).map(b => [b.id, b]));
+      const out = JSON.parse(cloud).map(b => { const m = mine.get(b.id); mine.delete(b.id); return m ? Object.assign({}, b, m) : b; });
+      for(const [id, b] of mine){   // lessons only this device knows about: keep real ones, not blanks or ones deleted elsewhere
+        if(meta[scene + id] && !cloudKeys.has(scene + id)) continue;
+        const r = JSON.parse((await lsGet(scene + id)) || '{}');
+        if((r.turns && r.turns.length) || r.lesson || r.solo || (r.tlog || []).some(m => m[0] === 'you')) out.push(b);
+      }
+      const merged = JSON.stringify(out);
+      return merged === cloud ? null : merged;
+    }
+    if(key.indexOf(':', scene.length) >= 0) return null;   // pictures and old versions
+    const a = JSON.parse(local), b = JSON.parse(cloud);
+    return a.edited && a.edited > (b.edited || b.opened || 0) ? local : null;
+  } catch(e){ return null; }
+}
 async function pullCloud(sub, authoritative){
   const { keys } = await workerStorage('list', { prefix: '' });
   const re = syncKeyRegex(sub), meta = loadSyncMeta(sub);
@@ -3632,6 +3656,12 @@ async function pullCloud(sub, authoritative){
     }
     const h = fnv(value);
     if(authoritative){                                    // first load after sign-in/startup: the cloud copy replaces this device's
+      const here = await lsGet(key);
+      const keep = here !== null && here !== value ? await newerHere(key, here, value, sub, meta, cloudKeys) : null;
+      if(keep !== null){                                  // ...unless this device has newer lesson work, which is uploaded next
+        if(keep !== here){ await lsSet(key, keep); changed = true; }
+        meta[key] = { h }; continue;
+      }
       if((await lsGet(key)) !== value){ await lsSet(key, value); changed = true; }
       meta[key] = { h }; nmSaveBase(key, value);
       continue;
@@ -10427,12 +10457,12 @@ let lessonLink=null,lessonSrc=null,soloPlan=null;
 const isSolo=pid=>typeof pid==="string"&&pid.indexOf("solo:")===0;
 function loadSolo(r){soloPlan=r&&r.solo&&r.solo.id&&Array.isArray(r.solo.lessons)&&r.solo.lessons.length?r.solo:null;
   if(soloPlan&&!lessonLink)lessonLink={planId:soloPlan.id,lessonId:soloPlan.lessons[0].id,fresh:false};}
-let exState="",recapBack=false;   // exercise mode text for the tutor, and "show the finish card again after the recap"
+let exState="",recapBack=false,pendQ="",pendRestore="",vpWant=null;   // exercise mode text for the tutor, and "show the finish card again after the recap"
 let epoch=0;   // bumped every time another lesson/board opens: anything started under an older epoch must stop touching the page
 function resetTutorSession(){
   epoch++;
   try{if(IN.open)inClose(true);}catch(e){}
-  exState="";recapBack=false;try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
+  exState="";recapBack=false;pendQ="";pendRestore="";try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
   try{stopVoice();}catch(e){}
   try{blockedText="";}catch(e){}
   try{const t=$("saytxt");if(t)t.textContent="";}catch(e){}
@@ -10643,6 +10673,10 @@ const IN_ICON={
 const inWords=t=>(String(t||"").trim().match(/\S+/g)||[]).length;
 const inLen=t=>String(t||"").replace(/\s/g,"").length;
 function inRoot(){return $("intake");}
+const inDK=()=>"chalkline:wb:intake:"+sub+":"+boardId;
+function inDraftSave(){try{if(IN.topic&&IN.topic.trim())localStorage.setItem(inDK(),JSON.stringify({t:IN.topic.slice(0,6000),d:IN.depth}));else localStorage.removeItem(inDK());}catch(e){}}
+function inDraftLoad(){try{const o=JSON.parse(localStorage.getItem(inDK())||"null");if(o&&!IN.topic){IN.topic=String(o.t||"");if(["auto","quick","standard","deep"].includes(o.d))IN.depth=o.d;}}catch(e){}}
+function inDraftClear(){try{localStorage.removeItem(inDK());}catch(e){}}
 function inCanStart(){try{return !IN.open&&!!api&&!turns.length&&!live().some(e=>!e.isDeleted&&!isPage(e));}catch(e){return false;}}
 function openIntake(mode){
   if(IN.open&&inRoot())return;
@@ -10652,7 +10686,7 @@ function openIntake(mode){
   d.innerHTML='<div id="in-view"></div><input type="file" id="in-f-up" accept=".pdf,.docx,.txt,.md,.markdown,.csv,application/pdf,image/*" multiple hidden><input type="file" id="in-f-cam" accept="image/*" capture="environment" hidden>';
   (document.fullscreenElement||document.body).appendChild(d);
   d.addEventListener("click",inClick);
-  d.addEventListener("input",e=>{if(e.target&&e.target.id==="in-ta"){IN.topic=e.target.value;inSync();}});
+  d.addEventListener("input",e=>{if(e.target&&e.target.id==="in-ta"){IN.topic=e.target.value;inSync();inDraftSave();}});
   d.addEventListener("keydown",e=>{if(e.target&&e.target.id==="in-ta"&&e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();inBuild();}});
   d.addEventListener("dragover",e=>{if(IN.view==="choose")e.preventDefault();});
   d.addEventListener("drop",e=>{if(IN.view!=="choose")return;e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files)inAddFiles(e.dataTransfer.files);});
@@ -10660,9 +10694,9 @@ function openIntake(mode){
   $("in-f-up").onchange=e=>{inAddFiles(e.target.files);e.target.value="";};
   $("in-f-cam").onchange=e=>{inAddFiles(e.target.files);e.target.value="";};
   if(mode==="plan"){IN.plan=true;prepBuild();return;}   // a preloaded course lesson: design it first, no questions asked
-  IN.plan=false;inRenderChoose();
+  IN.plan=false;inDraftLoad();inRenderChoose();try{const ta=$("in-ta");if(ta&&IN.topic){ta.value=IN.topic;inSync();}}catch(e){}
 }
-function inClose(quiet){
+function inClose(quiet){if(!quiet)try{inDraftClear();}catch(e){}
   IN.gen++;IN.timers.forEach(clearTimeout);IN.timers=[];
   IN.files.forEach(f=>{if(f.url){try{URL.revokeObjectURL(f.url);}catch(e){}}});
   IN.files=[];IN.topic="";IN.depth="auto";IN.res=null;IN.open=false;IN.view="";IN.plan=false;
@@ -10677,7 +10711,7 @@ function inClick(e){
   if(a==="upload"){$("in-f-up").click();return;}
   if(a==="photo"){$("in-f-cam").click();return;}
   if(a==="describe"){const t=$("in-ta");if(t){t.focus();try{t.scrollIntoView({block:"center",behavior:"smooth"});}catch(x){}}return;}
-  if(a==="depth"){IN.depth=b.dataset.d;document.querySelectorAll("#intake .in-dl [data-d]").forEach(x=>x.classList.toggle("on",x.dataset.d===IN.depth));return;}
+  if(a==="depth"){IN.depth=b.dataset.d;inDraftSave();document.querySelectorAll("#intake .in-dl [data-d]").forEach(x=>x.classList.toggle("on",x.dataset.d===IN.depth));return;}
   if(a==="rm"){const i=IN.files.findIndex(f=>f.id===b.dataset.id);if(i>=0){const f=IN.files[i];if(f.url){try{URL.revokeObjectURL(f.url);}catch(x){}}IN.files.splice(i,1);inRenderFiles();}return;}
   if(a==="build")return inBuild();
   if(a==="cancel"){IN.gen++;IN.timers.forEach(clearTimeout);IN.timers=[];IN.view="choose";inRenderChoose();return;}
@@ -11095,6 +11129,15 @@ async function welcomeBack(){
     const nm=me?", "+me:"";
     let txt,card;
     const info=resumeInfo();
+    if(pendRestore&&!(info&&!info.started)){
+      const pq=pendRestore;pendRestore="";
+      const t2="Welcome back"+nm+"! The page closed before I could answer your last question: "+shortT(pq,90)+". Want me to answer it now?";
+      showResumeCard({hi:"Welcome back"+nm+"!",sub:(info?info.l.title:(course||"Your lesson"))+awayTxt(),done:info?info.doneO.map(x=>shortT(x.text,90)):[],now:shortT(pq,140),nowLabel:"Your question wasn't answered yet",btns:[["▶ Answer it now",pq],["✋ I have a question","focus"]]});
+      logAdd("tutor",t2);
+      try{const plan={steps:[{say:t2,commands:[]}]};lastPlan=plan;await FONT_READY;await playTurn(plan,runTurn(plan));}catch(e){try{await say(t2);}catch(_){}}
+      return;
+    }
+    if(info&&!info.started)pendRestore="";
     if(info){
       if(!info.started){lessonLink.fresh=true;return greetOrStart();}
       const l=info.l,tot=(info.p.lessons||[]).length,head=(isSolo(info.p.id)?"":"Lesson "+l.n+(tot?" of "+tot:"")+" · ")+l.title+awayTxt();
@@ -11172,7 +11215,7 @@ async function startPlanLesson(){if(prepNeeded())return openIntake("plan");retur
 async function startPlanLessonNow(){saveLessonState({outlined:false,checking:null,checkQ:"",taughtN:{}});const c=await lessonCtx();if(!c)return greet();$("q").value="Start lesson: "+c.les.title;await ask();}
 
 function switchToCourse(c){
-  if(!c||!api||!boardId)return false;
+  if(!c||!api||!boardId||!sceneReady)return false;
   const cur=boardCourse(boardId);
   if(cur===c){course=c;return false;}
   const empty=!live().some(e=>!e.isDeleted&&!isPage(e));
@@ -11184,7 +11227,7 @@ function switchToCourse(c){
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
   if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,orNew:!!d.orNew,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};lastNavReq=Object.assign({},pendingNav);applyNav(false);}
-  else if(d.presetSubject){if(api&&boardId)switchToCourse(d.presetSubject);else course=d.presetSubject;}});
+  else if(d.presetSubject){if(sceneReady)switchToCourse(d.presetSubject);else wantCourse=d.presetSubject;}});
 // Fit to the height that is really visible (browser toolbars can make innerHeight too tall when not fullscreen).
 (function(){function fit(){const c=[innerHeight,document.documentElement.clientHeight];
     try{c.push(parent.innerHeight,parent.visualViewport&&parent.visualViewport.height);}catch(e){}
@@ -13727,7 +13770,7 @@ let autoNext=false,viaAuto=false;
 async function ask(){
   const ep=epoch;
   const q=$("q").value.trim();if(!q||busy||!api)return;
-  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);
+  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;pendQ=q.slice(0,2000);$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}
   try{
     const hist=((mem&&mem.log.length)?mem.log.slice(-10):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
     await FONT_READY;const lc=await lessonCtx();if(ep!==epoch)return;
@@ -13740,7 +13783,7 @@ async function ask(){
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));memFallback(plan);}catch(e){console.warn("memory",e);}
-    try{saveNow();}catch(e){}   // keep what was just taught right away: a refresh in the middle of this turn must not lose it
+    pendQ="";try{saveNow();}catch(e){}   // keep what was just taught right away: a refresh in the middle of this turn must not lose it
     if(lessonLink){const st={};
       if(plan.subtopics&&typeof plan.subtopics==="object"){const hasBp=!!(planLesson(lessonLink.planId,lessonLink.lessonId)||{lesson:{}}).lesson.blueprint;if(!hasBp)st.subtopics=plan.subtopics;st.outlined=true;}
       if(typeof plan.taughtUpTo==="number"&&plan.checking){const tn=Object.assign({},(planLesson(lessonLink.planId,lessonLink.lessonId)||{lesson:{}}).lesson.taughtN||{});tn[plan.checking]=plan.taughtUpTo;st.taughtN=tn;}
@@ -13753,7 +13796,7 @@ async function ask(){
     if(ep!==epoch)return;
     saveNow();
     if(plan.advance&&lessonLink&&!viaAuto)autoNext=true;
-  }catch(e){if(ep!==epoch)return;console.error("tutor error",e);logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
+  }catch(e){if(ep!==epoch)return;console.error("tutor error",e);pendQ="";logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   if(ep!==epoch)return;
   busy=false;$("send").disabled=false;stat("idle");
   if(pendingPick){autoNext=false;try{runPendingPick();}catch(e){console.warn("pending quiz tap",e);}return;}
@@ -13779,7 +13822,7 @@ async function greet(){
     const plan={steps:[{say:txt,commands:empty?[{op:"add_title",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!"},{op:"add_text",id:"topic",text:String(course||"What shall we learn today?").slice(0,60),size:30}]:[]}]};
     lastPlan=plan;await FONT_READY;await playTurn(plan,runTurn(plan));}catch(e){console.warn("greet failed",e);await say(txt);}setTimeout(()=>{$("log").style.display="none";},6000);
 }
-$("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
+$("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};$("q").addEventListener("input",()=>{try{schedule();}catch(e){}});
 
 /* Scenes that did not fit in localStorage live in IndexedDB ("chalkline_overflow"); keep a synchronous copy so boards from other devices still open. */
 const OVC={};
@@ -13862,17 +13905,35 @@ let syncT=0;
 function cloudSoon(now){try{if(now){clearTimeout(syncT);syncT=0;parent.postMessage({syncSoon:true},"*");return;}if(!syncT)syncT=setTimeout(()=>{syncT=0;try{parent.postMessage({syncSoon:true},"*");}catch(e){}},5000);}catch(e){}}
 function rememberBoard(){try{localStorage.setItem("chalkline:wb:last:"+sub,boardId);}catch(e){}}
 function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);return(r.course!=null&&r.course!==""?r.course:x.course)||"";}
-function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
+// "edited" moves only when the lesson itself changes (not each time it is just opened)
+const lessonSig=r=>JSON.stringify([(r.elements||[]).filter(e=>!e.isDeleted).map(e=>[e.id,Math.round(e.x),Math.round(e.y),e.text||""]),(r.turns||[]).map(t=>t.t),(r.mem&&r.mem.n)||0,r.course||"",(r.lesson&&r.lesson.lessonId)||""]);
+let sceneReady=false,wantCourse="";
+// a lesson from a study plan always belongs to that plan's course; otherwise the board's own saved course
+function fixCourse(fallback){let p="";try{const pl=lessonLink&&!isSolo(lessonLink.planId)&&readPlan(lessonLink.planId);p=(pl&&pl.subject)||"";}catch(e){}
+  course=p||boardCourse(boardId)||fallback||"";
+  if(p){const bx=idx(),x=bx.find(b=>b.id===boardId);if(x&&x.course!==p){x.course=p;lset(K("index"),JSON.stringify(bx));}}}
+// The canvas hands over its controls before the saved lesson is on it. Wait, or it looks empty and is greeted as new.
+function whenLoaded(r,fn){const want=normalizeBoard(r.elements).filter(e=>!e.isDeleted).length;let n=0;
+  const t=()=>{let ok=false;try{ok=!api.getAppState().isLoading&&(!want||live().length>0);}catch(e){}
+    if(!ok&&++n<100)return setTimeout(t,60);
+    if(want&&!live().length)api.updateScene({elements:normalizeBoard(r.elements)});
+    sceneReady=true;fn();};
+  setTimeout(t,60);}
+/* ===== RESUME: remember the view, an unanswered question, unsent typing and exercise mode, so a refresh continues where the student was ===== */
+function camSnap(){try{if(vpWant)return vpWant;if(!api)return undefined;const c=camOf(api.getAppState());if(!c||!isFinite(c.x)||!isFinite(c.y)||!isFinite(c.z)||!(c.z>0))return undefined;return{x:Math.round(c.x),y:Math.round(c.y),z:+c.z.toFixed(3)};}catch(e){return undefined;}}
+function restoreExtra(r){pendRestore=(r&&typeof r.pend==="string")?r.pend.slice(0,2000):"";exState=(r&&r.ex)?EXERCISE_STATE:"";vpWant=(r&&r.vp&&isFinite(r.vp.x)&&isFinite(r.vp.y)&&r.vp.z>0)?r.vp:null;try{$("q").value=(r&&typeof r.draft==="string")?r.draft.slice(0,2000):"";}catch(e){}}
+function applyVp(retry){const v=vpWant;if(!v||!api)return false;const bid=boardId,go=()=>{try{if(boardId===bid&&api&&!busy)camTo(v,0);}catch(e){}};go();if(retry)[150,450,900].forEach(ms=>setTimeout(go,ms));vpWant=null;return true;}
+function saveNow(){if(!api||!boardId||!sceneReady)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,tlog:LOG.length?LOG.slice(-200):undefined,opened:(lastSaved=Date.now()),course,lesson:lessonLink&&!isSolo(lessonLink.planId)?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,solo:lessonLink&&isSolo(lessonLink.planId)&&soloPlan?soloPlan:undefined,mem:(mem&&mem.n?mem:undefined)}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
+  const next=({elements:els,fileIds:ids,turns,tlog:LOG.length?LOG.slice(-200):undefined,opened:(lastSaved=Date.now()),course,lesson:lessonLink&&!isSolo(lessonLink.planId)?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,solo:lessonLink&&isSolo(lessonLink.planId)&&soloPlan?soloPlan:undefined,mem:(mem&&mem.n?mem:undefined),vp:camSnap(),pend:pendQ||undefined,ex:exState?1:undefined,draft:(function(){try{const v=$("q").value;return v&&v.trim()?v.slice(0,2000):undefined;}catch(e){return undefined;}})()});const prev=rec(boardId);next.edited=lessonSig(prev)===lessonSig(next)?prev.edited:next.opened;lset(K(boardId),JSON.stringify(next));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
 function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getItem(k)||"[]");v.push({at:Date.now(),elements:live().filter(e=>!e.isDeleted)});localStorage.setItem(k,JSON.stringify(v.slice(-3)));}catch(e){}}
 function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(lget(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
 function applyNav(initial){
-  const n=pendingNav;if(!n||!api||!boardId)return false;pendingNav=null;
+  const n=pendingNav;if(!n||!api||!boardId||!sceneReady)return false;pendingNav=null;
   if(n.orNew&&n.openBoard&&!n.newLesson&&!idx().some(x=>x.id===n.openBoard)){n.newLesson=true;n.openBoard=null;}   // saved board really is gone: start a fresh one
   if(n.newLesson&&n.preMade){return"new";}
   if(n.newLesson){const bx=idx(),id=uid(),pl=n.planId&&n.lessonId?planLesson(n.planId,n.lessonId):null;
@@ -13880,11 +13941,11 @@ function applyNav(initial){
     openBoard(id,n.course||"");
     if(pl){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:true};lessonSrc=null;saveNow();linkBoardToLesson(id);}
     if(!initial)setTimeout(()=>greetOrStart(true),500);return"new";}
-  if(n.openBoard&&idx().some(x=>x.id===n.openBoard)){if(n.openBoard!==boardId)openBoard(n.openBoard,n.course||"");else if(n.course)course=n.course;
+  if(n.openBoard&&idx().some(x=>x.id===n.openBoard)){if(n.openBoard!==boardId)openBoard(n.openBoard,n.course||"");else if(n.course&&!course)course=n.course;
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}hideResume();if(!initial)setTimeout(welcomeBack,700);return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];logRestore(r);mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;loadSolo(r);lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];logRestore(r);mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;loadSolo(r);lessonSrc=null;fixCourse(crs);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();restoreExtra(r);if(!applyVp(true))goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -14247,14 +14308,14 @@ function mount(){
     b.push({id:nid,name:pl0?("L"+pl0.lesson.n+" · "+pl0.lesson.title).slice(0,60):"Lesson "+(b.length+1),course:pendingNav.course||""});lset(K("index"),JSON.stringify(b));
     boardId=nid;madeNew={pl:!!pl0,planId:pendingNav.planId,lessonId:pendingNav.lessonId,course:pendingNav.course||""};pendingNav.preMade=nid;
   }else if(pendingNav&&pendingNav.openBoard&&b.some(x=>x.id===pendingNav.openBoard)){boardId=pendingNav.openBoard;}
-  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];logRestore(r);mem=loadMem(r);rememberBoard();
+  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];logRestore(r);mem=loadMem(r);rememberBoard();restoreExtra(r);
   if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
   loadSolo(r);
-  if(madeNew){lessonLink=null;soloPlan=null;turns=[];LOG.length=0;logRender();mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
-  if(!course&&r.course)course=r.course;
+  if(madeNew){lessonLink=null;soloPlan=null;turns=[];LOG.length=0;logRender();mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||wantCourse;}
+  else fixCourse(pendingNav&&pendingNav.course);
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new")setTimeout(()=>greetOrStart(true),1400);else if(!nv&&!had&&!sw)setTimeout(greetOrStart,1400);else if(nv==="open"||(had&&((lessonLink&&!lessonLink.fresh)||(!lessonLink&&((mem&&mem.n>0)||turns.length)))))setTimeout(welcomeBack,1400);
-      if(nv){const bid=boardId;[250,700].forEach(ms=>setTimeout(()=>{try{if(!api||boardId!==bid)return;const want=normalizeBoard(rec(bid).elements),cnt=l=>l.filter(e=>!e.isDeleted&&!isPage(e)).length;if(cnt(live())!==cnt(want))api.updateScene({elements:want});}catch(e){}},ms));}}},
+    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);whenLoaded(r,()=>{const nv=applyNav(true);if(nv!=="new")applyVp(true);let sw=false;if(!nv&&wantCourse)sw=switchToCourse(wantCourse);if(nv==="new")saveNow();if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e))||turns.length>0||!!(mem&&mem.n>0);if(nv==="new")setTimeout(()=>greetOrStart(true),1400);else if(!nv&&!had&&!sw&&!pendRestore)setTimeout(lessonLink&&!lessonLink.fresh?welcomeBack:greetOrStart,1400);else if(nv==="open"||pendRestore||(had&&((lessonLink&&!lessonLink.fresh)||(!lessonLink&&((mem&&mem.n>0)||turns.length)))))setTimeout(welcomeBack,1400);
+      if(nv){const bid=boardId;[250,700].forEach(ms=>setTimeout(()=>{try{if(!api||boardId!==bid)return;const want=normalizeBoard(rec(bid).elements),cnt=l=>l.filter(e=>!e.isDeleted&&!isPage(e)).length;if(cnt(live())!==cnt(want))api.updateScene({elements:want});}catch(e){}},ms));}}});},
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
 }
