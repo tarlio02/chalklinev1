@@ -10448,9 +10448,19 @@ const PK=(t,id)=>"chalkline:"+t+":"+sub+":"+id;
 function ovGet(k){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>{try{const q=r.result.transaction("kv","readonly").objectStore("kv").get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>res(null);}catch(e){res(null);}};r.onerror=()=>res(null);}catch(e){res(null);}});}
 async function rdKey(k){const v=localStorage.getItem(k);return v!==null?v:await ovGet(k);}
 function readPlan(pid){if(isSolo(pid)){if(soloPlan&&soloPlan.id===pid)return soloPlan;try{const r=rec(pid.slice(5));return r.solo&&r.solo.id===pid?r.solo:null;}catch(e){return null;}}
-  try{return JSON.parse(localStorage.getItem(PK("plan",pid)));}catch(e){return null;}}
+  /* Big plans (a full catalog curriculum) live in IndexedDB, not localStorage: read both and keep the newer, or the lesson looks like it has no plan. */
+  const k=PK("plan",pid);let a=null,b=null;
+  try{a=JSON.parse(localStorage.getItem(k));}catch(e){}
+  try{if(OVC[k]!==undefined)b=JSON.parse(OVC[k]);}catch(e){}
+  if(a&&b)return(b.updatedAt||0)>(a.updatedAt||0)?b:a;
+  return a||b||null;}
 function writePlan(p){if(isSolo(p.id)){p.updatedAt=Date.now();if(soloPlan&&soloPlan.id===p.id)soloPlan=p;try{schedule();}catch(e){}return;}
-  try{p.updatedAt=Date.now();localStorage.setItem(PK("plan",p.id),JSON.stringify(p));parent.postMessage({syncSoon:true},"*");}catch(e){console.warn("plan save failed",e);}}
+  p.updatedAt=Date.now();const k=PK("plan",p.id);let json;
+  try{json=JSON.stringify(p);}catch(e){console.warn("plan save failed",e);return;}
+  let ls=json.length<=200000;
+  if(ls){try{localStorage.setItem(k,json);delete OVC[k];}catch(e){ls=false;}}
+  if(!ls){OVC[k]=json;try{localStorage.removeItem(k);}catch(e){}ovPut(k,json);}   // same rule as window.storage: big plans go to IndexedDB
+  try{parent.postMessage({syncSoon:true},"*");}catch(e){}}
 function planLesson(planId,lessonId){const p=readPlan(planId);if(!p)return null;const l=(p.lessons||[]).find(x=>x.id===lessonId);return l?{plan:p,lesson:l}:null;}
 function linkBoardToLesson(id){if(!lessonLink)return;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return;o.lesson.boardId=id;if(o.lesson.status==="todo")o.lesson.status="doing";writePlan(o.plan);}
 function markCovered(ids){
@@ -13751,8 +13761,8 @@ $("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};
 /* Scenes that did not fit in localStorage live in IndexedDB ("chalkline_overflow"); keep a synchronous copy so boards from other devices still open. */
 const OVC={};
 function ovOpen(){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>res(r.result);r.onerror=()=>res(null);}catch(e){res(null);}});}
-async function hydrateScenes(){const d=await ovOpen();if(!d)return;const pre="chalkline:scene:"+sub+":";
-  await new Promise(res=>{try{const q=d.transaction("kv","readonly").objectStore("kv").openCursor();q.onsuccess=()=>{const c=q.result;if(!c){res();return;}if(typeof c.key==="string"&&c.key.indexOf(pre)===0)OVC[c.key]=c.value;c.continue();};q.onerror=()=>res();}catch(e){res();}});}
+async function hydrateScenes(){const d=await ovOpen();if(!d)return;const pre="chalkline:scene:"+sub+":",pre2="chalkline:plan:"+sub+":";
+  await new Promise(res=>{try{const q=d.transaction("kv","readonly").objectStore("kv").openCursor();q.onsuccess=()=>{const c=q.result;if(!c){res();return;}if(typeof c.key==="string"&&(c.key.indexOf(pre)===0||c.key.indexOf(pre2)===0))OVC[c.key]=c.value;c.continue();};q.onerror=()=>res();}catch(e){res();}});}
 function ovPut(k,v){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readwrite").objectStore("kv").put(v,k);}catch(e){}});}
 const FRESH=new Set();   // keys that did not fit in localStorage during this visit
 const stamp=v=>{try{const o=JSON.parse(v);return(o&&o.opened)||0;}catch(e){return 0;}};
