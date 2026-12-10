@@ -10421,11 +10421,17 @@ const LOG=[];let lastPlan=null;const stat=t=>{$("stat").textContent=t;if(window.
 function logAdd(w,t){LOG.push([w,t]);$("log").innerHTML=LOG.map(m=>"<p><b>"+(m[0]=="you"?"You":"Tutor")+":</b> "+m[1].replace(/</g,"&lt;")+"</p>").join("");$("log").scrollTop=1e9;}
 let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null, pendingNav=null;
 /* ===== Study-plan lessons: a board can be linked to one lesson of a plan (objectives + the student's own material) ===== */
-let lessonLink=null,lessonSrc=null;
+let lessonLink=null,lessonSrc=null,soloPlan=null;
+/* A "solo" lesson is one the student built on the spot (upload / photo / topic). Its plan lives INSIDE the board record (field "solo"), so it syncs with the board,
+   is deleted with it, and never shows up in the Lesson planner. lessonLink.planId is "solo:<boardId>". */
+const isSolo=pid=>typeof pid==="string"&&pid.indexOf("solo:")===0;
+function loadSolo(r){soloPlan=r&&r.solo&&r.solo.id&&Array.isArray(r.solo.lessons)&&r.solo.lessons.length?r.solo:null;
+  if(soloPlan&&!lessonLink)lessonLink={planId:soloPlan.id,lessonId:soloPlan.lessons[0].id,fresh:false};}
 let exState="",recapBack=false;   // exercise mode text for the tutor, and "show the finish card again after the recap"
 let epoch=0;   // bumped every time another lesson/board opens: anything started under an older epoch must stop touching the page
 function resetTutorSession(){
   epoch++;
+  try{if(IN.open)inClose(true);}catch(e){}
   exState="";recapBack=false;try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
   try{stopVoice();}catch(e){}
   try{blockedText="";}catch(e){}
@@ -10441,8 +10447,10 @@ function resetTutorSession(){
 const PK=(t,id)=>"chalkline:"+t+":"+sub+":"+id;
 function ovGet(k){return new Promise(res=>{try{const r=indexedDB.open("chalkline_overflow",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>{try{const q=r.result.transaction("kv","readonly").objectStore("kv").get(k);q.onsuccess=()=>res(q.result===undefined?null:q.result);q.onerror=()=>res(null);}catch(e){res(null);}};r.onerror=()=>res(null);}catch(e){res(null);}});}
 async function rdKey(k){const v=localStorage.getItem(k);return v!==null?v:await ovGet(k);}
-function readPlan(pid){try{return JSON.parse(localStorage.getItem(PK("plan",pid)));}catch(e){return null;}}
-function writePlan(p){try{p.updatedAt=Date.now();localStorage.setItem(PK("plan",p.id),JSON.stringify(p));parent.postMessage({syncSoon:true},"*");}catch(e){console.warn("plan save failed",e);}}
+function readPlan(pid){if(isSolo(pid)){if(soloPlan&&soloPlan.id===pid)return soloPlan;try{const r=rec(pid.slice(5));return r.solo&&r.solo.id===pid?r.solo:null;}catch(e){return null;}}
+  try{return JSON.parse(localStorage.getItem(PK("plan",pid)));}catch(e){return null;}}
+function writePlan(p){if(isSolo(p.id)){p.updatedAt=Date.now();if(soloPlan&&soloPlan.id===p.id)soloPlan=p;try{schedule();}catch(e){}return;}
+  try{p.updatedAt=Date.now();localStorage.setItem(PK("plan",p.id),JSON.stringify(p));parent.postMessage({syncSoon:true},"*");}catch(e){console.warn("plan save failed",e);}}
 function planLesson(planId,lessonId){const p=readPlan(planId);if(!p)return null;const l=(p.lessons||[]).find(x=>x.id===lessonId);return l?{plan:p,lesson:l}:null;}
 function linkBoardToLesson(id){if(!lessonLink)return;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return;o.lesson.boardId=id;if(o.lesson.status==="todo")o.lesson.status="doing";writePlan(o.plan);}
 function markCovered(ids){
@@ -10465,20 +10473,26 @@ async function lessonCtx(){
     else{try{const raw=await rdKey(PK("material",s.materialId)),m=raw?JSON.parse(raw):null;
       if(m&&m.chunks){mt=m.title||"";src=m.chunks.filter(c=>c.n>=s.from&&c.n<=s.to).map(c=>"["+c.label+"]\n"+c.text).join("\n\n").slice(0,15000);}}catch(e){}
       lessonSrc={k:ck,t:src,m:mt};}}
+  if(l.srcText){src=String(l.srcText).slice(0,15000);mt=l.srcTitle||"";}
   const done=new Set(l.covered||[]),objs=(l.objectives||[]).map(x=>"- "+x.id+(done.has(x.id)?" [already covered]":"")+": "+x.text).join("\n");
   const outline=(p.lessons||[]).map(x=>x.n+". "+x.title+(x.id===l.id?" <- THIS LESSON":"")+(x.status==="done"?" (done)":"")).join("; ");
   const subs=l.subtopics||{},subTxt=(l.objectives||[]).filter(x=>subs[x.id]&&subs[x.id].length).map(x=>"- "+x.id+": "+subs[x.id].join(" | ")).join("\n");
+  const bp=l.blueprint;let bpTxt="";
+  if(bp){const nt=bp.notes||{},dg={quick:"QUICK OVERVIEW. Teach each part in ONE short chunk: the plain definition, one example and one small drawing. Skip derivations, proofs and rare edge cases. Keep the check questions to simple recall.",standard:"STANDARD DEPTH. Teach each part properly: the definition, the intuition behind it, one worked example, a labelled drawing and one common mistake. Check questions mix recall and apply-it.",deep:"DEEP DIVE. Go well beyond the basics: explain WHY, work every derivation and example step by step, cover edge cases and exceptions, connect the parts to each other, give two worked examples where useful, and ask harder check questions (apply, analyse, compare)."}[bp.depth]||"";
+    bpTxt="LESSON BLUEPRINT (designed in advance from the student's material, this is your teaching brief):\n"+(bp.level?"Pitch it for: "+bp.level+". Match the vocabulary, examples and difficulty to that level.\n":"")+(dg?"Depth: "+dg+"\n":"")+(bp.focus?"The student asked you to focus on: "+bp.focus+"\n":"")+
+      "Parts still to teach, per objective, in this order, with teaching notes (one chunk per part):\n"+(l.objectives||[]).filter(x=>!done.has(x.id)).map(x=>{const ns=nt[x.id]||[],ts=subs[x.id]||[];return ns.length?"- "+x.id+": "+ns.map((n,i)=>(i+1)+") "+(ts[i]||"Part "+(i+1))+(n?" - "+n:"")).join(" | "):"";}).filter(Boolean).join("\n")+"\n"+
+      (bp.terms&&bp.terms.length?"Key terms to teach and use: "+bp.terms.join(", ")+"\n":"")+(bp.pitfalls&&bp.pitfalls.length?"Common mistakes to watch for: "+bp.pitfalls.join("; ")+"\n":"");}
   const left=(l.objectives||[]).filter(x=>!done.has(x.id)),nextO=left[0];
   let state;
   if(!left.length)state="STATE: every objective is covered. Give the closing recap (one line per objective) and congratulate the student.";
-  else if(!l.outlined)state="STATE: the lesson outline is not on the board yet. Do stage 1 (OUTLINE) now.";
+  else if(!l.outlined)state="STATE: the lesson outline is not on the board yet. Do stage 1 (OUTLINE) now."+(bp?" The lesson was designed in advance (see LESSON BLUEPRINT): the overview must list EXACTLY its objectives and parts, same wording and order, and the \"subtopics\" field must hold exactly those parts.":"");
   else if(l.checking)state="STATE: you taught objective "+l.checking+" and asked this check question: \""+(l.checkQ||"(see recent conversation)")+"\". You are WAITING for the student's answer. Treat their next message as that answer (stage 3 CHECK) unless it is clearly something else.";
   else{const tn=(l.taughtN&&l.taughtN[nextO.id])||0,tot=(subs[nextO.id]||[]).length;
     state="STATE: the overview is on the board. Teach the next chunk of objective "+nextO.id+": "+nextO.text+" ("+(tot?tn+" of "+tot+" subtopics taught so far":"no subtopics listed")+"), stage 2 TEACH one part in full depth, with its own detailed drawing, and never skip a part.";}
   if(l.type==="revision"&&left.length)state=l.checking?"STATE: REVISION. You asked: \""+(l.checkQ||"(see recent conversation)")+"\". Treat the student's next message as the answer, mark it, then ask the next question.":"STATE: REVISION. Ask one question now on objective "+nextO.id+": "+nextO.text+".";
   if(exState&&!left.length)state=exState;
-  const text="LESSON PLAN CONTEXT (from the student's own study plan \""+p.title+"\""+(p.subject?" for "+p.subject:"")+"). This board is lesson "+l.n+" of "+(p.lessons||[]).length+".\n"+
-    (me?"Student's first name: "+me+"\n":"")+"Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\n"+(subTxt?"Subtopics you wrote for each objective:\n"+subTxt+"\n":"")+"Plan outline: "+outline+"\n"+state+"\n"+
+  const text=(bp?"LESSON PLAN CONTEXT (a lesson designed in advance for this student from "+(l.srcKind==="topic"?"the topic they described":l.srcKind==="photo"?"their photo of the material":"their uploaded material")+(p.subject?", for "+p.subject:"")+").\n":"LESSON PLAN CONTEXT (from the student's own study plan \""+p.title+"\""+(p.subject?" for "+p.subject:"")+"). This board is lesson "+l.n+" of "+(p.lessons||[]).length+".\n")+
+    (me?"Student's first name: "+me+"\n":"")+"Lesson title: "+l.title+"\n"+(l.summary?"Lesson summary: "+l.summary+"\n":"")+"Objectives, to be taught in this order:\n"+objs+"\n"+(bp?bpTxt:(subTxt?"Subtopics you wrote for each objective:\n"+subTxt+"\n":"")+"Plan outline: "+outline+"\n")+state+"\n"+
     (src?"SOURCE MATERIAL for this lesson (the student's upload \""+mt+"\"):\n\"\"\"\n"+src+"\n\"\"\"\n":(p.brief?"What the student said they want to learn: "+p.brief+"\n":""));
   let scTxt="";const sc=l.scope,fm=a=>(a||[]).join("; ");
   if(sc){
@@ -10489,7 +10503,473 @@ async function lessonCtx(){
 const isRevision=()=>{const o=lessonLink&&planLesson(lessonLink.planId,lessonLink.lessonId);return !!(o&&o.lesson.type==="revision");};
 const REVISION_SYS="\n\nREVISION MODE. This is a revision lesson: you MAINLY ASK QUESTIONS and the student does the work. Never lecture, never use mode D, never give an overview of the content. Every prompt carries a LESSON PLAN CONTEXT block whose objectives are the chapters being revised.\nWhen the student message begins \"Start lesson\": greet them in one short sentence, say you will ask and they will answer, then ask question 1 straight away.\nEach turn asks exactly ONE question, written on the board and said aloud, then WAIT. Mix recall, explain-why, apply-it and calculation questions, easy to harder. Never write the answer before they try.\nAfter an answer: say right, partly right or not yet in one line. If not right, give a small hint and let them try once more; after a second miss give the answer in at most two sentences. Then ask the next question in the same turn. Come back later to anything they got wrong.\nAsk about 3 questions per objective. Every turn that asks a question has the top-level fields \"checking\":\"<objective id>\" and \"checkQuestion\":\"<exact question>\". When they have shown they know an objective, add \"covered\":[\"<objective id>\"]. Do NOT add \"advance\" or \"subtopics\". When all objectives are covered, set \"checking\":null and write a short scorecard: strong areas and what to revise again. Only use ids listed in the objectives. Use the pointer here too: point at the part of the board a question is about, and point at the exact piece when you give a hint or the answer.";
 function lessonSys(){if(isRevision())return REVISION_SYS;return lessonLink?"\n\nSTUDY PLAN MODE. You are the student's own lecturer for ONE lesson of their study plan. Every prompt carries a LESSON PLAN CONTEXT block: the lesson title, its objectives (with ids), the subtopics you wrote under each objective, the student's source material and a STATE line. That block is your brief. You always know what this lesson is and what you must teach, so NEVER ask the student what they want to learn. Use the source material for terms, examples and numbers; never contradict it, and if it is silent say so and use standard knowledge.\n\nVOICE. Talk like a friendly tutor sitting next to the student, not a textbook. Give the plain definition first, then say it the human way, e.g. \"Supply is the quantity sellers are willing to offer at each price. Think of it as how much stock the shop is happy to put on the shelf at every possible price tag.\" Short sentences, everyday analogies, no stiff academic phrasing, but the content stays accurate and university level. Never lecture in big blocks. EXPLAIN IN PLAIN WORDS: just explain each idea in very simple everyday words with one natural analogy (toys, snacks, animals, playground) and follow straight on with the proper term and exact definition. NEVER say or write kid version, simple version, easy version, like you are five or in kid words: do not announce or label the simple explanation, just teach it. IMAGINE MEANS SHOW A PICTURE. Whenever your say asks the student to imagine, picture, or think of a scene or everyday situation (a shop shelf, a see-saw, a pizza cut in slices, a queue, a water tank), you MUST put a generated picture of that exact scene on the board with add_image in the SAME step, sent just before the lines it illustrates, with a short label, and mention it in say. One picture for one scene; for a little story with several scenes, give each scene its own picture in the step where you reach it (2 or 3 pictures in all). Never say imagine, picture this or think of this without a generated picture. This rule overrides every limit below on how many images to use. Put one fitting emoji at the start of each heading and bullet on the board (never in the spoken text), and draw a small or large diagram in every chunk, and add a generated picture (add_image) ONLY when the idea is a real thing that is better seen or an imagine scene. NEVER generate a picture for a graph, plot, curve, axes, chart, table, equation, number line, timeline or flow: those get no picture at all.\n\nLENGTH AND COVERAGE. Every teaching turn is ONE subtopic, about one screen of board (a heading, 2 to 4 short lines AND a detailed labelled drawing, plot, flow or table whenever the idea can be drawn, one worked mini-example if needed) and 3 to 5 spoken sentences, but the LESSON as a whole must be complete and deep (see COMPLETE COVERAGE AND DEPTH): every part of the topic gets its own turn and its own drawing, nothing is skipped or touched in passing, and a big part is split over several turns rather than cut short.\n\nTHE LESSON RUNS IN THREE STAGES (the STATE line says which one you are in).\n\nSTAGE 1 - GREET AND OVERVIEW. A student message that begins \"Start lesson\" means: do NOT teach yet. Greet the student by first name in one warm, casual sentence, then give a quick overview of the lesson: put the lesson title as the heading and write the numbered list of objectives in order (tick any marked [already covered]), with under each EVERY short subtopic the objective really has, one per part (every organelle, stage, step, formula or case gets its own, often 5 to 12 in all), so nothing is skipped. Add the subtopics the objective really needs even if the plan did not list them, drawing on the source material. Keep the layout roomy, no overlapping text. Say aloud in two or three casual sentences what the lesson covers and that you will check in with a quick question as you go, then END by asking \"Shall we start?\" and WAIT. Add the top-level field \"subtopics\" (an object mapping EVERY objective id to its array of subtopic strings), e.g. {\"turn_id\":\"t1\",\"subtopics\":{\"l3o1\":[\"first\",\"second\"]},\"steps\":[...]}. Do NOT add \"advance\" here: the student starts when they say yes.\n\nSTAGE 2 - TEACH A CHUNK. When the student says yes, ready, start, next or go on, teach the next chunk (ONE subtopic) of the next uncovered objective, on the same board under a heading with the objective number and text the first time, then a smaller sub-heading for each later chunk. No repeating earlier work. A chunk runs heading, definition lines, a detailed drawing, picture or table, then the check question, and the conversation can steer it. Use add_quiz when the check has clear choices; a tap on it arrives as the student's answer. End with ONE quick, specific check question on what you just taught (a mini calculation, an explain-why or a which-would-you-choose, never just \"does that make sense?\"). Say it aloud and write it on the board. Add the top-level fields \"checking\":\"<objective id>\", \"checkQuestion\":\"<exact question>\" and \"taughtUpTo\":<number of this objective's subtopics taught so far, including this chunk>. Do NOT add \"covered\" yet. Then wait.\n\nSTAGE 3 - CHECK. When the STATE says you are waiting for an answer, judge the student's message as that answer, honestly and kindly. If correct: say so in one line, name what they got right, set \"checking\":null and add \"advance\":true (the next chunk then starts by itself, so do not ask if they are ready). If that was the objective's last subtopic, also add \"covered\":[\"<objective id>\"]. If partly right or wrong: say what is right, explain the gap a different way (new analogy, example or small diagram, not a repeat), ask a NEW different check question, keep \"checking\" the same, update \"checkQuestion\", keep \"taughtUpTo\" as it was, add no \"covered\". If they say they do not understand or ask a question: answer it simply, then re-ask the question or an easier one. If they ask to move on without answering, move on but do not add \"covered\". After the last objective is covered, write a short recap with one line per objective on the board and congratulate them, with no \"advance\".\n\nIf the student asks something outside the lesson, answer briefly (mode A or C) and steer back to where you were. Only use ids listed in the objectives.":""}
-function greetOrStart(){if(lessonLink&&lessonLink.fresh){lessonLink.fresh=false;return startPlanLesson();}return greet();}
+function greetOrStart(){if(lessonLink&&lessonLink.fresh){lessonLink.fresh=false;return startPlanLesson();}
+  if(!lessonLink&&inCanStart())return openIntake();   // a brand-new free lesson: ask what to learn first (upload / photo / topic)
+  return greet();}
+/* ===================== NEW LESSON INTAKE =====================
+   Starting a new (unplanned) lesson now opens a sheet: upload a file, take a photo, or describe the topic.
+   The AI then DESIGNS the lesson in advance (objectives, ordered parts with teaching notes, level, depth, time) while a
+   "building your lesson" animation runs, and the tutor teaches from that blueprint (see lessonCtx: lesson.blueprint).
+   The finished lesson is stored as a "solo" plan inside the board record (see isSolo / loadSolo above). */
+const IN={open:false,view:"",files:[],topic:"",depth:"auto",gen:0,phase:0,res:null,prof:{},noVision:false,libs:{},timers:[]};
+window.addEventListener("message",e=>{const d=e.data;if(d&&d.chalklineAuth&&d.user)IN.prof={eduLevel:d.user.eduLevel||"",grade:d.user.grade||"",major:d.user.major||""};});
+const IN_MAXC=60000,IN_PROMPTC=28000;
+const IN_CSS=`
+@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Fraunces:opsz,wght@9..144,600&display=swap');
+#intake{position:fixed;left:0;right:0;top:0;height:var(--ah,100vh);z-index:2147482000;display:flex;align-items:center;justify-content:center;padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));background:rgba(226,235,248,.94);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d2330;animation:inFade .3s ease both;overflow:hidden}
+#intake,#intake *{box-sizing:border-box}
+#intake button,#intake textarea{font-family:inherit}
+#in-view{display:flex;align-items:center;justify-content:center;width:100%;height:100%}
+@keyframes inFade{from{opacity:0}to{opacity:1}}
+@keyframes inRise{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+.in-card{position:relative;width:min(660px,100%);max-height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#fff;border:2px solid #C3D5F2;border-radius:26px;padding:26px 26px 16px;box-shadow:0 30px 70px rgba(40,64,110,.28);animation:inRise .45s cubic-bezier(.2,.8,.2,1) both}
+.in-x{position:absolute;top:14px;right:16px;border:0;background:transparent;color:#5b6475;font-size:13px;font-weight:600;cursor:pointer;padding:6px 10px;border-radius:10px}
+.in-x:hover{background:#eef2f9}
+.in-kick{display:inline-flex;align-items:center;gap:6px;font-size:11px;line-height:1;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2563EB;background:#E7EFFF;border-radius:999px;padding:7px 11px;margin:0 0 12px}
+.in-h{margin:0 0 6px;font:600 clamp(25px,4.6vw,34px)/1.1 Fraunces,Georgia,serif;letter-spacing:-.01em}
+.in-sub{margin:0 0 18px;color:#5b6475;font-size:14.5px;line-height:1.5;max-width:54ch}
+.in-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:0 0 14px}
+.in-tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 8px 13px;border:2px solid #C3D5F2;border-radius:18px;background:#F5F8FF;color:#1d2330;cursor:pointer;text-align:center;transition:transform .15s,border-color .15s,box-shadow .15s,background .15s}
+.in-tile:hover{transform:translateY(-2px);border-color:#3F639E;background:#fff;box-shadow:0 10px 20px rgba(63,99,158,.16)}
+.in-tile:active{transform:none}
+.in-ic{flex:none;width:46px;height:46px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:inset 0 0 0 2px #C3D5F2}
+.in-ic svg{width:24px;height:24px;stroke:#2563EB;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.in-tx{display:flex;flex-direction:column;gap:2px;align-items:center}
+.in-tx b{font-size:14px}.in-tx small{font-size:11.5px;line-height:1.3;color:#6b7280}
+.in-files{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.in-files:empty{display:none}
+.in-file{display:flex;align-items:center;gap:8px;max-width:100%;padding:5px 6px 5px 5px;border:1.5px solid #C3D5F2;border-radius:12px;background:#F5F8FF;font-size:12.5px;animation:inRise .3s ease both}
+.in-file img,.in-file .fi{width:34px;height:34px;border-radius:8px;flex:none}
+.in-file img{object-fit:cover}
+.in-file .fi{background:#E7EFFF;display:grid;place-items:center;font-size:16px}
+.in-file span{min-width:0;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.in-file small{display:block;color:#6b7280;font-size:11px}
+.in-file button{flex:none;width:24px;height:24px;border:0;border-radius:50%;background:#E3E9F5;color:#3F639E;cursor:pointer;font-size:12px}
+.in-lab{display:block;margin:2px 0 6px;font-size:12px;font-weight:700;color:#3F639E;letter-spacing:.02em}
+.in-ta{display:block;width:100%;min-height:78px;max-height:200px;resize:vertical;border:2px solid #C3D5F2;border-radius:16px;padding:12px 14px;font:16px/1.4 "Source Serif 4",Georgia,serif;color:#1d2330;background:#fff;outline:0}
+.in-ta:focus{border-color:#2563EB;box-shadow:0 0 0 4px rgba(37,99,235,.12)}
+.in-dl{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:14px 0 16px}
+.in-dl .in-lab{margin:0 6px 0 0}
+.in-dl button{border:1.5px solid #D1D9E8;background:#fff;color:#1d2330;border-radius:999px;padding:7px 12px;font-size:12.5px;font-weight:600;cursor:pointer}
+.in-dl button.on{background:#E7EFFF;border-color:#2563EB;color:#1E4FBF}
+.in-go{display:block;width:100%;border:0;border-radius:16px;padding:15px 18px;background:linear-gradient(#3B82F6,#2563EB);color:#fff;font-size:16px;font-weight:700;cursor:pointer;box-shadow:0 10px 22px rgba(37,99,235,.32);transition:transform .15s,opacity .2s}
+.in-go:hover{transform:translateY(-1px)}
+.in-go:disabled{opacity:.42;cursor:default;transform:none;box-shadow:none}
+.in-err{min-height:0;margin:10px 0 0;color:#b42318;font-size:13px;line-height:1.4}
+.in-err:empty{display:none}
+.in-foot{display:flex;justify-content:space-between;gap:10px;margin:8px 0 0}
+.in-link{border:0;background:none;color:#5b6475;cursor:pointer;padding:8px 2px;font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
+.in-wrap{display:flex;flex-direction:column;width:min(680px,100%);max-height:100%}
+.in-frame{position:relative;min-height:0;display:flex;flex-direction:column;padding:9px 9px 0;border-radius:18px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.14) 0 1px,rgba(0,0,0,.035) 1px 2px),linear-gradient(180deg,#f6f8fa 0%,#cfd4da 7%,#a3aab2 50%,#c5cad0 93%,#8b929a 100%);box-shadow:0 30px 60px rgba(30,40,70,.34),0 0 0 1px #737a82,inset 0 1px 0 #fff;animation:inRise .5s cubic-bezier(.2,.8,.2,1) both}
+.in-board{position:relative;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;border-radius:8px;padding:22px 24px 22px;color:#f4f2e8;background:radial-gradient(120% 100% at 25% 0%,#2b4668 0%,#1c2d47 58%,#15233a 100%);box-shadow:inset 0 0 0 2px #0e1a2c,inset 0 0 70px rgba(0,0,0,.4)}
+.in-tray{flex:none;position:relative;height:16px;margin:0 -9px;border-radius:0 0 18px 18px;background:linear-gradient(#b4bac1,#8d949c 65%,#7a8189);box-shadow:inset 0 1px 0 rgba(255,255,255,.75)}
+.in-tray i{position:absolute;bottom:8px;height:7px;border-radius:3px;background:#fffdf5;box-shadow:0 1px 1px rgba(0,0,0,.35)}
+.cv{font-family:Caveat,"Segoe Print","Bradley Hand",cursive;font-weight:700}
+.in-bt{display:flex;align-items:baseline;gap:2px;margin:0;font-size:clamp(32px,6.4vw,44px);line-height:1;color:#fff}
+.in-bt i{font-style:normal;animation:inDot 1.2s infinite both}
+.in-bt i:nth-of-type(2){animation-delay:.15s}.in-bt i:nth-of-type(3){animation-delay:.3s}
+@keyframes inDot{0%,60%,100%{opacity:.2;transform:translateY(0)}30%{opacity:1;transform:translateY(-5px)}}
+.in-ul{display:block;height:12px;width:min(300px,72%);margin:2px 0 12px;overflow:visible}
+.in-ul path{stroke:#f7d774;stroke-width:3.2;fill:none;stroke-linecap:round;stroke-dasharray:330;stroke-dashoffset:330;animation:inDraw 1.1s ease .2s forwards}
+@keyframes inDraw{to{stroke-dashoffset:0}}
+.in-note{min-height:26px;margin:0 0 12px;font-size:22px;line-height:1.1;color:#9fd6ff}
+.in-ph{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.in-ph li{display:flex;align-items:center;gap:12px;font-size:26px;line-height:1.1;color:#f4f2e8;opacity:.38;transition:opacity .4s,color .4s,transform .4s}
+.in-ph li.on{opacity:1;color:#f7d774;transform:translateX(5px)}
+.in-ph li.done{opacity:.92;color:#d9f3df}
+.in-ph svg{width:26px;height:26px;flex:none;overflow:visible}
+.in-ph .ring{fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.in-ph li.on .ring{stroke-dasharray:5 6;transform-origin:13px 13px;animation:inSpin 1.8s linear infinite}
+.in-ph li.done .ring{stroke:#9fe0b5}
+.in-ph .tick{fill:none;stroke:#9fe0b5;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:26;stroke-dashoffset:26;opacity:0}
+.in-ph li.done .tick{opacity:1;animation:inDraw .45s ease forwards}
+@keyframes inSpin{to{transform:rotate(360deg)}}
+.in-rail{position:relative;height:6px;margin:22px 4px 6px;border-radius:6px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.22) 0 8px,transparent 8px 14px)}
+.in-fill{position:absolute;left:0;top:-1px;bottom:-1px;width:0;border-radius:6px;background:linear-gradient(90deg,#f7d774,#f4a3b4);transition:width .7s cubic-bezier(.3,.7,.2,1)}
+.in-stick{position:absolute;top:-10px;left:0;width:36px;height:11px;margin-left:-8px;transform:rotate(-14deg);transform-origin:right center;transition:left .7s cubic-bezier(.3,.7,.2,1);animation:inWob .5s ease-in-out infinite alternate}
+.in-stick::before{content:"";position:absolute;inset:0;border-radius:3px 5px 5px 3px;background:linear-gradient(#fffdf5,#e5e1d2);box-shadow:0 1px 2px rgba(0,0,0,.4)}
+.in-stick::after{content:"";position:absolute;left:0;top:0;bottom:0;width:12px;border-radius:3px 0 0 3px;background:#3B82F6}
+.in-stick i{position:absolute;left:-3px;top:9px;width:3px;height:3px;border-radius:50%;background:#fff;opacity:0;animation:inDust 1s linear infinite}
+.in-stick i:nth-child(2){animation-delay:.33s;left:-6px}.in-stick i:nth-child(3){animation-delay:.66s;left:0}
+@keyframes inWob{from{transform:rotate(-17deg) translateY(0)}to{transform:rotate(-9deg) translateY(2px)}}
+@keyframes inDust{0%{opacity:.9;transform:translate(0,0)}100%{opacity:0;transform:translate(-10px,12px)}}
+.in-cancel{margin:10px 0 0;text-align:center}
+.in-cancel button{border:0;background:none;color:#5b6475;font-size:12.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:6px}
+.in-rh{margin:0;font-size:25px;line-height:1.1;color:#9fe0b5}
+.in-rt{margin:2px 0 6px;font-size:clamp(36px,7.2vw,52px);line-height:.96;color:#f7d774}
+.in-rs{margin:0 0 12px;font:15px/1.5 "Source Serif 4",Georgia,serif;color:#dfe6f2}
+.in-chips{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 16px}
+.in-chips span{border:2px solid rgba(255,255,255,.55);border-radius:999px;padding:2px 13px 3px;font-size:21px;line-height:1.2;color:#f4f2e8}
+.in-objs{list-style:none;margin:0;padding:0;display:grid;gap:12px;counter-reset:o}
+.in-objs li{counter-increment:o;position:relative;padding-left:42px;opacity:0;animation:inWipe .8s ease forwards;animation-delay:calc(var(--i)*.34s + .5s)}
+.in-objs li::before{content:counter(o);position:absolute;left:0;top:0;width:29px;height:29px;border-radius:50%;border:2px solid #f4a3b4;color:#f4a3b4;display:grid;place-items:center;font:700 20px Caveat,cursive}
+.in-ot{font-size:25px;line-height:1.1;color:#fff}
+.in-parts{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:5px}
+.in-parts span{font-size:18px;line-height:1.15;color:#bcd9ff;border-bottom:1.5px dashed rgba(188,217,255,.45)}
+@keyframes inWipe{0%{opacity:1;clip-path:inset(0 100% 0 0)}100%{opacity:1;clip-path:inset(0 0 0 0)}}
+.in-acts{display:flex;gap:10px;margin-top:14px;animation:inRise .5s ease .2s both}
+.in-acts .in-go{flex:1}
+.in-sec{flex:none;border:2px solid #C3D5F2;background:#fff;color:#1d2330;border-radius:16px;padding:0 20px;font-size:14.5px;font-weight:600;cursor:pointer}
+.in-fail{margin:6px 0 14px;font-size:24px;line-height:1.2;color:#ffb4a8}
+@media (max-width:560px){
+ .in-card{padding:22px 18px 12px;border-radius:22px}
+ .in-tiles{grid-template-columns:1fr;gap:8px}
+ .in-tile{flex-direction:row;text-align:left;padding:10px 12px;gap:12px}
+ .in-tx{align-items:flex-start}
+ .in-board{padding:18px 16px}
+ .in-ph li{font-size:23px}
+ .in-x{top:10px;right:10px}
+}
+@media (prefers-reduced-motion:reduce){#intake *{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
+`;
+const IN_ICON={
+ up:'<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
+ cam:'<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.6"/></svg>',
+ pen:'<svg viewBox="0 0 24 24"><path d="M4 20l1-4.2L16.6 4.2a1.8 1.8 0 0 1 2.6 0l.6.6a1.8 1.8 0 0 1 0 2.6L8.2 19z"/><path d="M14.5 6.3l3.2 3.2"/></svg>'
+};
+const inWords=t=>(String(t||"").trim().match(/\S+/g)||[]).length;
+const inLen=t=>String(t||"").replace(/\s/g,"").length;
+function inRoot(){return $("intake");}
+function inCanStart(){try{return !IN.open&&!!api&&!turns.length&&!live().some(e=>!e.isDeleted&&!isPage(e));}catch(e){return false;}}
+function openIntake(){
+  if(IN.open)return;
+  IN.open=true;IN.view="choose";IN.gen++;
+  if(!$("cl-intake-css")){const st=document.createElement("style");st.id="cl-intake-css";st.textContent=IN_CSS;document.head.appendChild(st);}
+  const d=document.createElement("div");d.id="intake";
+  d.innerHTML='<div id="in-view"></div><input type="file" id="in-f-up" accept=".pdf,.docx,.txt,.md,.markdown,.csv,application/pdf,image/*" multiple hidden><input type="file" id="in-f-cam" accept="image/*" capture="environment" hidden>';
+  (document.fullscreenElement||document.body).appendChild(d);
+  d.addEventListener("click",inClick);
+  d.addEventListener("input",e=>{if(e.target&&e.target.id==="in-ta"){IN.topic=e.target.value;inSync();}});
+  d.addEventListener("keydown",e=>{if(e.target&&e.target.id==="in-ta"&&e.key==="Enter"&&(e.ctrlKey||e.metaKey)){e.preventDefault();inBuild();}});
+  d.addEventListener("dragover",e=>{if(IN.view==="choose")e.preventDefault();});
+  d.addEventListener("drop",e=>{if(IN.view!=="choose")return;e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files)inAddFiles(e.dataTransfer.files);});
+  d.addEventListener("paste",e=>{if(IN.view!=="choose")return;const fs=[];const it=(e.clipboardData&&e.clipboardData.items)||[];for(const x of it){if(x.kind==="file"){const f=x.getAsFile();if(f&&(f.type||"").indexOf("image/")===0)fs.push(f);}}if(fs.length){e.preventDefault();inAddFiles(fs);}});
+  $("in-f-up").onchange=e=>{inAddFiles(e.target.files);e.target.value="";};
+  $("in-f-cam").onchange=e=>{inAddFiles(e.target.files);e.target.value="";};
+  inRenderChoose();
+}
+function inClose(quiet){
+  IN.gen++;IN.timers.forEach(clearTimeout);IN.timers=[];
+  IN.files.forEach(f=>{if(f.url){try{URL.revokeObjectURL(f.url);}catch(e){}}});
+  IN.files=[];IN.topic="";IN.depth="auto";IN.res=null;IN.open=false;IN.view="";
+  const d=inRoot();if(d)d.remove();
+}
+function inSkip(){inClose();greet();}
+function inClick(e){
+  const b=e.target.closest&&e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a;
+  if(a==="skip")return inSkip();
+  if(a==="back"){inClose();return leaveLesson({nav:"tutor",presetSubject:course||""});}
+  if(a==="upload"){$("in-f-up").click();return;}
+  if(a==="photo"){$("in-f-cam").click();return;}
+  if(a==="describe"){const t=$("in-ta");if(t){t.focus();try{t.scrollIntoView({block:"center",behavior:"smooth"});}catch(x){}}return;}
+  if(a==="depth"){IN.depth=b.dataset.d;document.querySelectorAll("#intake .in-dl [data-d]").forEach(x=>x.classList.toggle("on",x.dataset.d===IN.depth));return;}
+  if(a==="rm"){const i=IN.files.findIndex(f=>f.id===b.dataset.id);if(i>=0){const f=IN.files[i];if(f.url){try{URL.revokeObjectURL(f.url);}catch(x){}}IN.files.splice(i,1);inRenderFiles();}return;}
+  if(a==="build")return inBuild();
+  if(a==="cancel"){IN.gen++;IN.timers.forEach(clearTimeout);IN.timers=[];IN.view="choose";inRenderChoose();return;}
+  if(a==="edit"){IN.view="choose";inRenderChoose();return;}
+  if(a==="start")return inStart();
+}
+/* ---------- view 1: choose how to begin ---------- */
+function inTile(a,ic,t,s){return '<button type="button" class="in-tile" data-a="'+a+'"><span class="in-ic">'+IN_ICON[ic]+'</span><span class="in-tx"><b>'+t+'</b><small>'+s+'</small></span></button>';}
+function inRenderChoose(){
+  const v=$("in-view");if(!v)return;
+  const depths=[["auto","✨ You decide"],["quick","⚡ Quick overview"],["standard","📘 Standard"],["deep","🔬 Deep dive"]];
+  v.innerHTML='<div class="in-card" role="dialog" aria-modal="true" aria-label="Start a new lesson">'+
+    '<button class="in-x" type="button" data-a="skip" title="Skip and just chat with the tutor">Skip</button>'+
+    '<span class="in-kick">✨ New lesson</span>'+
+    '<h2 class="in-h">What shall we learn'+(me?', '+hx(me):' today')+'?</h2>'+
+    '<p class="in-sub">Give me something to start from'+(course?' for <b>'+hx(course)+'</b>':'')+'. I’ll read it first and design your lesson, so I know exactly what to teach and how deep to go.</p>'+
+    '<div class="in-tiles">'+inTile("upload","up","Upload","PDF, Word, text or pictures")+inTile("photo","cam","Take a photo","A textbook page, notes or worksheet")+inTile("describe","pen","Describe it","Just tell me the topic")+'</div>'+
+    '<div class="in-files" id="in-files"></div>'+
+    '<label class="in-lab" for="in-ta" id="in-talab"></label>'+
+    '<textarea class="in-ta" id="in-ta" rows="3" maxlength="6000"></textarea>'+
+    '<div class="in-dl"><span class="in-lab">How deep?</span>'+depths.map(d=>'<button type="button" data-a="depth" data-d="'+d[0]+'"'+(IN.depth===d[0]?' class="on"':'')+'>'+d[1]+'</button>').join('')+'</div>'+
+    '<button type="button" class="in-go" id="in-build" data-a="build">Build my lesson ▶</button>'+
+    '<p class="in-err" id="in-err" role="alert"></p>'+
+    '<div class="in-foot"><button type="button" class="in-link" data-a="back">← Back to lessons</button><button type="button" class="in-link" data-a="skip">Skip, I’ll just chat</button></div>'+
+  '</div>';
+  const ta=$("in-ta");ta.value=IN.topic;
+  inRenderFiles();inSync();
+}
+function inSync(){
+  const ta=$("in-ta"),lab=$("in-talab"),go=$("in-build");if(!ta||!go)return;
+  const has=IN.files.length>0;
+  lab.textContent=has?"Anything specific? (optional)":"Or just describe what you want to learn";
+  ta.placeholder=has?"e.g. focus on chapter 3, I have a test on Friday, explain it simply":"e.g. Photosynthesis for Grade 10, with the light reactions in detail";
+  go.disabled=!has&&IN.topic.trim().length<3;
+}
+function inRenderFiles(){
+  const box=$("in-files");if(!box)return;
+  box.innerHTML=IN.files.map(f=>'<div class="in-file">'+(f.kind==="image"&&f.url?'<img alt="" src="'+f.url+'">':'<span class="fi">'+(/\.pdf$/i.test(f.name)?'📕':'📄')+'</span>')+'<span>'+hx(f.name)+'<small>'+inSize(f.size)+'</small></span><button type="button" data-a="rm" data-id="'+f.id+'" aria-label="Remove '+hx(f.name)+'">✕</button></div>').join("");
+  inSync();
+}
+function inSize(n){return n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";}
+function inErr(m){const e=$("in-err");if(e)e.textContent=m||"";}
+function inAddFiles(list){
+  const arr=Array.from(list||[]);let bad=0,over=0,old=0;inErr("");
+  arr.forEach(f=>{
+    const n=f.name||"",img=(f.type||"").indexOf("image/")===0||/\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(n);
+    const doc=/\.(pdf|docx|txt|md|markdown|csv)$/i.test(n)||f.type==="application/pdf"||f.type==="text/plain";
+    if(/\.doc$/i.test(n)){old++;return;}
+    if(!img&&!doc){bad++;return;}
+    if(IN.files.length>=8){over++;return;}
+    if(f.size>40*1048576){bad++;return;}
+    const o={id:uid(),file:f,name:n||(img?"Photo":"File"),kind:img?"image":"doc",size:f.size};
+    if(img){try{o.url=URL.createObjectURL(f);}catch(e){}}
+    IN.files.push(o);
+  });
+  inRenderFiles();
+  if(old)inErr("Old Word .doc files can’t be read. Save it as .docx or PDF and try again.");
+  else if(over)inErr("That’s the most I can read at once (8 files).");
+  else if(bad)inErr("I can read PDF, Word (.docx), text files and pictures. Some files were left out, or were bigger than 40 MB.");
+}
+/* ---------- reading the material ---------- */
+function inLoadScript(src,glob){
+  if(glob&&window[glob])return Promise.resolve(window[glob]);
+  if(IN.libs[src])return IN.libs[src];
+  return IN.libs[src]=new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.onload=()=>res(glob?window[glob]:true);s.onerror=()=>{delete IN.libs[src];rej(new Error("A reading tool could not load. Check your connection and try again."));};document.head.appendChild(s);});
+}
+async function inPdfLib(){
+  const l=await inLoadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js","pdfjsLib");
+  try{l.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";}catch(e){}
+  return l;
+}
+async function inPageImage(pdf,i){
+  const pg=await pdf.getPage(i),v0=pg.getViewport({scale:1}),v=pg.getViewport({scale:Math.min(3,1700/Math.max(v0.width,v0.height))});
+  const c=document.createElement("canvas");c.width=Math.round(v.width);c.height=Math.round(v.height);
+  const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);
+  await pg.render({canvasContext:x,viewport:v}).promise;try{pg.cleanup();}catch(e){}
+  return c.toDataURL("image/jpeg",.84);
+}
+async function inReadPdf(file,note,gen){
+  const lib=await inPdfLib(),pdf=await lib.getDocument({data:await file.arrayBuffer()}).promise;
+  const np=pdf.numPages,total=Math.min(np,150),out=[];let chars=0,thin=0;
+  for(let i=1;i<=total;i++){
+    if(gen!==IN.gen)throw new Error("cancelled");
+    note("Reading page "+i+" of "+total+"…");
+    const pg=await pdf.getPage(i);let t="";
+    try{const tc=await pg.getTextContent();tc.items.forEach(it=>{t+=it.str+(it.hasEOL?"\n":" ");});}catch(e){}
+    try{pg.cleanup();}catch(e){}
+    t=t.replace(/[ \t]+/g," ").replace(/ ?\n ?/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
+    if(inLen(t)<40)thin++;
+    out.push(t);chars+=t.length;
+    if(chars>IN_MAXC*1.3)break;
+  }
+  let scan=null;
+  if(thin>=Math.max(1,Math.ceil(out.length*.6))){   // no text layer: it is a scan, so look at the first pages like photos
+    scan=[];for(let i=1;i<=Math.min(6,np);i++){if(gen!==IN.gen)throw new Error("cancelled");note("Looking at page "+i+"…");scan.push(await inPageImage(pdf,i));}
+  }
+  try{pdf.destroy();}catch(e){}
+  return {text:scan?"":out.filter(Boolean).join("\n\n"),pages:np,scan};
+}
+async function inReadDoc(file,note,gen){
+  const n=(file.name||"").toLowerCase();
+  if(/\.pdf$/.test(n)||file.type==="application/pdf")return inReadPdf(file,note,gen);
+  if(/\.docx$/.test(n)){const m=await inLoadScript("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js","mammoth");const r=await m.extractRawText({arrayBuffer:await file.arrayBuffer()});return {text:String(r.value||""),pages:0,scan:null};}
+  return {text:await file.text(),pages:0,scan:null};
+}
+function inPrepImage(file){
+  return new Promise((res,rej)=>{
+    const u=URL.createObjectURL(file),im=new Image();
+    im.onload=()=>{try{const k=Math.min(1,1700/Math.max(im.naturalWidth,im.naturalHeight)),w=Math.max(1,Math.round(im.naturalWidth*k)),h=Math.max(1,Math.round(im.naturalHeight*k));
+      const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);URL.revokeObjectURL(u);res(c.toDataURL("image/jpeg",.85));}catch(e){URL.revokeObjectURL(u);rej(e);}};
+    im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error("That picture format isn’t supported. Try a JPG or PNG."));};
+    im.src=u;
+  });
+}
+function inVision(url){
+  const body={max_tokens:2600,temperature:0,vision:true,messages:[{role:"system",content:"You are a careful transcriber of photographed study material."},{role:"user",content:[{type:"text",text:"Transcribe ALL the text in this picture exactly as written. Keep headings, bullet points, numbered steps, table rows and equations (written in plain text) on their own lines. Describe each diagram, graph or drawing in one short line inside [square brackets]. Do not explain or summarise anything. If there is no readable text, reply with exactly: NO TEXT"},{type:"image_url",image_url:{url}}]}]};
+  return viaProvider("DeepInfra","/deepinfra",body,d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content,t=>{
+    if(/^\s*no text\b/i.test(t))throw new Error("no text");
+    if(t.length<400&&/\b(can't|cannot|unable to|not able to)\b[^.]{0,40}\b(see|view|read|process|analy[sz]e|access)\b[^.]{0,30}\b(image|picture|photo)/i.test(t))throw new Error("the model cannot see images");
+    return t;});
+}
+async function inTess(url,note){
+  const T=await inLoadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js","Tesseract");
+  const r=await T.recognize(url,"eng",{logger:m=>{if(m&&m.status==="recognizing text"&&typeof m.progress==="number")note("Reading the text… "+Math.round(m.progress*100)+"%");}});
+  return String((r&&r.data&&r.data.text)||"");
+}
+async function inOcr(url,note){
+  let t="";
+  if(!VIS_OFF&&!IN.noVision){
+    try{t=await inVision(url);}
+    catch(e){const m=String((e&&e.message)||"");if(/HTTP 402/.test(m))throw e;if(/HTTP 4\d\d/.test(m))IN.noVision=true;console.warn("lesson intake: reading the picture with the AI failed",m);t="";}
+  }
+  if(inLen(t)<12){try{t=await inTess(url,note);}catch(e){console.warn("lesson intake: on-device reading failed",e);t="";}}
+  return String(t||"").trim();
+}
+async function inOcrMany(urls,note,gen,what){
+  const out=[];
+  for(let i=0;i<urls.length;i++){
+    if(gen!==IN.gen)throw new Error("cancelled");
+    note("Reading "+what+(urls.length>1?" "+(i+1)+" of "+urls.length:"")+"…");
+    const t=await inOcr(urls[i],note);
+    if(inLen(t)>=12)out.push(urls.length>1?"["+what+" "+(i+1)+"]\n"+t:t);
+  }
+  return out.join("\n\n");
+}
+async function inReadAll(gen,note){
+  const parts=[];let pages=0;
+  for(const f of IN.files.filter(x=>x.kind==="doc")){
+    note("Reading "+f.name+"…");
+    const r=await inReadDoc(f.file,note,gen);if(gen!==IN.gen)throw new Error("cancelled");
+    pages+=r.pages||0;let text=r.text||"";
+    if(r.scan&&r.scan.length)text=await inOcrMany(r.scan,note,gen,"scanned page");
+    if(inLen(text)>=20)parts.push({name:f.name,text,kind:r.scan?"photo":"upload"});
+  }
+  const imgs=IN.files.filter(x=>x.kind==="image");
+  if(imgs.length){
+    const urls=[];for(const f of imgs){if(gen!==IN.gen)throw new Error("cancelled");note("Preparing your photo…");urls.push(await inPrepImage(f.file));}
+    const text=await inOcrMany(urls,note,gen,"photo");
+    if(inLen(text)>=12)parts.push({name:imgs.length>1?imgs.length+" photos":imgs[0].name,text,kind:"photo"});
+  }
+  if(!parts.length)throw new Error(imgs.length&&imgs.length===IN.files.length?"I couldn’t read any text in that picture. Try a clearer, well-lit photo, or just describe the topic.":"I couldn’t find readable text in that file. If it’s a scan, take a photo of the pages instead, or just describe the topic.");
+  const multi=parts.length>1;
+  let text=parts.map(p=>(multi?"### "+p.name+"\n":"")+p.text).join("\n\n");
+  const truncated=text.length>IN_MAXC;if(truncated)text=text.slice(0,IN_MAXC);
+  return {kind:parts.every(p=>p.kind==="photo")?"photo":"upload",title:(parts.length===1?parts[0].name.replace(/\.[a-z0-9]+$/i,""):parts.length+" files").slice(0,80),text,pages,words:inWords(text),truncated};
+}
+/* ---------- designing the lesson ---------- */
+const IN_SYS="You are Chalkline's lesson designer. Before a live whiteboard lesson starts you read the student's material (or topic) and design the lesson the tutor will then teach: what to teach, in what order, how deep, and the exact points. Reply with ONLY valid JSON, no markdown fences, no commentary.";
+function inPrompt(src,note,depth){
+  const pf=IN.prof||{},who=[];if(pf.eduLevel==="college")who.push("college student"+(pf.major?" studying "+pf.major:""));else if(pf.grade)who.push(pf.grade);else if(pf.eduLevel)who.push(pf.eduLevel+" school student");
+  const dd={auto:"Choose the depth yourself (quick, standard or deep) from how much material there is, how hard it is and who the student is. A short or simple page is usually quick or standard; a dense chapter or a hard topic is deep.",
+    quick:"The student wants a QUICK overview (about 20 to 30 minutes): 2 to 3 objectives, 2 to 4 parts each, the essentials only.",
+    standard:"The student wants STANDARD depth (about 40 to 60 minutes): 3 to 5 objectives, 3 to 6 parts each.",
+    deep:"The student wants a DEEP dive (about 70 to 120 minutes): 4 to 7 objectives, 4 to 8 parts each, with the reasons, derivations, worked examples and edge cases."}[depth]||"";
+  let p=(course?"Course: "+course+"\n":"")+(who.length?"Student: "+who.join(", ")+"\n":"");
+  if(src.kind==="topic")p+="The student described what they want to learn:\n\"\"\"\n"+note.slice(0,3000)+"\n\"\"\"\n";
+  else{
+    const t=src.text.slice(0,IN_PROMPTC);
+    p+="The student's material"+(src.title?" (\""+src.title+"\")":"")+(src.kind==="photo"?", read from a photo, so it may hold small reading mistakes (silently correct the obvious ones)":"")+":\n\"\"\"\n"+t+"\n\"\"\"\n"+(src.text.length>IN_PROMPTC?"(The material continues beyond this point; design the lesson around what you can see.)\n":"")+(note?"The student also said: \""+note.slice(0,1000)+"\"\n":"");
+  }
+  p+="\nDepth: "+dd+"\n\nDesign ONE lesson.\nRules:\n- Everything is based on the material: use its own terms, numbers, formulas, examples and order. Do not add topics it does not contain"+(src.kind==="topic"?" (there is no document, so teach standard, accurate content for this topic at the level the student describes)":"")+". Every important idea in it must land in some part, nothing skipped.\n- Objectives are concrete and testable, start with a verb (Define, Explain, Calculate, Compare, Apply, Solve, Identify, Derive, Interpret, Describe), are in teaching order and build on each other.\n- Each objective is split into parts. One part = ONE teachable chunk, about one screen of whiteboard. The notes tell the tutor exactly what to teach in that part: the definition, the specific facts, numbers or formulas from the material, the example to use and the usual mistake (1 to 3 sentences, 400 characters at most).\n- Pitch the language and examples to the student's level. If the student asked to focus on something, design around it.\n- Write in the language of the material or of the student's request.\n- minutes = realistic study time for the whole lesson.\n\nJSON shape:\n{\"title\":\"max 8 words\",\"summary\":\"one sentence: what the student will be able to do\",\"level\":\"who it is pitched at, e.g. Grade 10 science\",\"depth\":\"quick|standard|deep\",\"minutes\":<integer 15 to 180>,\"objectives\":[{\"text\":\"objective\",\"parts\":[{\"title\":\"max 8 words\",\"notes\":\"what to teach in this part\"}]}],\"terms\":[\"up to 10 key terms\"],\"pitfalls\":[\"up to 4 common misconceptions or mistakes to watch for\"]}";
+  return p;
+}
+function inJson(t){
+  const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply");
+  let s=t.slice(i,j+1);
+  try{return JSON.parse(s);}catch(e){s=s.replace(/,\s*([}\]])/g,"$1");try{return JSON.parse(s);}catch(e2){return parsePlan(s);}}
+}
+function inNorm(o,src,depth){
+  const cl=(v,n)=>String(v==null?"":v).replace(/\s+/g," ").trim().slice(0,n),arr=v=>Array.isArray(v)?v:(typeof v==="string"&&v.trim()?[v]:[]);
+  let objs=arr(o&&o.objectives).map(x=>{
+    if(typeof x==="string")x={text:x,parts:[]};
+    return {text:cl(x&&(x.text||x.objective||x.title),220),parts:arr(x&&(x.parts||x.subtopics)).map(p=>typeof p==="string"?{title:cl(p,90),notes:""}:{title:cl(p&&(p.title||p.name),90),notes:cl(p&&(p.notes||p.note||p.teach),420)}).filter(p=>p.title).slice(0,10)};
+  }).filter(x=>x.text).slice(0,8);
+  if(!objs.length)throw new Error("no objectives in the reply");
+  objs.forEach(x=>{if(!x.parts.length)x.parts=[{title:cl(x.text,80),notes:""}];});
+  let total=objs.reduce((a,x)=>a+x.parts.length,0);
+  while(total>40){const big=objs.reduce((m,x)=>x.parts.length>m.parts.length?x:m,objs[0]);if(big.parts.length<=1)break;big.parts.pop();total--;}
+  const dep=depth!=="auto"?depth:(["quick","standard","deep"].includes(String(o.depth||"").toLowerCase())?String(o.depth).toLowerCase():"standard");
+  let mins=Math.round(+o.minutes||0);if(!(mins>=10))mins=Math.round((total*5+10)/5)*5;mins=Math.max(15,Math.min(180,mins));
+  return {title:cl(o.title||src.title||"Your lesson",70)||"Your lesson",summary:cl(o.summary,260),level:cl(o.level,80),depth:dep,minutes:mins,objectives:objs,
+    terms:arr(o.terms).map(x=>cl(x,40)).filter(Boolean).slice(0,10),pitfalls:arr(o.pitfalls).map(x=>cl(x,160)).filter(Boolean).slice(0,4),parts:total};
+}
+function inMakePlan(bid,bp,src,note,depthAsked){
+  const pid="solo:"+bid,lid="l1";
+  const objectives=bp.objectives.map((x,i)=>({id:lid+"o"+(i+1),text:x.text})),subtopics={},notes={};
+  bp.objectives.forEach((x,i)=>{const id=objectives[i].id;subtopics[id]=x.parts.map(p=>p.title);notes[id]=x.parts.map(p=>p.notes);});
+  const lesson={id:lid,n:1,title:bp.title,summary:bp.summary,objectives,subtopics,minutes:bp.minutes,date:"",time:"",status:"todo",covered:[],boardId:bid,doneAt:null,
+    outlined:false,checking:null,checkQ:"",taughtN:{},sources:[],srcKind:src.kind,srcTitle:src.kind==="topic"?"":src.title,srcText:src.kind==="topic"?"":src.text,
+    blueprint:{level:bp.level,depth:bp.depth,focus:src.kind==="topic"?"":note.slice(0,300),notes,terms:bp.terms,pitfalls:bp.pitfalls,asked:depthAsked,builtAt:Date.now()}};
+  return {id:pid,title:bp.title,subject:course||"",goal:bp.summary,brief:src.kind==="topic"?note.slice(0,1500):"",createdAt:Date.now(),updatedAt:Date.now(),solo:true,objectives:[],lessons:[lesson]};
+}
+/* ---------- view 2: the "building your lesson" animation ---------- */
+const IN_PH_OK='<svg viewBox="0 0 26 26"><circle class="ring" cx="13" cy="13" r="10.5"/><path class="tick" d="M7.5 13.5l4 4 7-8.5"/></svg>';
+function inRenderBuild(kind){
+  const v=$("in-view");if(!v)return;
+  const labels=[kind==="topic"?"Understanding your topic":kind==="photo"?"Reading your photo":"Reading your material","Finding the key ideas","Choosing objectives and depth","Breaking it into parts","Setting up your board"];
+  v.innerHTML='<div class="in-wrap" role="dialog" aria-modal="true" aria-label="Building your lesson"><div class="in-frame"><div class="in-board">'+
+    '<h2 class="in-bt cv">Building your lesson<i>.</i><i>.</i><i>.</i></h2>'+
+    '<svg class="in-ul" viewBox="0 0 300 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 7C50 2 90 10 140 6S250 3 297 7"/></svg>'+
+    '<p class="in-note cv" id="in-note" aria-live="polite"></p>'+
+    '<ul class="in-ph cv" id="in-ph" aria-live="polite">'+labels.map(l=>'<li><span>'+IN_PH_OK+'</span>'+hx(l)+'</li>').join('')+'</ul>'+
+    '<div class="in-rail" aria-hidden="true"><div class="in-fill" id="in-fill"></div><div class="in-stick" id="in-stick"><i></i><i></i><i></i></div></div>'+
+    '</div><div class="in-tray"><i style="left:14%;width:34px"></i><i style="left:23%;width:22px;background:#f4a3b4"></i><i style="right:16%;width:30px;background:#f7d774"></i></div></div>'+
+    '<p class="in-cancel"><button type="button" data-a="cancel">Cancel</button></p></div>';
+  IN.phase=-1;
+}
+function inNote(t){const n=$("in-note");if(n)n.textContent=t||"";}
+function inPhase(i){
+  IN.phase=i;
+  const li=document.querySelectorAll("#in-ph li");
+  li.forEach((x,k)=>{x.classList.toggle("done",k<i);x.classList.toggle("on",k===i);});
+  const p=Math.min(100,Math.round(((i<0?0:i)+(i>=li.length?0:.5))/li.length*100));
+  const f=$("in-fill"),s=$("in-stick");if(f)f.style.width=p+"%";if(s)s.style.left=p+"%";
+}
+function inAllDone(){
+  document.querySelectorAll("#in-ph li").forEach(x=>{x.classList.add("done");x.classList.remove("on");});
+  const f=$("in-fill"),s=$("in-stick");if(f)f.style.width="100%";if(s)s.style.left="100%";
+}
+function inRenderFail(msg){
+  const v=$("in-view");if(!v)return;
+  v.innerHTML='<div class="in-wrap" role="alertdialog" aria-modal="true"><div class="in-frame"><div class="in-board"><h2 class="in-bt cv">Hmm, that didn’t work</h2><svg class="in-ul" viewBox="0 0 300 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 7C50 2 90 10 140 6S250 3 297 7"/></svg><p class="in-fail cv">'+hx(msg)+'</p></div><div class="in-tray"></div></div>'+
+    '<div class="in-acts"><button type="button" class="in-sec" data-a="edit">← Change it</button><button type="button" class="in-go" data-a="build">Try again</button></div>'+
+    '<p class="in-cancel"><button type="button" data-a="skip">Skip, I’ll just chat</button></p></div>';
+  IN.view="fail";
+}
+function inRenderReady(bp){
+  const v=$("in-view");if(!v)return;
+  const dl={quick:"⚡ Quick overview",standard:"📘 Standard depth",deep:"🔬 Deep dive"}[bp.depth]||"📘 Standard depth";
+  v.innerHTML='<div class="in-wrap" role="dialog" aria-modal="true" aria-label="Your lesson is ready"><div class="in-frame"><div class="in-board">'+
+    '<p class="in-rh cv">✓ Your lesson is ready</p>'+
+    '<h2 class="in-rt cv">'+hx(bp.title)+'</h2>'+
+    (bp.summary?'<p class="in-rs">'+hx(bp.summary)+'</p>':'')+
+    '<div class="in-chips cv">'+(bp.level?'<span>🎯 '+hx(bp.level)+'</span>':'')+'<span>'+dl+'</span><span>⏱ about '+bp.minutes+' min</span><span>🧩 '+bp.parts+(bp.parts===1?' part':' parts')+'</span></div>'+
+    '<ol class="in-objs cv">'+bp.objectives.map((o,i)=>'<li style="--i:'+i+'"><div class="in-ot">'+hx(o.text)+'</div><div class="in-parts">'+o.parts.slice(0,6).map(p=>'<span>'+hx(shortT(p.title,42))+'</span>').join('')+(o.parts.length>6?'<span>+'+(o.parts.length-6)+' more</span>':'')+'</div></li>').join('')+'</ol>'+
+    '</div><div class="in-tray"><i style="left:14%;width:34px"></i><i style="left:23%;width:22px;background:#f4a3b4"></i><i style="right:16%;width:30px;background:#f7d774"></i></div></div>'+
+    '<div class="in-acts"><button type="button" class="in-sec" data-a="edit">← Change</button><button type="button" class="in-go" data-a="start">Start lesson ▶</button></div></div>';
+  IN.view="ready";
+}
+async function inBuild(){
+  if(!IN.open)return;
+  const ta=$("in-ta");if(ta)IN.topic=ta.value;
+  let note=IN.topic.trim();
+  if(!IN.files.length&&note.length<3)return;
+  const gen=++IN.gen,bid=boardId,t0=Date.now(),depthAsked=IN.depth;
+  let kind=IN.files.length?(IN.files.every(f=>f.kind==="image")?"photo":"doc"):"topic";
+  IN.view="build";IN.timers.forEach(clearTimeout);IN.timers=[];
+  inRenderBuild(kind);inPhase(0);
+  try{
+    let src;
+    if(IN.files.length)src=await inReadAll(gen,inNote).catch(e=>{const m=String((e&&e.message)||"");if(/cancelled|HTTP 402|couldn’t|could not/.test(m))throw e;console.warn("lesson intake: reading failed",e);throw new Error("I couldn’t read that file. It may be damaged or password protected. Try another one, or just describe the topic.");});
+    else if(note.length>700)src={kind:"upload",title:"Your notes",text:note.slice(0,IN_MAXC),pages:0,words:inWords(note),truncated:note.length>IN_MAXC};   // a long paste is material, not a topic description
+    else src={kind:"topic",title:note.slice(0,60),text:"",pages:0,words:0};
+    if(src.title==="Your notes")note="";
+    if(gen!==IN.gen)return;
+    inNote(src.kind==="topic"?"✍️ Topic: "+shortT(note,46):"📄 "+(src.pages?src.pages+(src.pages===1?" page · ":" pages · "):"")+"about "+(Math.round(src.words/10)*10).toLocaleString()+" words read"+(src.truncated||src.text.length>IN_PROMPTC?" (a long one, I’ll use the opening part)":""));
+    inPhase(1);
+    IN.timers=[setTimeout(()=>{if(gen===IN.gen&&IN.phase<2)inPhase(2);},3800),setTimeout(()=>{if(gen===IN.gen&&IN.phase<3)inPhase(3);},9500)];
+    const bp=await callLLM(IN_SYS,inPrompt(src,note,depthAsked),5200,t=>inNorm(inJson(t),src,depthAsked),0.3);
+    IN.timers.forEach(clearTimeout);IN.timers=[];
+    if(gen!==IN.gen||bid!==boardId)return;
+    for(let k=Math.max(IN.phase+1,2);k<=4;k++){inPhase(k);await sleep(k===4?650:300);if(gen!==IN.gen)return;}
+    const wait=2600-(Date.now()-t0);if(wait>0)await sleep(wait);
+    if(gen!==IN.gen)return;
+    inAllDone();await sleep(550);if(gen!==IN.gen)return;
+    IN.res={bp,src,note,depthAsked};
+    inRenderReady(bp);
+  }catch(e){
+    IN.timers.forEach(clearTimeout);IN.timers=[];
+    if(gen!==IN.gen||/cancelled/.test(String((e&&e.message)||"")))return;
+    const m=String((e&&e.message)||e||"");console.error("lesson intake failed",e);
+    if(/HTTP 402/.test(m)){try{parent.postMessage({showPaywall:true,reason:"limit"},"*");}catch(x){}return inRenderFail("You’ve reached your AI limit on this plan.");}
+    if(/HTTP 4\d\d/.test(m)&&!/could not load/.test(m))return inRenderFail("The AI couldn’t take that on ("+m.replace(/^.*?(HTTP \d+).*$/,"$1")+"). Try again in a moment.");
+    inRenderFail(/couldn’t|could not|isn’t supported/.test(m)&&!/AI could not be reached/.test(m)?m.replace(/^Error: /,""):"I couldn’t build that just now. Check your connection and try again.");
+  }
+}
+/* ---------- start teaching ---------- */
+function inStart(){
+  const r=IN.res;if(!r||!api||!boardId)return;
+  const plan=inMakePlan(boardId,r.bp,r.src,r.note,r.depthAsked);
+  soloPlan=plan;lessonLink={planId:plan.id,lessonId:plan.lessons[0].id,fresh:false};lessonSrc=null;
+  try{const bx=idx(),x=bx.find(b=>b.id===boardId);if(x){x.name=plan.title.slice(0,60);lset(K("index"),JSON.stringify(bx));}refreshBoards();}catch(e){}
+  saveNow();cloudSoon(true);
+  inClose();
+  startPlanLesson();
+}
+
 /* ---- Coming back to a lesson: welcome the student back, recall what was covered and offer to continue ---- */
 let lastWelcome={id:"",t:0};
 const hx=v=>String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
@@ -10521,7 +11001,7 @@ async function welcomeBack(){
     const info=resumeInfo();
     if(info){
       if(!info.started){lessonLink.fresh=true;return greetOrStart();}
-      const l=info.l,tot=(info.p.lessons||[]).length,head="Lesson "+l.n+(tot?" of "+tot:"")+" · "+l.title+awayTxt();
+      const l=info.l,tot=(info.p.lessons||[]).length,head=(isSolo(info.p.id)?"":"Lesson "+l.n+(tot?" of "+tot:"")+" · ")+l.title+awayTxt();
       const done=info.doneO.map(x=>shortT(x.text,90));
       const covered=info.doneO.slice(0,3).map(x=>shortT(x.text,60)).join("; ");
       if(info.finished){
@@ -10570,13 +11050,13 @@ function showLessonDone(kind){
   const title=kind==="recap"?"🔁 That's the recap"+nm+"!":kind==="exercise"?"👏 Exercise done"+nm+"!":"🎉 Lesson complete"+nm+"!";
   const spoken=kind==="recap"?"That's the recap. What would you like to do next?":kind==="exercise"?"Nice work on the exercise. What would you like to do next?":"That's the whole lesson done, great work"+nm+"! Would you like a recap, an exercise, or shall we move on to the next lesson?";
   const d=document.createElement("div");d.id="lessondone";d.setAttribute("role","dialog");d.setAttribute("aria-label","Lesson complete");
-  d.innerHTML='<button class="ld-x" type="button" aria-label="Close" data-a="close">✕</button><p class="ld-hi">'+title+'</p><p class="ld-sub">Lesson '+l.n+(tot?' of '+tot:'')+' · '+hx(l.title)+'</p><p class="ld-ask">What would you like to do next?</p>'+
+  d.innerHTML='<button class="ld-x" type="button" aria-label="Close" data-a="close">✕</button><p class="ld-hi">'+title+'</p><p class="ld-sub">'+(isSolo(o.plan.id)?'':'Lesson '+l.n+(tot?' of '+tot:'')+' · ')+hx(l.title)+'</p><p class="ld-ask">What would you like to do next?</p>'+
     '<div class="ld-grid">'+
       '<button type="button" data-a="recap"><span>🔁 Recap</span><small>A quick summary of what we covered</small></button>'+
       '<button type="button" data-a="exercise"><span>📝 '+(kind==="exercise"?'Another exercise':'Exercise')+'</span><small>10 practice questions on this lesson</small></button>'+
-      (nx?'<button type="button" class="go" data-a="next"><span>▶ Next lesson</span><small>Lesson '+nx.n+' · '+hx(shortT(nx.title,42))+'</small></button>':'<button type="button" class="go" data-a="pause"><span>🏁 Finish</span><small>That was the last lesson in this plan</small></button>')+
+      (nx?'<button type="button" class="go" data-a="next"><span>▶ Next lesson</span><small>Lesson '+nx.n+' · '+hx(shortT(nx.title,42))+'</small></button>':'<button type="button" class="go" data-a="pause"><span>🏁 Finish</span><small>'+(isSolo(o.plan.id)?'End the lesson and go back to the classroom':'That was the last lesson in this plan')+'</small></button>')+
       (nx?'<button type="button" data-a="pause"><span>⏸ Pause here</span><small>End the lesson and go back to the classroom</small></button>':'<button type="button" data-a="close"><span>✋ Stay on the board</span><small>Keep looking at the lesson</small></button>')+
-    '</div>'+(nx?'':'<p class="ld-end">🎓 You have finished every lesson in this plan.</p>');
+    '</div>'+(nx||isSolo(o.plan.id)?'':'<p class="ld-end">🎓 You have finished every lesson in this plan.</p>');
   (document.fullscreenElement||document.body).appendChild(d);
   d.addEventListener("click",e=>{
     const b=e.target.closest("button[data-a]");if(!b)return;const a=b.dataset.a;
@@ -12944,7 +13424,7 @@ async function ask(){
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));memFallback(plan);}catch(e){console.warn("memory",e);}
     if(lessonLink){const st={};
-      if(plan.subtopics&&typeof plan.subtopics==="object"){st.subtopics=plan.subtopics;st.outlined=true;}
+      if(plan.subtopics&&typeof plan.subtopics==="object"){const hasBp=!!(planLesson(lessonLink.planId,lessonLink.lessonId)||{lesson:{}}).lesson.blueprint;if(!hasBp)st.subtopics=plan.subtopics;st.outlined=true;}
       if(typeof plan.taughtUpTo==="number"&&plan.checking){const tn=Object.assign({},(planLesson(lessonLink.planId,lessonLink.lessonId)||{lesson:{}}).lesson.taughtN||{});tn[plan.checking]=plan.taughtUpTo;st.taughtN=tn;}
       if("checking" in plan){st.checking=plan.checking||null;st.checkQ=plan.checking?String(plan.checkQuestion||"").slice(0,400):"";}
       if(Object.keys(st).length)saveLessonState(st);}
@@ -13067,7 +13547,7 @@ function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);re
 function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:(lastSaved=Date.now()),course,lesson:lessonLink?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,mem:(mem&&mem.n?mem:undefined)}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
+  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:(lastSaved=Date.now()),course,lesson:lessonLink&&!isSolo(lessonLink.planId)?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,solo:lessonLink&&isSolo(lessonLink.planId)&&soloPlan?soloPlan:undefined,mem:(mem&&mem.n?mem:undefined)}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
@@ -13085,7 +13565,7 @@ function applyNav(initial){
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}hideResume();if(!initial)setTimeout(welcomeBack,700);return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;loadSolo(r);lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -13448,7 +13928,8 @@ function mount(){
   }else if(pendingNav&&pendingNav.openBoard&&b.some(x=>x.id===pendingNav.openBoard)){boardId=pendingNav.openBoard;}
   mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);rememberBoard();
   if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
-  if(madeNew){lessonLink=null;turns=[];mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
+  loadSolo(r);
+  if(madeNew){lessonLink=null;soloPlan=null;turns=[];mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
   if(!course&&r.course)course=r.course;
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
     excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new"||(!nv&&!had&&!sw))setTimeout(greetOrStart,1400);else if(nv==="open"||(had&&lessonLink&&!lessonLink.fresh))setTimeout(welcomeBack,1400);
@@ -13462,7 +13943,7 @@ function mount(){
 function adoptSub(ns,nm){
   if(nm)me=nm;
   if(!ns||ns===sub){   // same account: a cloud sync may have brought a newer copy of this board from another device
-    try{if(api&&boardId&&!dirty&&!busy&&!down){const r=rec(boardId);if(r.opened&&r.opened>lastSaved+500){lastSaved=r.opened;turns=r.turns||turns;if(r.mem)mem=loadMem(r);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);}}}catch(e){}
+    try{if(api&&boardId&&!dirty&&!busy&&!down){const r=rec(boardId);if(r.opened&&r.opened>lastSaved+500){lastSaved=r.opened;turns=r.turns||turns;if(r.mem)mem=loadMem(r);if(r.solo&&r.solo.id&&soloPlan&&soloPlan.id===r.solo.id)soloPlan=r.solo;api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);}}}catch(e){}
     return;}
   const old=sub;
   if(old==="anon"){
