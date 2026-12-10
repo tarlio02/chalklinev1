@@ -10462,7 +10462,7 @@ let epoch=0;   // bumped every time another lesson/board opens: anything started
 function resetTutorSession(){
   epoch++;
   try{if(IN.open)inClose(true);}catch(e){}
-  exState="";recapBack=false;pendQ="";pendRestore="";try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
+  exState="";recapBack=false;pendQ="";pendRestore="";try{fillerStop();}catch(e){}try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
   try{stopVoice();}catch(e){}
   try{blockedText="";}catch(e){}
   try{const t=$("saytxt");if(t)t.textContent="";}catch(e){}
@@ -13333,33 +13333,55 @@ let spk={before:0,share:1,gap:0};   // where the playing piece sits inside the w
 const speechFrac=()=>spk.before+spk.share*(player.duration>0?player.currentTime/player.duration:0);
 function stopVoice(){speakTok++;player.onended=player.onerror=player.ontimeupdate=null;player.pause();if(stopCur){stopCur();stopCur=null;}}
 // Resolves when the audio finishes, is replaced, is blocked, or fails.
-function say(t){
+/* ===== FILLER WORDS: a short spoken line while the tutor is thinking, so it never goes quiet for long ===== */
+const FILL_A=["Hmm, let me think about that.","Okay, give me a second.","Good question. Let me see.","Alright, let me work that out."];
+const FILL_B=["Still working on it.","Almost there."];
+const FILL_Q=["Let me check your answer.","Okay, let me see how you did."];
+let fillerActive=false,fillerTok=0,fillerP=null,fillerPlaying=false,fillerLast="";
+const pickFill=a=>{const c=a.filter(x=>x!==fillerLast),t=c[Math.floor(Math.random()*c.length)]||a[0];fillerLast=t;return t;};
+function fillerStop(){fillerActive=false;fillerTok++;}
+function fillerStart(q){
+  if(!voiceOn)return;const tok=++fillerTok;fillerActive=true;
+  (async()=>{
+    const quiz=/^My quiz answer/.test(String(q||""));
+    await sleep(1100);
+    for(let n=0;n<3&&fillerActive&&tok===fillerTok&&voiceOn;n++){
+      const p=say(pickFill(n===0?(quiz?FILL_Q:FILL_A):FILL_B),true);fillerP=p;
+      await p;if(fillerP===p)fillerP=null;
+      if(!(fillerActive&&tok===fillerTok))break;
+      await sleep(4500);
+    }
+  })().catch(e=>console.warn("filler",e));
+}
+function say(t,isF){
+  if(!isF&&fillerP&&fillerPlaying){const fp=fillerP;return fp.then(()=>say(t));}   // let a filler that is already talking finish its few words
   if(!t||!voiceOn){$("saytxt").textContent=t||"";return Promise.resolve();}
   stopVoice();const tok=speakTok;blockedText="";setBtn();
   return new Promise(res=>{
     let done=false,beat=0,watch=0;
-    const fin=()=>{if(done)return;done=true;clearInterval(beat);clearInterval(watch);spk={before:0,share:1,gap:0};if(tok===speakTok){stopCur=null;stat("idle");}res();};
+    const fin=()=>{if(done)return;done=true;clearInterval(beat);clearInterval(watch);spk={before:0,share:1,gap:0};if(isF)fillerPlaying=false;if(tok===speakTok){stopCur=null;stat(isF&&fillerActive?"thinking":"idle");}res();};
     stopCur=fin;
     // If Kokoro fails there is no other voice: show the text and the real error, and leave time to read it.
-    const fail=e=>{if(done||tok!==speakTok)return;console.error("voice:",e);clearInterval(beat);clearInterval(watch);
+    const fail=e=>{if(done||tok!==speakTok)return;if(isF){fin();return;}console.error("voice:",e);clearInterval(beat);clearInterval(watch);
       $("saytxt").textContent=String(t)+"  (Voice failed: "+((e&&e.message)||e)+")";setTimeout(fin,Math.min(12000,1500+String(t).length*50));};
     const parts=String(t).replace(/([.!?])\s+/g,"$1\u0001").split("\u0001").map(x=>x.trim()).filter(Boolean);
     const total=parts.reduce((n,x)=>n+x.length,0);
     const caption=f=>{let n=0;for(const x of parts){n+=x.length;if(f*total<=n)return x;}return parts[parts.length-1]||"";};
-    $("saytxt").textContent=parts[0]||"";stat("loading voice");
+    $("saytxt").textContent=parts[0]||"";if(!isF)stat("loading voice");
     const bits=ttsParts(t),all=bits.reduce((n,x)=>n+x.length,0)||1;ttsWarm(t);
     const playBit=k=>{
       const before=bits.slice(0,k).reduce((n,x)=>n+x.length,0)/all;spk.gap=before;clearInterval(watch);
       ttsGet(bits[k]).then(url=>{
         if(done||tok!==speakTok)return;
+        if(isF&&!fillerActive){fin();return;}   // the real answer is ready: the filler is no longer needed
         spk={before,share:bits[k].length/all,gap:before};
         player.src=url;
         // no progress for 8 seconds (phone paused the audio, or it stalled): move on instead of waiting forever
         let seen=-1,still=0;watch=setInterval(()=>{if(player.currentTime!==seen){seen=player.currentTime;still=0;}else if(++still>=8)fin();},1000);
         player.ontimeupdate=()=>{if(player.duration)$("saytxt").textContent=caption(speechFrac());};
         player.onended=()=>k+1<bits.length?playBit(k+1):fin();player.onerror=()=>fail(new Error("the audio could not be played"));
-        player.play().then(()=>{if(done||tok!==speakTok)return;stat("speaking");if(!beat)beat=setInterval(()=>{if(window.chalky)window.chalky.beat();},280);})
-          .catch(e=>{if(done||tok!==speakTok)return;if(e&&e.name==="NotAllowedError"){blockedText=String(t);$("saytxt").textContent=String(t);setBtn();fin();stat("tap to hear");}else fail(e);});
+        player.play().then(()=>{if(done||tok!==speakTok)return;if(isF)fillerPlaying=true;stat("speaking");if(!beat)beat=setInterval(()=>{if(window.chalky)window.chalky.beat();},280);})
+          .catch(e=>{if(done||tok!==speakTok)return;if(e&&e.name==="NotAllowedError"){if(isF){fin();return;}blockedText=String(t);$("saytxt").textContent=String(t);setBtn();fin();stat("tap to hear");}else fail(e);});
       },fail);
     };
     playBit(0);
@@ -13821,7 +13843,7 @@ let autoNext=false,viaAuto=false;
 async function ask(){
   const ep=epoch;
   const q=$("q").value.trim();if(!q||busy||!api)return;
-  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;pendQ=q.slice(0,2000);$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}
+  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;pendQ=q.slice(0,2000);$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}fillerStart(q);
   try{
     const hist=((mem&&mem.log.length)?mem.log.slice(-10):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
     await FONT_READY;const lc=await lessonCtx();if(ep!==epoch)return;
@@ -13831,7 +13853,7 @@ async function ask(){
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
     for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);await Promise.all([refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title}).catch(e=>console.warn("diagram studio",e)),Promise.race([verifyQuizzes(plan),sleep(20000)]).catch(e=>console.warn("quiz check",e))]);if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
     if(ep!==epoch)return;
-    lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
+    fillerStop();lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));memFallback(plan);}catch(e){console.warn("memory",e);}
     pendQ="";try{saveNow();}catch(e){}   // keep what was just taught right away: a refresh in the middle of this turn must not lose it
@@ -13847,9 +13869,9 @@ async function ask(){
     if(ep!==epoch)return;
     saveNow();
     if(plan.advance&&lessonLink&&!viaAuto)autoNext=true;
-  }catch(e){if(ep!==epoch)return;console.error("tutor error",e);pendQ="";logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
+  }catch(e){if(ep!==epoch)return;console.error("tutor error",e);pendQ="";fillerStop();logAdd("tutor","Sorry - "+e.message);$("log").style.display="block";stat("error");}
   if(ep!==epoch)return;
-  busy=false;$("send").disabled=false;stat("idle");
+  fillerStop();busy=false;$("send").disabled=false;stat("idle");
   if(pendingPick){autoNext=false;try{runPendingPick();}catch(e){console.warn("pending quiz tap",e);}return;}
   if(autoNext){autoNext=false;const c2=await lessonCtx();
     if(c2&&(c2.les.objectives||[]).some(x=>!(c2.les.covered||[]).includes(x.id))){viaAuto=true;$("q").value="Continue: teach the next uncovered objective now.";try{await ask();}finally{viaAuto=false;}}}
@@ -14406,7 +14428,7 @@ function adoptSub(ns,nm){
 }
 new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(!d||!d.chalklineAuth)return;
   const ns=(d.user&&d.user.sub)||"anon",nm=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";
-  if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount);
+  if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount).then(()=>setTimeout(()=>{try{if(voiceOn)[].concat(FILL_A,FILL_B,FILL_Q).forEach(ttsWarm);}catch(e){}},3000));
 window.addEventListener("pagehide",()=>{saveNow();cloudSoon(true);});document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
 try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("unload",()=>parent.removeEventListener("pagehide",bye));}catch(e){}
 window.chalkWB={localTurn,specs};
