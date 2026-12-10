@@ -11325,8 +11325,9 @@ function flushCam(inFrame){if(camFlushRaf){cancelAnimationFrame(camFlushRaf);cam
 function setCam(c,now){const a=api.getAppState(),e=live(),k=clampCam(c,a.width,a.height,Math.max(botC(e),reach),rgtC(e));
   pendingCam=k;if(now){flushCam();return;}if(!camFlushRaf)camFlushRaf=requestAnimationFrame(()=>{camFlushRaf=0;flushCam(true);});}
 let camRes=null;   // resolves the move in progress, so anything waiting on it is never left hanging when a newer move takes over
+function camStop(){cancelAnimationFrame(camAnim);if(camRes){const r0=camRes;camRes=null;r0();}}
 function camTo(c,ms){
-  cancelAnimationFrame(camAnim);if(camRes){const r0=camRes;camRes=null;r0();}
+  camStop();
   if(!ms){setCam(c,true);return Promise.resolve();}
   const s=camOf(api.getAppState()),t0=performance.now();
   return new Promise(res=>{camRes=res;
@@ -13154,11 +13155,11 @@ async function playTurn0(plan,res){
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,""),sT0=performance.now(),sEst=Math.max(2500,sayTxt.length*68);let talkDone=false;
     // how far the tutor has got through this step's speech (0..1): the real audio when the voice is on, otherwise a time estimate
     const frac=()=>{const el=performance.now()-sT0;
-      if(voiceOn&&sayTxt){if(talkDone||el>sEst+12000)return 1;return(player.duration>0&&!player.paused)?player.currentTime/player.duration:0;}
+      if(voiceOn&&sayTxt){if(talkDone||el>sEst+12000)return 1;return(player.duration>0&&!player.paused)?speechFrac():spk.gap;}
       return Math.min(1,el/sEst);};
     const SY=mathSync(sayTxt,nwG.filter(g=>{const sp=res.S.get(g.x);return sp&&sp.kind==="equation";}).map(g=>g.els));   // symbol -> point in the speech
     // hold a symbol back until the voice reaches its word (a short lead lets the pen land as the word starts); never stall for long if the voice fails
-    const waitSpeech=async f=>{const dur=()=>voiceOn&&sayTxt&&player.duration>0?player.duration*1000:sEst,t0=performance.now();
+    const waitSpeech=async f=>{const dur=()=>voiceOn&&sayTxt&&player.duration>0?player.duration*1000/spk.share:sEst,t0=performance.now();
       while(ep===epoch&&!talkDone&&frac()<f-120/dur()&&performance.now()-t0<14000)await sleep(16);};
     const lead=(pts.length&&!pts[0].late)?pts[0]:null;   // a point on something being written in this very step waits until it has been written
     const reveal=(async()=>{ if(lead){await sleep(520);await pointAt(lead,false);
@@ -13192,7 +13193,7 @@ async function playTurn0(plan,res){
     const autoPts=(pts.length||!sayTxt?[]:newIds.filter(x=>{const k=res.S.get(x).kind;return !AUTOSKIP.has(k)&&k!=="quiz";}).slice(0,3).map(x=>mkA(x,""))).concat(newIds.filter(x=>res.S.get(x).kind==="quiz").slice(-1).map(x=>mkA(x,"Tap your answer")));
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
       for(let j=0;j<autoPts.length;j++){const isQz=autoPts[j].sp.kind==="quiz";if(talkDone&&!isQz)break;await sleep(j?500:200);if(talkDone&&!isQz)break;await pointAt(autoPts[j]);}})();
-    const talk=say(plan.steps[i].say).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(voiceOn&&nx&&nx.say)ttsGet(nx.say).catch(()=>{});
+    const talk=say(plan.steps[i].say).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(nx)ttsWarm(nx.say);
     await Promise.all([reveal,more,auto,talk]);if(ep!==epoch)return;if(plan.steps[i].say)await sleep(650);
     {const nxP=res.per[i+1];if(camSaved&&!(nxP&&nxP.ptrs&&nxP.ptrs.length)){const cs=camSaved;camSaved=null;await camTo(cs,600);}}}
   if(ep!==epoch)return;
@@ -13230,30 +13231,44 @@ function ttsGet(t){
   if(ttsCache.size>30){const k=ttsCache.keys().next().value,old=ttsCache.get(k);ttsCache.delete(k);old.then(u=>{if(player.src!==u)URL.revokeObjectURL(u);},()=>{});}
   return p;
 }
+// A long line is voiced in two pieces (first sentence, then the rest) so the first one is ready much sooner.
+function ttsParts(t){const s=spoken(t),m=s.length>120&&/^[\s\S]{20,}?[.!?](?=\s+\S)/.exec(s);
+  return m&&s.length-m[0].length>40?[m[0],s.slice(m[0].length).trim()]:[s];}
+function ttsWarm(t){if(voiceOn&&t)ttsParts(t).forEach(x=>ttsGet(x).catch(()=>{}));}
+let spk={before:0,share:1,gap:0};   // where the playing piece sits inside the whole line (0..1)
+const speechFrac=()=>spk.before+spk.share*(player.duration>0?player.currentTime/player.duration:0);
 function stopVoice(){speakTok++;player.onended=player.onerror=player.ontimeupdate=null;player.pause();if(stopCur){stopCur();stopCur=null;}}
 // Resolves when the audio finishes, is replaced, is blocked, or fails.
 function say(t){
   if(!t||!voiceOn){$("saytxt").textContent=t||"";return Promise.resolve();}
   stopVoice();const tok=speakTok;blockedText="";setBtn();
   return new Promise(res=>{
-    let done=false,beat=0;
-    const fin=()=>{if(done)return;done=true;clearInterval(beat);if(tok===speakTok){stopCur=null;stat("idle");}res();};
+    let done=false,beat=0,watch=0;
+    const fin=()=>{if(done)return;done=true;clearInterval(beat);clearInterval(watch);spk={before:0,share:1,gap:0};if(tok===speakTok){stopCur=null;stat("idle");}res();};
     stopCur=fin;
     // If Kokoro fails there is no other voice: show the text and the real error, and leave time to read it.
-    const fail=e=>{if(done||tok!==speakTok)return;console.error("voice:",e);clearInterval(beat);
+    const fail=e=>{if(done||tok!==speakTok)return;console.error("voice:",e);clearInterval(beat);clearInterval(watch);
       $("saytxt").textContent=String(t)+"  (Voice failed: "+((e&&e.message)||e)+")";setTimeout(fin,Math.min(12000,1500+String(t).length*50));};
     const parts=String(t).replace(/([.!?])\s+/g,"$1\u0001").split("\u0001").map(x=>x.trim()).filter(Boolean);
     const total=parts.reduce((n,x)=>n+x.length,0);
     const caption=f=>{let n=0;for(const x of parts){n+=x.length;if(f*total<=n)return x;}return parts[parts.length-1]||"";};
     $("saytxt").textContent=parts[0]||"";stat("loading voice");
-    ttsGet(t).then(url=>{
-      if(done||tok!==speakTok)return;
-      player.src=url;
-      player.ontimeupdate=()=>{if(player.duration)$("saytxt").textContent=caption(player.currentTime/player.duration);};
-      player.onended=fin;player.onerror=()=>fail(new Error("the audio could not be played"));
-      player.play().then(()=>{if(done||tok!==speakTok)return;stat("speaking");beat=setInterval(()=>{if(window.chalky)window.chalky.beat();},280);})
-        .catch(e=>{if(done||tok!==speakTok)return;if(e&&e.name==="NotAllowedError"){blockedText=String(t);$("saytxt").textContent=String(t);setBtn();fin();stat("tap to hear");}else fail(e);});
-    },fail);
+    const bits=ttsParts(t),all=bits.reduce((n,x)=>n+x.length,0)||1;ttsWarm(t);
+    const playBit=k=>{
+      const before=bits.slice(0,k).reduce((n,x)=>n+x.length,0)/all;spk.gap=before;clearInterval(watch);
+      ttsGet(bits[k]).then(url=>{
+        if(done||tok!==speakTok)return;
+        spk={before,share:bits[k].length/all,gap:before};
+        player.src=url;
+        // no progress for 8 seconds (phone paused the audio, or it stalled): move on instead of waiting forever
+        let seen=-1,still=0;watch=setInterval(()=>{if(player.currentTime!==seen){seen=player.currentTime;still=0;}else if(++still>=8)fin();},1000);
+        player.ontimeupdate=()=>{if(player.duration)$("saytxt").textContent=caption(speechFrac());};
+        player.onended=()=>k+1<bits.length?playBit(k+1):fin();player.onerror=()=>fail(new Error("the audio could not be played"));
+        player.play().then(()=>{if(done||tok!==speakTok)return;stat("speaking");if(!beat)beat=setInterval(()=>{if(window.chalky)window.chalky.beat();},280);})
+          .catch(e=>{if(done||tok!==speakTok)return;if(e&&e.name==="NotAllowedError"){blockedText=String(t);$("saytxt").textContent=String(t);setBtn();fin();stat("tap to hear");}else fail(e);});
+      },fail);
+    };
+    playBit(0);
   });
 }
 setBtn();
@@ -13364,6 +13379,8 @@ async function viaProvider(name,path,body,pick,validate){
 }
 // vis = {urls:[data URLs], note} from boardShots(). The prompt holds the marker @@VIS@@, which becomes the note when the pictures go along
 // and nothing when they do not. If the model cannot read images the call quietly falls back to text and vision stays off for the session.
+// The model thinks at length before answering unless told otherwise. "none" is faster still; "" gives the model's default back.
+const THINK="low";let thinkOK=true;
 async function callLLM(system,prompt,max,validate,temp,vis){
   const pick=d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
   const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF);
@@ -13372,9 +13389,10 @@ async function callLLM(system,prompt,max,validate,temp,vis){
   const tries=hasImg?[true,true,false]:[false,false];
   let last;
   for(let a=0;a<tries.length;a++){
-    const withImg=tries[a],body={max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;
+    const withImg=tries[a],body={max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;if(THINK&&thinkOK)body.reasoning_effort=THINK;
     try{return await viaProvider("DeepInfra","/deepinfra",body,pick,validate);}
     catch(e){last=e;const m=String((e&&e.message)||""),st=/HTTP (\d{3})/.exec(m),code=st?+st[1]:0;
+      if(body.reasoning_effort&&(code===400||code===422)&&/reasoning/i.test(m)){thinkOK=false;a--;continue;}
       if(withImg&&(code===400||code===413||code===415||code===422)){visionOff(true);console.warn("tutor: the model refused the board screenshots, vision is off for this session",m);a=tries.length-2;continue;}
       if(code>=400&&code<500)break;}
   }
@@ -13423,7 +13441,7 @@ async function drawingShot(d){
   return cv.toDataURL("image/jpeg",.88);
 }
 const lowNames=items=>new Set((items||[]).map(x=>String((x&&x.name)||"").trim().slice(0,20).toLowerCase()).filter(Boolean));
-async function illustrate(c,plan,ctx,sayTxt){
+async function illustrate(c,plan,ctx,sayTxt,first){
   const need=partsFor(plan,c.id);
   if(need.some(x=>/^p\d+$/i.test(x)))return null;   // the lesson points at items by position: redrawing would break that
   const W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),draft=JSON.stringify(c.items).slice(0,6000);
@@ -13435,6 +13453,7 @@ async function illustrate(c,plan,ctx,sayTxt){
   let d=null;
   try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2);const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
   catch(e){console.warn("illustrator pass failed",e);}
+  if(first&&d&&!missing(d).length)first.d=d;   // usable even if the review pass takes too long
   if(d){   // second pass: look at the picture and fix what is wrong with it
     try{const url=await drawingShot(d);
       if(url){const ask2="Here is a rendering of a draft diagram (attached image) and its JSON ("+d.w+" x "+d.h+"). Inspect it like a strict art editor and fix EVERY problem: labels that overlap lines or each other, labels far from what they name, leader lines that cross, shapes that are lopsided, crooked or badly proportioned, missing or wrong parts, labels that are wrong or unreadable, empty areas or crowding, anything outside the canvas."+
@@ -13470,7 +13489,9 @@ async function refineDrawings(plan,ctx){
   if(!jobs.length)return;
   stat("drawing the diagram carefully");
   const to=ms=>new Promise(r=>setTimeout(()=>r(null),ms));
-  const done=await Promise.all(jobs.map(j=>Promise.race([illustrate(j.c,plan,ctx,j.say).catch(e=>{console.warn("illustrate",e);return null;}),to(100000)])));
+  const done=await Promise.all(jobs.map(async j=>{const first={};
+    const full=await Promise.race([illustrate(j.c,plan,ctx,j.say,first).catch(e=>{console.warn("illustrate",e);return null;}),to(35000)]);
+    return full||first.d||null;}));
   done.forEach((d,k)=>{if(!d)return;const c=jobs[k].c;c.items=d.items;c.w=d.w;c.h=d.h;if(d.title)c.title=d.title;});
 }
 async function askModel(prompt,vis){
@@ -13714,7 +13735,7 @@ async function ask(){
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent: "+q;
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, put one fitting emoji at the start of the title, each heading and each bullet on the board (never in the spoken text), and teach the next part of the topic like a person would, in full depth with a detailed drawing, then pause for the student. Use add_image only when the topic is a concrete thing that is better seen than told (many turns need no picture, and never add one as decoration), but ALWAYS add a picture when you say imagine and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, circuit, apparatus, machine, map, structure), but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;try{await refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}try{await verifyQuizzes(plan);}catch(e){console.warn("quiz check",e);}if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
+    for(let a=0;a<2;a++){plan=await askModel(prompt+visual+hint,vis);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);await Promise.all([refineDrawings(plan,{course,lesson:lc&&lc.les&&lc.les.title}).catch(e=>console.warn("diagram studio",e)),Promise.race([verifyQuizzes(plan),sleep(20000)]).catch(e=>console.warn("quiz check",e))]);if(ep!==epoch)return;stat("thinking");res=runTurn(plan);if(!res.errs.length)break;console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
     if(ep!==epoch)return;
     lastPlan=plan;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
@@ -13934,7 +13955,7 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
 (function(){const sf=$("surface"),pts=new Map(),ign=new Set();let pan=null,pinch=null,tx=null,ty=null,raf=0,coast=0,penUpAt=0;
   const isPen=e=>e.pointerType==="pen",cv=e=>e.target&&e.target.tagName==="CANVAS";
   const clampTo=(c,a)=>{const e=live();return clampCam(c,a.width,a.height,Math.max(botC(e),reach),rgtC(e));};
-  const stopMotion=()=>{cancelAnimationFrame(camAnim);cancelAnimationFrame(raf);cancelAnimationFrame(coast);raf=coast=0;tx=ty=null;};
+  const stopMotion=()=>{camStop();cancelAnimationFrame(raf);cancelAnimationFrame(coast);raf=coast=0;tx=ty=null;};
   function tick(){raf=0;if(!api||(tx==null&&ty==null))return;const a=api.getAppState(),c=camOf(a),dx=tx==null?0:tx-c.x,dy=ty==null?0:ty-c.y;
     if(Math.abs(dx)<.25&&Math.abs(dy)<.25){setCam({x:tx==null?c.x:tx,y:ty==null?c.y:ty,z:c.z});tx=ty=null;return;}
     setCam({x:c.x+dx*.22,y:c.y+dy*.22,z:c.z});raf=requestAnimationFrame(tick);}
@@ -13945,7 +13966,7 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
       if(Math.abs(vx)<.015&&Math.abs(vy)<.015)return;coast=requestAnimationFrame(step);};
     coast=requestAnimationFrame(step);}
   sf.addEventListener("wheel",e=>{e.preventDefault();e.stopPropagation();if(!api)return;
-    cancelAnimationFrame(camAnim);cancelAnimationFrame(coast);coast=0;
+    camStop();cancelAnimationFrame(coast);coast=0;
     const a=api.getAppState(),c=camOf(a);let dx=e.deltaX,dy=e.deltaY;
     if(e.deltaMode===1){dx*=16;dy*=16;}else if(e.deltaMode===2){dx*=a.height;dy*=a.height;}
     if(e.ctrlKey){tx=ty=null;const r=sf.getBoundingClientRect(),f=Math.exp(-Math.max(-25,Math.min(25,dy))*.01),
@@ -14101,7 +14122,9 @@ function showWrapUp(){
   });
 }
 $("exit").onclick=showWrapUp;
-$("replay").onclick=async()=>{if(!lastPlan||busy)return;busy=true;for(const st of lastPlan.steps||[])await say(st.say);busy=false;};
+$("replay").onclick=async()=>{if(!lastPlan||busy)return;const ep=epoch;busy=true;
+  try{for(const st of lastPlan.steps||[]){if(ep!==epoch)return;await say(st.say);}}
+  finally{if(ep===epoch){busy=false;runPendingPick();}}};
 $("attach").onclick=$("scan").onclick=()=>$("file").click();
 $("file").onchange=e=>{const f=e.target.files[0];if(!f||!api)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const id=uid()+uid(),k=Math.min(1,500/im.width,600/im.height),ob=rectsOfLive(),tl=tailOf(ob,""),sl=findSlot(ob,"",im.width*k,im.height*k,tl.x,tl.y,false);if(!sl){logAdd("tutor","The board is full, so there is no room for that image.");return;}
   api.addFiles([{id,dataURL:r.result,mimeType:f.type,created:Date.now()}]);
