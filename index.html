@@ -8353,8 +8353,8 @@ body{background:#FFFFFF !important}
     const on = (id, fn) => { const el = ov.querySelector(id); if(el) el.onclick = fn; };
     on('#pq-new', newLesson); on('#pq-new2', newLesson);
     on('#pq-continue', () => { pg.shut(); parent.postMessage({ nav:'whiteboard', presetSubject:course, openBoard:board.id, planId:cur ? cur.p.id : undefined, lessonId:cur ? cur.l.id : undefined }, '*'); });
-    on('#pq-next', () => { pg.shut(); const bId = next.l.boardId, ok = !!bId && idxB.some(b => b.id === bId);
-      parent.postMessage(ok ? { nav:'whiteboard', presetSubject:course, openBoard:bId, planId:next.p.id, lessonId:next.l.id } : { nav:'whiteboard', presetSubject:course, newLesson:true, planId:next.p.id, lessonId:next.l.id }, '*'); });
+    on('#pq-next', () => { pg.shut(); const bId = next.l.boardId;
+      parent.postMessage(bId ? { nav:'whiteboard', presetSubject:course, openBoard:bId, orNew:true, planId:next.p.id, lessonId:next.l.id } : { nav:'whiteboard', presetSubject:course, newLesson:true, planId:next.p.id, lessonId:next.l.id }, '*'); });
   }
   window.shOpenLearn = shOpenLearn;
 
@@ -8567,9 +8567,7 @@ body{background:#FFFFFF !important}
     }).join('') + '</ul>';
   }
   function ccStartPlanned(planId, lessonId, boardId){
-    let valid = false;
-    try{ const idx = JSON.parse(localStorage.getItem('chalkline:scene:' + homeShellUser.sub + ':index') || '[]'); valid = !!boardId && idx.some(b => b.id === boardId); }catch(e){}
-    if(valid) parent.postMessage({ nav:'whiteboard', presetSubject:openCourseName, openBoard:boardId, planId, lessonId }, '*');
+    if(boardId) parent.postMessage({ nav:'whiteboard', presetSubject:openCourseName, openBoard:boardId, orNew:true, planId, lessonId }, '*');
     else parent.postMessage({ nav:'whiteboard', presetSubject:openCourseName, newLesson:true, planId, lessonId }, '*');
   }
   (function(){
@@ -10077,10 +10075,9 @@ function rdBind(){
   box.addEventListener('click', e => {
     const go = e.target.closest('.rd-go');
     if(go){
-      const bid = go.getAttribute('data-board'); let valid = false;
-      try{ valid = !!bid && (JSON.parse(localStorage.getItem('chalkline:scene:' + homeShellUser.sub + ':index') || '[]')).some(b => b.id === bid); }catch(_){}
+      const bid = go.getAttribute('data-board');
       const m = { nav:'whiteboard', presetSubject:openCourseName, planId:go.getAttribute('data-plan'), lessonId:go.getAttribute('data-lesson') };
-      if(valid) m.openBoard = bid; else m.newLesson = true;
+      if(bid){ m.openBoard = bid; m.orNew = true; } else m.newLesson = true;
       parent.postMessage(m, '*'); return;
     }
     const all = e.target.closest('.rd-all');
@@ -10418,7 +10415,10 @@ body{background:#FFFFFF !important}
 const WORKER_URL="https://api.takundamambudzi02.workers.dev", L=window.ExcalidrawLib, E=React.createElement;
 const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slice(2,9), sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const LOG=[];let lastPlan=null;const stat=t=>{$("stat").textContent=t;if(window.chalky)window.chalky.state(t);};
-function logAdd(w,t){LOG.push([w,t]);$("log").innerHTML=LOG.map(m=>"<p><b>"+(m[0]=="you"?"You":"Tutor")+":</b> "+m[1].replace(/</g,"&lt;")+"</p>").join("");$("log").scrollTop=1e9;}
+function logRender(){const l=$("log");if(!l)return;l.innerHTML=LOG.map(m=>"<p><b>"+(m[0]=="you"?"You":"Tutor")+":</b> "+String(m[1]).replace(/</g,"&lt;")+"</p>").join("");l.scrollTop=1e9;}
+function logAdd(w,t){LOG.push([w,t]);if(LOG.length>200)LOG.splice(0,LOG.length-200);logRender();try{schedule();}catch(e){}}
+/* The transcript belongs to ONE lesson (board): it is saved in that board's record and restored only when that board opens. */
+function logRestore(r){LOG.length=0;const a=r&&Array.isArray(r.tlog)?r.tlog:[];a.slice(-200).forEach(m=>{if(Array.isArray(m)&&m.length>=2)LOG.push([m[0]==="you"?"you":"tutor",String(m[1]).slice(0,2000)]);});logRender();try{const l=$("log");if(l)l.style.display="none";}catch(e){}}
 let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null, pendingNav=null;
 /* ===== Study-plan lessons: a board can be linked to one lesson of a plan (objectives + the student's own material) ===== */
 let lessonLink=null,lessonSrc=null,soloPlan=null;
@@ -11183,7 +11183,7 @@ function switchToCourse(c){
 }
 // The lesson-picker page sends {openBoard} (resume a saved lesson) or {newLesson} (fresh board), with the course it belongs to.
 window.addEventListener('message',e=>{const d=e.data;if(!d)return;
-  if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};lastNavReq=Object.assign({},pendingNav);applyNav(false);}
+  if(d.openBoard||d.newLesson){pendingNav={openBoard:d.openBoard||null,newLesson:!!d.newLesson,orNew:!!d.orNew,course:d.presetSubject||"",planId:d.planId||null,lessonId:d.lessonId||null};lastNavReq=Object.assign({},pendingNav);applyNav(false);}
   else if(d.presetSubject){if(api&&boardId)switchToCourse(d.presetSubject);else course=d.presetSubject;}});
 // Fit to the height that is really visible (browser toolbars can make innerHeight too tall when not fullscreen).
 (function(){function fit(){const c=[innerHeight,document.documentElement.clientHeight];
@@ -13842,7 +13842,7 @@ function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);re
 function saveNow(){if(!api||!boardId)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
-  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,opened:(lastSaved=Date.now()),course,lesson:lessonLink&&!isSolo(lessonLink.planId)?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,solo:lessonLink&&isSolo(lessonLink.planId)&&soloPlan?soloPlan:undefined,mem:(mem&&mem.n?mem:undefined)}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
+  lset(K(boardId),JSON.stringify({elements:els,fileIds:ids,turns,tlog:LOG.length?LOG.slice(-200):undefined,opened:(lastSaved=Date.now()),course,lesson:lessonLink&&!isSolo(lessonLink.planId)?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,solo:lessonLink&&isSolo(lessonLink.planId)&&soloPlan?soloPlan:undefined,mem:(mem&&mem.n?mem:undefined)}));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
 function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down)schedule();else saveNow();},1500);}
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
@@ -13850,6 +13850,7 @@ function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getI
 function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(lget(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
 function applyNav(initial){
   const n=pendingNav;if(!n||!api||!boardId)return false;pendingNav=null;
+  if(n.orNew&&n.openBoard&&!n.newLesson&&!idx().some(x=>x.id===n.openBoard)){n.newLesson=true;n.openBoard=null;}   // saved board really is gone: start a fresh one
   if(n.newLesson&&n.preMade){return"new";}
   if(n.newLesson){const bx=idx(),id=uid(),pl=n.planId&&n.lessonId?planLesson(n.planId,n.lessonId):null;
     bx.push({id,name:pl?("L"+pl.lesson.n+" · "+pl.lesson.title).slice(0,60):"Lesson "+(bx.length+1),course:n.course||""});lset(K("index"),JSON.stringify(bx));
@@ -13860,7 +13861,7 @@ function applyNav(initial){
     if(n.planId&&n.lessonId&&!lessonLink){lessonLink={planId:n.planId,lessonId:n.lessonId,fresh:false};lessonSrc=null;}hideResume();if(!initial)setTimeout(welcomeBack,700);return"open";}
   return false;
 }
-function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;loadSolo(r);lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
+function openBoard(id,crs){saveNow();resetTutorSession();boardId=id;rememberBoard();const r=rec(id);lastSaved=r.opened||0;turns=r.turns||[];logRestore(r);mem=loadMem(r);lessonLink=r.lesson?{planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false}:null;loadSolo(r);lessonSrc=null;course=r.course||(crs!==undefined?crs:course);api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);api.history.clear();goHome(0);refreshBoards();}
 /* Drawing modes: "auto" = a stylus writes and a finger scrolls/zooms at the same time (default), "scroll" = nothing draws,
    "full" = Excalidraw's own toolbar and a finger draws too (the old "Drawing tools: on"). `tools` stays true only in "full". */
 let mode="auto";try{const m=localStorage.getItem("chalkline:wb:mode");if(m==="auto"||m==="scroll"||m==="full")mode=m;else if(localStorage.getItem("chalkline:wb:tools")==="1")mode="full";}catch(e){}
@@ -14221,10 +14222,10 @@ function mount(){
     b.push({id:nid,name:pl0?("L"+pl0.lesson.n+" · "+pl0.lesson.title).slice(0,60):"Lesson "+(b.length+1),course:pendingNav.course||""});lset(K("index"),JSON.stringify(b));
     boardId=nid;madeNew={pl:!!pl0,planId:pendingNav.planId,lessonId:pendingNav.lessonId,course:pendingNav.course||""};pendingNav.preMade=nid;
   }else if(pendingNav&&pendingNav.openBoard&&b.some(x=>x.id===pendingNav.openBoard)){boardId=pendingNav.openBoard;}
-  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];mem=loadMem(r);rememberBoard();
+  mounted=true;const r=rec(boardId);lastSaved=r.opened||0;turns=r.turns||[];logRestore(r);mem=loadMem(r);rememberBoard();
   if(r.lesson&&r.lesson.planId)lessonLink={planId:r.lesson.planId,lessonId:r.lesson.lessonId,fresh:false};
   loadSolo(r);
-  if(madeNew){lessonLink=null;soloPlan=null;turns=[];mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
+  if(madeNew){lessonLink=null;soloPlan=null;turns=[];LOG.length=0;logRender();mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||course;}
   if(!course&&r.course)course=r.course;
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
     excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);const nv=applyNav(true);let sw=false;if(!nv&&course)sw=switchToCourse(course);if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e));if(nv==="new")setTimeout(()=>greetOrStart(true),1400);else if(!nv&&!had&&!sw)setTimeout(greetOrStart,1400);else if(nv==="open"||(had&&lessonLink&&!lessonLink.fresh))setTimeout(welcomeBack,1400);
@@ -14973,10 +14974,8 @@ function fmtPlanDate(d){
   return new Date(x[0], x[1] - 1, x[2]).toLocaleDateString(undefined, { month:'short', day:'numeric' });
 }
 function startPlanned(p, l){
-  let valid = false;
-  try{ valid = !!l.boardId && (jget(K('index')) || []).some(b => b.id === l.boardId); }catch(e){}
   const course = p.subject || subject || '';
-  if(valid) parent.postMessage({ nav:'whiteboard', presetSubject:course, openBoard:l.boardId, planId:p.id, lessonId:l.id }, '*');
+  if(l.boardId) parent.postMessage({ nav:'whiteboard', presetSubject:course, openBoard:l.boardId, orNew:true, planId:p.id, lessonId:l.id }, '*');
   else parent.postMessage({ nav:'whiteboard', presetSubject:course, newLesson:true, planId:p.id, lessonId:l.id }, '*');
 }
 function secHead(icon, title, count, sub){
@@ -16793,8 +16792,7 @@ async function runPlanStage(useAI){
 
 /* ---------------- plan actions ---------------- */
 function startLesson(p, l){
-  const idx = jparse(localStorage.getItem(NS + 'scene:' + sub + ':index')) || [];
-  if(l.boardId && idx.some(b => b.id === l.boardId)) parent.postMessage({ nav:'whiteboard', presetSubject:p.subject, openBoard:l.boardId, planId:p.id, lessonId:l.id }, '*');
+  if(l.boardId) parent.postMessage({ nav:'whiteboard', presetSubject:p.subject, openBoard:l.boardId, orNew:true, planId:p.id, lessonId:l.id }, '*');
   else parent.postMessage({ nav:'whiteboard', presetSubject:p.subject, newLesson:true, planId:p.id, lessonId:l.id }, '*');
 }
 async function planChanged(p){ await savePlan(p); render(); }
@@ -26838,7 +26836,7 @@ window.addEventListener('message', (e)=>{
     if(d.loadSessionId) payload = { loadSessionId: d.loadSessionId };
     else if(d.loadSummaryId) payload = { loadSummaryId: d.loadSummaryId };
     else if(d.loadQuizId) payload = { loadQuizId: d.loadQuizId };
-    else if(d.openBoard || d.newLesson) payload = { presetSubject: d.presetSubject || '', openBoard: d.openBoard || null, newLesson: !!d.newLesson, planId: d.planId || null, lessonId: d.lessonId || null };
+    else if(d.openBoard || d.newLesson) payload = { presetSubject: d.presetSubject || '', openBoard: d.openBoard || null, newLesson: !!d.newLesson, orNew: !!d.orNew, planId: d.planId || null, lessonId: d.lessonId || null };
     else if(d.openPlan) payload = { presetSubject: d.presetSubject || '', openPlan: d.openPlan };
     else if(d.addCourse) payload = { addCourse: true };
     else if(d.presetQuick) payload = { presetSubject: d.presetSubject || '', presetQuick: d.presetQuick };
