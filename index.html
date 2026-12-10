@@ -13498,7 +13498,10 @@ async function viaProvider(name,path,body,pick,validate){
 // The model thinks at length before answering unless told otherwise. "none" is faster still; "" gives the model's default back.
 const THINK="low";let thinkOK=true;
 let noneOK=true;
-async function callLLM(system,prompt,max,validate,temp,vis,think){
+// Diagrams go to the Worker with profile:"diagram" (the Worker maps that to MiMo-V2.6-Pro). "none" = no thinking = fastest;
+// set to "low" if you ever want it to plan the layout more before it draws.
+const DIAGRAM_THINK="none";
+async function callLLM(system,prompt,max,validate,temp,vis,think,profile){
   const pick=d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
   const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF);
   const txt=withImg=>String(prompt).replace("@@VIS@@",withImg?vis.note:"");
@@ -13506,7 +13509,7 @@ async function callLLM(system,prompt,max,validate,temp,vis,think){
   const tries=hasImg?[true,true,false]:[false,false];
   let last;
   for(let a=0;a<tries.length;a++){
-    const withImg=tries[a],body={max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;{const th=(think==="none"&&!noneOK)?THINK:(think!==undefined?think:THINK);if(th&&thinkOK)body.reasoning_effort=th;}
+    const withImg=tries[a],body={max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(profile)body.profile=profile;if(withImg)body.vision=true;{const th=(think==="none"&&!noneOK)?THINK:(think!==undefined?think:THINK);if(th&&thinkOK)body.reasoning_effort=th;}
     try{return await viaProvider("DeepInfra","/deepinfra",body,pick,validate);}
     catch(e){last=e;const m=String((e&&e.message)||""),st=/HTTP (\d{3})/.exec(m),code=st?+st[1]:0;
       if(think==="none"&&body.reasoning_effort==="none"&&(code===400||code===422)){noneOK=false;a--;continue;}
@@ -13569,7 +13572,7 @@ async function illustrate(c,plan,ctx,sayTxt,first){
     "\nThe tutor's rough draft (canvas "+W0+" x "+H0+"), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
     "\nNow draw the final diagram, following every rule.";
   let d=null;
-  try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2);const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
+  try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2,undefined,DIAGRAM_THINK,"diagram");const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
   catch(e){console.warn("illustrator pass failed",e);}
   if(first&&d&&!missing(d).length)first.d=d;   // usable even if the review pass takes too long
   if(d){   // second pass: look at the picture and fix what is wrong with it
@@ -13577,7 +13580,7 @@ async function illustrate(c,plan,ctx,sayTxt,first){
       if(url){const ask2="Here is a rendering of a draft diagram (attached image) and its JSON ("+d.w+" x "+d.h+"). Inspect it like a strict art editor and fix EVERY problem: labels that overlap lines or each other, labels far from what they name, leader lines that cross, shapes that are lopsided, crooked or badly proportioned, missing or wrong parts, labels that are wrong or unreadable, empty areas or crowding, anything outside the canvas."+
           (missing(d).length?" These part names are still missing and must each be an item with exactly this \"name\": "+missing(d).join(", ")+".":"")+
           "\n@@VIS@@\nJSON:\n"+JSON.stringify(d.items).slice(0,9000)+"\nReturn the corrected, complete drawing as {\"title\",\"w\",\"h\",\"items\"}. If it is already excellent, return it unchanged.";
-        const o2=await callLLM(DRAW_SYS,ask2,7000,parseDraw,.2,{urls:[url],note:"The attached image is the current rendering of the draft diagram."});
+        const o2=await callLLM(DRAW_SYS,ask2,7000,parseDraw,.2,{urls:[url],note:"The attached image is the current rendering of the draft diagram."},DIAGRAM_THINK,"diagram");
         const sp2=mkDrawing(Object.assign({},c,{id:c.id,items:o2.items,w:o2.w||d.w,h:o2.h||d.h,title:o2.title||d.title}));
         if(!missing(sp2.data).length||missing(d).length)d=sp2.data;}}
     catch(e){console.warn("diagram review pass failed",e);}
