@@ -12467,8 +12467,8 @@ function dPrim(it,W,H){
   switch(t){
     case"line":{const p=PS(it.pts||[it.from,it.to]);if(p.length>1)out.push({k:"l",pts:p,c,w:sw,dash});break;}
     case"arrow":{const pp=Array.isArray(it.pts)?it.pts:[],a=P(it.from||pp[0]),b=P(it.to||pp[pp.length-1]);if(!a||!b)break;
-      out.push({k:"l",pts:[a,b],c,w:sw,dash},arrowHead(a,b,16,c,sw));if(it.both)out.push(arrowHead(b,a,16,c,sw));
-      if(it.label!=null){const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;if(Math.abs(b[0]-a[0])>=Math.abs(b[1]-a[1]))lab(mx,my-18);else lab(mx+10,my,"left");}
+      const hd=nz(it.head,16,6,30);out.push({k:"l",pts:[a,b],c,w:sw,dash},arrowHead(a,b,hd,c,sw));if(it.both)out.push(arrowHead(b,a,hd,c,sw));
+      if(it.label!=null){const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;if(Math.abs(b[0]-a[0])>=Math.abs(b[1]-a[1]))lab(mx,my-18);else if(Math.abs(b[1]-a[1])>=H*.5)lab(b[0],b[1]+(b[1]<a[1]?-18:20));else lab(mx+10,my,"left");}   // a long upright arrow (an axis) is named past its tip, a short one (a force, a flow) beside it
       break;}
     case"rect":{const w=nz(it.w,100,4,2*W),h=nz(it.h,60,4,2*H);out.push({k:"r",x:X,y:Y,w,h,c,bg:fillOf(it.fill),sq:it.square?1:0,sw});lab(X+w/2,Y+h/2);break;}
     case"circle":{const r=nz(it.r,40,2,600);out.push({k:"e",x:X-r,y:Y-r,w:2*r,h:2*r,c,bg:fillOf(it.fill),sw});lab(X,Y);break;}
@@ -12644,6 +12644,10 @@ function layoutLabels(srcs,cv,W,H){
     if(h.k==="r")return p[0]>h.x&&p[0]<h.x+h.w&&p[1]>h.y&&p[1]<h.y+h.h;
     if(h.k==="e"){const a=h.w/2,b=h.h/2,dx=(p[0]-h.x-a)/a,dy=(p[1]-h.y-b)/b;return dx*dx+dy*dy<1;}
     let c=false;for(let i=0,j=h.pts.length-1;i<h.pts.length;j=i++){const A=h.pts[i],B=h.pts[j];if((A[1]>p[1])!==(B[1]>p[1])&&p[0]<(B[0]-A[0])*(p[1]-A[1])/(B[1]-A[1])+A[0])c=!c;}return c;});
+  const fills=[];srcs.forEach((S,si)=>S.items.forEach(i=>{if(i.lb||!i.bg)return;if(i.k==="r")fills.push({si,k:"r",x:i.x,y:i.y,w:i.w,h:i.h});else if(i.k==="e"&&i.w>20)fills.push({si,k:"e",x:i.x,y:i.y,w:i.w,h:i.h});else if(i.k==="l"&&i.pts.length>2)fills.push({si,k:"p",pts:i.pts});}));
+  const inF=(h,p)=>{if(h.k==="r")return p[0]>h.x&&p[0]<h.x+h.w&&p[1]>h.y&&p[1]<h.y+h.h;if(h.k==="e"){const a=h.w/2,b=h.h/2,dx=(p[0]-h.x-a)/a,dy=(p[1]-h.y-b)/b;return dx*dx+dy*dy<1;}
+    let c=false;for(let i=0,j=h.pts.length-1;i<h.pts.length;j=i++){const A=h.pts[i],B=h.pts[j];if((A[1]>p[1])!==(B[1]>p[1])&&p[0]<(B[0]-A[0])*(p[1]-A[1])/(B[1]-A[1])+A[0])c=!c;}return c;};
+  const foreign=(l,bx)=>{const c=[(bx.x1+bx.x2)/2,(bx.y1+bx.y2)/2];return fills.some(h=>h.si!==l.si&&inF(h,c)&&!inF(h,l.o));};
   const L=[];
   srcs.forEach((S,si)=>{if(!S.lb.length)return;const box=boxOfItems(S.lb);if(!(box.x2>box.x1&&box.y2>box.y1))return;
     const fs=Math.max.apply(null,S.lb.map(i=>i.fs||0));L.push({S,si,box,o:[(box.x1+box.x2)/2,(box.y1+box.y2)/2],free:S.t==="text",fs,dx:0,dy:0});});
@@ -12651,7 +12655,8 @@ function layoutLabels(srcs,cv,W,H){
   const used=new Set(),lead=new Map();
   L.forEach(l=>{if(!l.free)return;let best=null;
     srcs.forEach((S2,sj)=>{if(used.has(sj)||(S2.t!=="line"&&S2.t!=="arrow"))return;
-      const it=S2.items.find(i=>i.k==="l"&&!i.lb&&i.pts.length>=2&&i.pts.length<=3);if(!it||(it.w||2)>2.6)return;
+      const it=S2.items.find(i=>i.k==="l"&&!i.lb&&i.pts.length>=2&&i.pts.length<=3);if(!it||(it.w||2)>2.6||it.dash)return;
+      {const q0=it.pts[0],q1=it.pts[it.pts.length-1],dx=Math.abs(q1[0]-q0[0]),dy=Math.abs(q1[1]-q0[1]);if((dx<2&&dy>H*.4)||(dy<2&&dx>W*.4))return;}   // a stage divider, axis or wall is not a leader
       const e0=it.pts[0],e1=it.pts[it.pts.length-1],d0=ptBoxDist(e0,l.box),d1=ptBoxDist(e1,l.box),near=d0<=d1?0:1,dn=Math.min(d0,d1),far=near?e0:e1;
       if(dn>26||ptBoxDist(far,l.box)<26||(S2.t==="arrow"&&near!==0))return;
       if(!best||dn<best.dn)best={sj,S2,it,near,dn};});
@@ -12665,11 +12670,11 @@ function layoutLabels(srcs,cv,W,H){
   L.forEach(l=>{const clash=hits(l,l.box)>0||!fits(l.box)||L.some(o=>o!==l&&boxHit(l.box,o.box,2));(clash?todo:placed).push(l);});
   const fixed=placed.map(l=>l.box);
   // 3. the others search outwards for the nearest free spot
-  const rings=[[[0,0]]];[10,20,32,46,62,80,100].forEach(d=>{const r=[];for(let k=0;k<16;k++){const a=k*Math.PI/8;r.push([Math.round(d*Math.cos(a)),Math.round(d*Math.sin(a))]);}rings.push(r);});
+  const rings=[[[0,0]]];[10,20,32,46,62,80,100,130,165,200].forEach(d=>{const r=[];for(let k=0;k<16;k++){const a=k*Math.PI/8;r.push([Math.round(d*Math.cos(a)),Math.round(d*Math.sin(a))]);}rings.push(r);});
   todo.forEach(l=>{let best=null;
     for(const ring of rings){
       for(const t of ring){const bx=shift(l.box,t[0],t[1]);if(!fits(bx)||fixed.some(p=>boxHit(bx,p,3)))continue;
-        const h=hits(l,bx),c=h*12+Math.hypot(t[0],t[1])*.2;if(!best||c<best.c)best={c,h,dx:t[0],dy:t[1]};}
+        const h=hits(l,bx)+(foreign(l,bx)?1:0),c=h*12+Math.hypot(t[0],t[1])*.2;if(!best||c<best.c)best={c,h,dx:t[0],dy:t[1]};}
       if(best&&best.h===0)break;}
     if(best&&(best.dx||best.dy)){shiftItems(l.S.lb,best.dx,best.dy);l.box=shift(l.box,best.dx,best.dy);l.dx=best.dx;l.dy=best.dy;}
     fixed.push(l.box);});
@@ -12691,7 +12696,7 @@ function layoutLabels(srcs,cv,W,H){
     mkArrow(boxEdgeToward(l.box,anchor),anchor);});
 }
 function layDrawing(d){
-  const W=nz(d.w,560,200,d.tpl?1080:900),H=nz(d.h,380,120,d.tpl?720:640);let top=[],y0=0,cv=[];const groups=[];
+  const W=nz(d.w,560,200,d.tpl?1080:900),H=nz(d.h,380,120,d.tpl?1000:640);let top=[],y0=0,cv=[];const groups=[];
   if(d.title){const tb=txt(deTeX(String(d.title)).slice(0,70),30,TITLEC,true);top=mv(tb.it,0,tb.a);y0=tb.a+tb.d+14;}
   const srcs=[],all=d.items||[],defer=[];
   const add=(p,nm)=>{const lb=[],its=[];
@@ -13164,6 +13169,473 @@ TPL.venn = o => {
   return { w:W, h:H, items:it };
 };
 
+/* ===== LAID-OUT DIAGRAMS: the tutor gives only the words and numbers, the program does every position, size and colour.
+   add_diagram{id,kind,title?,...} (or {t:"template",name:kind} inside add_drawing) for matrix, cycle, tree, mindmap, timeline,
+   pyramid, funnel, compare, stages, chart, layers and fishbone. Every box, stage and bar is NAMED by its own words,
+   so point{id,part:"Cash cows"} lands on it. ===== */
+const DGP = [
+  { n:"blue", f:"#DBEAFE", s:"#1D4ED8", m:"#93C5FD" }, { n:"green", f:"#DCFCE7", s:"#15803D", m:"#86EFAC" },
+  { n:"amber", f:"#FEF3C7", s:"#B45309", m:"#FCD34D" }, { n:"pink", f:"#FCE7F3", s:"#BE185D", m:"#F9A8D4" },
+  { n:"purple", f:"#EDE9FE", s:"#6D28D9", m:"#C4B5FD" }, { n:"teal", f:"#CCFBF1", s:"#0F766E", m:"#5EEAD4" },
+  { n:"orange", f:"#FFEDD5", s:"#C2410C", m:"#FDBA74" }, { n:"red", f:"#FEE2E2", s:"#B91C1C", m:"#FCA5A5" },
+  { n:"indigo", f:"#E0E7FF", s:"#4338CA", m:"#A5B4FC" }, { n:"gray", f:"#F1F5F9", s:"#475569", m:"#CBD5E1" } ];
+const DG_INK = "#1E293B", DG_MUTED = "#475569", DG_LINE = "#94A3B8";
+const dgPal = (i, name) => { if(name){ const k = String(name).toLowerCase().trim().replace(/^yellow$/, "amber").replace(/^grey$/, "gray"); const p = DGP.find(x => x.n === k); if(p) return p; } return DGP[((i % 8) + 8) % 8]; };
+const dgT = s => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+const dgW = (s, fs) => { s = dgT(s); return s ? tw(deTeX(s), fs) : 0; };
+const dgArr = (v, n) => (Array.isArray(v) ? v : []).filter(x => x != null && x !== "").slice(0, n);
+const dgInt = (v, d, lo, hi) => { v = Math.round(+v); return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+// one entry of a list: a string, or {title|text|name, text|desc|note, emoji, color}
+const dgItem = x => { if(x == null) return { title:"", body:"", emoji:"", points:[] }; if(typeof x !== "object") return { title:dgT(x).slice(0, 80), body:"", emoji:"", points:[] };
+  const title = dgT(x.title != null ? x.title : x.name != null ? x.name : x.label != null ? x.label : x.text).slice(0, 80);
+  const body = x.title != null || x.name != null || x.label != null ? (x.text != null ? x.text : x.desc != null ? x.desc : x.note) : (x.desc != null ? x.desc : x.note);
+  const pts = dgArr(x.points || x.items || x.bullets, 8).map(p => dgT(p).slice(0, 90));
+  return { title, body:dgT(body).slice(0, 160), emoji:dgT(x.emoji).slice(0, 4), color:x.color, points:pts, value:x.value, edge:x.edge, children:x.children }; };
+const dgTitleOf = d => (d.emoji && d.title.indexOf(d.emoji) !== 0 ? d.emoji + " " : "") + d.title;
+// word wrap to a width, with an ellipsis after maxL lines; maths ($...$) is kept on one line
+function dgWrap(s, fs, maxW, maxL){
+  s = dgT(s); if(!s) return []; if(s.indexOf("$") >= 0) return [s];
+  const out = []; let cur = "";
+  s.split(" ").forEach(w => { const t = cur ? cur + " " + w : w; if(!cur || tw(deTeX(t), fs) <= maxW) cur = t; else { out.push(cur); cur = w; } });
+  if(cur) out.push(cur);
+  if(maxL && out.length > maxL){ const k = out.slice(0, maxL); let l = k[maxL - 1]; while(l.length > 1 && tw(deTeX(l + "…"), fs) > maxW) l = l.slice(0, -1).trim(); k[maxL - 1] = l + "…"; return k; }
+  return out;
+}
+// unique part names (what the pointer uses): the item's own words
+function dgNamer(){ const used = new Set(); return s => { let b = deTeX(dgT(s)).replace(/[^\p{L}\p{N} ,.'&()+\-\/%]/gu, "").replace(/\s+/g, " ").trim().slice(0, 20) || "part", n = b, k = 2;
+  while(used.has(n.toLowerCase())){ const suf = " " + k++; n = b.slice(0, 20 - suf.length) + suf; } used.add(n.toLowerCase()); return n; }; }
+// lines of text centred (or left/right aligned) on x, the block centred vertically on cy
+function dgLines(it, lines, x, cy, fs, color, anchor, name, lhK){
+  const lh = fs * (lhK || 1.3); lines.forEach((l, i) => it.push(Object.assign({ t:"text", x, y:cy - (lines.length - 1) * lh / 2 + i * lh, text:l, size:fs, anchor:anchor || "center", color:color || DG_INK }, name ? { name } : {})));
+}
+// a card: title (and an optional body / bullet list) inside a rounded box; measure first, then draw at any height
+function dgMeasure(d, w, fsT, fsB){
+  const pad = 14, tl = dgWrap(dgTitleOf(d), fsT, w - 2 * pad, 3), bl = d.body ? dgWrap(d.body, fsB, w - 2 * pad, 5) : [];
+  const pl = []; (d.points || []).forEach(p => dgWrap(p, fsB, w - 2 * pad - 16, 3).forEach((l, k) => pl.push({ l, b:k === 0 })));
+  const h = pad * 2 + tl.length * fsT * 1.25 + (bl.length ? 8 + bl.length * fsB * 1.3 : 0) + (pl.length ? 10 + pl.length * fsB * 1.35 : 0);
+  return { tl, bl, pl, h:Math.max(h, fsT * 2.6), fsT, fsB, pad };
+}
+function dgCard(it, x, y, w, h, m, pal, name, o){
+  o = o || {}; const solid = o.solid, tc = solid ? "#FFFFFF" : (o.tc || pal.s);
+  it.push({ t:"rect", name, x, y, w, h, fill:solid ? pal.s : (o.fill || pal.f), color:o.stroke || pal.s, width:o.sw || 2, square:o.square });
+  const blockH = m.tl.length * m.fsT * 1.25 + (m.bl.length ? 8 + m.bl.length * m.fsB * 1.3 : 0) + (m.pl.length ? 10 + m.pl.length * m.fsB * 1.35 : 0);
+  let cy = y + (o.top ? m.pad : (h - blockH) / 2);
+  const left = o.align === "left";
+  m.tl.forEach((l, i) => it.push({ t:"text", name, x:left ? x + m.pad : x + w / 2, y:cy + m.fsT * 1.25 * (i + .5), text:l, size:m.fsT, anchor:left ? "left" : "center", color:tc }));
+  cy += m.tl.length * m.fsT * 1.25;
+  if(m.bl.length){ cy += 8; m.bl.forEach((l, i) => it.push({ t:"text", name, x:left ? x + m.pad : x + w / 2, y:cy + m.fsB * 1.3 * (i + .5), text:l, size:m.fsB, anchor:left ? "left" : "center", color:solid ? "#F8FAFC" : DG_MUTED })); cy += m.bl.length * m.fsB * 1.3; }
+  if(m.pl.length){ cy += 10; m.pl.forEach((p, i) => { const yy = cy + m.fsB * 1.35 * (i + .5);
+    if(p.b) it.push({ t:"circle", x:x + m.pad + 4, y:yy, r:3, fill:solid ? "#FFFFFF" : pal.s, color:solid ? "#FFFFFF" : pal.s, width:1 });
+    it.push({ t:"text", name, x:x + m.pad + 16, y:yy, text:p.l, size:m.fsB, anchor:"left", color:solid ? "#F8FAFC" : DG_INK }); }); }
+}
+const dgBez = (p0, p1, p2, p3, n) => { const o = []; n = n || 24; for(let i = 0; i <= n; i++){ const t = i / n, u = 1 - t; o.push([u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0], u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1]]); } return o; };
+// an arrow along any path: the path as a line, and a short final arrow segment for the head
+const dgArrowPath = (it, pts, color, width, name, head) => { if(pts.length < 2) return; const n = pts.length;
+  let k = n - 2; while(k > 0 && Math.hypot(pts[n - 1][0] - pts[k][0], pts[n - 1][1] - pts[k][1]) < 10) k--;
+  if(k > 0) it.push(Object.assign({ t:"line", pts:pts.slice(0, k + 1), color, width }, name ? { name } : {}));
+  it.push(Object.assign({ t:"arrow", from:pts[k], to:pts[n - 1], color, width, head:head || 12 }, name ? { name } : {})); };
+const dgFmt = v => { if(!isFinite(v)) return ""; const a = Math.abs(v); if(a >= 1e6) return (Math.round(v / 1e4) / 100).toLocaleString("en-US") + "m";
+  if(a >= 1000) return Math.round(v).toLocaleString("en-US"); if(a >= 100) return String(Math.round(v * 10) / 10); if(a >= 1) return String(Math.round(v * 100) / 100); return String(Math.round(v * 1000) / 1000); };
+const dgNice = (lo, hi, n) => { if(!(hi > lo)){ hi = lo + 1; } const raw = (hi - lo) / (n || 5), mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag, st = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  const a = Math.floor(lo / st + 1e-9) * st, b = Math.ceil(hi / st - 1e-9) * st, t = []; for(let v = a; v <= b + st * 1e-6; v += st) t.push(Math.round(v / st) * st); return { lo:a, hi:b, st, t }; };
+
+/* ---- 2 x 2 (or up to 4 x 4) matrix: BCG, Ansoff, SWOT, Eisenhower, risk grids ---- */
+TPL.matrix = o => {
+  const cells0 = dgArr(o.cells, 16).map(dgItem), n0 = cells0.length || 4;
+  const C = dgInt(o.cols, n0 <= 4 ? 2 : n0 <= 6 ? 3 : 4, 1, 4), R = dgInt(o.rows, Math.ceil(n0 / C), 1, 4), N = R * C;
+  const cells = Array.from({ length:N }, (_, i) => cells0[i] || dgItem(null)), nm = dgNamer(), it = [];
+  const cw = C <= 2 ? 300 : C === 3 ? 240 : 196, gap = 10, fsT = C <= 2 ? 20 : 18, fsB = C <= 2 ? 15 : 14;
+  const ms = cells.map(c => dgMeasure(c, cw, fsT, fsB)), ch = Math.max(120, ...ms.map(m => m.h));
+  const ax = typeof o.x === "string" ? { label:o.x } : (o.x || {}), ay = typeof o.y === "string" ? { label:o.y } : (o.y || {});
+  const colH = dgArr(o.colHeads || o.columns, C).map(dgT), rowH = dgArr(o.rowHeads, R).map(dgT);
+  const hasY = !!(ay.label || ay.low || ay.high), hasX = !!(ax.label || ax.low || ax.high);
+  const rhW = rowH.length ? Math.min(130, Math.max(...rowH.map(s => dgW(s, 16))) + 24) : 0;
+  const yLabW = hasY ? Math.max(dgW(ay.low, 15), dgW(ay.high, 15)) : 0;
+  const left = 24 + rhW + (hasY ? yLabW + 34 : 0), top = 20 + (hasY && ay.label ? 34 : 0) + (colH.length ? 36 : 0);
+  const gw = C * cw + (C - 1) * gap, gh = R * ch + (R - 1) * gap, W = left + gw + 30, H = top + gh + (hasX ? 82 : 24);
+  cells.forEach((c, i) => { const r = Math.floor(i / C), k = i % C, x = left + k * (cw + gap), y = top + r * (ch + gap);
+    if(!c.title && !c.body && !c.points.length){ it.push({ t:"rect", x, y, w:cw, h:ch, fill:"#F8FAFC", color:"#CBD5E1", width:1.5 }); return; }
+    dgCard(it, x, y, cw, ch, ms[i], dgPal(i, c.color), nm(c.title || "cell " + (i + 1)), { align:c.points.length ? "left" : "center" }); });
+  colH.forEach((s, k) => it.push({ t:"text", name:nm(s), x:left + k * (cw + gap) + cw / 2, y:top - 20, text:s, size:17, color:DG_INK }));
+  rowH.forEach((s, r) => dgLines(it, dgWrap(s, 16, rhW - 12, 3), 24 + rhW / 2 - 6, top + r * (ch + gap) + ch / 2, 16, DG_INK, "center", nm(s)));
+  if(hasY){ const x = left - 18, y1 = top + gh, y0 = top - 6;
+    it.push({ t:"arrow", name:nm(ay.label || "y axis"), from:ay.reverse ? [x, y0] : [x, y1], to:ay.reverse ? [x, y1] : [x, y0], color:"#334155", width:2.2, head:12 });
+    if(ay.label) it.push({ t:"text", name:nm(ay.label), x:Math.max(12, x - 10), y:28, text:dgT(ay.label), size:16, anchor:"left", color:DG_INK });
+    if(ay.high) it.push({ t:"text", x:x - 10, y:ay.reverse ? top + gh - ch / 2 : top + ch / 2, text:dgT(ay.high), size:15, anchor:"right", color:DG_MUTED });
+    if(ay.low) it.push({ t:"text", x:x - 10, y:ay.reverse ? top + ch / 2 : top + gh - ch / 2, text:dgT(ay.low), size:15, anchor:"right", color:DG_MUTED }); }
+  if(hasX){ const y = top + gh + 18, x0 = left - 4, x1 = left + gw + 6, rev = !!ax.reverse;
+    it.push({ t:"arrow", name:nm(ax.label || "x axis"), from:rev ? [x1, y] : [x0, y], to:rev ? [x0, y] : [x1, y], color:"#334155", width:2.2, head:12 });
+    const lo = rev ? left + gw - cw / 2 : left + cw / 2, hi = rev ? left + cw / 2 : left + gw - cw / 2;
+    if(ax.low) it.push({ t:"text", x:lo, y:y + 20, text:dgT(ax.low), size:15, color:DG_MUTED });
+    if(ax.high) it.push({ t:"text", x:hi, y:y + 20, text:dgT(ax.high), size:15, color:DG_MUTED });
+    if(ax.label) it.push({ t:"text", name:nm(ax.label), x:left + gw / 2, y:y + 46, text:dgT(ax.label), size:16, color:DG_INK }); }
+  return { w:W, h:H, items:it };
+};
+
+/* ---- cycle: 3 to 8 stages round a circle, joined by curved arrows (cell cycle, PDCA, business, water, marketing) ---- */
+TPL.cycle = o => {
+  const st = dgArr(o.stages || o.steps || o.nodes, 8).map(dgItem); if(st.length < 2) st.push(dgItem("Stage"), dgItem("Stage"));
+  const n = st.length, nm = dgNamer(), it = [], cw = n <= 4 ? 190 : n <= 6 ? 170 : 150, fsT = 17, fsB = 13.5;
+  const ms = st.map(s => dgMeasure(s, cw, fsT, fsB)), mh = Math.max(...ms.map(m => m.h)), big = Math.max(cw, mh);
+  const center = dgT(o.center), cl = center ? dgWrap(center, 18, 150, 3) : [], cr = center ? Math.max(58, Math.max(...cl.map(l => dgW(l, 18))) / 2 + 22, cl.length * 13 + 22) : 0;
+  let Rr = Math.max(n === 2 ? 150 : 120, (big + 56) / (2 * Math.sin(Math.PI / n)), cr ? cr + cw / 2 + 36 : 0, cr ? cr + mh / 2 + 70 : 0);
+  const labs = dgArr(o.labels, n).map(dgT), lm = labs.length ? Math.max(0, ...labs.map(s => dgW(s, 14))) + 20 : 0;
+  const W = Math.round(2 * Rr + cw + 60 + 2 * lm * .6), H = Math.round(2 * Rr + mh + 60 + (labs.length ? 30 : 0)), cx = W / 2, cy = H / 2;
+  const ccw = o.clockwise === false, ang = i => (90 + (ccw ? 1 : -1) * i * 360 / n) * Math.PI / 180;
+  const P = st.map((s, i) => { const a = ang(i), x = cx + Rr * Math.cos(a), y = cy - Rr * Math.sin(a); return { x, y, a, w:cw, h:ms[i].h, box:{ x1:x - cw / 2, y1:y - ms[i].h / 2, x2:x + cw / 2, y2:y + ms[i].h / 2 } }; });
+  if(center){ const cn = nm(center); it.push({ t:"circle", name:cn, x:cx, y:cy, r:cr, fill:"#EEF2FF", color:"#4338CA", width:2 }); dgLines(it, cl, cx, cy, 18, "#3730A3", "center", cn); }
+  const inB = (p, b, g) => p[0] > b.x1 - g && p[0] < b.x2 + g && p[1] > b.y1 - g && p[1] < b.y2 + g;
+  P.forEach((p, i) => { const q = P[(i + 1) % n]; const a0 = p.a, a1 = q.a + (ccw ? (q.a < a0 ? 2 * Math.PI : 0) : (q.a > a0 ? -2 * Math.PI : 0));
+    const pts = []; for(let k = 0; k <= 90; k++){ const a = a0 + (a1 - a0) * k / 90; pts.push([cx + Rr * Math.cos(a), cy - Rr * Math.sin(a)]); }
+    const keep = pts.filter(pp => !inB(pp, p.box, 12) && !inB(pp, q.box, 12)); if(keep.length < 2) return;
+    const pal = dgPal(i, st[i].color); dgArrowPath(it, keep, pal.s, 2.6, null, 13);
+    if(labs[i]){ const am = (a0 + a1) / 2, lx = cx + (Rr + 20) * Math.cos(am), ly = cy - (Rr + 20) * Math.sin(am), c = Math.cos(am);
+      it.push({ t:"text", name:nm(labs[i]), x:lx, y:ly, text:labs[i], size:14, anchor:c > .3 ? "left" : c < -.3 ? "right" : "center", color:"#0F766E" }); } });
+  P.forEach((p, i) => { const pal = dgPal(i, st[i].color); dgCard(it, p.x - cw / 2, p.y - p.h / 2, cw, p.h, ms[i], pal, nm(st[i].title || "stage " + (i + 1)));
+    it.push({ t:"circle", x:p.x - cw / 2 + 2, y:p.y - p.h / 2 + 2, r:12, fill:pal.s, color:"#FFFFFF", width:2 }, { t:"text", x:p.x - cw / 2 + 2, y:p.y - p.h / 2 + 2, text:String(i + 1), size:13, color:"#FFFFFF" }); });
+  return { w:W, h:H, items:it };
+};
+
+/* ---- tree / hierarchy: org charts, classifications, decision trees, breakdowns (top-down, or left-to-right when wide) ---- */
+TPL.tree = o => {
+  const nm = dgNamer(), it = [];
+  const norm = (x, d) => { const n = dgItem(x); n.kids = d < 4 ? dgArr(n.children, 8).map(c => norm(c, d + 1)) : []; n.d = d; return n; };
+  let root = o.root ? norm(o.root, 0) : norm({ title:o.center || o.top || "Topic", children:o.children || o.nodes }, 0);
+  const all = []; (function walk(n){ all.push(n); n.kids.forEach(walk); })(root);
+  const leaves = all.filter(n => !n.kids.length).length, depth = Math.max(...all.map(n => n.d)) + 1;
+  let horiz = o.dir === "right" || (o.dir !== "down" && leaves * 170 > 1040);
+  const nw = horiz ? 180 : leaves * 170 > 1040 ? 136 : 156, fsT = horiz ? 15.5 : 15.5, fsB = 12.5;
+  all.forEach(n => { n.m = dgMeasure(n, nw, n.d === 0 ? 17 : fsT, fsB); });
+  const lvH = []; all.forEach(n => { lvH[n.d] = Math.max(lvH[n.d] || 0, n.m.h); });
+  let slot = 0; const gapS = horiz ? 14 : 18;
+  if(!horiz){ const sw = nw + gapS; (function place(n){ if(!n.kids.length){ n.c = slot * sw + nw / 2; slot++; return; } n.kids.forEach(place); n.c = (n.kids[0].c + n.kids[n.kids.length - 1].c) / 2; })(root); }
+  else { const hs = Math.max(...all.filter(n => !n.kids.length).map(n => n.m.h)) + gapS; (function place(n){ if(!n.kids.length){ n.c = slot * hs + n.m.h / 2; slot++; return; } n.kids.forEach(place); n.c = (n.kids[0].c + n.kids[n.kids.length - 1].c) / 2; })(root); }
+  const vgap = horiz ? 70 : 62, M = 24, branchOf = new Map();
+  root.kids.forEach((k, i) => { (function mark(n){ branchOf.set(n, i); n.kids.forEach(mark); })(k); });
+  let W, H; const off = []; let acc = M; for(let d = 0; d < depth; d++){ off[d] = acc; acc += (horiz ? nw : lvH[d]) + vgap; }
+  if(!horiz){ W = slot * (nw + gapS) - gapS + 2 * M; H = acc - vgap + M; } else { W = acc - vgap + M; H = Math.max(...all.map(n => n.c + n.m.h / 2)) + 2 * M; }
+  const box = n => horiz ? { x:off[n.d], y:M + n.c - n.m.h / 2, w:nw, h:n.m.h } : { x:M + n.c - nw / 2, y:off[n.d] + (lvH[n.d] - n.m.h) / 2, w:nw, h:n.m.h };
+  all.forEach(n => n.kids.forEach(k => { const a = box(n), b = box(k), pal = n.d === 0 ? dgPal(branchOf.get(k)) : dgPal(branchOf.get(n));
+    let pts; if(!horiz){ const x0 = a.x + a.w / 2, y0 = a.y + a.h, x1 = b.x + b.w / 2, y1 = b.y, ym = off[k.d] - vgap / 2; pts = [[x0, y0], [x0, ym], [x1, ym], [x1, y1]]; }
+    else { const x0 = a.x + a.w, y0 = a.y + a.h / 2, x1 = b.x, y1 = b.y + b.h / 2, xm = off[k.d] - vgap / 2; pts = [[x0, y0], [xm, y0], [xm, y1], [x1, y1]]; }
+    it.push({ t:"line", pts, color:pal.m, width:2.4 });
+    if(k.edge != null && dgT(k.edge)){ const e = dgT(k.edge).slice(0, 24); if(!horiz) it.push({ t:"text", x:pts[3][0] + 6, y:(pts[2][1] + pts[3][1]) / 2, text:e, size:13, anchor:"left", color:"#0F766E" });
+      else it.push({ t:"text", x:(pts[2][0] + pts[3][0]) / 2 + 2, y:pts[3][1] - 11, text:e, size:13, color:"#0F766E" }); } }));
+  all.forEach(n => { const b = box(n), pal = n.d === 0 ? { f:"#4338CA", s:"#3730A3", m:"#A5B4FC" } : dgPal(n.d === 1 ? branchOf.get(n) : branchOf.get(n), n.color);
+    dgCard(it, b.x, b.y, b.w, b.h, n.m, pal, nm(n.title || "node"), n.d === 0 ? { solid:true } : n.d === 1 ? {} : { fill:"#FFFFFF", tc:DG_INK }); });
+  return { w:Math.round(W), h:Math.round(H), items:it };
+};
+
+/* ---- mind map: a central idea, up to 8 branches each with up to 6 sub-points ---- */
+TPL.mindmap = o => {
+  const nm = dgNamer(), it = [], center = dgT(o.center || o.title || "Topic"), br = dgArr(o.branches, 8).map(b => { const d = dgItem(b); d.kids = dgArr(b && b.children || b && b.points || [], 6).map(c => dgT(typeof c === "object" ? (c.title || c.text) : c).slice(0, 60)); return d; });
+  const nR = Math.ceil(br.length / 2), sides = [br.slice(0, nR), br.slice(nR)];
+  const cl = dgWrap(center, 20, 170, 3), cW = Math.max(...cl.map(l => dgW(l, 20))) + 44, cH = cl.length * 26 + 30;
+  const bw = 164, fsC = 14;
+  const blk = b => { b.m = dgMeasure({ title:b.title, emoji:b.emoji }, bw, 16, 13); b.kl = b.kids.map(k => dgWrap(k, fsC, 190, 2)); b.kh = b.kl.reduce((s, l) => s + l.length * 18 + 10, 0); b.bh = Math.max(b.m.h, b.kh) + 18; return b; };
+  sides.forEach(s => s.forEach(blk));
+  const sideH = s => s.reduce((a, b) => a + b.bh, 0), H = Math.max(cH + 60, sideH(sides[0]), sideH(sides[1])) + 40;
+  const kidW = Math.max(60, ...br.map(b => Math.max(0, ...b.kl.map(ls => Math.max(0, ...ls.map(l => dgW(l, fsC))))))), reach = cW / 2 + 70 + bw + 44 + kidW + 20;
+  const W = Math.round(2 * reach + 20), cx = W / 2, cy = H / 2;
+  sides.forEach((s, si) => { const dir = si === 0 ? 1 : -1; let y = cy - sideH(s) / 2;
+    s.forEach((b, j) => { const pal = dgPal(si === 0 ? j : nR + j, b.color), by = y + b.bh / 2, bx = cx + dir * (cW / 2 + 70), x0 = dir > 0 ? bx : bx - bw, name = nm(b.title || "branch");
+      const e0 = [cx + dir * cW / 2 * .92, cy], e1 = [dir > 0 ? x0 : x0 + bw, by];
+      it.push({ t:"line", name, pts:dgBez(e0, [e0[0] + dir * 40, e0[1]], [e1[0] - dir * 40, e1[1]], e1, 20), color:pal.m, width:4 });
+      dgCard(it, x0, by - b.m.h / 2, bw, b.m.h, b.m, pal, name);
+      let ky = by - b.kh / 2; const kx0 = dir > 0 ? x0 + bw : x0;
+      b.kl.forEach((ls, k) => { const h = ls.length * 18 + 10, yy = ky + h / 2, tx = kx0 + dir * 44, kn = nm(b.kids[k]);
+        it.push({ t:"line", name:kn, pts:dgBez([kx0, by], [kx0 + dir * 22, by], [tx - dir * 24, yy], [tx - dir * 4, yy], 14), color:pal.m, width:2 });
+        dgLines(it, ls, tx, yy, fsC, DG_INK, dir > 0 ? "left" : "right", kn, 1.28); ky += h; });
+      y += b.bh; }); });
+  const cn = nm(center); it.push({ t:"ellipse", name:cn, x:cx, y:cy, w:cW + 20, h:cH + 10, fill:"#4338CA", color:"#3730A3", width:2.5 });
+  dgLines(it, cl, cx, cy, 20, "#FFFFFF", "center", cn, 1.25);
+  return { w:W, h:Math.round(H), items:it };
+};
+
+/* ---- timeline: dated events along an arrow, cards alternating above and below ---- */
+TPL.timeline = o => {
+  const ev = dgArr(o.events || o.items, 12).map(e => { const d = dgItem(e); d.date = dgT(e && typeof e === "object" ? (e.date != null ? e.date : e.year != null ? e.year : e.when) : "").slice(0, 24); return d; });
+  if(!ev.length) ev.push(Object.assign(dgItem("Event"), { date:"" }));
+  const n = ev.length, nm = dgNamer(), it = [], slot = Math.min(220, 1050 / (n + 1)), cw = Math.min(210, slot * 2 - 20), mg = Math.max(30, cw / 2 - slot / 2 + 16), W = Math.round(Math.max(640, slot * n + 2 * mg));
+  const ms = ev.map(e => dgMeasure({ title:e.title, body:e.body, emoji:e.emoji }, cw, 15.5, 13)), up = ms.filter((m, i) => i % 2 === 0), dn = ms.filter((m, i) => i % 2 === 1);
+  const tH = up.length ? Math.max(...up.map(m => m.h)) : 0, bH = dn.length ? Math.max(...dn.map(m => m.h)) : 0, ay = 24 + tH + 52, H = Math.round(ay + 52 + bH + 24);
+  it.push({ t:"arrow", name:"timeline", from:[24, ay], to:[W - 20, ay], color:"#334155", width:3.2, head:16 });
+  ev.forEach((e, i) => { const x = (W - slot * n) / 2 + slot * (i + .5), upS = i % 2 === 0, pal = dgPal(i, e.color), m = ms[i], name = nm(e.title || e.date || "event");
+    const yC = upS ? ay - 52 - m.h : ay + 52; let bx = Math.max(10, Math.min(W - 10 - cw, x - cw / 2));
+    it.push({ t:"line", pts:[[x, upS ? yC + m.h : yC], [x, ay]], color:pal.m, width:2 });
+    dgCard(it, bx, yC, cw, m.h, m, pal, name);
+    it.push({ t:"circle", name, x, y:ay, r:8, fill:pal.s, color:"#FFFFFF", width:2.5 });
+    if(e.date) it.push({ t:"text", name:nm(e.date), x, y:upS ? ay + 22 : ay - 22, text:e.date, size:15, color:pal.s }); });
+  return { w:W, h:H, items:it };
+};
+
+/* ---- pyramid (Maslow, trophic levels, evidence, needs) and inverted pyramid ---- */
+TPL.pyramid = o => {
+  const lv = dgArr(o.levels || o.stages, 7).map(dgItem); if(!lv.length) lv.push(dgItem("Level"));
+  const n = lv.length, nm = dgNamer(), it = [], inv = !!o.inverted, Wb = 540, bandH = n <= 4 ? 78 : 64, Hp = n * bandH, gap = 5;
+  const hasT = lv.some(l => l.body), tw0 = 250, top = 24, left = 24, cx = left + Wb / 2, W = left + Wb + (hasT ? 40 + tw0 : 24) + 10, H = top + Hp + 30;
+  const hw = y => { const f = (y - top) / Hp; return (inv ? 1 - f : f) * Wb / 2; };
+  lv.forEach((l, i) => { const y0 = top + i * bandH, y1 = y0 + bandH - gap, pal = dgPal(i, l.color), name = nm(l.title || "level " + (i + 1)), ym = (y0 + y1) / 2;
+    const pts = [[cx - hw(y0), y0], [cx + hw(y0), y0], [cx + hw(y1), y1], [cx - hw(y1), y1]];
+    it.push({ t:"poly", name, pts:pts.filter((p, k) => k === 0 || Math.hypot(p[0] - pts[k - 1][0], p[1] - pts[k - 1][1]) > .5), fill:pal.m, color:pal.s, width:2 });
+    const avail = 2 * hw(ym + (inv ? -bandH * .2 : bandH * .2)) - 24, tl = dgWrap(dgTitleOf(l), 16, Math.max(60, avail), 2), fits = Math.max(...tl.map(s => dgW(s, 16))) <= avail;
+    if(fits) dgLines(it, tl, cx, ym + (inv ? -4 : 6), 16, "#0F172A", "center", name, 1.2);
+    if(hasT || !fits){ const ex = cx + hw(ym) + 6, tx = left + Wb + 40, bl = dgWrap((fits ? "" : dgTitleOf(l) + (l.body ? ": " : "")) + (l.body || ""), 14, tw0, 3);
+      if(bl.length){ it.push({ t:"line", pts:[[ex, ym], [tx - 8, ym]], color:DG_LINE, width:1.3, dash:true }); dgLines(it, bl, tx, ym, 14, DG_INK, "left", name, 1.3); } } });
+  if(o.note) it.push({ t:"text", x:cx, y:H - 10, text:dgT(o.note).slice(0, 80), size:13, color:DG_MUTED });
+  return { w:Math.round(W), h:Math.round(H + (o.note ? 10 : 0)), items:it };
+};
+
+/* ---- funnel: stages narrowing down (sales / marketing funnel, AIDA, recruitment, filtering) ---- */
+TPL.funnel = o => {
+  const st = dgArr(o.stages || o.levels, 8).map(dgItem); if(!st.length) st.push(dgItem("Stage"));
+  const n = st.length, nm = dgNamer(), it = [], Wt = 560, Wbt = 190, bandH = 66, gap = 6, top = 24, left = 24, cx = left + Wt / 2;
+  const hasT = st.some(s => s.body), vals = st.map(s => +String(s.value == null ? "" : s.value).replace(/[,\s%]/g, "")), numV = vals.every(v => isFinite(v) && v > 0);
+  const W = left + Wt + (hasT ? 300 : 30), H = top + n * bandH + 24, ww = y => Wt - (Wt - Wbt) * (y - top) / (n * bandH);
+  st.forEach((s, i) => { const y0 = top + i * bandH, y1 = y0 + bandH - gap, pal = dgPal(i, s.color), name = nm(s.title || "stage " + (i + 1)), ym = (y0 + y1) / 2;
+    it.push({ t:"poly", name, pts:[[cx - ww(y0) / 2, y0], [cx + ww(y0) / 2, y0], [cx + ww(y1) / 2, y1], [cx - ww(y1) / 2, y1]], fill:pal.m, color:pal.s, width:2 });
+    const v = s.value != null && dgT(s.value) ? dgT(s.value) : "";
+    it.push({ t:"text", name, x:cx, y:ym - (v ? 9 : 0), text:dgTitleOf(s), size:17, color:"#0F172A" });
+    if(v) it.push({ t:"text", name, x:cx, y:ym + 13, text:numV ? dgFmt(vals[i]) : v, size:14, color:pal.s });
+    if(numV && i > 0) it.push({ t:"text", x:cx - ww(y0) / 2 - 10, y:y0 - gap / 2, text:Math.round(vals[i] / vals[i - 1] * 1000) / 10 + "% ↓", size:13, anchor:"right", color:"#0F766E" });
+    if(hasT && s.body){ const ex = cx + ww(ym) / 2 + 6, tx = left + Wt + 34; it.push({ t:"line", pts:[[ex, ym], [tx - 8, ym]], color:DG_LINE, width:1.3, dash:true }); dgLines(it, dgWrap(s.body, 14, 250, 3), tx, ym, 14, DG_INK, "left", name); } });
+  return { w:Math.round(W), h:Math.round(H), items:it };
+};
+
+/* ---- compare: 2 to 4 side-by-side columns of points (pros and cons, two theories, mitosis vs meiosis) ---- */
+TPL.compare = o => {
+  const cols = dgArr(o.columns || o.sides || o.items, 4).map(dgItem); while(cols.length < 2) cols.push(dgItem(null));
+  const n = cols.length, nm = dgNamer(), it = [], cw = n === 2 ? 330 : n === 3 ? 270 : 220, gap = n === 2 ? 70 : 26, fsB = 14.5, M = 24;
+  const heads = cols.map(c => dgWrap(dgTitleOf(c), 18, cw - 24, 2)), hh = Math.max(...heads.map(h => h.length)) * 24 + 22;
+  const bodies = cols.map(c => { const ls = []; (c.points.length ? c.points : (c.body ? [c.body] : [])).forEach(p => dgWrap(p, fsB, cw - 44, 4).forEach((l, k) => ls.push({ l, b:k === 0 }))); return ls; });
+  const bh = Math.max(60, ...bodies.map(b => b.length * fsB * 1.45 + 26)), both = dgArr(o.both || o.similar, 6).map(dgT);
+  const bl = []; both.forEach(p => dgWrap(p, fsB, n * cw + (n - 1) * gap - 60, 2).forEach((l, k) => bl.push({ l, b:k === 0 })));
+  const W = 2 * M + n * cw + (n - 1) * gap, H = M + hh + bh + (bl.length ? 30 + 34 + bl.length * fsB * 1.45 + 16 : 0) + M;
+  cols.forEach((c, i) => { const x = M + i * (cw + gap), pal = dgPal(i === 1 && n === 2 ? 6 : i, c.color), name = nm(c.title || "column " + (i + 1));
+    it.push({ t:"rect", name, x, y:M + hh - 8, w:cw, h:bh + 8, fill:pal.f, color:pal.s, width:2 });
+    it.push({ t:"rect", name, x, y:M, w:cw, h:hh, fill:pal.s, color:pal.s, width:2 });
+    dgLines(it, heads[i], x + cw / 2, M + hh / 2, 18, "#FFFFFF", "center", name, 1.3);
+    bodies[i].forEach((p, k) => { const yy = M + hh + 16 + fsB * 1.45 * (k + .5);
+      if(p.b) it.push({ t:"circle", x:x + 18, y:yy, r:3.2, fill:pal.s, color:pal.s, width:1 });
+      it.push({ t:"text", name, x:x + 30, y:yy, text:p.l, size:fsB, anchor:"left", color:DG_INK }); }); });
+  if(n === 2 && o.vs !== false){ const x = M + cw + gap / 2, y = M + hh / 2; it.push({ t:"circle", x, y, r:22, fill:"#FFFFFF", color:"#334155", width:2.2 }, { t:"text", x, y, text:dgT(o.vs || "vs").slice(0, 4), size:16, color:"#334155" }); }
+  if(bl.length){ const y0 = M + hh + bh + 30, h = 34 + bl.length * fsB * 1.45 + 10, pal = dgPal(9);
+    it.push({ t:"rect", name:"both", x:M, y:y0, w:W - 2 * M, h, fill:"#F8FAFC", color:"#64748B", width:1.8, dash:true });
+    it.push({ t:"text", name:"both", x:M + 16, y:y0 + 18, text:dgT(o.bothTitle || "🤝 In common"), size:16, anchor:"left", color:pal.s });
+    bl.forEach((p, k) => { const yy = y0 + 34 + fsB * 1.45 * (k + .5); if(p.b) it.push({ t:"circle", x:M + 22, y:yy, r:3, fill:pal.s, color:pal.s, width:1 }); it.push({ t:"text", name:"both", x:M + 34, y:yy, text:p.l, size:fsB, anchor:"left", color:DG_INK }); }); }
+  return { w:Math.round(W), h:Math.round(H), items:it };
+};
+
+/* ---- stages: a curve through time split into named phases (product life cycle, business cycle, S-curve growth, decay) ---- */
+// a smooth curve through control points (t rising from 0 to 1): Catmull-Rom between the knots
+const dgCR = (ts, vs) => t => { t = Math.min(1, Math.max(0, t)); let i = 0; while(i < ts.length - 2 && t > ts[i + 1]) i++;
+  const u = (t - ts[i]) / (ts[i + 1] - ts[i] || 1), p0 = vs[Math.max(0, i - 1)], p1 = vs[i], p2 = vs[i + 1], p3 = vs[Math.min(vs.length - 1, i + 2)], u2 = u * u, u3 = u2 * u;
+  return .5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (-p0 + 3 * p1 - 3 * p2 + p3) * u3); };
+const DG_SHAPES = {
+  // textbook product life cycle: slow introduction, steep growth, a flat peak in maturity, then decline
+  lifecycle:dgCR([0, .09, .18, .30, .42, .55, .68, .84, 1], [.02, .05, .11, .34, .70, .94, .92, .68, .40]),
+  // profit: losses in introduction, breaks even in growth, peaks before sales do, shrinks in decline
+  profit:dgCR([0, .09, .18, .27, .42, .52, .68, .84, 1], [-.10, -.17, -.11, .02, .42, .50, .36, .15, -.02]),
+  s_curve:t => (1 / (1 + Math.exp(-11 * (t - .5))) - 1 / (1 + Math.exp(5.5))) / (1 / (1 + Math.exp(-5.5)) - 1 / (1 + Math.exp(5.5))),
+  bell:t => Math.exp(-Math.pow((t - .5) / .17, 2) / 2),
+  growth:t => (Math.exp(3 * t) - 1) / (Math.exp(3) - 1),
+  learning:t => (1 - Math.exp(-4 * t)) / (1 - Math.exp(-4)),
+  decay:t => Math.exp(-3.5 * t),
+  linear:t => t,
+  business_cycle:t => .25 + .45 * t + .16 * Math.sin(2 * Math.PI * 1.75 * t - .6)
+};
+TPL.stages = o => {
+  const nm = dgNamer(), it = [], shape0 = String(o.shape || "lifecycle").toLowerCase().replace(/[\s-]+/g, "_").replace(/^(plc|product_life_cycle|life_cycle)$/, "lifecycle").replace(/^(s|logistic|scurve)$/, "s_curve").replace(/^(exponential)$/, "growth").replace(/^(business|trade_cycle)$/, "business_cycle");
+  const shape = DG_SHAPES[shape0] ? shape0 : "lifecycle", bc = shape === "business_cycle";
+  let st = dgArr(o.stages, 8).map(dgItem); if(!st.length) st = (shape === "lifecycle" ? ["Introduction", "Growth", "Maturity", "Decline"] : bc ? ["Expansion", "Peak", "Contraction", "Trough"] : []).map(t => ({ title:t }));
+  const series = [{ name:dgT(o.curve || o.label || (shape === "lifecycle" ? "Sales" : "")), f:DG_SHAPES[shape], color:"#1D4ED8", dash:false }];
+  dgArr(o.series, 3).forEach((s, i) => { const k = String(s && s.shape || "").toLowerCase(); if(DG_SHAPES[k]) series.push({ name:dgT(s.name || s.label), f:DG_SHAPES[k], color:["#DC2626", "#15803D", "#7C3AED"][i], dash:!!s.dash }); });
+  const notes = st.some(s => s.body), W = 780, X0 = 86, X1 = 740, Yt = notes ? 128 : 92, Yb = Yt + 290, H = Yb + 64, axTop = Yt - (notes ? 50 : 34) - 30;
+  let lo = 0, hi = 0; series.forEach(s => { for(let i = 0; i <= 100; i++){ const v = s.f(i / 100); lo = Math.min(lo, v); hi = Math.max(hi, v); } }); hi *= 1.08; if(lo < 0) lo *= 1.15;
+  const X = t => X0 + t * (X1 - X0), Y = v => Yb - (v - lo) / (hi - lo) * (Yb - Yt), zy = Y(0);
+  // phase bands
+  let cuts = dgArr(o.at, 7).map(Number).filter(v => v > 0 && v < 1).sort((a, b) => a - b);
+  if(bc){   // business cycle: phases between the turning points of the wave
+    const f = DG_SHAPES.business_cycle, tp = []; for(let i = 1; i < 400; i++){ const a = f((i - 1) / 400), b = f(i / 400), c = f((i + 1) / 400); if((b > a && b > c) || (b < a && b < c)) tp.push({ t:i / 400, peak:b > a }); }
+    const names = { exp:dgT((st[0] || {}).title || "Expansion"), peak:dgT((st[1] || {}).title || "Peak"), con:dgT((st[2] || {}).title || "Contraction"), tr:dgT((st[3] || {}).title || "Trough") };
+    let prev = 0; const lab = []; tp.concat([{ t:1, end:true }]).forEach((p, k) => { const rising = p.end ? !tp[tp.length - 1].peak : p.peak, x0 = X(prev), x1 = X(p.t);
+      it.push({ t:"rect", x:x0, y:Yt - 6, w:x1 - x0, h:Yb - Yt + 6, fill:rising ? "#F0FDF4" : "#FEF2F2", color:rising ? "#F0FDF4" : "#FEF2F2", width:1, square:true });
+      if(x1 - x0 > 60) lab.push({ t:"text", name:nm(rising ? names.exp : names.con), x:(x0 + x1) / 2, y:Yt + 8, text:rising ? names.exp : names.con, size:14, color:rising ? "#15803D" : "#B91C1C" });
+      if(!p.end){ const v = f(p.t), pn = nm(p.peak ? names.peak : names.tr); lab.push({ t:"dot", name:pn, x:X(p.t), y:Y(v) }, { t:"text", name:pn, x:X(p.t), y:Y(v) + (p.peak ? -20 : 22), text:p.peak ? names.peak : names.tr, size:15, color:DG_INK }); }
+      prev = p.t; });
+    lab.forEach(x => it.push(x));
+    const tt = (tp.find(p => !p.peak) || { t:.5 }).t, tn = nm(dgT(o.trend || "Long-term trend"));   // the trend's name sits above it at a trough, where the wave is far below
+    it.push({ t:"line", name:tn, pts:[[X(0), Y(.25)], [X(1), Y(.7)]], color:"#64748B", width:2, dash:true }, { t:"text", name:tn, x:X(tt), y:Y(.25 + .45 * tt) - 16, text:dgT(o.trend || "Long-term trend"), size:13.5, color:DG_MUTED });
+  } else if(st.length){
+    if(cuts.length !== st.length - 1) cuts = shape === "lifecycle" && st.length === 4 ? [.18, .42, .68] : Array.from({ length:st.length - 1 }, (_, i) => (i + 1) / st.length);
+    const b = [0].concat(cuts, [1]);
+    st.forEach((s, i) => { const x0 = X(b[i]), x1 = X(b[i + 1]), name = nm(s.title || "stage " + (i + 1)), pal = dgPal(i, s.color);
+      it.push({ t:"rect", name, x:x0, y:Yt - (notes ? 50 : 34), w:x1 - x0, h:Yb - Yt + (notes ? 50 : 34), fill:i % 2 ? "#F8FAFC" : "#FFFFFF", color:i % 2 ? "#F8FAFC" : "#FFFFFF", width:1, square:true });
+      if(i) it.push({ t:"line", pts:[[x0, Yt - (notes ? 50 : 34)], [x0, Yb]], color:DG_LINE, width:1.4, dash:true });
+      dgLines(it, dgWrap(dgTitleOf(s), 15.5, x1 - x0 - 10, 2), (x0 + x1) / 2, Yt - (notes ? 36 : 20), 15.5, pal.s, "center", name, 1.15);
+      if(s.body) dgLines(it, dgWrap(s.body, 12.5, x1 - x0 - 12, 3), (x0 + x1) / 2, Yt - 2, 12.5, DG_MUTED, "center", name, 1.2); });
+  }
+  // axes (the time axis sits on the zero line)
+  const xl = dgT(o.x || o.xlabel || "Time"), yl = dgT(o.y || o.ylabel || (shape === "lifecycle" ? "Sales and profit" : ""));
+  it.push({ t:"arrow", name:nm(yl || "y axis"), from:[X0, Yb + 4], to:[X0, axTop], color:"#1E293B", width:2.2, head:12 });
+  it.push({ t:"arrow", name:nm(xl), from:[X0 - 4, zy], to:[X1 + 22, zy], color:"#1E293B", width:2.2, head:12 });
+  it.push({ t:"text", x:X1 + 20, y:zy + 20, text:xl, size:15, anchor:"right", color:DG_INK });
+  if(yl) it.push({ t:"text", x:X0 + 12, y:axTop + 2, text:yl, size:15, anchor:"left", color:DG_INK });
+  if(lo < 0) it.push({ t:"text", x:X0 - 8, y:zy, text:"0", size:13, anchor:"right", color:DG_MUTED });
+  series.forEach((s, k) => { const pts = []; for(let i = 0; i <= 120; i++){ const t = i / 120; pts.push([X(t), Y(s.f(t))]); }
+    it.push({ t:"line", name:nm(s.name || "curve"), pts, color:s.color, width:3.4, dash:s.dash });
+    if(s.name){ const t = k === 0 ? .87 : .6, p = [X(t), Y(s.f(t))]; it.push({ t:"text", x:p[0] + 6, y:p[1] + (k === 0 ? -18 : 22), text:s.name, size:15, anchor:"left", color:s.color }); } });
+  return { w:W, h:H, items:it };
+};
+
+/* ---- charts from data: bar, histogram, line, scatter (with an exact least-squares line), pie and box plots ---- */
+const dgNum = v => { const n = +String(v == null ? "" : v).replace(/[,\s]/g, ""); return isFinite(n) ? n : NaN; };
+function dgQuart(a){   // quartiles by the median of each half (the median is left out of both halves when n is odd)
+  const s = a.slice().sort((p, q) => p - q), n = s.length, med = x => { const m = x.length; return m % 2 ? x[(m - 1) / 2] : (x[m / 2 - 1] + x[m / 2]) / 2; };
+  const lo = s.slice(0, Math.floor(n / 2)), hi = s.slice(Math.ceil(n / 2));
+  return { min:s[0], q1:med(lo.length ? lo : s), med:med(s), q3:med(hi.length ? hi : s), max:s[n - 1], s };
+}
+TPL.chart = o => {
+  const nm = dgNamer(), it = [], type = String(o.type || o.chart || "bar").toLowerCase().replace(/^(column|columns|bars)$/, "bar").replace(/^(box|box_plot|boxplot|box-plot)$/, "boxplot").replace(/^(scatterplot|scatter_plot)$/, "scatter");
+  const W = 760, M = { l:84, r:36, t:34, b:72 };
+  const yAxis = (lo, hi, X0, X1, Y0, Y1, label, fmt) => { const nc = dgNice(lo, hi, 5); nc.t.forEach(v => { const y = Y0 - (v - nc.lo) / (nc.hi - nc.lo) * (Y0 - Y1);
+      it.push({ t:"line", pts:[[X0, y], [X1, y]], color:v === 0 ? "#94A3B8" : "#E2E8F0", width:v === 0 ? 1.6 : 1.1 }, { t:"text", x:X0 - 8, y, text:(fmt || dgFmt)(v), size:13, anchor:"right", color:DG_MUTED }); });
+    it.push({ t:"line", pts:[[X0, Y0], [X0, Y1 - 6]], color:"#334155", width:2 });
+    if(label) it.push({ t:"text", x:X0 - 4, y:Y1 - 22, text:dgT(label), size:15, anchor:"left", color:DG_INK }); return nc; };
+  const xTitle = (label, X0, X1, y) => { if(label) it.push({ t:"text", x:(X0 + X1) / 2, y, text:dgT(label), size:15, color:DG_INK }); };
+  const legend = (ss, x, y) => { let xx = x; ss.forEach(s => { if(!s.name) return; it.push({ t:"rect", x:xx, y:y - 7, w:14, h:14, fill:s.fill || s.color, color:s.color, width:1.5, square:true }, { t:"text", x:xx + 20, y, text:s.name, size:14, anchor:"left", color:DG_INK }); xx += 34 + dgW(s.name, 14); }); };
+  if(type === "pie" || type === "donut"){
+    const labs = dgArr(o.labels, 10).map(dgT), vals = dgArr(o.values, 10).map(dgNum).filter(v => v >= 0), n = Math.min(labs.length || vals.length, vals.length), tot = vals.slice(0, n).reduce((a, b) => a + b, 0) || 1;
+    const H = 440, cx = W / 2, cy = H / 2 + 6, r = 150; let a = 90;
+    for(let i = 0; i < n; i++){ const sw = vals[i] / tot * 360, pal = dgPal(i), name = nm(labs[i] || "slice " + (i + 1)), pts = [[cx, cy]];
+      for(let k = 0; k <= Math.max(2, Math.ceil(sw / 4)); k++){ const t = (a - sw * k / Math.max(2, Math.ceil(sw / 4))) * Math.PI / 180; pts.push([cx + r * Math.cos(t), cy - r * Math.sin(t)]); }
+      it.push({ t:"poly", name, pts, fill:pal.m, color:"#FFFFFF", width:2.5 });
+      const mid = (a - sw / 2) * Math.PI / 180, pc = Math.round(vals[i] / tot * 1000) / 10 + "%", c = Math.cos(mid);
+      if(sw >= 26) it.push({ t:"text", name, x:cx + r * .62 * Math.cos(mid), y:cy - r * .62 * Math.sin(mid), text:pc, size:15, color:"#0F172A" });
+      const e = [cx + r * Math.cos(mid), cy - r * Math.sin(mid)], q = [cx + (r + 26) * Math.cos(mid), cy - (r + 26) * Math.sin(mid)], tx = q[0] + (c >= 0 ? 14 : -14);
+      it.push({ t:"line", pts:[e, q, [tx, q[1]]], color:pal.s, width:1.4 }, { t:"text", name, x:tx + (c >= 0 ? 4 : -4), y:q[1], text:(labs[i] || "") + (sw < 26 ? " (" + pc + ")" : ""), size:15, anchor:c >= 0 ? "left" : "right", color:pal.s });
+      a -= sw; }
+    if(type === "donut") it.push({ t:"circle", x:cx, y:cy, r:r * .45, fill:"#FFFFFF", color:"#FFFFFF", width:1 });
+    return { w:W, h:H, items:it };
+  }
+  if(type === "boxplot"){
+    let groups = dgArr(o.groups, 4).map(g => ({ name:dgT(g && g.name), data:dgArr(g && g.data, 400).map(dgNum).filter(isFinite), five:dgArr(g && g.five, 5).map(dgNum) }));
+    if(!groups.length) groups = [{ name:dgT(o.label || o.group), data:dgArr(o.data, 400).map(dgNum).filter(isFinite), five:dgArr(o.five, 5).map(dgNum) }];
+    groups = groups.map(g => { if(g.data.length >= 4){ const q = dgQuart(g.data), iqr = q.q3 - q.q1, lf = q.q1 - 1.5 * iqr, uf = q.q3 + 1.5 * iqr, ins = q.s.filter(v => v >= lf && v <= uf);
+        return Object.assign(g, q, { wl:ins[0], wh:ins[ins.length - 1], out:q.s.filter(v => v < lf || v > uf), n:q.s.length }); }
+      const f = g.five.length === 5 && g.five.every(isFinite) ? g.five.slice().sort((p, q) => p - q) : [0, 1, 2, 3, 4]; return Object.assign(g, { min:f[0], q1:f[1], med:f[2], q3:f[3], max:f[4], wl:f[0], wh:f[4], out:[] }); });
+    const lo = Math.min(...groups.map(g => Math.min(g.min, g.wl))), hi = Math.max(...groups.map(g => Math.max(g.max, g.wh))), nc = dgNice(lo, hi, 8), one = groups.length === 1;
+    const lw = Math.max(0, ...groups.map(g => dgW(g.name, 15))), X0 = 40 + lw, X1 = W - 40, bh = one ? 70 : 54, gapG = one ? 0 : 44, top = one ? 92 : 40;
+    const H = top + groups.length * bh + (groups.length - 1) * gapG + 90 + (one ? 22 : 0), X = v => X0 + (v - nc.lo) / (nc.hi - nc.lo) * (X1 - X0), ya = H - 66 - (one ? 22 : 0);
+    nc.t.forEach(v => it.push({ t:"line", pts:[[X(v), top - 14], [X(v), ya]], color:"#EEF2F7", width:1 }, { t:"line", pts:[[X(v), ya], [X(v), ya + 7]], color:"#334155", width:1.5 }, { t:"text", x:X(v), y:ya + 22, text:dgFmt(v), size:13, color:DG_MUTED }));
+    it.push({ t:"line", pts:[[X0 - 6, ya], [X1 + 6, ya]], color:"#334155", width:2 }); xTitle(o.x || o.xlabel, X0, X1, ya + 48);
+    groups.forEach((g, i) => { const y0 = top + i * (bh + gapG), ym = y0 + bh / 2, pal = dgPal(i), name = nm(g.name || "box plot");
+      it.push({ t:"line", name:"whiskers", pts:[[X(g.wl), ym], [X(g.q1), ym]], color:pal.s, width:2.2 }, { t:"line", name:"whiskers", pts:[[X(g.q3), ym], [X(g.wh), ym]], color:pal.s, width:2.2 });
+      it.push({ t:"line", pts:[[X(g.wl), ym - bh * .22], [X(g.wl), ym + bh * .22]], color:pal.s, width:2.2 }, { t:"line", pts:[[X(g.wh), ym - bh * .22], [X(g.wh), ym + bh * .22]], color:pal.s, width:2.2 });
+      it.push({ t:"rect", name, x:X(g.q1), y:y0, w:Math.max(2, X(g.q3) - X(g.q1)), h:bh, fill:pal.f, color:pal.s, width:2.4, square:true });
+      it.push({ t:"line", name:"median", pts:[[X(g.med), y0], [X(g.med), y0 + bh]], color:pal.s, width:3.4 });
+      g.out.forEach(v => it.push({ t:"circle", name:"outliers", x:X(v), y:ym, r:5, fill:"#FFFFFF", color:"#B91C1C", width:2 }));
+      if(g.name) it.push({ t:"text", x:X0 - 14, y:ym, text:g.name, size:15, anchor:"right", color:DG_INK });
+      if(one){ [[g.wl > g.min ? "Lower whisker" : "Min", g.wl], ["Q₁", g.q1], ["Median", g.med], ["Q₃", g.q3], [g.wh < g.max ? "Upper whisker" : "Max", g.wh]].forEach((p, k) => { const up = k % 2 === 0;
+        it.push({ t:"text", name:nm(p[0] === "Q₁" ? "Q1" : p[0] === "Q₃" ? "Q3" : p[0]), x:X(p[1]), y:up ? y0 - 34 : y0 - 14, text:p[0] + " " + dgFmt(p[1]), size:13.5, color:k === 2 ? pal.s : DG_INK }); }); } });
+    if(one && groups[0].n){ const g = groups[0]; it.push({ t:"text", x:(X0 + X1) / 2, y:H - 12, text:"IQR = " + dgFmt(g.q3 - g.q1) + (g.out.length ? ", outliers beyond 1.5 × IQR: " + g.out.map(dgFmt).join(", ") : "") + "  (n = " + g.n + ")", size:13, color:DG_MUTED }); }
+    return { w:W, h:Math.round(H), items:it };
+  }
+  if(type === "scatter"){
+    const P = dgArr(o.points || o.data, 300).map(p => Array.isArray(p) ? [dgNum(p[0]), dgNum(p[1])] : [dgNum(p && p.x), dgNum(p && p.y)]).filter(p => isFinite(p[0]) && isFinite(p[1]));
+    if(P.length < 2) P.push([0, 0], [1, 1]);
+    const H = 470, X0 = M.l, X1 = W - M.r, Y0 = H - M.b, Y1 = M.t + 20, xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+    const pad = (a, b) => [a - (b - a || 1) * .06, b + (b - a || 1) * .06], xr = pad(Math.min(...xs), Math.max(...xs)), xn = dgNice(xr[0], xr[1], 7), yn0 = pad(Math.min(...ys), Math.max(...ys));
+    const n = P.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+    let sxx = 0, sxy = 0, syy = 0; P.forEach(p => { sxx += (p[0] - mx) ** 2; sxy += (p[0] - mx) * (p[1] - my); syy += (p[1] - my) ** 2; });
+    const b = sxx ? sxy / sxx : 0, a0 = my - b * mx, r = sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0, fit = o.fit !== false && sxx > 0;
+    const yn = dgNice(Math.min(yn0[0], fit ? a0 + b * xn.lo : yn0[0], fit ? a0 + b * xn.hi : yn0[0]), Math.max(yn0[1], fit ? a0 + b * xn.lo : yn0[1], fit ? a0 + b * xn.hi : yn0[1]), 6);
+    const X = v => X0 + (v - xn.lo) / (xn.hi - xn.lo) * (X1 - X0), Y = v => Y0 - (v - yn.lo) / (yn.hi - yn.lo) * (Y0 - Y1);
+    yAxis(yn.lo, yn.hi, X0, X1, Y0, Y1, o.y || o.ylabel);
+    xn.t.forEach(v => it.push({ t:"line", pts:[[X(v), Y0], [X(v), Y0 + 6]], color:"#334155", width:1.4 }, { t:"text", x:X(v), y:Y0 + 20, text:dgFmt(v), size:13, color:DG_MUTED }));
+    it.push({ t:"line", pts:[[X0, Y0], [X1 + 8, Y0]], color:"#334155", width:2 }); xTitle(o.x || o.xlabel, X0, X1, Y0 + 46);
+    if(fit){ it.push({ t:"line", name:"line of best fit", pts:[[X(xn.lo), Y(a0 + b * xn.lo)], [X(xn.hi), Y(a0 + b * xn.hi)]], color:"#DC2626", width:2.6 });
+      const sg = v => (v < 0 ? " − " : " + ") + dgFmt(Math.abs(v)), eq = "ŷ = " + dgFmt(a0) + sg(b) + "x", st = "r = " + (Math.round(r * 1000) / 1000) + ",  r² = " + (Math.round(r * r * 1000) / 1000);
+      const bw0 = Math.max(dgW(eq, 15), dgW(st, 14)) + 26, bx = b >= 0 ? X0 + 16 : X1 - bw0 - 6;
+      it.push({ t:"rect", name:"equation", x:bx, y:Y1 - 4, w:bw0, h:52, fill:"#FFFFFF", color:"#FCA5A5", width:1.5 }, { t:"text", name:"equation", x:bx + 13, y:Y1 + 12, text:eq, size:15, anchor:"left", color:"#B91C1C" }, { t:"text", name:"equation", x:bx + 13, y:Y1 + 34, text:st, size:14, anchor:"left", color:DG_MUTED }); }
+    P.forEach(p => it.push({ t:"circle", name:"points", x:X(p[0]), y:Y(p[1]), r:5, fill:"#93C5FD", color:"#1D4ED8", width:1.6 }));
+    dgArr(o.labels, 12).forEach(l => { if(l && isFinite(dgNum(l.x)) && isFinite(dgNum(l.y))) it.push({ t:"text", name:nm(l.text || "point"), x:X(dgNum(l.x)) + 9, y:Y(dgNum(l.y)) - 13, text:dgT(l.text).slice(0, 24), size:13, anchor:"left", color:DG_INK }); });
+    return { w:W, h:H, items:it };
+  }
+  // bar, histogram and line charts share categories along x
+  let labs = dgArr(o.labels || o.categories, 24).map(dgT), series = dgArr(o.series, 4).map((s, i) => ({ name:dgT(s && s.name), v:dgArr(s && (s.values || s.data), 24).map(dgNum) }));
+  if(!series.length) series = [{ name:"", v:dgArr(o.values || o.data, 400).map(dgNum) }];
+  let hist = type === "histogram", edges = null;
+  if(hist){ edges = dgArr(o.edges || o.bins, 30).map(dgNum).filter(isFinite);
+    if(edges.length >= 2 && dgArr(o.freqs || o.frequencies || o.values, 30).length){ series = [{ name:"", v:dgArr(o.freqs || o.frequencies || o.values, 30).map(dgNum).slice(0, edges.length - 1) }]; }
+    else { const raw = dgArr(o.data || o.values, 400).map(dgNum).filter(isFinite); if(raw.length){ const kb = +o.binCount || (typeof o.bins === "number" ? o.bins : 0), k = kb ? dgInt(kb, 6, 3, 20) : Math.ceil(Math.log2(raw.length) + 1), nc = dgNice(Math.min(...raw), Math.max(...raw) + 1e-9, k);
+        edges = nc.t; if(edges.length < 2) edges = [nc.lo, nc.hi]; const f = Array(edges.length - 1).fill(0); raw.forEach(v => { let j = edges.findIndex((e, i) => i < edges.length - 1 && v >= e && v < edges[i + 1]); if(j < 0) j = f.length - 1; f[j]++; }); series = [{ name:"", v:f }]; } }
+    labs = []; }
+  const nCat = Math.max(labs.length, ...series.map(s => s.v.length)), H = 450, X0 = M.l, X1 = W - M.r, Y0 = H - M.b - (series.some(s => s.name) ? 26 : 0), Y1 = M.t + 22;
+  const vals = series.flatMap(s => s.v.filter(isFinite)), lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const nc = yAxis(lo, hi, X0, X1, Y0, Y1, o.y || o.ylabel || (hist ? "Frequency" : "")), Y = v => Y0 - (v - nc.lo) / (nc.hi - nc.lo) * (Y0 - Y1);
+  it.push({ t:"line", pts:[[X0, Y(Math.max(nc.lo, 0))], [X1 + 6, Y(Math.max(nc.lo, 0))]], color:"#334155", width:2 });
+  const slot = (X1 - X0) / Math.max(1, nCat), line = type === "line";
+  if(hist && edges){ const xs = i => X0 + i * slot; edges.forEach((e, i) => { if(i <= nCat) it.push({ t:"line", pts:[[xs(i), Y0], [xs(i), Y0 + 6]], color:"#334155", width:1.4 }, { t:"text", x:xs(i), y:Y0 + 20, text:dgFmt(e), size:13, color:DG_MUTED }); }); }
+  const catNm = labs.slice(0, nCat).map(l => nm(l));   // a bar and its category label share one name, so pointing at "Q2" lights up both
+  if(!(hist && edges)) labs.slice(0, nCat).forEach((l, i) => dgLines(it, dgWrap(l, 13.5, slot - 6, 2), X0 + slot * (i + .5), Y0 + 22, 13.5, DG_INK, "center", catNm[i], 1.15));
+  xTitle(o.x || o.xlabel, X0, X1, Y0 + 52);
+  const ns = series.length, bw = hist ? slot : Math.min(70, slot * .72 / ns);
+  series.forEach((s, k) => { const pal = dgPal(k), pts = [];
+    s.v.slice(0, nCat).forEach((v, i) => { if(!isFinite(v)) return; const cx = X0 + slot * (i + .5), name = ns === 1 && catNm[i] ? catNm[i] : nm((labs[i] || (hist ? dgFmt(edges[i]) + "–" + dgFmt(edges[i + 1]) : "bar " + (i + 1))) + (ns > 1 && s.name ? " " + s.name : ""));
+      if(line){ pts.push([cx, Y(v)]); it.push({ t:"circle", name, x:cx, y:Y(v), r:5, fill:"#FFFFFF", color:pal.s, width:2.4 }); if(o.values !== false && ns === 1) it.push({ t:"text", x:cx, y:Y(v) - 16, text:dgFmt(v), size:13, color:pal.s }); return; }
+      const x = hist ? X0 + slot * i : cx - ns * bw / 2 + k * bw, y = Math.min(Y(v), Y(0)), h = Math.abs(Y(v) - Y(0));
+      it.push({ t:"rect", name, x, y, w:bw, h:Math.max(1, h), fill:pal.m, color:pal.s, width:hist ? 1.8 : 1.6, square:true });
+      if(o.values !== false && (ns === 1 || bw >= 26)) it.push({ t:"text", x:x + bw / 2, y:v >= 0 ? y - 12 : y + h + 12, text:dgFmt(v), size:13, color:pal.s }); });
+    if(line && pts.length > 1) it.unshift({ t:"line", name:nm(s.name || "line"), pts, color:pal.s, width:3 }); s.color = pal.s; s.fill = pal.m; });
+  if(series.some(s => s.name)) legend(series, X0, H - 22);
+  return { w:W, h:H, items:it };
+};
+
+/* ---- layers: stacked bands (atmosphere, OSI model, soil profile, hierarchy of plans) or nested circles (Earth, golden circle) ---- */
+TPL.layers = o => {
+  const ly = dgArr(o.layers || o.levels, 8).map(dgItem); if(!ly.length) ly.push(dgItem("Layer"));
+  const nm = dgNamer(), it = [], n = ly.length, circles = /circle|ring|nest|concentric/i.test(String(o.style || ""));
+  if(circles){ const R = 200, cx = 24 + R, cy = 24 + R, tx = cx + R + 56, W = tx + 300, H = 2 * R + 48;
+    ly.forEach((l, i) => { const r = R * (n - i) / n, pal = dgPal(i, l.color), name = nm(l.title || "layer " + (i + 1)); it.push({ t:"circle", name, x:cx, y:cy, r, fill:pal.m, color:pal.s, width:2 }); });
+    ly.forEach((l, i) => { const r0 = R * (n - i) / n, r1 = R * (n - i - 1) / n, rm = i === n - 1 ? 0 : (r0 + r1) / 2, name = nm(l.title + " label"), pal = dgPal(i, l.color);
+      const a = (28 - i * 9) * Math.PI / 180, p = [cx + rm * Math.cos(a), cy - rm * Math.sin(a)], ty = 40 + i * ((H - 80) / Math.max(1, n - 1));
+      it.push({ t:"line", pts:[p, [tx - 10, ty]], color:"#475569", width:1.3 }, { t:"circle", x:p[0], y:p[1], r:3, fill:DG_INK, color:DG_INK, width:1 });
+      it.push({ t:"text", name:l.title.slice(0, 20) || name, x:tx, y:ty - (l.body ? 9 : 0), text:dgTitleOf(l), size:16, anchor:"left", color:pal.s });
+      if(l.body) dgLines(it, dgWrap(l.body, 13, 290, 2), tx, ty + 12 + (dgWrap(l.body, 13, 290, 2).length - 1) * 8, 13, DG_MUTED, "left", l.title.slice(0, 20) || name); });
+    return { w:Math.round(W), h:Math.round(H), items:it };
+  }
+  const bw = 600, ms = ly.map(l => dgMeasure(l, bw, 17, 13.5)), W = bw + 48 + (o.right ? 150 : 0); let y = 24;
+  ly.forEach((l, i) => { const pal = dgPal(i, l.color), h = Math.max(54, ms[i].h); dgCard(it, 24, y, bw, h, ms[i], pal, nm(l.title || "layer " + (i + 1)), { square:true, fill:pal.f });
+    if(o.right && dgArr(o.right, n)[i]) it.push({ t:"text", x:24 + bw + 14, y:y + h / 2, text:dgT(dgArr(o.right, n)[i]).slice(0, 22), size:14, anchor:"left", color:DG_MUTED }); y += h; });
+  if(o.arrow){ it.push({ t:"arrow", x:0, from:[14, 30], to:[14, y - 6], color:"#475569", width:2, head:10 }); }
+  return { w:Math.round(W), h:Math.round(y + 24), items:it };
+};
+
+/* ---- fishbone (cause and effect / Ishikawa) ---- */
+TPL.fishbone = o => {
+  const nm = dgNamer(), it = [], cs = dgArr(o.causes || o.categories, 6).map(c => { const d = dgItem(c); d.kids = dgArr(c && (c.items || c.causes || c.points) || [], 5).map(x => dgT(x).slice(0, 50)); return d; });
+  if(!cs.length) cs.push(Object.assign(dgItem("Cause"), { kids:[] }));
+  const top = cs.filter((c, i) => i % 2 === 0), bot = cs.filter((c, i) => i % 2 === 1), per = Math.max(top.length, bot.length), sl = 120, sp = 280;
+  const ef = dgItem(o.effect || o.problem || "Effect"), em = dgMeasure(ef, 190, 17, 13), sx0 = 40, sx1 = sx0 + per * sp + 40, W = sx1 + 210, H = 470, sy = H / 2;
+  it.push({ t:"arrow", name:"spine", from:[sx0, sy], to:[sx1, sy], color:"#334155", width:4, head:16 });
+  dgCard(it, sx1 + 6, sy - em.h / 2, 190, em.h, em, dgPal(7), nm(ef.title || "effect"));
+  [top, bot].forEach((g, side) => g.forEach((c, j) => { const bx = sx0 + 60 + sl + j * sp + (side ? sp * .35 : 0), ty = side ? H - 46 : 46, pal = dgPal(j * 2 + side, c.color), name = nm(c.title || "cause");
+    it.push({ t:"line", name, pts:[[bx - sl, ty + (side ? -14 : 14)], [bx, sy]], color:pal.s, width:2.6 });
+    const tl = dgTitleOf(c), w = dgW(tl, 16) + 24; it.push({ t:"rect", name, x:bx - sl - w / 2, y:ty - 15 + (side ? 0 : -6), w, h:30, fill:pal.f, color:pal.s, width:2 }, { t:"text", name, x:bx - sl, y:ty + (side ? 0 : -6), text:tl, size:16, color:pal.s });
+    c.kids.forEach((k, m) => { const f = (m + 1) / (c.kids.length + 1), p = [bx - sl + f * sl, (ty + (side ? -14 : 14)) + f * (sy - ty - (side ? -14 : 14))], kn = nm(k);
+      it.push({ t:"line", name:kn, pts:[[p[0] - 70, p[1]], p], color:pal.m, width:1.6 }); dgLines(it, dgWrap(k, 13, 130, 2), p[0] - 74, p[1], 13, DG_INK, "right", kn, 1.2); }); }));
+  return { w:Math.round(W), h:H, items:it };
+};
+
+/* the board takes a laid-out diagram up to 1080 x 1000: anything bigger is shrunk evenly (never clipped) */
+function dgFitBox(r){ const k = Math.min(1, 1076 / r.w, 996 / r.h); if(!(k < 1)) return r;
+  const P = p => Array.isArray(p) ? [p[0] * k, p[1] * k] : p;
+  r.items.forEach(x => { if(!x) return; if(Array.isArray(x.pts)) x.pts = x.pts.map(P); ["from", "to", "o"].forEach(q => { if(Array.isArray(x[q])) x[q] = P(x[q]); });
+    ["x", "y", "w", "h", "r"].forEach(q => { if(x[q] != null && isFinite(+x[q])) x[q] = +x[q] * k; }); if(x.size) x.size = Math.max(12, x.size * k); if(x.head) x.head = Math.max(8, x.head * k); });
+  r.w = Math.ceil(r.w * k); r.h = Math.ceil(r.h * k); return r; }
+["matrix", "cycle", "tree", "mindmap", "timeline", "pyramid", "funnel", "compare", "stages", "chart", "layers", "fishbone"].forEach(n => { const f = TPL[n]; TPL[n] = o => dgFitBox(f(o)); });
+
 /* expand every template item of a drawing into real items (the drawing takes the template's canvas size) */
 function expandTemplates(c){
   const items = Array.isArray(c.items) ? c.items : [], out = [];let size = null;
@@ -13181,7 +13653,7 @@ function mkDrawing(c){
   c=expandTemplates(c);   // {t:"template",...} becomes the full hand-built diagram
   const big=c.__tpl||c.__ill,its0=c.items.filter(x=>x&&typeof x==="object"&&(c.__ill||String(x.t||x.type||"").toLowerCase()!=="picture"));   // painted pictures only come from add_illustration
   if(!its0.length)throw new Error("add_drawing needs an items list");
-  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?720:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__tpl?400:110),W0,H0,c.id)};
+  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?1000:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__tpl?400:110),W0,H0,c.id)};
   if(big)d.tpl=1;if(c.__ill)d.ill=1;
   const tx=d.items.map(x=>x.t==="text"||x.t==="label"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
@@ -13795,6 +14267,11 @@ function op(c,S,ch,del,tc){
     case"add_note":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200);if(!ls.join("").trim())throw new Error("lines required");add({kind:"rich",lines:ls,size:Math.max(16,Math.min(48,+c.size||26))});break;}
     case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},why=whyOf(c.why);if(why)sp.why=why;const fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
+    case"add_diagram":{const kind=String(c.kind||c.type||"").toLowerCase().replace(/[\s-]+/g,"_").replace(/^(mind_map)$/,"mindmap").replace(/^(hierarchy|org_chart|orgchart|classification|decision_tree)$/,"tree").replace(/^(quadrant|grid|swot|bcg|ansoff)$/,"matrix").replace(/^(graph|bar|histogram|pie|scatter|boxplot|box_plot|line_chart)$/,m=>(c.type=c.type||m,"chart")).replace(/^(life_cycle|lifecycle|curve|phases)$/,"stages").replace(/^(comparison|versus|vs)$/,"compare").replace(/^(ishikawa|cause_effect)$/,"fishbone").replace(/^(stack|bands)$/,"layers");
+      if(!TPL[kind]||!/^(matrix|cycle|tree|mindmap|timeline|pyramid|funnel|compare|stages|chart|layers|fishbone|venn|probability_tree|normal_curve|break_even|supply_demand)$/.test(kind))throw new Error('add_diagram kind "'+(c.kind||"")+'" is not one of matrix, cycle, tree, mindmap, timeline, pyramid, funnel, compare, stages, chart, layers, fishbone');
+      ["x","y"].forEach(k=>{if(c[k]!=null&&typeof c[k]!=="number"){c[k+"Axis"]=c[k];delete c[k];}});   // x and y here name the AXES; on a command they would mean a board position
+      const tp=Object.assign({},c,{t:"template",name:kind});delete tp.op;delete tp.id;delete tp.title;if(c.xAxis!=null)tp.x=c.xAxis;if(c.yAxis!=null)tp.y=c.yAxis;delete tp.xAxis;delete tp.yAxis;
+      add(mkDrawing({id:c.id,title:c.title,items:[tp]}));break;}
     case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
     case"add_illustration":{if(!String(c.prompt||c.subject||"").trim())throw new Error("prompt required: what to illustrate");add(illSpec(c,S));break;}
     case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");
@@ -14863,12 +15340,14 @@ add_divider{id}: a thin rule between two big sections.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
 add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
 PICTURES. Draw instead of describing whenever a picture would teach better. Every picture is drawn live, stroke by stroke, and the board places it for you (never give coordinates for the object itself).
-add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself: geometry, force and physics diagrams, circuits, cells and biology, maps, timelines, anything. The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 110) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). SMART ITEMS (the program computes their exact geometry, so they are always correct; ALWAYS prefer them to building the same thing from lines): {t:"label",text,to:[x,y],side?} a part label: to is a point exactly ON the part; the program stacks all labels in neat columns beside the picture in the right order, keeps them apart and draws the leader arrows, so never place label text or leader lines yourself. {t:"angle",pts:[vertex,pointOnArm1,pointOnArm2],label?,r?} the angle mark between two arms (a square mark when it is 90 degrees). {t:"dim",from,to,off?,label} a measurement double arrow with end ticks, offset off units sideways (a length, wavelength, distance). {t:"regular",x,y,r,n,fill?} a regular polygon with n sides (flat base). {t:"orbit",x,y,r,n} a dashed circular shell with n evenly spaced electrons. {t:"wave",from,to,amp,cycles,phase?} an exact sine wave along any line. {t:"spring",from,to,coils?}. {t:"lens",x,y,h,kind:"convex"|"concave"}. {t:"axes",o:[x,y],xlen,ylen,xneg?,yneg?,xlabel,ylabel}. {t:"fn",f:"sin(x)",dom:[xmin,xmax],box:[x,y,w,h],axes?:true,xlabel?,ylabel?} an exact curve of a function drawn into a box of the canvas. Circuit symbols placed on a wire from one point to another, with the wire leads included: {t:"resistor",from,to} {t:"cell",from,to,cells?} (long + plate faces from) {t:"battery",from,to} {t:"lamp",from,to} {t:"switch",from,to,closed?} {t:"meter",from,to,kind:"A"|"V"} {t:"capacitor",from,to}; join them with plain {t:"line"} wires so the circuit is one closed loop. {t:"mirror",of:[names],x} redraws the named items reflected in the vertical line at x (or y for a horizontal line), so both halves are exactly symmetric: draw one half, then mirror it. Any point may be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up), and the program works out where it is, so you never need sin and cos yourself. DIAGRAM TEMPLATES (hand-built, textbook quality and exact; whenever the topic matches one, you MUST use it instead of drawing by hand): add_drawing with items:[{t:"template",name:"...",...options}]. Every part is named, so point at it with point{id,part:"left ventricle"}. Options for all: labels:{key:"new text"} to reword a label, hide:["key"] to leave one out. water_cycle; plate_boundary kind "destructive", "constructive" or "conservative"; volcano (composite cross-section); atmosphere_layers; demographic_transition; animal_cell; plant_cell; heart (chambers, valves, vessels, blood flow); states_of_matter; circuit kind "series" or "parallel", components [cell, battery, switch, lamp, resistor, ammeter, voltmeter, capacitor], values [a label per component], closed true; lens_rays f (focal length, default 110) and u (object distance; u less than f gives a virtual image), drawn and solved exactly; free_body forces [{name, dir "up", "down", "left", "right" or an angle in degrees, value, size 1 to 3}], mass, kind "slope"; supply_demand shift "demand increase", "demand decrease", "supply increase" or "supply decrease"; break_even fixed, variable, price (the break-even point is calculated); normal_curve mean, sd, a, b (shades a to b and gives the exact area), rule true for 68-95-99.7; probability_tree a, b, p1 = P(A), p2 = P(B given A), p3 = P(B given not A), as fractions like "3/10" or decimals (the products are calculated); venn sets [2 or 3 names], regions {A, B, AB, none} or {A, B, C, AB, AC, BC, ABC, none}. Templates draw instantly and are never redrawn by the diagram studio. Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and make every picture richly DETAILED: a large picture has 30 to 80 items and a small one 12 to 24. Detail means real structure, not clutter: draw every part the subject really has (inner parts, sub-structures, supports, surfaces, scale ticks), use soft fills to separate regions, add thin dashed construction lines and leader lines, show shading with a few thin parallel lines, and label every part (labels stay short and clear of the lines). LABELS AND ARROWS. Every part, side, angle and force is named by a short label joined to it with a thin gray leader arrow whose tip touches that part ({t:"arrow",from:[next to the label],to:[on the part],color:"gray",width:1.5}); labels may only sit directly on a shape when they fit completely inside it. No two labels or arrows may overlap each other or cross the text. Give every item a short unique name; an item without a name is called p1, p2, p3... by its position in items (the first item is p1), so you can point at it later.
+add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself of a REAL thing or set-up: geometry, force and physics diagrams, circuits, cells and biology, apparatus, maps (never grids, cycles, hierarchies, timelines, pyramids or charts: those are add_diagram). The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 110) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). SMART ITEMS (the program computes their exact geometry, so they are always correct; ALWAYS prefer them to building the same thing from lines): {t:"label",text,to:[x,y],side?} a part label: to is a point exactly ON the part; the program stacks all labels in neat columns beside the picture in the right order, keeps them apart and draws the leader arrows, so never place label text or leader lines yourself. {t:"angle",pts:[vertex,pointOnArm1,pointOnArm2],label?,r?} the angle mark between two arms (a square mark when it is 90 degrees). {t:"dim",from,to,off?,label} a measurement double arrow with end ticks, offset off units sideways (a length, wavelength, distance). {t:"regular",x,y,r,n,fill?} a regular polygon with n sides (flat base). {t:"orbit",x,y,r,n} a dashed circular shell with n evenly spaced electrons. {t:"wave",from,to,amp,cycles,phase?} an exact sine wave along any line. {t:"spring",from,to,coils?}. {t:"lens",x,y,h,kind:"convex"|"concave"}. {t:"axes",o:[x,y],xlen,ylen,xneg?,yneg?,xlabel,ylabel}. {t:"fn",f:"sin(x)",dom:[xmin,xmax],box:[x,y,w,h],axes?:true,xlabel?,ylabel?} an exact curve of a function drawn into a box of the canvas. Circuit symbols placed on a wire from one point to another, with the wire leads included: {t:"resistor",from,to} {t:"cell",from,to,cells?} (long + plate faces from) {t:"battery",from,to} {t:"lamp",from,to} {t:"switch",from,to,closed?} {t:"meter",from,to,kind:"A"|"V"} {t:"capacitor",from,to}; join them with plain {t:"line"} wires so the circuit is one closed loop. {t:"mirror",of:[names],x} redraws the named items reflected in the vertical line at x (or y for a horizontal line), so both halves are exactly symmetric: draw one half, then mirror it. Any point may be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up), and the program works out where it is, so you never need sin and cos yourself. DIAGRAM TEMPLATES (hand-built, textbook quality and exact; whenever the topic matches one, you MUST use it instead of drawing by hand): add_drawing with items:[{t:"template",name:"...",...options}]. Every part is named, so point at it with point{id,part:"left ventricle"}. Options for all: labels:{key:"new text"} to reword a label, hide:["key"] to leave one out. water_cycle; plate_boundary kind "destructive", "constructive" or "conservative"; volcano (composite cross-section); atmosphere_layers; demographic_transition; animal_cell; plant_cell; heart (chambers, valves, vessels, blood flow); states_of_matter; circuit kind "series" or "parallel", components [cell, battery, switch, lamp, resistor, ammeter, voltmeter, capacitor], values [a label per component], closed true; lens_rays f (focal length, default 110) and u (object distance; u less than f gives a virtual image), drawn and solved exactly; free_body forces [{name, dir "up", "down", "left", "right" or an angle in degrees, value, size 1 to 3}], mass, kind "slope"; supply_demand shift "demand increase", "demand decrease", "supply increase" or "supply decrease"; break_even fixed, variable, price (the break-even point is calculated); normal_curve mean, sd, a, b (shades a to b and gives the exact area), rule true for 68-95-99.7; probability_tree a, b, p1 = P(A), p2 = P(B given A), p3 = P(B given not A), as fractions like "3/10" or decimals (the products are calculated); venn sets [2 or 3 names], regions {A, B, AB, none} or {A, B, C, AB, AC, BC, ABC, none}. Templates draw instantly and are never redrawn by the diagram studio. Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and make every picture richly DETAILED: a large picture has 30 to 80 items and a small one 12 to 24. Detail means real structure, not clutter: draw every part the subject really has (inner parts, sub-structures, supports, surfaces, scale ticks), use soft fills to separate regions, add thin dashed construction lines and leader lines, show shading with a few thin parallel lines, and label every part (labels stay short and clear of the lines). LABELS AND ARROWS. Every part, side, angle and force is named by a short label joined to it with a thin gray leader arrow whose tip touches that part ({t:"arrow",from:[next to the label],to:[on the part],color:"gray",width:1.5}); labels may only sit directly on a shape when they fit completely inside it. No two labels or arrows may overlap each other or cross the text. Give every item a short unique name; an item without a name is called p1, p2, p3... by its position in items (the first item is p1), so you can point at it later.
 DRAWING ACCURACY. A picture must be exactly right before it is pretty. (1) Work out every coordinate with arithmetic, never by eye: write down the canvas size, choose a scale, then compute each point. For a line of length L at angle a above the horizontal from (x,y) the end is (x+L*cos a, y-L*sin a) because y goes DOWN. A 3-4-5 triangle at scale 60 has legs 180 and 240 and hypotenuse 300. Equal sides, equal radii, parallel lines and right angles must really be equal, parallel and square (mark right angles with rightangle). (2) Keep everything inside the canvas with at least 20 units of margin and use most of the canvas; a point outside 0..w or 0..h is an error and the drawing is rejected. (3) Draw what the maths says: a force starts where it acts and points the way it acts, with its length in proportion to its size; perpendicular means perpendicular; an angle is marked with an arc at its vertex and named; walls, ground, pulleys and axes are drawn; parts that touch really touch. (4) Label every PART of a thing with a {t:"label",text,to} item (the program lays them out perfectly); points, vertices and values on a geometry or physics figure can be short text items beside them. Label EVERYTHING that matters, exactly once, with the correct symbol or value (vertices A B C, side lengths, angle values, force names, axis names, units, parts of a cell or circuit) and nothing that is not in the picture. Place each label 15 to 25 units beside the thing it names, never on top of a line, never over another label, never at the canvas edge. For a {t:"text"} item x,y is the middle of the label. Keep a label to at most 3 words or one formula. (5) Use add_plot for any graph of a function and add_table for tables of values; draw axes and curves by hand only when the shape is not a function of x. (6) Before you send it, check each item once: right shape, right place, right label, inside the canvas, no overlaps.
 add_plot{id,fns:[{f:"x^2-4",color?,label?}],xmin?,xmax?,ymin?,ymax?,title?,xLabel?,yLabel?,points?:[{x,y,label?}],w?,h?}: an exact graph of 1 to 4 functions of x, with axes, numbered ticks and a light grid. f may use x + - * / ^ ( ) pi e sin cos tan asin acos atan sqrt abs ln log exp, for example "2*x+1", "sin(x)", "e^(-x)". The default view is x from -5 to 5; set xmin/xmax (and ymin/ymax) to show what matters. points marks named points (intersections, roots, vertices) with dashed guide lines. Use add_plot for every function, line, parabola, wave or curve; use add_graph only for supply and demand style lines.
 add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the header (header:false for none). Up to 12 rows and 6 columns; cells hold short text or $maths$. Use it for comparisons, tables of values and truth tables.
 add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
+add_diagram{id,kind,title?,...}: a DIAGRAM LAID OUT BY THE PROGRAM. You give only the words and numbers; the board computes every position, size, colour, arrow and value, so it always looks like a clean textbook figure. ALWAYS use it, never add_drawing, for these structures. kind "matrix": cells:[{title,text?,points?:[...],emoji?,color?}] in reading order (top row first; color blue, green, amber, pink, purple, teal, orange, red or gray, for example green to red for a risk grid), rows? and cols? (default 2 x 2), axes y:{label,low,high} and x:{label,low,high,reverse?} (BCG, Ansoff, Eisenhower, risk grids; BCG has high market share on the LEFT, so x reverse:true), or colHeads:[...] and rowHeads:[...] for a headed grid (SWOT: colHeads ["Helpful","Harmful"], rowHeads ["Internal","External"]). "cycle": stages:[{title,text?,emoji?}] 3 to 8 in order, center?, labels?:[the words on the arrow after each stage] (the cell cycle, PDCA, the accounting cycle, any process that repeats). "tree": root:{title,text?,children:[...]} up to 4 levels, a child may have edge:"words on its branch" (classifications, organisation charts, types of costs, decision trees, a topic broken into parts). "mindmap": center, branches:[{title,children:["point",...]}] up to 8 branches of up to 6 points (an overview, a revision summary). "timeline": events:[{date,title,text?}] up to 12 in order. "pyramid": levels:[{title,text?}] top first, inverted?:true (Maslow, trophic levels, hierarchy of evidence). "funnel": stages:[{title,value?,text?}] widest first; numeric values also show the conversion rate between stages (sales or marketing funnel, AIDA). "compare": columns:[{title,emoji?,points:[...]}] 2 to 4, both?:[points they share] (two methods, pros and cons, mitosis vs meiosis). "stages": a curve through time split into named phases: shape "lifecycle", "business_cycle", "s_curve", "bell", "growth", "learning" or "decay", stages:[{title,text?}] (lifecycle and business_cycle have the standard phases by default), x and y axis names, series?:[{shape:"profit",name:"Profit"}] for a second curve, at?:[phase boundaries as fractions of the width]. "chart": a chart of DATA, every number placed and calculated exactly: type "bar" (labels and values, or series:[{name,values}] for grouped bars), "line" (labels and values or series), "histogram" (data:[raw values] with optional bins count, or edges:[...] and freqs:[...]), "pie" (labels and values; the percentages are calculated), "scatter" (points:[[x,y],...]; the least-squares line, its equation, r and r squared are calculated; fit:false hides the line), "boxplot" (data:[raw values] gives the quartiles, whiskers and 1.5 IQR outliers; or five:[min,Q1,median,Q3,max]; groups:[{name,data}] compares up to 4); x and y name the axes. "layers": layers:[{title,text?}] top or outermost first; style:"circles" for nested rings (the Earth's layers, the golden circle), otherwise stacked bands (levels of planning, the OSI model, soil horizons). "fishbone": effect, causes:[{title,items:[...]}] 2 to 6 (cause and effect, root causes). The venn, probability_tree, normal_curve, break_even and supply_demand templates also work as kinds, with their own options. Keep the words short: a title at most 5 words, a text at most 12, a point at most 8. Every box, stage, branch, bar, slice and axis is a NAMED part carrying its own words, so point{id,part:"Cash cows"} or part:"Growth" lands exactly on it. An add_diagram never gets a picture beside it.
+DIAGRAM CHOICE. Before drawing anything, pick the tool that fits, in this order: a matching template (heart, cell, circuit, lens rays, forces, supply and demand, break-even, normal curve, probability tree, venn ...) -> add_drawing with that template; ideas with a STRUCTURE (a grid, cycle, hierarchy, overview, timeline, levels, funnel, comparison, phases over time, causes) -> add_diagram; DATA (amounts to compare, a distribution, a relationship between two variables, shares of a whole) -> add_diagram kind "chart"; a function of x -> add_plot; a step-by-step process -> add_flow; facts in rows and columns -> add_table. Use free-hand add_drawing ONLY for a real object, a physical set-up, a geometry figure or an apparatus that none of these covers. A hand-drawn grid, cycle, tree, timeline, pyramid or chart always looks worse than the laid-out one, so never draw those by hand.
 add_quiz{id,question,options:[...],answer}: a card on the board with a question and 2 to 4 short answers the student TAPS. answer = the exact text of the right option. The card shows A, B, C, D answer buttons with a tap arrow and marks right or wrong by itself, so never say or write which one is right. The board shuffles the options for you.
 QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) True or false is fine, with the options True and False. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student to tap the answer they think is right, then STOP: no more commands after add_quiz in that turn and no hints. (8) When the student's tap comes back (My quiz answer): if right, say so in one short sentence, explain WHY in 1 to 2 sentences and point at the part of the lesson that proves it, then continue. If wrong, say not quite in a kind way, do NOT give the answer, point at the piece of the board that holds the clue, give one small hint and tell them to tap another answer (the card lets them try again). After a second miss, give a stronger hint (point at the clue and name the rule) and let them tap again; only after a third miss explain the right answer step by step with points, asking them to supply the small pieces.
 add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 3 per turn, and usually 0 or 1, but ALWAYS one for every scene you ask the student to imagine (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs or tables (use add_drawing, add_plot or add_table), and never for a labelled picture of a real thing: use add_illustration for that, or the DIAGRAM PICTURE (add_image with diagram:true, of:the drawing id and labels, sent right after each add_drawing diagram; see DIAGRAM PICTURE RULE). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
