@@ -5358,7 +5358,10 @@ window.addEventListener('message', (e)=>{
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
+/* phones: the app's Install and Limited-offer buttons sit over the top-right corner, so the title starts below them */
+@media (max-width:560px){#dash-list-view .dash-head{padding-top:46px}}
+</style>
 <title>Chalkline — AI Study Tools</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Source+Serif+4:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap');
@@ -20005,7 +20008,7 @@ window.addEventListener("pagehide",()=>{try{hushTutor();}catch(e){}saveNow();clo
 // the app keeps this page loaded in the background when another page is opened: the tutor must fall silent the moment it is hidden
 try{const fe=window.frameElement;if(fe&&window.MutationObserver){let was=fe.classList.contains("active");
   new MutationObserver(()=>{const now=fe.classList.contains("active");if(was&&!now)try{hushTutor();}catch(e){}was=now;}).observe(fe,{attributes:true,attributeFilter:["class","style","hidden"]});}}catch(e){}document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
-try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("unload",()=>parent.removeEventListener("pagehide",bye));}catch(e){}
+try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("pagehide",()=>parent.removeEventListener("pagehide",bye));}catch(e){}   // "unload" is blocked in embedded pages by newer browsers; pagehide is not
 window.chalkWB={localTurn,specs};
 
 })();
@@ -23515,7 +23518,7 @@ async function refreshSummarySessionList(){
     const result = await window.storage.list(summarySessionKeyPrefix(), false);
     if(myReq !== summarySessionListReq) return; // superseded by a newer auth state
     const keys = (result && result.keys) ? result.keys : [];
-    if(keys.length===0){ listEl.innerHTML = '<div class="empty-hint">No saved AI notes yet — add a PDF below and they\'ll land here.</div>'; return; }
+    if(keys.length===0){ listEl.innerHTML = '<div class="empty-hint">No saved AI notes yet — tap ✨ New AI notes to make your first.</div>'; return; }
     const items = [];
     for(const key of keys){
       try{ const rec = await window.storage.get(key, false); if(rec) items.push(JSON.parse(rec.value)); } catch(e){}
@@ -23863,12 +23866,12 @@ async function summarizeViaDeepInfra(system, userMsg){
       })
     });
   } catch(networkErr){
-    return { ok:false, error:"The request never reached the proxy." };
+    return { ok:false, error:"Couldn't reach Chalkline. Check your connection and try again." };
   }
 
   try{ data = await response.json(); }
   catch(parseErr){
-    return { ok:false, error:"The server responded, but not with valid JSON." };
+    return { ok:false, error:"Something went wrong on our side. Please try again in a moment." };
   }
 
   if(!response.ok){
@@ -23879,9 +23882,15 @@ async function summarizeViaDeepInfra(system, userMsg){
   const choice = data.choices && data.choices[0];
   const raw = choice && choice.message && choice.message.content;
   if(!raw){
-    return { ok:false, error:"The response came back in an unexpected shape." };
+    return { ok:false, error:"The AI sent back nothing. Tap Generate notes to try again." };
   }
-  return { ok:true, html: raw.trim().replace(/^```html\s*/i,'').replace(/^```\s*/,'').replace(/```\s*$/,'') };
+  const html = raw.trim().replace(/^```html\s*/i,'').replace(/^```\s*/,'').replace(/```\s*$/,'');
+  // a reply with no real notes in it (empty, "{}", a refusal line) is never shown or saved as if it were notes
+  const plain = html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+  if(plain.length < 120 || !/<(h[1-6]|p|ul|ol|li|table|div|section)\b/i.test(html)){
+    return { ok:false, error:"The AI's notes came back empty or garbled. Tap Generate notes to try again." };
+  }
+  return { ok:true, html };
 }
 
 const outputWrap = document.getElementById('output-wrap');
@@ -29912,7 +29921,10 @@ refreshNotesListN();
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
+/* phones: room under the Generate button so the floating fox helper never covers it */
+@media (max-width:700px){.qs-cta{padding-bottom:88px}}
+</style>
 <title>Chalkline — Tests & Quizzes</title>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap');
@@ -31402,10 +31414,12 @@ async function populateSetupCoreQZ(){
     names.forEach(n=>{
       const o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o);
     });
+    const note = document.getElementById('qz-setup-note');
     if(!quizUser){
-      const note = document.getElementById('qz-setup-note');
       note.style.display = '';
       note.textContent = "You're not signed in — this quiz won't be saved when you finish it, and you can still take it right now.";
+    } else if(/not signed in/.test(note.textContent || '')){
+      note.style.display = 'none'; note.textContent = '';   // the sign-in arrived after the page first drew itself
     }
   }
 }
@@ -32981,6 +32995,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
     }
     // Fallback: first course of a never-toured account whose tour did not start on the dashboard.
     if(!wasFirst || load()) return;
+    try{ if(localStorage.getItem('chalkline:tourdone:' + shellUser.sub)) return; }catch(e){}   // finished or skipped (maybe on another device: only this flag syncs)
     state = { v:2, status:'active', i: idxOf('course-intro'), course:name, lessonDone:false, fb:null };
     save(state);
     setTimeout(()=> showStep(state.i), 500);
