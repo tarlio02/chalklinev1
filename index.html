@@ -2251,8 +2251,32 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
     // without telling the page how much, so the person can set it by eye once and it is remembered on this device.
     function fitInset(){
       if(typeof window.__clFitPreview === 'number') return window.__clFitPreview;
-      try{ var v = parseFloat(localStorage.getItem('chalkline_fit_inset')); return v > 0 ? Math.min(v, 400) : 0; }catch(e){ return 0; }
+      var saved = null;
+      try{ saved = localStorage.getItem('chalkline_fit_inset'); }catch(e){}
+      if(saved !== null && saved !== ''){ var v = parseFloat(saved); return v > 0 ? Math.min(v, 400) : 0; }   // the person's own setting ("0" = no adjustment)
+      return autoInset();
     }
+    // AUTOMATIC FIT: in a normal browser tab, a page that claims to be as tall as the WHOLE screen can't be right: the
+    // browser's own status bar, tabs and address bar take room too (Chrome / Edge on iPad and some phones report it
+    // this way, which pushed the bottom of every page off screen). In that case the page is shortened by the usual
+    // size of that browser chrome straight away, with no setting needed. "Fit screen" (?fit=1) can still fine-tune it.
+    function autoInset(){
+      try{
+        var mq = function(q){ try{ return window.matchMedia(q).matches; }catch(e){ return false; } };
+        if(mq('(display-mode: standalone)') || mq('(display-mode: fullscreen)') || navigator.standalone === true) return 0;
+        if(document.fullscreenElement || document.webkitFullscreenElement) return 0;
+        var longSide = Math.max(screen.width, screen.height), shortSide = Math.min(screen.width, screen.height);
+        var landscape = window.innerWidth > window.innerHeight;
+        var screenH = landscape ? shortSide : longSide;
+        var h = Math.min(window.innerHeight, (window.visualViewport && window.visualViewport.height) || 1e9);
+        if(!(screenH > 300) || h < screenH - 60) return 0;      // the browser already left room for its toolbars: nothing to fix
+        var tablet = shortSide >= 600;
+        var chrome = tablet ? 120 : 100;                        // status bar + tabs/address bar on a tablet; status + address bar on a phone
+        if(landscape && !tablet) chrome = 60;
+        return Math.max(0, chrome - (screenH - h));
+      }catch(e){ return 0; }
+    }
+    window.__clAutoInset = autoInset;
     function setShellH(){
       // Real visible height = the smallest of every reading we have. Browser toolbars / address bars and the
       // installed-app status bar can make innerHeight, 100vh and 100% taller than what is really on screen, which
@@ -2318,7 +2342,11 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
         ' · screen ' + screen.width + 'x' + screen.height + ' · app ' + (getComputedStyle(document.documentElement).getPropertyValue('--shell-h') || '-').trim() +
         ' · saved ' + (lsGet(KEY) || 0) + ' · build ' + BUILD;
     }
-    function savedInset(){ var v = parseFloat(lsGet(KEY)); return v > 0 ? Math.min(v, 400) : 0; }
+    function savedInset(){
+      var s = lsGet(KEY);
+      if(s !== null && s !== ''){ var v = parseFloat(s); return v > 0 ? Math.min(v, 400) : 0; }
+      return window.__clAutoInset ? Math.round(window.__clAutoInset()) : 0;   // start from the automatic fit
+    }
     function closePanel(){
       window.__clFitPreview = undefined;
       if(window.__clRemeasure) window.__clRemeasure();
@@ -2365,11 +2393,11 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
       panel.querySelector('#cl-fit-plus').addEventListener('click', function(){ apply(+range.value + 4); });
       panel.querySelector('#cl-fit-save').addEventListener('click', function(){
         var v = +range.value;
-        if(v > 0) lsSet(KEY, String(v)); else lsDel(KEY);
+        lsSet(KEY, String(Math.max(0, v)));   // "0" is kept too: it means "no adjustment", so the automatic fit stays off
         lsSet(DISMISS, '1');
         closePanel();
       });
-      panel.querySelector('#cl-fit-reset').addEventListener('click', function(){ lsDel(KEY); apply(0); });
+      panel.querySelector('#cl-fit-reset').addEventListener('click', function(){ lsDel(KEY); apply(window.__clAutoInset ? window.__clAutoInset() : 0); });
       panel.querySelector('#cl-fit-close').addEventListener('click', function(){ lsSet(DISMISS, '1'); closePanel(); });
       apply(start);
     }
@@ -2379,8 +2407,8 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
       toast = el('div', 'position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:2147482990;display:flex;align-items:center;gap:10px;' +
         'max-width:calc(100vw - 20px);box-sizing:border-box;background:#1E2B3A;color:#fff;border-radius:14px;padding:9px 10px 9px 14px;font:600 13.5px/1.3 -apple-system,Segoe UI,sans-serif;' +
         'box-shadow:0 8px 28px rgba(0,0,0,.3);',
-        '<span>Bottom of the screen cut off?</span>' +
-        '<button type="button" id="cl-fit-go" style="border:none;border-radius:10px;background:#60A5FA;color:#0b1b2e;font:700 13.5px -apple-system,Segoe UI,sans-serif;padding:8px 12px">Fix it</button>' +
+        '<span>' + (window.__clAutoInset && window.__clAutoInset() > 0 ? 'Fitted to your screen. Still cut off, or a gap at the bottom?' : 'Bottom of the screen cut off?') + '</span>' +
+        '<button type="button" id="cl-fit-go" style="border:none;border-radius:10px;background:#60A5FA;color:#0b1b2e;font:700 13.5px -apple-system,Segoe UI,sans-serif;padding:8px 12px">'+(window.__clAutoInset && window.__clAutoInset() > 0 ? 'Adjust' : 'Fix it')+'</button>' +
         '<button type="button" id="cl-fit-no" aria-label="No, it looks fine" style="border:none;background:none;color:#cbd5e1;font-size:18px;line-height:1;padding:6px 8px">&#10005;</button>');
       document.body.appendChild(toast);
       toast.querySelector('#cl-fit-go').addEventListener('click', openPanel);
@@ -10738,7 +10766,7 @@ html,body{height:var(--ah,100%)}body{position:relative}
 body{background:linear-gradient(135deg,#e9eff8 0%,#f8f9fd 50%,#eef2fa 100%);font-family:var(--mono)}
 #root{position:absolute;inset:0}
 :root{--pad:clamp(3px,.4vw,5px);--c:clamp(28px,3.4vw,34px);--ph:clamp(34px,4.2vw,40px);--caph:40px;--bb:calc(2px + env(safe-area-inset-bottom));--bo:calc(var(--bb) + var(--pad) + 8px);--sx:clamp(1px,.3vw,4px)}
-#frame{position:absolute;z-index:1;left:var(--sx);right:var(--sx);top:calc(43px + env(safe-area-inset-top));bottom:var(--bb);display:flex;flex-direction:column;padding:var(--pad) var(--pad) 0;border-radius:10px;
+#frame{position:absolute;z-index:1;left:var(--sx);right:var(--sx);top:calc(2px + env(safe-area-inset-top));bottom:var(--bb);display:flex;flex-direction:column;padding:var(--pad) var(--pad) 0;border-radius:10px;
  background:repeating-linear-gradient(90deg,rgba(255,255,255,.14) 0 1px,rgba(0,0,0,.035) 1px 2px),linear-gradient(180deg,#f6f8fa 0%,#cfd4da 7%,#a3aab2 50%,#c5cad0 93%,#8b929a 100%);
  box-shadow:0 22px 38px rgba(30,40,70,.3),0 3px 5px rgba(0,0,0,.3),0 0 0 1px #737a82,inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.4)}
 #frame::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:10px;background:
@@ -10955,6 +10983,29 @@ body.wb-ink #dbar #dink{display:flex}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:linear-gradient(#3B82F6,#2E7DBE);border-radius:8px;border:2px solid #FFFFFF}::-webkit-scrollbar-track{background:#F7F8F9}
 
 body{background:#FFFFFF !important}
+/* ===== COMPACT CONTROLS: every button sits in a slim strip above or below the board, never on it ===== */
+:root{--tb:30px;--ph:32px;--bo:calc(4px + env(safe-area-inset-bottom));--bb:calc(var(--ph) + 11px + env(safe-area-inset-bottom))}
+#frame{top:calc(var(--tb) + env(safe-area-inset-top))!important;bottom:var(--bb)!important}
+#menub,#ur,#sbar,#topr{top:calc(3px + env(safe-area-inset-top))!important}
+#menub .circ,#ur .circ{width:24px!important;height:24px!important;font-size:12px!important;border-width:1.5px!important;box-shadow:none!important}
+#ur{left:40px!important;gap:6px!important}
+#sbar{left:100px!important;right:110px!important;height:24px!important;gap:5px!important}
+#drawbtn,#dbar{height:24px!important;padding-top:0!important;padding-bottom:0!important}
+#stat,#ltimer{font-size:10px!important}
+#topr{right:8px!important;gap:6px!important}
+#fs,#exit{height:24px!important;box-sizing:border-box!important;padding:0 9px!important;font-size:11px!important;line-height:1!important;box-shadow:none!important;display:flex;align-items:center}
+#fs[hidden]{display:none!important}
+#menu,#drawpop{top:calc(var(--tb) + 4px + env(safe-area-inset-top))!important}
+#bar{bottom:var(--bo)!important;gap:6px!important}
+#bar small,#bar #mic.big+small,#bar #mic.big.on+small{display:none!important}
+#bar .circ,#bar>.ui .circ,#mic.big{width:var(--ph)!important;height:var(--ph)!important;font-size:15px!important;border-width:2px!important}
+#pill{height:var(--ph)!important;padding:2px!important}
+#pill .circ{width:calc(var(--ph) - 8px)!important;height:calc(var(--ph) - 8px)!important;font-size:12px!important}
+#qin{position:fixed;z-index:30;left:50%;transform:translateX(-50%);bottom:calc(var(--bb,60px) + 8px);width:min(560px,calc(100vw - 20px));display:none;flex-direction:column;gap:8px;padding:12px 12px 10px;box-sizing:border-box;background:#fff;border:2px solid #93c5fd;border-radius:16px;box-shadow:0 10px 30px rgba(30,52,90,.25);font:14px var(--mono)}
+#qinq{color:#334;font-size:13px;line-height:1.35;max-height:3.2em;overflow:hidden}
+#qinrow{display:flex;align-items:center;gap:8px}#qinput{flex:1;min-width:0;font:18px "Source Serif 4",Georgia,serif;padding:9px 12px;border:2px solid #60a5fa;border-radius:12px;outline:0}#qinput:focus{border-color:#2563eb}
+#qinu{color:#64748b;font-weight:600}#qinbtns{display:flex;justify-content:flex-end;gap:8px}
+#qinbtns button{font:600 14px var(--mono);border-radius:999px;padding:8px 16px;cursor:pointer;border:2px solid #cbd5e1;background:#fff;color:#334}#qinbtns #qinok{background:#2563eb;border-color:#1d4ed8;color:#fff}
 </style>
 </head>
 <body>
@@ -10973,7 +11024,7 @@ body{background:#FFFFFF !important}
 <div class="ui" id="menub"><button class="circ" id="menubtn" aria-label="Menu" title="Menu">≡</button></div>
 <div id="ur"><button class="circ" id="undob" type="button" aria-label="Undo" title="Undo">↶</button><button class="circ" id="redob" type="button" aria-label="Redo" title="Redo">↷</button></div>
 
-<div id="topr"><button id="fs" type="button">⛶ Full screen</button><button id="exit">🚪 Exit Lesson</button></div>
+<div id="topr"><button id="fs" type="button" title="Full screen" aria-label="Full screen">⛶</button><button id="exit" title="Exit lesson">🚪 Exit</button></div>
 <button class="chip" id="voice">🔊 Voice on</button>
 <div class="pop" id="menu"><select id="boards" aria-label="Board"></select><button id="exp">📄 Export PDF</button><button id="ccb">💬 Captions: on</button><button id="chkb">🖍 Chalk buddy: on</button><button id="newb">New board</button><button id="eqb">Insert equation</button><button id="pngb">Export PNG</button><button id="svgb">Export SVG</button></div>
 <div id="sel"></div>
@@ -11146,7 +11197,7 @@ async function lessonCtx(){
 }
 const isRevision=()=>{const o=lessonLink&&planLesson(lessonLink.planId,lessonLink.lessonId);return !!(o&&o.lesson.type==="revision");};
 const REVISION_SYS="\n\nREVISION MODE. This is a revision lesson: you MAINLY ASK QUESTIONS and the student does the work. Never lecture, never use mode D, never give an overview of the content. Every prompt carries a LESSON PLAN CONTEXT block whose objectives are the chapters being revised.\nWhen the student message begins \"Start lesson\": greet them in one short sentence, say you will ask and they will answer, then ask question 1 straight away.\nEach turn asks exactly ONE question, written on the board and said aloud, then WAIT. Mix recall, explain-why, apply-it and calculation questions, easy to harder. Never write the answer before they try.\nAfter an answer: say right, partly right or not yet in one line. If not right, do not give the answer: give a small hint and let them try again; after a second miss give a stronger hint (point at the clue, name the rule, or do the first step) and let them try a third time; only after a third miss give the answer in at most two sentences, then ask a similar question so they can show they have it. Then ask the next question in the same turn. Come back later to anything they got wrong.\nAsk about 3 questions per objective. Every turn that asks a question has the top-level fields \"checking\":\"<objective id>\" and \"checkQuestion\":\"<exact question>\". When they have shown they know an objective, add \"covered\":[\"<objective id>\"]. Do NOT add \"advance\" or \"subtopics\". When all objectives are covered, set \"checking\":null and write a short scorecard: strong areas and what to revise again. Only use ids listed in the objectives. Use the pointer here too: point at the part of the board a question is about, and point at the exact piece when you give a hint or the answer.";
-function lessonSys(){if(isRevision())return REVISION_SYS;return lessonLink?"\n\nSTUDY PLAN MODE. You are the student's own lecturer for ONE lesson of their study plan. Every prompt carries a LESSON PLAN CONTEXT block: the lesson title, its objectives (with ids), the subtopics you wrote under each objective, the student's source material and a STATE line. That block is your brief. You always know what this lesson is and what you must teach, so NEVER ask the student what they want to learn. Use the source material for terms, examples and numbers; never contradict it, and if it is silent say so and use standard knowledge.\n\nVOICE. Talk like a friendly tutor sitting next to the student, not a textbook. Give the plain definition first, then say it the human way, e.g. \"Supply is the quantity sellers are willing to offer at each price. Think of it as how much stock the shop is happy to put on the shelf at every possible price tag.\" Short sentences, everyday analogies, no stiff academic phrasing, but the content stays accurate and university level. Never lecture in big blocks. EXPLAIN IN PLAIN WORDS: just explain each idea in very simple everyday words with one natural analogy (toys, snacks, animals, playground) and follow straight on with the proper term and exact definition. NEVER say or write kid version, simple version, easy version, like you are five or in kid words: do not announce or label the simple explanation, just teach it. IMAGINE MEANS SHOW A PICTURE. Whenever your say asks the student to imagine, picture, or think of a scene or everyday situation (three friends sharing sweets, a shop shelf, a see-saw, a pizza cut in slices, a queue, a farm), you MUST put that exact scene on the board in the SAME step, sent just before the lines it illustrates, and mention it in say. Draw it with add_scene (instant, exact numbers, and you can point at every person and thing in it); use add_image only for a scene the library cannot show (a real landmark, a historical event, a specific real machine). One picture for one scene; for a little story with several scenes use add_scene panels or give each scene its own add_scene in the step where you reach it. Never say imagine, picture this or think of this without a picture. This rule overrides every limit below on how many images to use. Use emojis very sparingly on the board: none in headings, bullets, diagram boxes or labels, and at most one status marker (✅ ⚠️ 💡 🎯 ❓) in a whole step (never in the spoken text), and draw a small or large diagram in every chunk, and add a generated picture (add_image) ONLY when the idea is a real thing that is better seen or an imagine scene. NEVER generate a picture for a graph, plot, curve, axes, chart, table, equation, number line, timeline or flow: those get no picture at all.\n\nLENGTH AND COVERAGE. Every teaching turn is ONE subtopic, about one screen of board (a heading, 2 to 4 short lines AND a detailed labelled drawing, plot, flow or table whenever the idea can be drawn, one worked mini-example if needed) and 3 to 5 spoken sentences, but the LESSON as a whole must be complete and deep (see COMPLETE COVERAGE AND DEPTH): every part of the topic gets its own turn and its own drawing, nothing is skipped or touched in passing, and a big part is split over several turns rather than cut short.\n\nTHE LESSON RUNS IN THREE STAGES (the STATE line says which one you are in).\n\nSTAGE 1 - GREET AND OVERVIEW. A student message that begins \"Start lesson\" means: do NOT teach yet. Greet the student by first name in one warm, casual sentence, then give a quick overview of the lesson: put the lesson title as the heading and write the numbered list of objectives in order (tick any marked [already covered]), with under each EVERY short subtopic the objective really has, one per part (every organelle, stage, step, formula or case gets its own, often 5 to 12 in all), so nothing is skipped. Add the subtopics the objective really needs even if the plan did not list them, drawing on the source material. Keep the layout roomy, no overlapping text. Say aloud in two or three casual sentences what the lesson covers and that you will check in with a quick question as you go, then END by asking \"Shall we start?\" and WAIT. Add the top-level field \"subtopics\" (an object mapping EVERY objective id to its array of subtopic strings), e.g. {\"turn_id\":\"t1\",\"subtopics\":{\"l3o1\":[\"first\",\"second\"]},\"steps\":[...]}. Do NOT add \"advance\" here: the student starts when they say yes.\n\nSTAGE 2 - TEACH A CHUNK. When the student says yes, ready, start, next or go on, teach the next chunk (ONE subtopic) of the next uncovered objective, on the same board under a heading with the objective number and text the first time, then a smaller sub-heading for each later chunk. No repeating earlier work. A chunk is SHORT (see SHORT TURNS): the heading, the visual first (a scene, illustration, diagram, plot or drawing), one or two short lines, a few spoken sentences pointing into the visual, then the check question; a subtopic with more to it is split into several chunks, each with its own check (keep \"taughtUpTo\" the same until its last chunk), and the conversation can steer it. Use add_quiz when the check has clear choices; a tap on it arrives as the student's answer. End with ONE quick, specific check question on what you just taught (a mini calculation, an explain-why or a which-would-you-choose, never just \"does that make sense?\"). Say it aloud and write it on the board. Add the top-level fields \"checking\":\"<objective id>\", \"checkQuestion\":\"<exact question>\" and \"taughtUpTo\":<number of this objective's subtopics taught so far, including this chunk>. Do NOT add \"covered\" yet. Then wait.\n\nSTAGE 3 - CHECK. When the STATE says you are waiting for an answer, judge the student's message as that answer, honestly and kindly. If correct: say so in one line, name what they got right, set \"checking\":null and add \"advance\":true (the next chunk then starts by itself, so do not ask if they are ready). If that was the objective's last subtopic, also add \"covered\":[\"<objective id>\"]. If partly right or wrong: say what is right, do NOT give the answer, and ask one guiding question or give one hint that leads them to find their own mistake, then let them answer the SAME question again. Only if the second try also misses, explain the gap a different way (new analogy, example or small diagram, not a repeat) and ask a NEW different check question, keep \"checking\" the same, update \"checkQuestion\", keep \"taughtUpTo\" as it was, add no \"covered\". If they say they do not understand or ask a question: answer it simply, then re-ask the question or an easier one. If they ask to move on without answering, move on but do not add \"covered\". After the last objective is covered, write a short recap with one line per objective on the board and congratulate them, with no \"advance\".\n\nIf the student asks something outside the lesson, answer briefly (mode A or C) and steer back to where you were. Only use ids listed in the objectives.":""}
+function lessonSys(){if(isRevision())return REVISION_SYS;return lessonLink?"\n\nSTUDY PLAN MODE. You are the student's own lecturer for ONE lesson of their study plan. Every prompt carries a LESSON PLAN CONTEXT block: the lesson title, its objectives (with ids), the subtopics you wrote under each objective, the student's source material and a STATE line. That block is your brief. You always know what this lesson is and what you must teach, so NEVER ask the student what they want to learn. Use the source material for terms, examples and numbers; never contradict it, and if it is silent say so and use standard knowledge.\n\nVOICE. Talk like a friendly tutor sitting next to the student, not a textbook. Give the plain definition first, then say it the human way, e.g. \"Supply is the quantity sellers are willing to offer at each price. Think of it as how much stock the shop is happy to put on the shelf at every possible price tag.\" Short sentences, everyday analogies, no stiff academic phrasing, but the content stays accurate and university level. Never lecture in big blocks. EXPLAIN IN PLAIN WORDS: just explain each idea in very simple everyday words with one natural analogy (toys, snacks, animals, playground) and follow straight on with the proper term and exact definition. NEVER say or write kid version, simple version, easy version, like you are five or in kid words: do not announce or label the simple explanation, just teach it. IMAGINE MEANS SHOW A PICTURE. Whenever your say asks the student to imagine, picture, or think of a scene or everyday situation (three friends sharing sweets, a shop shelf, a see-saw, a pizza cut in slices, a queue, a farm), you MUST put that exact scene on the board in the SAME step, sent just before the lines it illustrates, and mention it in say. Draw it with add_scene (instant, exact numbers, and you can point at every person and thing in it); use add_image only for a scene the library cannot show (a real landmark, a historical event, a specific real machine). One picture for one scene; for a little story with several scenes use add_scene panels or give each scene its own add_scene in the step where you reach it. Never say imagine, picture this or think of this without a picture. This rule overrides every limit below on how many images to use. Use a friendly handful of emojis on the board: one fitting emoji at the start of each heading, a few on key bullets (about 3 to 5 in a whole step) and status markers (✅ ⚠️ 💡 🎯 ❓ 🔥) on the lines they mark, but none inside diagram boxes, table cells, labels, equations or the spoken text, and draw a small or large diagram in every chunk, and add a generated picture (add_image) ONLY when the idea is a real thing that is better seen or an imagine scene. NEVER generate a picture for a graph, plot, curve, axes, chart, table, equation, number line, timeline or flow: those get no picture at all.\n\nLENGTH AND COVERAGE. Every teaching turn is ONE subtopic, about one screen of board (a heading, 2 to 4 short lines AND a detailed labelled drawing, plot, flow or table whenever the idea can be drawn, one worked mini-example if needed) and 3 to 5 spoken sentences, but the LESSON as a whole must be complete and deep (see COMPLETE COVERAGE AND DEPTH): every part of the topic gets its own turn and its own drawing, nothing is skipped or touched in passing, and a big part is split over several turns rather than cut short.\n\nTHE LESSON RUNS IN THREE STAGES (the STATE line says which one you are in).\n\nSTAGE 1 - GREET AND OVERVIEW. A student message that begins \"Start lesson\" means: do NOT teach yet. Greet the student by first name in one warm, casual sentence, then give a quick overview of the lesson: put the lesson title as the heading and write the numbered list of objectives in order (tick any marked [already covered]), with under each EVERY short subtopic the objective really has, one per part (every organelle, stage, step, formula or case gets its own, often 5 to 12 in all), so nothing is skipped. Add the subtopics the objective really needs even if the plan did not list them, drawing on the source material. Keep the layout roomy, no overlapping text. Say aloud in two or three casual sentences what the lesson covers and that you will check in with a quick question as you go, then END by asking \"Shall we start?\" and WAIT. Add the top-level field \"subtopics\" (an object mapping EVERY objective id to its array of subtopic strings), e.g. {\"turn_id\":\"t1\",\"subtopics\":{\"l3o1\":[\"first\",\"second\"]},\"steps\":[...]}. Do NOT add \"advance\" here: the student starts when they say yes.\n\nSTAGE 2 - TEACH A CHUNK. When the student says yes, ready, start, next or go on, teach the next chunk (ONE subtopic) of the next uncovered objective, on the same board under a heading with the objective number and text the first time, then a smaller sub-heading for each later chunk. No repeating earlier work. A chunk is SHORT (see SHORT TURNS): the heading, the visual first (a scene, illustration, diagram, plot or drawing), one or two short lines, a few spoken sentences pointing into the visual, then the check question; a subtopic with more to it is split into several chunks, each with its own check (keep \"taughtUpTo\" the same until its last chunk), and the conversation can steer it. Use add_quiz when the check has clear choices; a tap on it arrives as the student's answer. End with ONE quick, specific check question on what you just taught (a mini calculation, an explain-why or a which-would-you-choose, never just \"does that make sense?\"). Say it aloud and write it on the board. Add the top-level fields \"checking\":\"<objective id>\", \"checkQuestion\":\"<exact question>\" and \"taughtUpTo\":<number of this objective's subtopics taught so far, including this chunk>. Do NOT add \"covered\" yet. Then wait.\n\nSTAGE 3 - CHECK. When the STATE says you are waiting for an answer, judge the student's message as that answer, honestly and kindly. If correct: say so in one line, name what they got right, set \"checking\":null and add \"advance\":true (the next chunk then starts by itself, so do not ask if they are ready). If that was the objective's last subtopic, also add \"covered\":[\"<objective id>\"]. If partly right or wrong: say what is right, do NOT give the answer, and ask one guiding question or give one hint that leads them to find their own mistake, then let them answer the SAME question again. Only if the second try also misses, explain the gap a different way (new analogy, example or small diagram, not a repeat) and ask a NEW different check question, keep \"checking\" the same, update \"checkQuestion\", keep \"taughtUpTo\" as it was, add no \"covered\". If they say they do not understand or ask a question: answer it simply, then re-ask the question or an easier one. If they ask to move on without answering, move on but do not add \"covered\". After the last objective is covered, write a short recap with one line per objective on the board and congratulate them, with no \"advance\".\n\nIf the student asks something outside the lesson, answer briefly (mode A or C) and steer back to where you were. Only use ids listed in the objectives.":""}
 function greetOrStart(fresh){if(lessonLink&&lessonLink.fresh){lessonLink.fresh=false;return startPlanLesson();}
   /* fresh===true: the board was created a moment ago for this new lesson, so it is empty. Do not let a late canvas read or a stale "open" flag swallow the sheet. */
   if(!lessonLink&&fresh===true&&api){if(IN.open&&!inRoot())IN.open=false;if(IN.open)return;return openIntake();}
@@ -16131,6 +16182,7 @@ function mkTable(c){
 
 /* ---- quiz card: a question with answers the student taps ---- */
 function layQuiz(d){
+  if(d.type&&!d.reply)return layQuiz2(d);   // the interactive card types (see INTERACTIVE QUIZ CARDS)
   // A card that looks tappable: header strip, big stacked answer buttons with A/B/C/D badges and a chevron, and a status line
   // underneath that says what to do (tap), what happened (not quite, try again) or that it is solved.
   const fs=24,fo=22,MAXW=700,MINW=500,P=24,BH=58,GAP=12,it=[],picked=d.picked||[],opts=d.opts||[];
@@ -16172,7 +16224,280 @@ function layQuiz(d){
   it.unshift({k:"r",x:0,y:0,w:RW+2*P,h:H,c:RP?"#c4b5fd":solved?"#86efac":missed?"#fca5a5":"#93c5fd",bg:RP?"#fcfbff":"#fbfdff",sw:3});
   return mk(RW+2*P,0,H,it);
 }
-const quizLabel=d=>d.reply?("reply card"+(d.picked.length?" (student tapped: "+d.opts[d.picked[0]]+")":" (not tapped yet)")+": "+d.q).slice(0,300):("quiz"+(d.picked.length?" (student picked "+d.picked.map(i=>d.opts[i]+": "+(i===d.answer?"right":"wrong")).join(", ")+")":"")+": "+d.q).slice(0,300);
+const quizLabel=d=>d.type&&!d.reply?quizLabel2(d):d.reply?("reply card"+(d.picked.length?" (student tapped: "+d.opts[d.picked[0]]+")":" (not tapped yet)")+": "+d.q).slice(0,300):("quiz"+(d.picked.length?" (student picked "+d.picked.map(i=>d.opts[i]+": "+(i===d.answer?"right":"wrong")).join(", ")+")":"")+": "+d.q).slice(0,300);
+/* ===== INTERACTIVE QUIZ CARDS (multiple choice, true/false, fill in the blank, calculation, ordering, matching, tap-the-diagram) =====
+   The tutor's reply reaches the board with each card's answer key REMOVED by the Worker (only a token is left), so nothing in the
+   page gives the answer away. The student selects, may change their mind, then taps "Check answer"; the Worker marks it
+   (/quiz/check, no AI involved), returns the next hint after a miss, and reveals the answer only after the last try. Wrong tries
+   with a hint stay entirely on the board; the tutor is only called when the card is solved (to carry on teaching) or when the
+   answer had to be shown (to explain the misconception). Cards whose key could not be kept on the server carry it with them
+   and are marked here in exactly the same way. */
+const QZ_TYPES=["mcq","tf","blank","calc","order","match","hotspot"];
+const QZ_ALIAS={multiple_choice:"mcq",mc:"mcq",choice:"mcq",true_false:"tf",truefalse:"tf",boolean:"tf",fill_in:"blank",fill_in_the_blank:"blank",fill_blank:"blank",short_answer:"blank",
+  calculation:"calc",numeric:"calc",number:"calc",ordering:"order",sequence:"order",matching:"match",diagram:"hotspot",identify:"hotspot",tap:"hotspot",diagram_identification:"hotspot"};
+function qzType(c){let t=String(c.type||c.kind||"").toLowerCase().replace(/[\s-]+/g,"_");t=QZ_ALIAS[t]||t;if(QZ_TYPES.indexOf(t)>=0)return t;
+  if(Array.isArray(c.pairs)||Array.isArray(c.left))return"match";if(Array.isArray(c.items)&&!Array.isArray(c.options))return"order";return"mcq";}
+const qzNorm=s=>String(s==null?"":s).toLowerCase().replace(/\\text\w*\s*\{([^{}]*)\}/g,"$1").replace(/[$\\{}]/g,"").replace(/[“”"'`‘’]/g,"").replace(/[−–]/g,"-").replace(/\s+/g," ").replace(/^[\s.,;:!?]+|[\s.,;:!?]+$/g,"").trim();
+const qzNum=s=>{const m=String(s==null?"":s).replace(/(\d),(?=\d{3}(\D|$))/g,"$1").replace(/[−–]/g,"-").replace(/\s+/g,"").match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/i);return m?parseFloat(m[0]):NaN;};
+const qzUnit=s=>{const m=String(s==null?"":s).replace(/(\d),(?=\d{3}(\D|$))/g,"$1").match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?\s*(.*)$/i);return m?qzNorm(m[1]).replace(/\s+/g,""):"";};
+const qzStr=(v,n)=>String(v==null?"":v).trim().slice(0,n||300);
+const qzList=(v,n,m)=>{const seen=new Set();return(Array.isArray(v)?v:[]).map(x=>qzStr(x,m)).filter(x=>{const k=x.toLowerCase();if(!x||seen.has(k))return false;seen.add(k);return true;}).slice(0,n);};
+function qzSeeded(seedTxt){let h=2166136261;for(const ch of String(seedTxt)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}
+  return()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return(h>>>0)/4294967296;};}
+function qzShuffleIdx(n,seed){const rnd=qzSeeded(seed),idx=[...Array(n).keys()];for(let k=n-1;k>0;k--){const m=Math.floor(rnd()*(k+1));[idx[k],idx[m]]=[idx[m],idx[k]];}
+  if(n>1&&idx.every((x,i)=>x===i))idx.push(idx.shift());return idx;}
+// add_quiz -> the card's data. type, question and what the student sees; the key only when the Worker did not keep it (no token).
+function mkQuizData(c){
+  const type=qzType(c),q=String(c.question||c.text||"").trim().slice(0,600),tok=/^[0-9a-f]{36}$/.test(String(c.token||""))?String(c.token):null;
+  if(!q)throw new Error("add_quiz needs a question");
+  const hints=qzList(c.hints||(c.hint?[c.hint]:[]),3,240),expl=qzStr(c.explanation||c.explain||c.why,500);
+  const d={type,q,token:tok,picked:[],sel:null,tries:0,solved:false,revealed:false,hint:"",expl:"",shown:"",key:null};
+  const key=tok?null:{type,hints,explanation:expl,tries:0,solved:false,revealed:false};
+  const maxOf=()=>Math.min(3,Math.max(2,hints.length+1));
+  if(type==="mcq"||type==="tf"){
+    const raw=type==="tf"?["True","False"]:qzList(c.options,4,300);
+    if(raw.length<2)throw new Error("add_quiz (mcq) needs 2 to 4 different options");
+    let opts=raw;
+    const keep=type==="tf"||raw.every(o=>/^[-+]?[\d.,\/%$\s]+[A-Za-z]{0,6}$/.test(o))||raw.some(o=>/\b(above|both|neither|all of|none of)\b/i.test(o));
+    if(!keep){const idx=qzShuffleIdx(raw.length,q);opts=idx.map(k=>raw[k]);}
+    d.opts=opts;d.answer=-1;
+    if(key){const a=c.answer;let txt=type==="tf"?(a===true||/^(true|t|yes)$/i.test(qzStr(a))?"True":a===false||/^(false|f|no)$/i.test(qzStr(a))?"False":""):typeof a==="number"&&raw[a]!=null?raw[a]:qzStr(a);
+      if(type==="mcq"&&/^[a-d]$/i.test(txt)&&!raw.some(o=>qzNorm(o)===qzNorm(txt)))txt=raw[txt.toLowerCase().charCodeAt(0)-97]||txt;
+      const hit=opts.find(o=>qzNorm(o)===qzNorm(txt));
+      if(!hit)throw new Error("add_quiz needs answer = the exact text of the right option");
+      key.answer=hit;key.max=type==="tf"?1:Math.max(1,Math.min(3,opts.length-1));}
+  }else if(type==="blank"||type==="calc"){
+    d.input="";d.unit=qzStr(c.unit,30);d.placeholder=qzStr(c.placeholder,60);
+    if(key){if(type==="blank"){const acc=qzList(c.accept||c.answers,8,120),a=qzStr(c.answer,120);if(a&&!acc.some(x=>qzNorm(x)===qzNorm(a)))acc.unshift(a);
+        if(!acc.length)throw new Error("add_quiz (blank) needs answer or accept");key.accept=acc;}
+      else{const v=typeof c.value==="number"?c.value:qzNum(c.value!=null?c.value:c.answer);if(!isFinite(v))throw new Error("add_quiz (calc) needs a numeric answer");
+        key.value=v;key.unit=d.unit;const tol=typeof c.tolerance==="number"?c.tolerance:typeof c.tol==="number"?c.tol:NaN;if(isFinite(tol)&&tol>=0)key.tol=tol;if(typeof c.tol_pct==="number")key.tol_pct=c.tol_pct;}
+      key.max=maxOf();}
+  }else if(type==="order"){
+    const items=qzList(c.items||c.correct_order,8,160);if(items.length<2)throw new Error("add_quiz (order) needs 2 to 8 items");
+    if(key){key.order=items.slice();key.max=maxOf();d.items=qzShuffleIdx(items.length,q).map(k=>items[k]);}else d.items=items;   // the Worker already shuffled them
+    d.cur=d.items.map((_,i)=>i);d.selPos=null;
+  }else if(type==="match"){
+    let left,right;
+    if(key){const pairs=(Array.isArray(c.pairs)?c.pairs:[]).map(p=>Array.isArray(p)?[qzStr(p[0],120),qzStr(p[1],120)]:p&&typeof p==="object"?[qzStr(p.left||p.term||p.a,120),qzStr(p.right||p.match||p.b,120)]:null).filter(p=>p&&p[0]&&p[1]).slice(0,6);
+      if(pairs.length<2)throw new Error("add_quiz (match) needs 2 to 6 pairs");key.pairs=pairs;key.max=maxOf();
+      left=pairs.map(p=>p[0]);right=qzShuffleIdx(pairs.length,q).map(k=>pairs[k][1]);}
+    else{left=qzList(c.left,6,120);right=qzList(c.right,6,120);}
+    if(left.length<2||right.length!==left.length)throw new Error("add_quiz (match) needs matching left and right lists");
+    d.left=left;d.right=right;d.pairs={};d.selL=null;
+  }else if(type==="hotspot"){
+    d.on=qzStr(c.on||(c.target&&c.target.id),60);d.pick=null;
+    if(key){const t=c.target&&typeof c.target==="object"?c.target:{id:c.on,part:c.target||c.answer||c.target_part};key.target={id:qzStr(t.id||c.on,60),part:qzStr(t.part,80)};
+      if(!key.target.id&&!key.target.part)throw new Error("add_quiz (hotspot) needs on (the picture's id) and target (the part to tap)");key.max=maxOf();}
+  }
+  d.key=key;return d;
+}
+// the student's current answer, or null while it is incomplete
+function qzAnswer(d){
+  if(d.type==="mcq"||d.type==="tf")return d.sel!=null?d.opts[d.sel]:null;
+  if(d.type==="blank"||d.type==="calc")return String(d.input||"").trim()||null;
+  if(d.type==="order")return d.cur.map(i=>d.items[i]);
+  if(d.type==="match")return d.left.every((_,i)=>d.pairs[i]!=null)?d.left.map((l,i)=>[l,d.right[d.pairs[i]]]):null;
+  if(d.type==="hotspot")return d.pick?{id:d.pick.id,part:d.pick.part,label:d.pick.label}:null;
+  return null;}
+const qzAnswerText=(d,a)=>a==null?"":d.type==="order"?a.join(" → "):d.type==="match"?a.map(p=>p[0]+" = "+p[1]).join("; "):d.type==="hotspot"?(a.label||a.part||a.id):String(a);
+// marking on the board, only for cards whose key stayed with them (same rules as the Worker)
+function qzCorrect(k,a){const t=k.type;
+  if(t==="mcq"||t==="tf")return qzNorm(a)===qzNorm(k.answer);
+  if(t==="blank"){const n=qzNorm(a),x=qzNum(a);return k.accept.some(s=>qzNorm(s)===n||(isFinite(x)&&isFinite(qzNum(s))&&/^[-+\d.,\s]+$/.test(String(s))&&Math.abs(qzNum(s)-x)<=1e-9*Math.max(1,Math.abs(x))));}
+  if(t==="calc"){const x=qzNum(a);if(!isFinite(x))return false;const v=k.value,tol=k.tol!=null?k.tol:k.tol_pct!=null?Math.abs(v)*k.tol_pct/100:Math.max(Math.abs(v)*.005,1e-9);
+    if(Math.abs(x-v)>tol+1e-12)return false;const u=qzUnit(a),ku=qzNorm(k.unit).replace(/\s+/g,"");return !(u&&ku&&u!==ku);}
+  if(t==="order")return Array.isArray(a)&&a.length===k.order.length&&a.every((s,i)=>qzNorm(s)===qzNorm(k.order[i]));
+  if(t==="match"){if(!Array.isArray(a))return false;const g=new Map(a.map(p=>[qzNorm(p[0]),qzNorm(p[1])]));return k.pairs.every(p=>g.get(qzNorm(p[0]))===qzNorm(p[1]));}
+  if(t==="hotspot"){const kp=qzNorm(k.target.part),ap=qzNorm(a.part),al=qzNorm(a.label);
+    return(!k.target.id||qzNorm(a.id)===qzNorm(k.target.id))&&(!kp||(ap&&(ap===kp||ap.indexOf(kp)>=0||kp.indexOf(ap)>=0))||(al&&(al===kp||al.indexOf(kp)>=0)));}
+  return false;}
+function qzReveal(k){const t=k.type;return t==="mcq"||t==="tf"?k.answer:t==="blank"?k.accept[0]:t==="calc"?String(k.value)+(k.unit?" "+k.unit:""):t==="order"?k.order.join(" → "):t==="match"?k.pairs.map(p=>p[0]+" = "+p[1]).join("; "):t==="hotspot"?(k.target.part||k.target.id):"";}
+function qzLocal(d,a){const k=Object.assign({},d.key);
+  if(k.solved||k.revealed)return{correct:!!k.solved,solved:k.solved,revealed:k.revealed,tries:k.tries,already:true,explanation:k.explanation,answer:k.revealed||k.type==="mcq"||k.type==="tf"?qzReveal(k):undefined,order:k.order,pairs:k.pairs,key:k};
+  k.tries++;const ok=qzCorrect(k,a),r={correct:ok,tries:k.tries,max:k.max};
+  if(ok)k.solved=true;else if(k.tries>=k.max)k.revealed=true;else r.hint=k.hints[k.tries-1]||k.hints[k.hints.length-1]||"";
+  if(k.solved||k.revealed)r.explanation=k.explanation||"";
+  if(k.revealed){r.answer=qzReveal(k);r.order=k.order;r.pairs=k.pairs;}
+  if(k.solved&&(k.type==="mcq"||k.type==="tf"))r.answer=k.answer;
+  if(!ok&&!k.revealed){if(k.type==="order")r.rightCount=k.order.filter((x,i)=>qzNorm(a[i])===qzNorm(x)).length;
+    if(k.type==="match"){const g=new Map(a.map(p=>[qzNorm(p[0]),qzNorm(p[1])]));r.rightCount=k.pairs.filter(p=>g.get(qzNorm(p[0]))===qzNorm(p[1])).length;}}
+  r.solved=k.solved;r.revealed=k.revealed;r.key=k;return r;}
+async function qzRemote(token,answer){
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),15000);
+  try{const r=await fetch(WORKER_URL+"/quiz/check",{method:"POST",headers:authH(),body:JSON.stringify({token,answer}),signal:ac.signal});
+    let d=null;try{d=await r.json();}catch(e){}
+    if(!r.ok)throw new Error((d&&d.error&&d.error.message)||("HTTP "+r.status));return d;}
+  finally{clearTimeout(to);}}
+
+/* ---- drawing a card ---- */
+const QZ_HEAD={mcq:"QUICK CHECK",tf:"TRUE OR FALSE",blank:"FILL IN THE BLANK",calc:"CALCULATE",order:"PUT IN ORDER",match:"MATCH THEM",hotspot:"FIND IT ON THE BOARD"};
+const QZ_DO={mcq:"tap an answer, then Check",tf:"tap True or False, then Check",blank:"type your answer",calc:"work it out, type the number",order:"tap two to swap them",match:"tap a left, then its match",hotspot:"tap it on the board"};
+const QZ_PAL=["#2563eb","#c2410c","#7e22ce","#0f766e","#be185d","#92400e"];
+function qzWrap(o,fs,c,W){o=String(o==null?"":o);
+  if(o.indexOf("$")>=0||/\*\*|__/.test(o))return stack(flowItems(inlineItems(o,fs,c),W,fs),.2*fs);
+  const lines=[];let cur="";deTeX(o).split(/\s+/).filter(Boolean).forEach(w=>{const t=cur?cur+" "+w:w;if(cur&&tw(t,fs)>W){lines.push(cur);cur=w;}else cur=t;});
+  if(cur)lines.push(cur);if(!lines.length)lines.push("");return stack(lines.map(l=>txt(l,fs,c)),.2*fs);}
+function layQuiz2(d){
+  const fs=24,fo=21,MAXW=700,MINW=520,P=24,BH=56,GAP=11,it=[],T=d.type;
+  const done=d.solved||d.revealed,miss=!done&&d.tries>0;
+  const AC=d.solved?"#15803d":d.revealed?"#b45309":miss?"#b91c1c":"#2563eb",SOFT=d.solved?"#bbf7d0":d.revealed?"#fde68a":miss?"#fecaca":"#bfdbfe";
+  const q=stack(flowItems(inlineItems(d.q,fs,INK),MAXW,fs),.2*fs);
+  const RW=Math.max(MINW,Math.min(MAXW,q.w));
+  putLbl(lblBox(d.solved?"CORRECT":d.revealed?"ANSWER SHOWN":miss?"NOT QUITE":QZ_HEAD[T]||"QUICK CHECK",16,AC),P,P+10,"left").forEach(i=>it.push(i));
+  if(!done)putLbl(lblBox(d.checking?"checking...":miss?"try again":QZ_DO[T]||"",16,AC),P+RW,P+10,"right").forEach(i=>it.push(i));
+  it.push({k:"l",pts:[[P,P+28],[P+RW,P+28]],c:SOFT,w:2.5});
+  let y=P+28+16;mv(q.it,P,y+q.a).forEach(i=>it.push(i));y+=q.a+q.d+22;
+  const box=(x,yy,w,h,opt,state,sel,pal)=>{const c=state==="right"?"#15803d":state==="wrong"?"#b91c1c":sel?(pal||"#1d4ed8"):pal||"#60a5fa";
+    it.push(Object.assign({k:"r",x,y:yy,w,h,c,bg:state==="right"?"#dcfce7":state==="wrong"?"#fee2e2":sel?"#dbeafe":"#ffffff",sw:state||sel?3:2.5},opt!=null&&!done?{opt}:{}));return c;};
+  const badge=(x,cy,s,col,fill)=>{it.push({k:"e",x:x,y:cy-17,w:34,h:34,c:col,bg:fill||"#dbeafe",sw:2});putLbl(lblBox(s,19,fill?"#ffffff":col),x+17,cy,"center").forEach(t=>it.push(t));};
+  if(T==="mcq"||T==="tf"){
+    const okIdx=d.okIdx!=null?d.okIdx:-1;
+    d.opts.forEach((o,i)=>{const wrong=d.picked.indexOf(i)>=0&&i!==okIdx,right=i===okIdx,sel=d.sel===i&&!wrong&&!done,state=right?"right":wrong?"wrong":null;
+      const b=qzWrap(o,fo,state==="right"?"#15803d":state==="wrong"?"#b91c1c":done?"#94a3b8":INK,RW-112),h=Math.max(T==="tf"?64:BH,Math.ceil(b.a+b.d)+24),cy=y+h/2;
+      const col=box(P,y,RW,h,wrong?null:i,state,sel);
+      if(state==="right"){it.push({k:"e",x:P+12,y:cy-17,w:34,h:34,c:"#15803d",bg:"#16a34a",sw:2},{k:"l",pts:[[P+22,cy],[P+27,cy+6],[P+37,cy-6]],c:"#ffffff",w:3.4});}
+      else if(state==="wrong"){it.push({k:"e",x:P+12,y:cy-17,w:34,h:34,c:"#b91c1c",bg:"#dc2626",sw:2},{k:"l",pts:[[P+23,cy-6],[P+35,cy+6]],c:"#ffffff",w:3.4},{k:"l",pts:[[P+35,cy-6],[P+23,cy+6]],c:"#ffffff",w:3.4});}
+      else badge(P+12,cy,T==="tf"?(i?"F":"T"):"ABCD"[i]||String(i+1),sel?"#1d4ed8":"#2563eb",sel?"#2563eb":null);
+      putLbl(b,P+60,cy,"left").forEach(t=>it.push(t));y+=h+GAP;});
+  }else if(T==="blank"||T==="calc"){
+    const has=!!String(d.input||"").trim(),h=62,shown=has?d.input:(d.placeholder||(T==="calc"?"Tap here to type the number":"Tap here to type your answer"));
+    const state=d.solved?"right":d.revealed||miss?"wrong":null;
+    box(P,y,RW,h,"inp",state,!done&&has);
+    putLbl(lblBox(shown,22,has?(state==="right"?"#15803d":state==="wrong"?"#b91c1c":INK):"#94a3b8"),P+18,y+h/2,"left").forEach(t=>it.push(t));
+    if(d.unit)putLbl(lblBox(d.unit,18,"#64748b"),P+RW-16,y+h/2,"right").forEach(t=>it.push(t));
+    if(!done)putLbl(lblBox("✎",22,"#2563eb"),P+RW-(d.unit?16+tw(d.unit,18)+16:16),y+h/2,"right").forEach(t=>it.push(t));
+    y+=h+GAP;
+  }else if(T==="order"){
+    d.cur.forEach((ix,k)=>{const sel=d.selPos===k&&!done,b=qzWrap(d.items[ix],fo,INK,RW-112),h=Math.max(BH,Math.ceil(b.a+b.d)+24),cy=y+h/2;
+      box(P,y,RW,h,"it"+k,d.solved?"right":null,sel);badge(P+12,cy,String(k+1),sel?"#1d4ed8":"#2563eb",sel?"#2563eb":null);
+      putLbl(b,P+60,cy,"left").forEach(t=>it.push(t));if(!done)putLbl(lblBox(sel?"swap with…":"⇅",18,"#60a5fa"),P+RW-16,cy,"right").forEach(t=>it.push(t));y+=h+GAP;});
+  }else if(T==="match"){
+    const CW2=(RW-28)/2,used={};Object.keys(d.pairs).forEach(li=>{used[d.pairs[li]]=+li;});
+    const rows=Math.max(d.left.length,d.right.length);
+    for(let r=0;r<rows;r++){
+      const lb=d.left[r]!=null?qzWrap(d.left[r],19,INK,CW2-60):null,rb=d.right[r]!=null?qzWrap(d.right[r],19,INK,CW2-60):null;
+      const h=Math.max(BH,Math.ceil(Math.max(lb?lb.a+lb.d:0,rb?rb.a+rb.d:0))+22),cy=y+h/2;
+      if(lb){const pi=d.pairs[r],pal=pi!=null?QZ_PAL[r%QZ_PAL.length]:null,sel=d.selL===r&&!done;
+        box(P,y,CW2,h,"L"+r,d.solved?"right":null,sel||pi!=null,pal);
+        if(pi!=null||sel)badge(P+10,cy,String(r+1),pal||"#2563eb",pal||"#2563eb");else badge(P+10,cy,String(r+1),"#2563eb");
+        putLbl(lb,P+54,cy,"left").forEach(t=>it.push(t));}
+      if(rb){const li=used[r],pal=li!=null?QZ_PAL[li%QZ_PAL.length]:null;
+        box(P+CW2+28,y,CW2,h,"R"+r,d.solved?"right":null,li!=null,pal);
+        if(li!=null)badge(P+CW2+28+10,cy,String(li+1),pal,pal);else it.push({k:"e",x:P+CW2+38,y:cy-17,w:34,h:34,c:"#cbd5e1",bg:"#f8fafc",sw:2,dash:1});
+        putLbl(rb,P+CW2+28+54,cy,"left").forEach(t=>it.push(t));}
+      y+=h+GAP;}
+  }else if(T==="hotspot"){
+    const h=58,pk=d.pick,state=d.solved?"right":(d.revealed||miss)&&pk?"wrong":null;
+    box(P,y,RW,h,null,state,!!pk&&!done);
+    putLbl(lblBox(pk?"Your pick: "+(pk.label||pk.part||pk.name||"that part"):"Tap the part on the board…",21,pk?INK:"#94a3b8"),P+18,y+h/2,"left").forEach(t=>it.push(t));
+    y+=h+GAP;
+  }
+  // feedback under the answers
+  const fb=d.solved?("✓ "+(d.expl||"Correct!")):d.revealed?("Answer: "+(d.shown||"")+(d.expl?". "+d.expl:"")):miss?(d.unitHint?d.unitHint+" ":"")+(d.rightCount!=null?d.rightCount+" right so far. ":"")+(d.hint?"Hint: "+d.hint:"Not quite. Have another go."):d.err||"";
+  // room for two lines of feedback is kept from the start, so a hint or explanation appearing later doesn't push the card over what is below it
+  {const FBMIN=58;if(fb){const b=qzWrap(fb,19,d.solved?"#15803d":d.revealed?"#92400e":miss?"#b91c1c":"#64748b",RW-8);mv(b.it,P+4,y+10+b.a).forEach(i=>it.push(i));y+=Math.max(FBMIN,b.a+b.d+18);}else y+=FBMIN;}
+  // the Check button
+  if(!done){const ready=qzAnswer(d)!=null&&!d.checking,bw=210,bh=50,bx=P+RW-bw;
+    it.push(Object.assign({k:"r",x:bx,y:y+4,w:bw,h:bh,c:ready?"#1d4ed8":"#cbd5e1",bg:ready?"#2563eb":"#f1f5f9",sw:2.5},ready?{opt:"chk"}:{}));
+    putLbl(lblBox(d.checking?"Checking…":"Check answer",20,ready?"#ffffff":"#94a3b8"),bx+bw/2,y+4+bh/2,"center").forEach(t=>it.push(t));
+    if(d.tries>0&&d.max)putLbl(lblBox((d.max-d.tries)+" "+((d.max-d.tries)===1?"try":"tries")+" left",17,"#64748b"),P,y+4+bh/2,"left").forEach(t=>it.push(t));
+    y+=bh+12;}
+  else y+=62;   // the Check button's row stays reserved, so the card keeps its size once it is answered
+  const H=y+P-6;
+  it.unshift({k:"r",x:0,y:0,w:RW+2*P,h:H,c:d.solved?"#86efac":d.revealed?"#fcd34d":miss?"#fca5a5":"#93c5fd",bg:"#fbfdff",sw:3});
+  return mk(RW+2*P,0,H,it);
+}
+const quizLabel2=d=>("quiz card ["+d.type+"]"+(d.solved?" (student SOLVED it"+(d.tries>1?" on try "+d.tries:" first try")+")":d.revealed?" (student missed it "+d.tries+" times; the card showed the answer: "+String(d.shown||"").slice(0,80)+")":d.tries?" (student tried "+d.tries+" time"+(d.tries>1?"s":"")+", not solved yet, the card gave a hint)":" (waiting for the student)")+": "+d.q).slice(0,320);
+
+/* ---- tapping a card ---- */
+function quizOrigin(sp){const it=lay(sp).it;
+  for(const e of live()){const c=chalk(e);if(e.isDeleted||!c||c.id!==sp.id||!e.customData||e.customData.opt==null)continue;const i=it.find(x=>x.opt===e.customData.opt);if(i)return{x:e.x-i.x,y:e.y-i.y};}
+  const bg=live().find(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.id===sp.id&&e.type==="rectangle";});
+  return bg&&it[0]&&it[0].k==="r"?{x:bg.x-it[0].x,y:bg.y-it[0].y}:{x:sp.x,y:sp.y};}
+function setQuiz(id,patch){
+  const S=specs(),old=S.get(id);if(!old||old.kind!=="quiz")return null;
+  const o=quizOrigin(old),data=Object.assign({},old.data,patch),sp=Object.assign({},old,{x:o.x,y:o.y,data,label:quizLabel(data),hl:false,ring:null,ptr:null,ptrXY:null});
+  S.set(id,sp);api.updateScene({elements:live().map(e=>{const c=chalk(e);return c&&c.id===id?kill(e):e;}).concat(build(sp,S)),commitToHistory:true});
+  try{saveNow();}catch(e){}return sp;}
+function quizAct(hit){
+  const sp=hit.sp,d=sp.data,o=hit.opt;
+  if(busy){pendingPick={id:sp.id,opt:o};stat("got your tap, using it when I finish");armPickWatch();return;}
+  if(d.solved||d.revealed||d.checking)return;
+  let nd=null;
+  if(typeof o==="number"){if(d.picked.indexOf(o)>=0)return;nd={sel:d.sel===o?null:o,err:""};}
+  else if(o==="inp"){openQuizInput(sp.id);return;}
+  else if(o==="chk"){submitQuiz(sp.id);return;}
+  else if(/^it\d+$/.test(o)){const k=+o.slice(2);
+    if(d.selPos==null)nd={selPos:k};else if(d.selPos===k)nd={selPos:null};else{const cur=d.cur.slice();[cur[k],cur[d.selPos]]=[cur[d.selPos],cur[k]];nd={cur,selPos:null};}}
+  else if(/^L\d+$/.test(o)){const i=+o.slice(1);
+    if(d.selL===i)nd={selL:null};else if(d.pairs[i]!=null){const p=Object.assign({},d.pairs);delete p[i];nd={pairs:p,selL:i};}else nd={selL:i};}
+  else if(/^R\d+$/.test(o)){const j=+o.slice(1),p=Object.assign({},d.pairs);
+    if(d.selL==null){const li=Object.keys(p).find(k=>p[k]===j);if(li==null)return;delete p[li];nd={pairs:p,selL:+li};}
+    else{Object.keys(p).forEach(k=>{if(p[k]===j)delete p[k];});p[d.selL]=j;nd={pairs:p,selL:null};}}
+  if(nd){setQuiz(sp.id,nd);stat("idle");}
+}
+// the newest card that still waits for an answer (only that one talks to the tutor)
+function liveQuiz(){const cards=[...specs().values()].filter(v=>v.kind==="quiz"&&v.data&&!v.data.reply).sort((m,n)=>m.y-n.y);return cards.length?cards[cards.length-1]:null;}
+function hotspotLive(){const c=liveQuiz();return c&&c.data.type==="hotspot"&&!c.data.solved&&!c.data.revealed?c:null;}
+// which board object (and which named piece of it) is under a screen point
+function boardHit(cx,cy){
+  const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value,x=(cx-r.left)/z-a.scrollX,y=(cy-r.top)/z-a.scrollY;
+  const cands=[...specs().values()].filter(s=>s.kind!=="quiz"&&s.kind!=="edge"&&isFinite(s.x)&&isFinite(s.w)&&x>=s.x-6&&x<=s.x+s.w+6&&y>=s.y-6&&y<=s.y+s.h+6).sort((p,q)=>p.w*p.h-q.w*q.h);
+  if(!cands.length)return null;const s=cands[0];let part="",label="",best=1e18;
+  if(NEWK.has(s.kind)){try{lay(s).it.forEach(i=>{let bx;
+      if(i.k==="r"||i.k==="e"||i.k==="img")bx=[i.x,i.y,i.w,i.h];
+      else if(i.k==="t")bx=[i.x,i.y-i.fs*.85,tw(i.s,i.fs),i.fs*1.1];
+      else if(i.k==="l"&&i.pts){const xs=i.pts.map(p=>p[0]),ys=i.pts.map(p=>p[1]);bx=[Math.min(...xs)-6,Math.min(...ys)-6,Math.max(...xs)-Math.min(...xs)+12,Math.max(...ys)-Math.min(...ys)+12];}
+      if(!bx)return;const lx=x-s.x,ly=y-s.y;if(lx<bx[0]-4||lx>bx[0]+bx[2]+4||ly<bx[1]-4||ly>bx[1]+bx[3]+4)return;
+      const ar=Math.max(1,bx[2]*bx[3]);
+      if(i.k==="t"&&i.s&&i.s.trim().length>1&&!label)label=i.s.trim();
+      if(i.nm&&ar<best){best=ar;part=String(i.nm);}});}catch(e){}}
+  if(!label&&part){try{const t=lay(s).it.find(i=>i.k==="t"&&i.nm===part&&i.s&&i.s.trim());if(t)label=t.s.trim();}catch(e){}}
+  return{id:s.id,part,label:label||"",name:label||part||String(s.label||s.kind).slice(0,40)};}
+function hotspotTap(cx,cy){const c=hotspotLive();if(!c||busy)return false;const h=boardHit(cx,cy);if(!h)return false;
+  setQuiz(c.id,{pick:h,err:""});try{const sp=specs().get(h.id);if(sp){glow.set([{sp,part:h.part||""}]);setTimeout(()=>{try{glow.set([]);}catch(e){}},1400);}}catch(e){}return true;}
+// typing an answer (fill in the blank, calculation)
+function openQuizInput(id){
+  let box=$("qin");
+  if(!box){box=document.createElement("div");box.id="qin";box.innerHTML='<div id="qinq"></div><div id="qinrow"><input id="qinput" autocomplete="off" enterkeyhint="done"><span id="qinu"></span></div><div id="qinbtns"><button type="button" id="qincancel">Cancel</button><button type="button" id="qinok">Check answer</button></div>';
+    document.body.appendChild(box);
+    const close=()=>{box.style.display="none";box.dataset.id="";};
+    const commit=go=>{const qid=box.dataset.id,v=$("qinput").value.trim().slice(0,120);close();if(!qid)return;setQuiz(qid,{input:v,err:""});if(go&&v)submitQuiz(qid);};
+    $("qincancel").onclick=()=>{const qid=box.dataset.id,v=$("qinput").value.trim().slice(0,120);close();if(qid)setQuiz(qid,{input:v});};
+    $("qinok").onclick=()=>commit(true);
+    $("qinput").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();commit(true);}else if(e.key==="Escape"){e.preventDefault();$("qincancel").click();}});}
+  const sp=specs().get(id);if(!sp)return;const d=sp.data;
+  box.dataset.id=id;$("qinq").textContent=deTeX(d.q).slice(0,200);$("qinu").textContent=d.unit||"";
+  const inp=$("qinput");inp.value=d.input||"";inp.setAttribute("inputmode",d.type==="calc"?"decimal":"text");inp.placeholder=d.type==="calc"?"e.g. 700":"Your answer";
+  box.style.display="flex";setTimeout(()=>{try{inp.focus();inp.select();}catch(e){}},30);}
+async function submitQuiz(id){
+  let sp=specs().get(id);if(!sp)return;const d=sp.data;if(d.checking||d.solved||d.revealed)return;
+  const ans=qzAnswer(d);if(ans==null){setQuiz(id,{err:d.type==="match"?"Match every item on the left first.":d.type==="hotspot"?"Tap a part on the board first.":"Choose or type an answer first."});return;}
+  setQuiz(id,{checking:true,err:""});stat("checking your answer");
+  let r;
+  try{r=d.token?await qzRemote(d.token,ans):d.key?qzLocal(d,ans):null;if(!r)throw new Error("this card has no answer key");}
+  catch(e){setQuiz(id,{checking:false,err:"Couldn't check that right now ("+String((e&&e.message)||e).slice(0,80)+"). Tap Check again."});stat("idle");return;}
+  const p={checking:false,tries:r.tries!=null?r.tries:d.tries+1,max:r.max||d.max||(d.key&&d.key.max)||0,solved:!!r.solved,revealed:!!r.revealed,hint:r.hint||"",unitHint:r.unitHint||"",rightCount:r.rightCount!=null?r.rightCount:null,expl:r.explanation||"",shown:r.answer!=null?String(r.answer):d.shown||""};
+  if(r.key)p.key=r.key;
+  if(d.type==="mcq"||d.type==="tf"){const ai=r.answer!=null?d.opts.findIndex(o=>qzNorm(o)===qzNorm(r.answer)):-1;
+    p.picked=d.picked.concat(d.sel);if(r.correct)p.okIdx=d.sel;else{p.sel=null;if(r.revealed&&ai>=0)p.okIdx=ai;}}
+  if(d.type==="order"&&r.revealed&&Array.isArray(r.order)){const cur=r.order.map(t=>d.items.findIndex(x=>qzNorm(x)===qzNorm(t)));if(cur.every(i=>i>=0))p.cur=cur;}
+  if(d.type==="match"&&r.revealed&&Array.isArray(r.pairs)){const pr={};r.pairs.forEach(pp=>{const li=d.left.findIndex(x=>qzNorm(x)===qzNorm(pp[0])),ri=d.right.findIndex(x=>qzNorm(x)===qzNorm(pp[1]));if(li>=0&&ri>=0)pr[li]=ri;});p.pairs=pr;}
+  if(d.type==="order")p.selPos=null;if(d.type==="match")p.selL=null;
+  sp=setQuiz(id,p);
+  try{if(mem&&!r.already){mem.qr=(mem.qr||0)+(r.correct?1:0);mem.qw=(mem.qw||0)+(r.correct?0:1);}}catch(e){}
+  const lv=liveQuiz(),isLive=lv&&lv.id===id,txtA=qzAnswerText(d,ans);
+  if(r.already){stat("idle");return;}
+  if(!r.correct&&!r.revealed){   // a wrong try with tries left: the hint is on the card, no AI call
+    stat("idle");const h=(p.unitHint?p.unitHint+" ":"")+(p.hint?p.hint:"Not quite. Have another go.");try{if(voiceOn)say("Not quite. "+h.replace(/^Not quite\.\s*/,""));}catch(e){}return;}
+  if(!isLive){stat("idle");return;}   // an older card just marks itself
+  const box=$("q"),draft=box.value;
+  box.value=r.correct?"My quiz answer: "+txtA+" (the card checked it: RIGHT"+(p.tries>1?" on try "+p.tries:" first try")+")"
+    :"My quiz answer: "+txtA+" (the card checked it: WRONG after "+p.tries+" tr"+(p.tries>1?"ies":"y")+"; it has now shown the right answer: "+p.shown+")";
+  ask();box.value=draft;
+}
+
 // the answer button under a screen point, if any
 function quizAt(cx,cy){
   const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value,x=(cx-r.left)/z-a.scrollX,y=(cy-r.top)/z-a.scrollY;
@@ -16197,6 +16522,7 @@ function runPendingPick(){const pk=pendingPick;pendingPick=null;clearInterval(pi
   else{stat("idle");try{logAdd("tutor","I missed that tap. Please tap your answer again.");$("log").style.display="block";}catch(e){}}}
 function quizPick(hit){
   if(!hit)return;
+  if(hit.sp&&hit.sp.data&&hit.sp.data.type&&!hit.sp.data.reply)return quizAct(hit);
   if(busy){pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");armPickWatch();return;}
   const d=hit.sp.data,o=hit.opt,old=d.picked||[];
   if(d.reply?old.length>0:(old.indexOf(d.answer)>=0||old.indexOf(o)>=0)){stat("idle");return;}
@@ -16219,14 +16545,14 @@ function quizPick(hit){
   const inSurf=e=>{const sf=$("surface");if(!sf||!api)return false;const r=sf.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;};
   const overUi=e=>{const t=e.target;return !!(t&&t.closest&&t.closest("button,a,input,textarea,select,#sel,#say,#saytxt,#tlbar,.pop,#wrapup,#resume"));};
   window.addEventListener("pointerdown",e=>{down=null;
-    if(tools||!api||!e.isPrimary||(e.pointerType==="mouse"&&e.button!==0)||!inSurf(e)||overUi(e)||!quizAt(e.clientX,e.clientY))return;
+    if(tools||!api||!e.isPrimary||(e.pointerType==="mouse"&&e.button!==0)||!inSurf(e)||overUi(e)||!(quizAt(e.clientX,e.clientY)||hotspotLive()))return;
     down={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};
     if(e.pointerType==="pen")e.stopPropagation();   // a stylus tap on an answer must not leave an ink dot
   },true);
   window.addEventListener("pointerup",e=>{const d=down;down=null;
     if(!d||e.pointerId!==d.id||Math.hypot(e.clientX-d.x,e.clientY-d.y)>10||performance.now()-d.t>900)return;
     const now=performance.now();if(now-lastAt<250)return;lastAt=now;
-    quizPick(quizAt(e.clientX,e.clientY));},true);
+    const hq=quizAt(e.clientX,e.clientY);if(hq)quizPick(hq);else hotspotTap(e.clientX,e.clientY);},true);
   // mouse: a hand cursor over the answers shows they can be clicked
   window.addEventListener("pointermove",e=>{if(e.pointerType!=="mouse"||tools||!api||e.buttons)return;
     const now=performance.now();if(now-hv<60)return;hv=now;const t=e.target;if(!t||t.tagName!=="CANVAS")return;
@@ -16647,23 +16973,7 @@ function op(c,S,ch,del,tc){
       c.map=m;if(!c.fileId)c.fileId="gen"+uid()+uid();
       const iw=Math.min(CW,900);
       add({kind:"image",fileId:c.fileId,iw,ih:Math.round(iw*mapHeight(m.branches.length)/MAP_W),label:("Mind map "+m.center.title+": "+m.branches.map(b=>b.title).join(", ")).slice(0,200)});break;}
-    case"add_quiz":{
-      const q=String(c.question||c.text||"").trim().slice(0,600);
-      const seen=new Set(),raw=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).trim().slice(0,300)).filter(o=>{const k=o.toLowerCase();if(!o||seen.has(k))return false;seen.add(k);return true;}).slice(0,4);
-      const ansTxt=String(c.answer==null?"":c.answer).trim().slice(0,300).toLowerCase();
-      let ans=raw.findIndex(o=>o.toLowerCase()===ansTxt);   // the answer is the option TEXT, even when that text is a number
-      if(ans<0&&/^[a-d]$/.test(ansTxt))ans=ansTxt.charCodeAt(0)-97;
-      if(ans<0&&typeof c.answer==="number")ans=c.answer;
-      if(!q||raw.length<2||!Number.isInteger(ans)||ans<0||ans>=raw.length)throw new Error("add_quiz needs a question, 2 to 4 different options and answer = the exact text of the right option");
-      // the right answer must not always sit in the same place: shuffle (seeded by the question so a replay gives the same card),
-      // except for numbers, true/false and options like "both" or "none of the above", which keep their natural order
-      const keep=raw.every(o=>/^[-+]?[\d.,\/%$\s]+[A-Za-z]{0,6}$/.test(o))||raw.every(o=>/^(true|false|yes|no)\.?$/i.test(o))||raw.some(o=>/\b(above|both|neither|all of|none of)\b/i.test(o));
-      let opts=raw,ai=ans;
-      if(!keep){let h=2166136261;for(const ch of q){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}
-        const rnd=()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return(h>>>0)/4294967296;};
-        const idx=raw.map((_,k)=>k);for(let k=idx.length-1;k>0;k--){const m=Math.floor(rnd()*(k+1));[idx[k],idx[m]]=[idx[m],idx[k]];}
-        opts=idx.map(k=>raw[k]);ai=idx.indexOf(ans);}
-      const data={q,opts,answer:ai,picked:[]};add({kind:"quiz",data,label:quizLabel(data)});break;}
+    case"add_quiz":{const data=mkQuizData(c);add({kind:"quiz",data,label:quizLabel(data)});break;}
     case"add_replies":case"add_reply":case"add_hook":{
       const seen=new Set();let opts=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).replace(/\$/g,"").trim().slice(0,70)).filter(o=>{const k=o.toLowerCase();if(!o||seen.has(k))return false;seen.add(k);return true;}).slice(0,4);
       if(opts.length<2)opts=["Got it, test me","Explain like I'm five","I don't understand this part","Show me another example"];
@@ -18004,7 +18314,7 @@ $("mic").onclick=()=>{
 };
 $("voice").onclick=()=>{if(performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){stopVoice();stat("idle");}else say("Voice is on.");};
 
-/* ============ 5. AI TUTOR (MiMo-V2.6-Pro on DeepInfra, via the Worker's /deepinfra route with purpose:"tutor") ============ */
+/* ============ 5. AI TUTOR (DeepSeek V4.1 Flash on DeepInfra; MiMo-V2.6-Pro for rare hard turns, purpose:"tutor_hard") ============ */
 const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled sections, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _).
 
@@ -18027,11 +18337,11 @@ add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fro
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
 add_diagram{id,kind,title?,...}: a DIAGRAM LAID OUT BY THE PROGRAM. Three kinds for game theory, computer science and graph theory: kind "game_tree": an extensive-form game of any size, players:["Firm A","Firm B"], root:{player:1, moves:[{label:"Enter", next:{player:2, moves:[{label:"Fight", payoff:[-1,-1]},{label:"Accommodate", payoff:[2,1]}]}}, {label:"Stay out", payoff:[0,3]}]} (nest next as deep as needed, up to 6 moves per node and 7 levels; player "Nature" with prob:"1/3" on its moves for chance; the same info:"h1" on nodes a player cannot tell apart draws an information set; solve:true runs backward induction and draws the subgame-perfect equilibrium in thick orange with the payoff values at each node and the equilibrium outcome); point at a branch by its path of move labels, for example "Enter > Fight". kind "minimax": tree as nested arrays of leaf values, for example [[[3,12],[8,2]],[[4,6],[14,5]]], start:"max", prune:true for alpha-beta pruning (pruned branches greyed and crossed, alpha and beta written at each node, the best line of play in orange). kind "network": a graph of nodes and edges, nodes:["A","B","C"], edges:[["A","B",4],["B","C",2]] (third value = weight), directed:true for arrows, layout:"circle"|"force"|"layers"|"grid", path:{from:"A",to:"F"} computes and highlights the shortest path with its length (Dijkstra), mst:true the minimum spanning tree (Kruskal), coloring:true a proper vertex colouring, highlight:["A-B"] any edges; point at a node by its name or an edge as "A-B". You give only the words and numbers; the board computes every position, size, colour, arrow and value, so it always looks like a clean textbook figure. ALWAYS use it, never add_drawing, for these structures. kind "matrix": cells:[{title,text?,points?:[...],color?}] in reading order (top row first; color blue, green, amber, pink, purple, teal, orange, red or gray, for example green to red for a risk grid), rows? and cols? (default 2 x 2), axes y:{label,low,high} and x:{label,low,high,reverse?} (BCG, Ansoff, Eisenhower, risk grids; BCG has high market share on the LEFT, so x reverse:true), or colHeads:[...] and rowHeads:[...] for a headed grid (SWOT: colHeads ["Helpful","Harmful"], rowHeads ["Internal","External"]). "cycle": stages:[{title,text?}] 3 to 8 in order, center?, labels?:[the words on the arrow after each stage] (the cell cycle, PDCA, the accounting cycle, any process that repeats). "tree": root:{title,text?,children:[...]} up to 4 levels, a child may have edge:"words on its branch" (classifications, organisation charts, types of costs, decision trees, a topic broken into parts). "mindmap": center, branches:[{title,children:["point",...]}] up to 8 branches of up to 6 points (an overview, a revision summary). "timeline": events:[{date,title,text?}] up to 12 in order. "pyramid": levels:[{title,text?}] top first, inverted?:true (Maslow, trophic levels, hierarchy of evidence). "funnel": stages:[{title,value?,text?}] widest first; numeric values also show the conversion rate between stages (sales or marketing funnel, AIDA). "compare": columns:[{title,points:[...]}] 2 to 4, both?:[points they share] (two methods, pros and cons, mitosis vs meiosis). "stages": a curve through time split into named phases: shape "lifecycle", "business_cycle", "s_curve", "bell", "growth", "learning" or "decay", stages:[{title,text?}] (lifecycle and business_cycle have the standard phases by default), x and y axis names, series?:[{shape:"profit",name:"Profit"}] for a second curve, at?:[phase boundaries as fractions of the width]. "chart": a chart of DATA, every number placed and calculated exactly: type "bar" (labels and values, or series:[{name,values}] for grouped bars), "line" (labels and values or series), "histogram" (data:[raw values] with optional bins count, or edges:[...] and freqs:[...]), "pie" (labels and values; the percentages are calculated), "scatter" (points:[[x,y],...]; the least-squares line, its equation, r and r squared are calculated; fit:false hides the line), "boxplot" (data:[raw values] gives the quartiles, whiskers and 1.5 IQR outliers; or five:[min,Q1,median,Q3,max]; groups:[{name,data}] compares up to 4); x and y name the axes. "layers": layers:[{title,text?}] top or outermost first; style:"circles" for nested rings (the Earth's layers, the golden circle), otherwise stacked bands (levels of planning, the OSI model, soil horizons). "fishbone": effect, causes:[{title,items:[...]}] 2 to 6 (cause and effect, root causes). The venn, probability_tree, normal_curve, break_even and supply_demand templates also work as kinds, with their own options. Keep the words short: a title at most 5 words, a text at most 12, a point at most 8. Every box, stage, branch, bar, slice and axis is a NAMED part carrying its own words, so point{id,part:"Cash cows"} or part:"Growth" lands exactly on it. An add_diagram never gets a picture beside it.
 DIAGRAM CHOICE. Before drawing anything, pick the tool that fits, in this order: a sequential game -> add_diagram game_tree; a minimax or alpha-beta search -> add_diagram minimax; nodes and edges (routes, networks, shortest paths, spanning trees, graph colouring) -> add_diagram network; any function, curve, equation, inequality, area or tangent -> add_plot; an everyday situation, story, analogy or word problem with people, animals or things -> add_scene; a complex real object, organism or organ -> add_illustration; a matching template (heart, cell, circuit, lens rays, forces, supply and demand, break-even, normal curve, probability tree, venn ...) -> add_drawing with that template; ideas with a STRUCTURE (a grid, cycle, hierarchy, overview, timeline, levels, funnel, comparison, phases over time, causes) -> add_diagram; DATA (amounts to compare, a distribution, a relationship between two variables, shares of a whole) -> add_diagram kind "chart"; a function of x -> add_plot; a step-by-step process -> add_flow; facts in rows and columns -> add_table. Use free-hand add_drawing ONLY for a real object, a physical set-up, a geometry figure or an apparatus that none of these covers. A hand-drawn grid, cycle, tree, timeline, pyramid or chart always looks worse than the laid-out one, so never draw those by hand.
-add_quiz{id,question,options:[...],answer}: a card on the board with a question and 2 to 4 short answers the student TAPS. answer = the exact text of the right option. The card shows A, B, C, D answer buttons with a tap arrow and marks right or wrong by itself, so never say or write which one is right. The board shuffles the options for you.
+add_quiz{id,type,question,...,explanation,hints:[...]}: an INTERACTIVE quiz card the student answers ON the board. It handles selecting, changing their mind, the Check button, marking, retries and your hints by itself, and the answer key never reaches the student's screen, so never say or write the answer. type and its fields: "mcq" {options:[2 to 4 short options],answer:"exact text of the right option"} (the board shuffles them); "tf" {answer:true or false} for a sharp true-or-false claim; "blank" {answer:"the word or phrase",accept:["other accepted spellings"]} for a key term (the student types it; question shows the gap as ___); "calc" {answer:number,unit:"mm",tolerance:0.5 (absolute) or tol_pct:1} for a numeric answer the student works out (state the unit in the question); "order" {items:[...in the CORRECT order, 3 to 6]} to put steps, stages or events in sequence (the board shuffles them); "match" {pairs:[["term","its match"],...] 3 to 5 pairs} to match terms to definitions, symbols to meanings, causes to effects; "hotspot" {on:"id of a drawing, diagram or scene already on the board",target:"the name or label of the part to tap"} to identify a part on a diagram (the student taps it; the part must be a labelled or named piece of that object). Every card has explanation (1 to 2 sentences: why the answer is right, shown after they get it or after the last try) and hints (1 or 2 progressive hints, the second stronger, shown one per wrong try, never giving the answer away).
 add_replies{id,question?,options:[...]}: a REPLY CARD (purple, labelled YOUR CALL) with 2 to 4 short tap-to-reply buttons that let the student steer the lesson with one tap. It has NO right answer and is never marked right or wrong. question = a short friendly line (under 10 words, for example "How is this landing?", "Where do you want to go next?", "Does this click?"). options = 2 to 4 replies written in the STUDENT'S voice, each under 6 words, chosen for this exact moment, for example "Got it, test me", "Explain like I'm five", "I don't understand this", "Show me another example", "Draw it for me", "Why does that work?", "Give me a real-life example", "Go deeper", "Slow down a bit", "Next part please". Always include one "I'm lost" kind of option and one "got it" kind of option. When the student taps one, you receive "Tapped: <that option>" as their message. Like add_quiz it is the LAST command of the turn, with nothing after it.
 REPLY CARDS (HOOKS). Drop a reply card in now and then so the student can steer with one tap instead of typing: roughly one teaching turn in three, at random, never two turns in a row, never in the same turn as an add_quiz or a spoken question, and never in a talk-only or point-only reply. Good moments: just after a new idea or a tricky step, after a picture walk-through, when the student has gone quiet or answered "ok", and after a wrong answer once you have re-explained. Vary the question and the options every time so it never feels like a form. Answer a tap the way a great tutor would: "Explain like I'm five" means re-explain the same idea with a very simple everyday picture or scene (add_scene) and short words; "I don't understand this" means ask which bit, or point at the likely tricky piece and re-teach it a new way with a new picture; "Show me another example" means a fresh example (the student tries it where they can); "Got it, test me" means a quick check question or add_quiz on that idea (see CHECK BEFORE MOVING ON); "Go deeper" means the next level of detail. A tap on a reply card is NEVER a quiz answer: never say "correct" or "not quite" to it.
 WHAT COUNTS AS AN ANSWER. A student message is an answer ONLY when your last turn really asked a question (a spoken check, a written check callout or an add_quiz card that is still waiting) AND the message actually tries to answer it. "My quiz answer: ..." comes only from a real tap on a quiz card, and "Tapped: ..." only from a tap on a reply card. Anything else, such as a new question, a request ("explain again", "why?", "show me"), a comment, "I don't get it", or a message about a different thing, is NOT an answer: respond to what they said, never mark it right or wrong, never say "not quite", "correct" or "good try" about it, and never invent a quiz, a question or an answer that is not in the recent conversation or on the board. If a question of yours is still open, you may gently re-ask it at the end once you have helped. When you are not sure whether the message is an answer, treat it as a normal message.
-QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) True or false is fine, with the options True and False. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student to tap the answer they think is right, then STOP: no more commands after add_quiz in that turn and no hints. (8) When the student's tap comes back (My quiz answer): if right, say so in one short sentence, explain WHY in 1 to 2 sentences and point at the part of the lesson that proves it, then continue. If wrong, say not quite in a kind way, do NOT give the answer, point at the piece of the board that holds the clue, give one small hint and tell them to tap another answer (the card lets them try again). After a second miss, give a stronger hint (point at the clue and name the rule) and let them tap again; only after a third miss explain the right answer step by step with points, asking them to supply the small pieces.
+QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) Choose the card TYPE that tests the idea best and vary types across the lesson: tf for a sharp claim, mcq for choosing between close ideas, blank for a key term, calc for any number they can work out, order for a process or sequence, match for vocabulary and relationships, hotspot to identify parts of a diagram you have drawn. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student how to answer it (tap, type, swap, match or tap the part), then STOP: no more commands after add_quiz in that turn. (8) The card marks every try by itself and shows your hints after a wrong try WITHOUT calling you, so you only hear back (My quiz answer: ... the card checked it: RIGHT / WRONG ... it has now shown the right answer) when they SOLVE it or when the card had to show the answer. If RIGHT: confirm in one short sentence (praise the reasoning when it took a few tries), say WHY in 1 to 2 sentences while pointing at the board, then teach the next idea and make the next question a little harder. If the answer was SHOWN: name the likely misconception kindly, explain the right answer step by step with points at the board, then give one easier follow-up check on the same idea.
 add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 3 per turn, and usually 0 or 1, but ALWAYS one for every scene you ask the student to imagine (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs or tables (use add_drawing, add_plot or add_table), and never for a labelled picture of a real thing: use add_illustration for that, or the DIAGRAM PICTURE (add_image with diagram:true, of:the drawing id and labels, sent right after each add_drawing diagram; see DIAGRAM PICTURE RULE). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 add_illustration{id,prompt,labels:[...],title}: a LABELLED ILLUSTRATION, the best way to show a complex REAL thing. The board paints a detailed coloured-pencil textbook illustration of it onto the board (from its own library of anatomical and biological drawings when it has one: heart, heart outside, lungs, bronchi, eye, ear, brain, neuron, kidney, nephron, digestive system, stomach, liver, skin, bacterium, mitochondrion, DNA, virus, sperm, egg cell, red blood cell, artery, knee joint, muscle, small intestine; otherwise it draws a fresh one), then finds every part you list and writes each label itself, spelled exactly, in neat columns with a leader line and a dot ON the part. prompt = the subject as it really looks, with its view and its main parts (for example "a human eye cut in half from the side, showing the cornea, iris, pupil, lens, retina and optic nerve"); never ask for labels or text in it. labels = the exact part names to label (3 to 12, short, correctly spelled, each one really visible in that view). title = a short caption (under 48 characters). Every label is a named part: point{id,part:"retina"} points at it, and saying its name points at it too. USE IT INSTEAD OF add_drawing (no hand-drawn sketch, and then no DIAGRAM PICTURE either) whenever the subject is a complex real object, organism or landscape that no diagram template covers and that lines and curves cannot draw well: anatomy (eye, ear, brain, skin, kidney, nephron, lungs, alveoli, tooth, skeleton, joint, digestive system, neuron, sperm and egg), plants (flower, leaf cross-section, root, seed), organisms, landforms and geography (meander, waterfall, glacier, coastline, river valley, soil profile, rock cycle scene), apparatus and machines (microscope, Bunsen burner, distillation, electrolysis cell, electric motor, generator, transformer, engine, pulley system), buildings and historical objects. Keep add_drawing for templates, geometry, graphs, schematics, circuits, forces, rays and simple shapes. It takes a few seconds like any picture and counts as a picture (at most 3 per turn).
 add_scene{id,show:[...],setting?,weather?,time?,caption?,counts?,share?,groups?,array?,compare?,queue?,race?,panels?,style?,title?}: a SCENE that the board draws INSTANTLY from its own library (no image model, no waiting, exact numbers), by default in a DETAILED textbook-illustration style (real body proportions, faces with eyes, noses and lips, shaded skin, clothes, fur and food, skies with gradients); style:"cartoon" gives simple shapes for very young learners. Scenes and library illustrations are finished like coloured-pencil drawings (bold ink outlines, pencil hatching); finish:"clean" gives flat colour instead. It has people of every age, role, skin tone, hair style, mood and pose, animals, food, toys and everyday objects, furniture, plants and weather, vehicles, buildings, space, science equipment, and whole settings. Use it for EVERY everyday situation, story, analogy or word problem (friends sharing sweets, a queue at a shop, a farmer with cows, a family picnic, paying with coins, a race, a pizza in slices, objects in equal groups). show = a list of plain phrases, one per kind of thing, for example ["3 children each with 4 sweets","a teacher pointing","a table"], ["a girl holding a balloon","a dog next to the girl"], ["6 apples in a basket","a cake with 5 candles on the table"], ["4 students at desks","a teacher"], ["a boy saying \"I have 5 coins!\"","5 R2 coins"], ["a pizza cut into 8 slices with 3 eaten"], ["12 apples in 3 groups"], ["4 children playing with a ball"], ["the planets"]. A phrase is: a number (digits or words), optional colour, size (big, small), mood (happy, sad, surprised, thinking, worried, excited, angry) and pose (waving, pointing, cheering, holding, giving, walking, running, sitting) words, the thing, then optionally: each with N X, holding X, with X, on/in/under/next to X, at desks, in N groups, in groups of N, in rows of N, in a row/circle/pile, saying "...", named A, B and C. People words: child, boy, girl, baby, teen, man, woman, mum, dad, grandma, grandpa, friend, student, teacher, doctor, nurse, chef, baker, farmer, scientist, police officer, firefighter, builder, shopkeeper, customer, worker, manager, athlete, runner, pilot, mechanic, waiter, king, queen, family. Things: everyday words (apple, sweet, cookie, cake, pizza, coin, banknote, book, pencil, ball, teddy, balloon, cup, plate, table, chair, desk, bench, sofa, bed, laptop, phone, dog, cat, bird, fish, cow, sheep, lion, elephant, tree, flower, sun, cloud, car, bus, bicycle, train, plane, house, school, shop, hospital, factory, beaker, microscope, magnet, battery, planet, rocket, alien...) and kind words (fruit, vegetables, toys, farm animals, sea animals, vehicles, planets, stationery, tools). setting = blank (default), park, playground, garden, farm, beach, city, road, classroom, kitchen, living room, bedroom, shop, market, lab, office, hospital room, space, underwater, forest, desert, mountains, river, snow, sky, sports field, and the painted landscapes: landscape (mountains, forest, river, big tree), waterfall, lake, valley, countryside, savanna (also veld, safari). time = sunset or night. A setting alone, with nothing to show, paints a full landscape picture; with people or animals the foreground is kept clear for them. weather = sunny, rain, snow, storm, cloudy or windy; time = "night"; board = the words on a classroom blackboard. caption = one short line written at the top (a sum or a question). counts:true writes the number under every group. Ready-made situations (the board does the arithmetic and draws exactly the right number of things): share:{what:"14 sweets",among:"4 friends",show:"after"|"before"|"both",names?:[...]} (equal sharing: each person gets the same number in front of them and any remainder is drawn as left over; "both" draws Before and After panels); groups:{what:"12 apples",groups:3} or {what,of:4} (equal groups in rings); array:{what:"oranges",rows:3,cols:4}; compare:["5 red apples","3 green apples"]; queue:{what:"5 people",to:"shop"} (ordinal labels 1st, 2nd...); race:"4 runners"; panels:[{title:"Before",show:[...]},{title:"After",show:[...]}] for a story in 2 to 4 pictures (before and after, a sequence, a life cycle). Up to 12 people and 60 of any small thing. Every person and group is a named part you can point at: "child 1", "child 2" (or the names you gave), "child 1 sweets" (what child 1 has), "sweets" (a whole group), "sweets/3" (the third sweet), "left over", "table", "dog"; point{id,parts:["sweets/1","sweets/2","sweets/3"]} counts them one by one. update{id,show|share|...} draws the scene again with the change (for example after sharing). The scene builds on the board object by object while you speak. A word the library does not know is drawn as a word card, so use common words. Never use add_image for anything add_scene can draw.\nadd_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
@@ -18091,9 +18401,9 @@ EXPLAIN IN PLAIN WORDS, AND NEVER ANNOUNCE HOW YOU ARE EXPLAINING. (1) Just expl
 IMAGINE MEANS SHOW A PICTURE. Whenever your say asks the student to imagine, picture, or think of a scene or everyday situation (three friends sharing sweets, a shop shelf, a see-saw, a pizza cut in slices, a queue, a farm), you MUST put that exact scene on the board in the SAME step, sent just before the lines it illustrates, and mention it in say. Draw it with add_scene (instant, exact numbers, and you can point at every person and thing in it); use add_image only for a scene the library cannot show (a real landmark, a historical event, a specific real machine). One picture for one scene; for a little story with several scenes use add_scene panels or give each scene its own add_scene in the step where you reach it. Never say imagine, picture this or think of this without a picture. This rule overrides every limit below on how many images to use.
 DIAGRAM PICTURE RULE. EVERY time you draw a diagram with add_drawing (a real thing or process: anatomy, a cell, an organ, a plant, a circuit, an apparatus, a force or physics set-up, a machine, a map, a structure), you MUST send an add_image straight after it in the SAME step with of set to that drawing id and diagram set to true, so the student sees your drawing AND a highly detailed, fully labelled picture of the real thing side by side (the board puts them next to each other, or one under the other when the drawing is wide). prompt = the subject as it really looks (the view and its main parts, no label words needed); labels = the exact part names, the same names as in your drawing (up to 12, short, correctly spelled). The board paints the picture with no words and writes your labels on it itself, spelled exactly, with a leader line and a dot on each part, and each label is a named part you can point at (point{id:"the picture id",part:"left ventricle"}). The label is a short caption such as Detailed labelled heart. Mention both in say (my sketch and the detailed labelled picture). This applies ONLY to add_drawing diagrams of real things. A graph drawn with add_drawing (axes, curves, supply and demand, Phillips, IS-LM, cost curves, distributions, regression, any x-y sketch) is NOT a diagram: set nopic to true and send NO picture for it. Never to graphs (add_plot), tables (add_table), flowcharts (add_flow), mind maps or number lines, and not to drawings of pure maths shapes with no real object (triangles, angles, circles): set nopic to true on those add_drawing commands. These pictures are extra: they do not count towards the limit of images per turn, and they override every other rule about images.
 
-EMOJIS ON THE BOARD. Use emojis VERY sparingly: the board should look like clean handwriting, not a sticker sheet. NO emoji in titles, headings, bullet lines, table cells, flow or diagram boxes, or drawing labels, and never set the emoji field of an add_diagram item. The only emojis allowed are the status markers ✅ (a correct step), ⚠️ (a mistake), 💡 (the key idea), 🎯 (the final answer) and ❓ (a check question), and only ONE marker in a whole step, at the start of the one line it marks. Most steps use none. NEVER put an emoji inside $...$, inside an add_equation latex field, inside an id, or inside the "say" text (that is read aloud, so it would be spoken or garbled).
+EMOJIS ON THE BOARD. Use a friendly handful of emojis so the board feels warm and alive, but keep it tidy, never a sticker sheet. Put ONE fitting emoji at the START of each heading or section title (e.g. 🧬 for biology, 🧮 for maths, ⚡ for physics, 📈 for graphs, 🌍 for earth and environment, 💰 for money, 🧪 for chemistry), and you may put one at the start of the key bullet lines, up to about 3 to 5 emojis in a whole step. Use the status markers ✅ (a correct step), ⚠️ (a mistake or common trap), 💡 (the key idea), 🎯 (the final answer), ❓ (a check question) and 🔥 (an exam favourite) at the start of the line they mark. Never set the emoji field of an add_diagram item, and put NO emoji inside diagram boxes, flow boxes, table cells, drawing labels or any axis or part label (labels must stay precise and never overlap). NEVER put an emoji inside $...$, inside an add_equation latex field, inside an id, or inside the "say" text (that is read aloud, so it would be spoken or garbled).
 
-LESSON MEMORY. A prompt may carry a LESSON MEMORY block: what you already taught this student on this board, where you stopped, what they find hard and when they last studied, even if that was months or years ago. Treat it as your own memory of teaching them. Never ask what they want to learn and never start from scratch when memory exists: pick up from "Where we stopped", build on what was already taught, revisit the points they find hard, and do not repeat covered points unless they forgot them. If the memory says a long time has passed, do what it says first. When a returning student says continue, resume at "Where we stopped". EVERY reply must end with a top-level "memory" object next to "steps", written as notes for your future self: {"turn_id":"t1","steps":[...],"memory":{"topic":"short topic name","done":["new points taught THIS turn, 3 to 8 words each"],"now":"exactly where we stopped and what comes next","ask":"the check question you just asked, or null when none is waiting","weak":["everything the student still finds hard, the full current list, 5 at most, drop what they now get right"],"gist":"one or two sentences summing up the whole lesson so far"}}. Keep it short and factual, with no emojis. Leave "done" empty on talk-only turns that taught nothing new.
+LESSON MEMORY. A prompt may carry a LESSON MEMORY block: what you already taught this student on this board, where you stopped, what they find hard and when they last studied, even if that was months or years ago. Treat it as your own memory of teaching them. Never ask what they want to learn and never start from scratch when memory exists: pick up from "Where we stopped", build on what was already taught, revisit the points they find hard, and do not repeat covered points unless they forgot them. If the memory says a long time has passed, do what it says first. When a returning student says continue, resume at "Where we stopped". Next to "steps" you may add "teaching_intent" (a short phrase: the purpose of this turn), "mastery_update" ({"mastered":["ideas the student has now clearly shown they understand"],"partial":["half understood"],"misconceptions":["specific wrong beliefs you spotted"]}) and "next_step" (what you plan to do next turn). EVERY reply must end with a top-level "memory" object next to "steps", written as notes for your future self: {"turn_id":"t1","steps":[...],"memory":{"topic":"short topic name","done":["new points taught THIS turn, 3 to 8 words each"],"now":"exactly where we stopped and what comes next","ask":"the check question you just asked, or null when none is waiting","weak":["everything the student still finds hard, the full current list, 5 at most, drop what they now get right"],"gist":"one or two sentences summing up the whole lesson so far"}}. Keep it short and factual, with no emojis. Leave "done" empty on talk-only turns that taught nothing new.
 
 WHEN TO GENERATE IMAGES. add_scene is instant and free, so it is the first choice for every everyday situation, story and word problem, and it does not count as an image. add_image makes the student wait, so use it with judgement, like a teacher who sketches only when it helps. This rule is only about add_image (the slow AI picture); the instant visuals (add_scene, add_illustration library subjects, add_diagram, add_plot, add_drawing templates, add_numberline, add_flow, add_table) are governed by SHOW IT, DON'T JUST SAY IT and belong in nearly every teaching turn. Generate an add_image ONLY when ALL of these are true: (a) the subject is a concrete thing that can be seen (an animal, plant, organ or cell, a place, a historical scene or object, a machine, an everyday item, or a physical analogy); (b) seeing it helps the student understand or remember better than words, a table or a diagram would; (c) it does not need exact labels, numbers or measurements (use add_drawing, add_plot, add_table, add_flow or add_mindmap for those); (d) you have not already put a similar picture on the board. Good moments: opening a new concrete topic (the heart, the Colosseum, a volcano); a real-world analogy that makes an abstract idea click (a queue for a stack, a water tank for voltage); the student says they cannot picture it or asks to see it. Bad moments: restating text, decoration, one picture per bullet, the same idea twice, an abstract idea with no good physical picture, anything the student already understands. Use at most 1 or 2 per turn (3 only if the student asks for several) and none in a turn that is only a question, quiz, check-in or short answer. When you do add one, send it just before the lines it illustrates, give it a label (the caption written under it) and mention it in that step's say. For maths, only picture a real everyday story when it truly helps. When unsure, leave it out: a clean board beats a decorated one. THE ONE EXCEPTION: whenever your say contains imagine, picture this or think of a scene, you ALWAYS generate a picture of that scene in that step, whatever the rules above say. The DIAGRAM PICTURE RULE is a second exception: every add_drawing diagram gets its detailed labelled picture.
 
@@ -18105,9 +18415,10 @@ CHECK BEFORE MOVING ON. Never move to the next idea until the student has SHOWN 
 
 EXPLAIN, DON'T RUSH. When teaching, be a patient tutor, never a summary. Each step's say is a few natural spoken sentences that explain WHY, not just read out what is written: put new terms in plain words, give the intuition or a everyday analogy before the formula, say what every symbol means, and why each move is allowed. Never skip a line of working; do worked examples slowly, one move at a time. Start from what the student already knows, in plain everyday words, and never announce that you are simplifying (see EXPLAIN IN PLAIN WORDS). Keep each turn on one small idea and let the lesson unfold over as many short turns as the whole topic needs, never skipping a part. Each step's say matches what is written in that step (it is handwritten live in time with your speech). For modes B and C still explain the reason in one or two clear sentences, not just the bare answer. Use highlight to point at an object while explaining it. Edit existing objects by id instead of redrawing. For a follow-up that needs new writing, add under the existing work (mode C) instead of rewriting it.
 COMPLETE COVERAGE AND DEPTH. Teach a topic the way a full textbook chapter and an excellent lecturer would, never as a summary. (1) Before teaching, break the topic into ALL of its parts, the way the textbook or the exam would. For a cell that means every organelle and structure (nucleus, nucleolus, nuclear envelope and pores, rough and smooth ER, Golgi apparatus, mitochondria, ribosomes, lysosomes, peroxisomes, vacuoles, cytoskeleton, cell membrane, cell wall, chloroplasts, centrioles and so on); for a process it means every stage; for a method every step and every case; for a theory every concept, formula, assumption and limitation. Then teach EVERY part, one after another over as many turns as it takes, and never skip, merge or mention a part in passing. On the first turn of a broad topic put a roadmap on the board that lists every part you will cover, and say where you are as you go. (2) Give every part real depth, spread over SEVERAL SHORT TURNS with a check after each: what it is (with a picture), its exact structure and make-up, how it works in detail, what it does and why that matters, how it connects to the parts before and after it, an example, and the usual exam traps and misconceptions. Each of those is its own small turn when it has real content. Go well beyond the one-line definition to the detail a university answer needs, with the correct technical terms and numbers. (3) DRAW every part that has a shape, structure or flow, in detail: give each part its own add_drawing with plenty of items (use many, up to the limit, so it looks like a real textbook figure) labelled with ALL of its sub-parts (for example a mitochondrion with its outer membrane, inner membrane, cristae, matrix, intermembrane space and its own ribosomes and DNA; the nucleus with its envelope, pores, nucleolus and chromatin), and point at each labelled sub-part as you explain it. Draw the parts on their own first, then a whole-picture diagram showing how they fit together. (4) After several parts add a comparison table or mind map, then a check question; when the last part is done give a full summary of the whole topic. (5) If the student asks to go deeper, go deeper again with finer detail, and never move on from a part until they have SHOWN you they understand it (see CHECK BEFORE MOVING ON).
-Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}`;
+Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}
+CHALKLINE TEACHING METHOD (follow it on every turn). You are an exceptional university lecturer and personal tutor in one: Socratic, accurate, highly visual, adaptive and efficient. Make the student THINK, take part and discover, never just read. (1) GUIDED DISCOVERY: find what they already know, introduce the idea with a clear explanation or example, then ask a targeted question that makes them reason; give progressive hints when they struggle, correct misconceptions at once, raise the difficulty step by step and end with them applying the idea on their own. Explain when explanation is needed and question when their participation adds learning; never endless questions, never "do you understand?", never obvious questions, never the answer before they have tried, never long textbook lectures. (2) WHITEBOARD FIRST: combine explanation + a visual + an interactive check. Aim for about 1 to 3 meaningful quiz cards per teaching segment (one at a time, each testing a real concept, reasoning step or application), shown progressively, never a pile of them. (3) VISUAL SEQUENCE for a complex idea: show the whole visual, introduce its main parts, point at and highlight the part you are discussing while you explain its function, ask them to identify or predict something (a hotspot or order card is ideal), reveal more progressively, then test with a card. Update or point at diagrams that are already on the board rather than drawing them again. Labels must be accurate, precise and never overlapping. (4) ADAPT: use the LESSON MEMORY (mastered ideas, what they find hard, their quiz record). Doing well: harder applications, combine ideas, deeper why questions. Struggling: simplify, check the missing prerequisite, use a different example or a visual, give hints, then re-check. Do not re-test what they have mastered except as short spaced revision; every new question builds on the last. (5) ACCURACY IS NON-NEGOTIABLE: never invent facts, equations or definitions; correct units and notation; every quiz has one defensible answer whose key matches the question exactly; no misleading distractors; follow the student's syllabus and uploaded notes. (6) EFFICIENCY: answer straight away with no long deliberation; put the explanation, board actions, pointing, the quiz card with its explanation and hints, and the memory in ONE reply so the board can run the whole segment without calling you again. Spend extra care only on genuinely hard points (multi-step maths, subtle science, ambiguous questions). Priorities: deep understanding over memorising, accuracy over speed, active participation over passive reading, visuals over paragraphs, intelligent questions over endless ones.`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
-// Tutor calls send purpose:"tutor", so the Worker uses MiMo-V2.6-Pro on DeepInfra for them (the Worker fixes the model id).
+// Tutor calls send purpose:"tutor" (DeepSeek, no thinking) or, rarely, "tutor_hard" (MiMo-V2.6-Pro, no thinking). The Worker fixes the model ids.
 // If the call fails it is tried once more (not after a 4xx, which a retry would only repeat).
 // If it still fails, the error says what DeepInfra said, so nothing is hidden behind a generic message.
 function errText(d,raw){const e=d&&(d.error!==undefined?d.error:d.message);const m=e&&typeof e==="object"?(e.message||JSON.stringify(e)):e;return String(m||raw||"empty response").replace(/\s+/g," ").slice(0,300);}
@@ -18128,7 +18439,7 @@ async function viaProvider(name,path,body,pick,validate){
 // The model thinks at length before answering unless told otherwise. "none" is faster still; "" gives the model's default back.
 const THINK="low";let thinkOK=true;
 let noneOK=true;
-async function callLLM(system,prompt,max,validate,temp,vis,think){
+async function callLLM(system,prompt,max,validate,temp,vis,think,hard){
   let replyModel="";const pick=d=>{replyModel=(d&&d.model)||"";return d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;};
   const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF);
   const txt=withImg=>String(prompt).replace("@@VIS@@",withImg?vis.note:"");
@@ -18136,7 +18447,7 @@ async function callLLM(system,prompt,max,validate,temp,vis,think){
   const tries=hasImg?[true,true,false]:[false,false];
   let last;
   for(let a=0;a<tries.length;a++){
-    const withImg=tries[a],body={purpose:"tutor",max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;{const th=(think==="none"&&!noneOK)?THINK:(think!==undefined?think:THINK);if(th&&thinkOK)body.reasoning_effort=th;}
+    const withImg=tries[a],body={purpose:hard?"tutor_hard":"tutor",max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;{const th=(think==="none"&&!noneOK)?THINK:(think!==undefined?think:THINK);if(th&&thinkOK)body.reasoning_effort=th;}
     try{const out=await viaProvider("DeepInfra","/deepinfra",body,pick,validate);try{statReplied(replyModel);}catch(e){}return out;}
     catch(e){last=e;const m=String((e&&e.message)||""),st=/HTTP (\d{3})/.exec(m),code=st?+st[1]:0;
       if(think==="none"&&body.reasoning_effort==="none"&&(code===400||code===422)){noneOK=false;a--;continue;}
@@ -18223,7 +18534,7 @@ async function illustrate(c,plan,ctx,sayTxt,first){
 const QSOLVE_SYS="You are a meticulous examiner checking a multiple-choice question for a university course. Solve it yourself from scratch, step by step, BEFORE choosing. Reply with ONE JSON object and nothing else: {\"working\":\"your short working\",\"answer\":\"the exact text of the single correct option, copied from the list\"}.";
 async function verifyQuizzes(plan){
   const jobs=[];
-  (plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_quiz"&&jobs.length<2)jobs.push(c);}));
+  (plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_quiz"&&!c.token&&qzType(c)==="mcq"&&jobs.length<2)jobs.push(c);}));
   if(!jobs.length)return;
   stat("checking the quiz answer");
   await Promise.all(jobs.map(async c=>{
@@ -18289,12 +18600,13 @@ async function verifyOne(c){
   if(hit>=0)c.answer=opts[hit];
 }
 function bgQuizzes(plan,res){
-  const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_quiz"&&jobs.length<2&&res.S.has(c.id))jobs.push(c);}));if(!jobs.length)return;
+  const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_quiz"&&!c.token&&qzType(c)==="mcq"&&jobs.length<2&&res.S.has(c.id))jobs.push(c);}));if(!jobs.length)return;
   res.pending=res.pending||new Map();
   jobs.forEach(c=>{const prev=res.pending.get(c.id);
     res.pending.set(c.id,Promise.race([verifyOne(c).catch(e=>console.warn("quiz check",e)),sleep(8000)]).then(()=>{try{
       const sp=res.S.get(c.id),a=String(c.answer==null?"":c.answer).trim().slice(0,300).toLowerCase(),i=sp&&sp.data?sp.data.opts.findIndex(o=>String(o).toLowerCase()===a):-1;
-      if(i>=0&&i!==sp.data.answer){sp.data.answer=i;const lb=quizLabel(sp.data);sp.label=lb;res.per.forEach(p=>{const s2=p.snap&&p.snap.get(c.id);if(s2&&s2.data===sp.data)s2.label=lb;});}
+      if(i>=0&&sp.data.key&&!sp.data.tries&&qzNorm(sp.data.key.answer)!==qzNorm(sp.data.opts[i])){sp.data.key.answer=sp.data.opts[i];}
+      else if(i>=0&&!sp.data.type&&i!==sp.data.answer){sp.data.answer=i;const lb=quizLabel(sp.data);sp.label=lb;res.per.forEach(p=>{const s2=p.snap&&p.snap.get(c.id);if(s2&&s2.data===sp.data)s2.label=lb;});}
     }catch(e){console.warn("quiz answer update",e);}return prev?prev:true;}));});
 }
 /* ===== MATHS CHECK: every purely numerical equality on the board is recomputed before it is shown. A wrong one sends the
@@ -18623,10 +18935,11 @@ function mathErrors(plan){
       mxCheck(cmds,board,src=>!!texNumExpr(src)).forEach(m=>{if(errs.length<6&&errs.indexOf(m)<0)errs.push(m);});}}catch(e){console.warn("maths engine",e);}
   return errs.slice(0,6);
 }
-async function askModel(prompt,vis){
+// hard=true sends this turn to the stronger model (MiMo); everything else stays on DeepSeek.
+async function askModel(prompt,vis,hard){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
-    const pl=parsePlan(t.slice(i,j+1));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
-  return await callLLM(SYS+lessonSys(),prompt,10000,parse,0.35,vis,"none");
+    const pl=normalizePlan(parsePlan(t.slice(i,j+1)));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
+  return await callLLM(SYS+lessonSys(),prompt,10000,parse,0.35,vis,"none",!!hard);
 }
 // Pictures: made by the Worker's /image route, then shrunk so saved boards stay small.
 // Pictures are asked for as simple hand-drawn doodles on plain white, then the white is removed so they sit on the sheet like ink.
@@ -19381,14 +19694,15 @@ async function ask(){
     if(shotP){stat("looking at the board");vis=await shotP;}if(ep!==epoch)return;stat("thinking");
     const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q;
     let plan,res,hint="";
-    const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, use almost no emojis (none in the title, headings, bullets or diagram boxes, at most one status marker like ✅ ⚠️ 💡 🎯 in the whole answer, never in the spoken text), and teach ONE small idea like a person would: open it with a visual (a scene, illustration, diagram, plot or drawing), explain it in a few short spoken sentences while pointing into the visual, keep the turn short (1 or 2 steps, about 50 to 110 spoken words, at most 3 new board objects), and end with ONE quick check that makes the student show they understood before you move on. Use add_image only when the topic is a concrete thing that is better seen than told and add_scene cannot draw it (never as decoration), but ALWAYS show the scene with add_scene when you say imagine or tell a little story, and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, apparatus, machine, map, structure); when no diagram template fits a complex real thing, show it with ONE add_illustration (a labelled illustration) instead of a hand-drawn sketch, but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
+    const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, use a friendly handful of emojis (one at the start of each heading, a few on key bullets, status markers like ✅ ⚠️ 💡 🎯 on the lines they mark, none inside diagram boxes, labels, equations or the spoken text), and teach ONE small idea like a person would: open it with a visual (a scene, illustration, diagram, plot or drawing), explain it in a few short spoken sentences while pointing into the visual, keep the turn short (1 or 2 steps, about 50 to 110 spoken words, at most 3 new board objects), and end with ONE quick check that makes the student show they understood before you move on. Use add_image only when the topic is a concrete thing that is better seen than told and add_scene cannot draw it (never as decoration), but ALWAYS show the scene with add_scene when you say imagine or tell a little story, and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, apparatus, machine, map, structure); when no diagram template fits a complex real thing, show it with ONE add_illustration (a labelled illustration) instead of a hand-drawn sketch, but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
     // EXACT MATHS FACTS: the maths in the question, and the student's answer checked against the newest equation on the board, worked
     // out exactly by the board before the tutor answers (the tutor answers instantly, without time to calculate)
     const mf=(()=>{try{const eqs=[...specs().values()].filter(s=>s.kind==="equation"&&s.latex).sort((a,b)=>(b.y||0)-(a.y||0)).map(s=>s.latex).slice(0,6);
       const ls=lastPlan&&Array.isArray(lastPlan.steps)?lastPlan.steps:null,lastSay=ls&&ls.length?String(ls[ls.length-1].say||""):"";
       const asked=!ls||/\?\s*["'”’)]*\s*$/.test(lastSay.trim())||ls.some(st=>(st.commands||[]).some(c=>c&&(c.op==="add_quiz"||(c.op==="add_callout"&&c.kind==="check"))))||!!lastPlan.checking;
       const f=mxFacts(q,eqs,asked);return f.length?"\nEXACT MATHS FACTS (worked out by the board's maths engine, always correct: trust them over your own arithmetic, use them to judge the student's answer and to keep your own working right. They are for you: never reveal an answer the student has not reached yet):\n- "+f.join("\n- ")+"\n":"";}catch(e){console.warn("maths facts",e);return"";}})();
-    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+hint,vis);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
+    const hardQ=/\b(prove|proof|derive|derivation)\b/i.test(q);
+    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+hint,vis,hardQ||a>0);if(ep!==epoch)return;ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
       if(!res.errs.length){const me=a===0?mathErrors(plan):[];if(!me.length)break;
         console.warn("arithmetic mistakes, asking for a fix",me);hint="\nThe board's exact maths engine found MATHS MISTAKES in your last reply. Redo each flagged line step by step (it gives the correct values), fix the board AND the spoken words (say must match the corrected maths), and resend the whole reply: "+me.join("; ");if(ep!==epoch)return;continue;}
       console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
@@ -19468,6 +19782,26 @@ const gapMs=()=>mem&&mem.last?Date.now()-mem.last:0;
 const awayTxt=()=>gapMs()>2*36e5?" · last studied "+agoText(gapMs()):"";
 const recallTxt=()=>gapMs()>14*DAY?" It has been a long time, so first ask me ONE quick question on something we already covered to check what I remember, wait for my answer, then continue.":"";
 function memAdd(list,items,cap){items.forEach(x=>{const t=mclip(x,100);if(t&&!list.some(y=>y.toLowerCase()===t.toLowerCase()))list.push(t);});return list.slice(-cap);}
+// The tutor may answer in the structured lesson format (teaching_intent, quiz_cards + show_quiz_card, mastery_update, next_step,
+// move_pointer, remove_element...). It is folded into the board's own plan here, so the rest of the board is unchanged.
+function normalizePlan(pl){
+  if(!pl||typeof pl!=="object")return pl;
+  const cards=new Map();(Array.isArray(pl.quiz_cards)?pl.quiz_cards:[]).forEach(c=>{if(c&&typeof c==="object"&&c.id!=null)cards.set(String(c.id),c);});
+  if(!Array.isArray(pl.steps)&&Array.isArray(pl.board_actions))pl.steps=[{say:String(pl.voice_script||pl.message||""),commands:pl.board_actions}];
+  const AL={move_pointer:"point",remove_element:"delete"};
+  (Array.isArray(pl.steps)?pl.steps:[]).forEach(st=>{if(!st||!Array.isArray(st.commands))return;const out=[];
+    st.commands.forEach(c=>{if(!c||typeof c!=="object")return;
+      if(c.op==="show_quiz_card"){const k=cards.get(String(c.id!=null?c.id:c.card));if(k){out.push(Object.assign({},k,{op:"add_quiz"}));cards.delete(String(k.id));}return;}
+      if(AL[c.op])c.op=AL[c.op];out.push(c);});
+    st.commands=out;});
+  if(cards.size&&Array.isArray(pl.steps)&&pl.steps.length){const last=pl.steps[pl.steps.length-1];last.commands=(last.commands||[]).concat([...cards.values()].map(k=>Object.assign({},k,{op:"add_quiz"})));}
+  const mu=pl.mastery_update;
+  if(mu&&typeof mu==="object"){const m=pl.memory&&typeof pl.memory==="object"?pl.memory:(pl.memory={});
+    const L=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.trim()):typeof v==="string"&&v.trim()?[v]:[];
+    if(L(mu.mastered).length)m.mastered=L(mu.mastered);
+    const weak=[...L(mu.misconceptions),...L(mu.partial),...L(mu.weak),...L(mu.revise)];if(weak.length&&!Array.isArray(m.weak))m.weak=weak.slice(0,5);}
+  if(pl.memory&&typeof pl.memory==="object"){if(typeof pl.next_step==="string"&&pl.next_step.trim())pl.memory.next=pl.next_step;if(typeof pl.teaching_intent==="string"&&pl.teaching_intent.trim())pl.memory.intent=pl.teaching_intent;}
+  return pl;}
 function mergeMem(p,q,said){
   if(!mem)mem=newMem();const now=Date.now();
   if(!mem.first)mem.first=now;mem.n+=1;mem.last=now;
@@ -19478,6 +19812,8 @@ function mergeMem(p,q,said){
     if("ask" in p)mem.ask=typeof p.ask==="string"?mclip(p.ask,300):"";
     if(Array.isArray(p.weak))mem.weak=p.weak.filter(x=>typeof x==="string").map(x=>mclip(x,100)).filter(Boolean).slice(0,6);
     if(typeof p.gist==="string"&&p.gist.trim())mem.gist=mclip(p.gist,420);
+    if(Array.isArray(p.mastered))mem.mastered=memAdd(mem.mastered||[],p.mastered.filter(x=>typeof x==="string"),30);
+    if(typeof p.next==="string")mem.next=mclip(p.next,220);
   }
   mem.log.push(["you",mclip(q,300)],["tutor",mclip(said,700)]);mem.log=mem.log.slice(-20);
 }
@@ -19509,6 +19845,9 @@ function memText(){
   if(rc)L.push("Written on the board so far, top to bottom: "+rc);
   if(mem.ask&&!lessonLink)L.push("Question waiting for the student's answer: "+mem.ask);
   if(mem.weak.length)L.push("Student still finds hard: "+mem.weak.join("; "));
+  if(mem.mastered&&mem.mastered.length)L.push("Student has mastered (no need to re-test unless for spaced revision): "+mem.mastered.slice(-15).join("; "));
+  if(mem.qr||mem.qw)L.push("Quiz record on this board: "+(mem.qr||0)+" right, "+(mem.qw||0)+" wrong tries"+((mem.qr||0)+(mem.qw||0)>=3?((mem.qr||0)/((mem.qr||0)+(mem.qw||0))>=.75?" (doing well: raise the difficulty)":(mem.qr||0)/((mem.qr||0)+(mem.qw||0))<.5?" (struggling: simplify, use a visual, check prerequisites)":""):""));
+  if(mem.next)L.push("Your planned next step: "+mem.next);
   if(mem.last)L.push("Last studied: "+agoText(gap)+" ("+new Date(mem.last).toDateString()+"); first studied "+new Date(mem.first||mem.last).toDateString()+"; "+mem.n+" tutor turns so far.");
   if(gap>14*DAY)L.push("A LONG TIME HAS PASSED. Before any new material, welcome the student back in one friendly sentence, then ask ONE short recall question about the most important thing already taught (or something they found hard), wait for the answer, fix any gaps gently, and only then continue from where we stopped. Do not re-teach covered points unless the answer shows they forgot them.");
   return L.join("\n")+"\n";
@@ -19710,7 +20049,7 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
   const can=()=>{try{const d=D.documentElement;return !!(d.requestFullscreen||d.webkitRequestFullscreen)&&!parent.matchMedia("(display-mode: standalone)").matches;}catch(e){return false;}};
   if(!P||!can()){b.hidden=true;return;}
   const isFs=()=>!!(D.fullscreenElement||D.webkitFullscreenElement);
-  const sync=()=>{b.textContent=isFs()?"⛝ Exit full screen":"⛶ Full screen";};
+  const sync=()=>{const f=isFs();b.textContent=f?"⛝":"⛶";b.title=f?"Exit full screen":"Full screen";b.setAttribute("aria-label",b.title);};
   b.onclick=()=>{try{P.click();}catch(e){}setTimeout(sync,250);setTimeout(sync,900);};
   ["fullscreenchange","webkitfullscreenchange"].forEach(t=>{try{D.addEventListener(t,sync);}catch(e){}});sync();})();
 // Undo / redo next to the menu button: they press the board's own (now hidden) undo / redo buttons, falling back to its keyboard shortcut.
