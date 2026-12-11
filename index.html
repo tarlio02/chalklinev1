@@ -8343,7 +8343,7 @@ body{background:#FFFFFF !important}
   function shBoardInfo(id){
     try{
       const r = JSON.parse(localStorage.getItem('chalkline:scene:' + shSub() + ':' + id)), seen = new Set(), heads = [];
-      (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !seen.has(c.id)){ seen.add(c.id); if(c.kind === 'heading' && c.id !== 'welcome' && c.text) heads.push(c); } });
+      (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); if(c.kind === 'heading' && c.id !== 'welcome' && c.text) heads.push(c); } });
       return { heads:heads, link:r.lesson || null, title:(heads.find(x => x.lvl === 'title') || heads[0] || {}).text || '' };
     }catch(e){ return null; }
   }
@@ -8783,7 +8783,7 @@ body{background:#FFFFFF !important}
     try{
       const r = JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':' + best.id));
       const seen = new Set(), heads = [];
-      (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !seen.has(c.id)){ seen.add(c.id); if(c.kind === 'heading' && c.id !== 'welcome' && c.text) heads.push(c); } });
+      (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); if(c.kind === 'heading' && c.id !== 'welcome' && c.text) heads.push(c); } });
       const turns = r.turns || [];
       if(!heads.length && !turns.length) return null;      // an empty board isn't something to continue
       best.title = (heads.find(x => x.lvl === 'title') || heads[0] || {}).text || (turns[0] && turns[0].q) || best.fallback || 'Whiteboard lesson';
@@ -11785,7 +11785,10 @@ const R={
 const PRESET={"supply-demand":{title:"Supply and demand",xLabel:"Quantity",yLabel:"Price",curves:[{name:"Demand",p:[[.1,.9],[.9,.1]]},{name:"Supply",p:[[.1,.1],[.9,.9]]}]}};
 
 /* ============ 3. EXECUTOR: validate commands, then draw by id ============ */
-const live=()=>api.getSceneElements(), chalk=e=>e.customData&&e.customData.chalk, kill=e=>Object.assign({},e,{isDeleted:true});
+// Only the first element of an object carries its full description; the others carry a small reference {id,kind,ref:1}.
+// (The board's undo history deep-copies every element, so a big drawing with its description on every element grew by the square of its size.)
+const SPECR=new Map();
+const live=()=>api.getSceneElements(), chalk=e=>{const c=e&&e.customData&&e.customData.chalk;if(c&&c.ref){const f=SPECR.get(c.id);return f||c;}return c;}, kill=e=>Object.assign({},e,{isDeleted:true});
 /* ============ 2b. ONE ENDLESS SHEET: bounded camera + top-to-bottom layout ============ */
 // One continuous sheet, edge to edge (1600 units wide) that grows downward as the tutor writes.
 // The camera can never leave the sheet sideways, above its top, or below the written area plus some blank room.
@@ -11863,10 +11866,14 @@ function reflow(els){
 }
 // Saved boards keep each object's data ONCE (on its first element); the rest carry {id,ref:1}. A detailed drawing has hundreds of
 // strokes, and a full copy on every one of them made boards many megabytes. Loading puts the shared data back on every element.
-function packEls(els){const seen=new Set();return els.map(e=>{const c=e&&e.customData&&e.customData.chalk;if(!c||!c.id||c.ref)return e;if(!seen.has(c.id)){seen.add(c.id);return e;}
-  return Object.assign({},e,{customData:Object.assign({},e.customData,{chalk:{id:c.id,ref:1}})});});}
+function packEls(els){const seen=new Set(),has=new Set();els.forEach(e=>{const c=e&&e.customData&&e.customData.chalk;if(c&&c.id&&!c.ref)has.add(c.id);});
+  return els.map(e=>{const c=e&&e.customData&&e.customData.chalk;if(!c||!c.id)return e;
+    if(c.ref){if(has.has(c.id)||!SPECR.has(c.id))return e;has.add(c.id);seen.add(c.id);return Object.assign({},e,{customData:Object.assign({},e.customData,{chalk:SPECR.get(c.id)})});}   // a saved board always keeps one full description per object
+    if(!seen.has(c.id)){seen.add(c.id);return e;}
+    return Object.assign({},e,{customData:Object.assign({},e.customData,{chalk:{id:c.id,kind:c.kind,ref:1}})});});}
 function unpackEls(els){const full=new Map();(els||[]).forEach(e=>{const c=e&&e.customData&&e.customData.chalk;if(c&&c.id&&!c.ref&&!full.has(c.id))full.set(c.id,c);});
-  return(els||[]).map(e=>{const c=e&&e.customData&&e.customData.chalk;if(c&&c.ref){const f=full.get(c.id);if(f)return Object.assign({},e,{customData:Object.assign({},e.customData,{chalk:f})});
+  full.forEach((c,id)=>SPECR.set(id,c));   // references stay small; the full description is looked up by id
+  return(els||[]).map(e=>{const c=e&&e.customData&&e.customData.chalk;if(c&&c.ref){const f=full.get(c.id);if(f)return c.kind?e:Object.assign({},e,{customData:Object.assign({},e.customData,{chalk:{id:c.id,kind:f.kind,ref:1}})});
     const cd=Object.assign({},e.customData);delete cd.chalk;return Object.assign({},e,{customData:cd});}return e;});}
 function normalizeBoard(els){
   els=unpackEls(els||[]).filter(e=>e&&!isPage(e));
@@ -12445,7 +12452,7 @@ function layEq(s){
 function layRule(){return mk(CW,0,4,[{k:"l",pts:[[0,2],[CW,2]],c:"#cbd5e1",w:1.5}]);}
 /* ============ 2d. PICTURES: free-form drawings, function plots, tables, number lines and flow charts ============ */
 const nz=(v,d,lo,hi)=>{v=+v;return isFinite(v)?Math.min(hi,Math.max(lo,v)):d;};
-const inkOf=(n,d)=>{if(typeof n!=="string")return d||INK;const k=n.trim().toLowerCase();return INKS[k]||(/^#[0-9a-f]{6}$/.test(k)?k:(d||INK));};
+const inkOf=(n,d)=>{if(typeof n!=="string")return d||INK;const k=n.trim().toLowerCase();if(k==="transparent")return k;return INKS[k]||(/^#[0-9a-f]{6}$/.test(k)?k:(d||INK));};
 const FILLS={red:"#fecaca",blue:"#bfdbfe",green:"#bbf7d0",orange:"#fed7aa",purple:"#e9d5ff",yellow:"#fde68a",teal:"#99f6e4",gray:"#e2e8f0",pink:"#fbcfe8",brown:"#e7d3b9",white:"#ffffff",black:"#cbd5e1"};
 const fillOf=n=>{if(typeof n!=="string"||!n.trim())return null;const k=n.trim().toLowerCase();return/^#[0-9a-f]{6}$/.test(k)?k:(FILLS[k]||null);};
 // a label (plain words or $maths$) as a layout box; putLbl centres it on (x,y)
@@ -12497,7 +12504,8 @@ function dPrim(it,W,H){
       putLbl(lblBox(s,fs,c),X,Y,String(it.anchor||"center").toLowerCase()).forEach(i=>{i.lb=1;if(it.bold&&i.k==="t")i.b=1;out.push(i);});break;}
     default:smartPrim(t,it,W,H,{c,sw,dash,fs,lab,P,PS,X,Y,out});
   }
-  if(it.sketch||it.quick||it.pop)out.forEach(i=>{if(!i.lb){if(it.sketch)i.sk=1;if(it.quick)i.q=1;if(it.pop)i.pp=1;}});   // pencil sketch strokes / colour fills that appear at once
+  if(it.sketch||it.quick||it.pop)out.forEach(i=>{if(!i.lb){if(it.sketch)i.sk=1;if(it.quick)i.q=1;if(it.pop)i.pp=1;}});
+  if(it.opacity!=null&&isFinite(+it.opacity)&&+it.opacity<100)out.forEach(i=>{i.op=Math.max(5,Math.min(100,Math.round(+it.opacity)));});   // see-through layers: soft shading, glazes, highlights   // pencil sketch strokes / colour fills that appear at once
   return out;
 }
 /* ---- SMART ITEMS: the program computes the exact geometry (trigonometry, symbols, spacing), so the model only says WHAT and WHERE ---- */
@@ -14231,9 +14239,17 @@ scDef("speech bubble,thought bubble", "objects", 40, o => { const g = scG(); g.b
    and where to put props in the distance. W x H is the scene canvas. ---- */
 const SC_SET = {};
 const scSet = (names, fn) => names.split(",").forEach(n => { SC_SET[n.trim()] = fn; });
-function scPut(g, k, x, yBase, h, o, flip){ k = SCA[k] ? k : SCN[k]; const a = SCA[k]; if(!a) return; const d = a.fn(o || {}, scRng(scHash(k + x))), s = h / d.h; g.add(scXf(d.items, x - d.w * s / 2, yBase - d.h * s, s, flip ? d.w : null)); }
-function scSky(g, W, top, bot, night){ g.rect(-2, -2, W + 4, bot + 2, night ? "#1e1b4b" : "#cfeafd", { ink:night ? "#1e1b4b" : "#cfeafd", w:1 }); if(night){ for(let i = 0; i < 26; i++){ const x = (i * 97) % W, y = 14 + (i * 53) % Math.max(20, bot - 40); g.star(x, y, 4, 1.6, 4, "#fde68a", { ink:"#fde68a", w:1 }); } } }
-function scGround(g, W, H, y, col){ g.rect(-2, y, W + 4, H - y + 2, col, { ink:col, w:1 }); g.line([[-2, y], [W + 2, y]], scDark(col, .15), 2, { detail:false }); }
+function scPut(g, k, x, yBase, h, o, flip){ k = SCA[k] ? k : SCN[k]; const a = SCA[k]; if(!a) return; const d = scDraw(k, o || {}, scRng(scHash(k + x))), s = h / d.h; g.add(scXf(d.items, x - d.w * s / 2, yBase - d.h * s, s, flip ? d.w : null)); }
+function scSky(g, W, top, bot, night){
+  if(SC_DET){ const d = sdG(); d.grad(-2, -2, W + 4, bot + 4, night ? "#0d0b2e" : "#7fb6e8", night ? "#2c2a6b" : "#e6f2fb", 28); g.add(d.it); }   // a real sky: deep at the top, pale at the horizon
+  else g.rect(-2, -2, W + 4, bot + 2, night ? "#1e1b4b" : "#cfeafd", { ink:night ? "#1e1b4b" : "#cfeafd", w:1 }); if(night){ for(let i = 0; i < 26; i++){ const x = (i * 97) % W, y = 14 + (i * 53) % Math.max(20, bot - 40); g.star(x, y, 4, 1.6, 4, "#fde68a", { ink:"#fde68a", w:1 }); } } }
+function scGround(g, W, H, y, col){
+  if(SC_DET){ const d = sdG(), far = scMix(col, "#cfe3d8", .3), near = sdShade(col, .12); d.grad(-2, y, W + 4, H - y + 2, far, near, 18);
+    const r = scRng(scHash(col + W)), grassy = /^#[0-9a-f]{2}[a-f][0-9a-f]/.test(col) && parseInt(col.slice(3, 5), 16) > parseInt(col.slice(1, 3), 16);
+    for(let i = 0; i < Math.round(W / 9); i++){ const x = r() * W, yy = y + 4 + Math.pow(r(), .7) * (H - y - 6), l = 3 + (yy - y) / (H - y + 1) * 6;
+      if(grassy) d.stroke([[x, yy], [x + (r() - .5) * 3, yy - l]], i % 2 ? sdShade(col, .3) : sdLight(col, .3), 1, { op:45 }); else d.fill(sdEllP(x, yy, 1.4 + l * .2, .8 + l * .1, 6), i % 2 ? sdShade(col, .2) : sdLight(col, .25), { op:35 }); }
+    d.stroke([[-2, y], [W + 2, y]], sdShade(col, .2), 1.2, { op:60 }); g.add(d.it); return; }
+  g.rect(-2, y, W + 4, H - y + 2, col, { ink:col, w:1 }); g.line([[-2, y], [W + 2, y]], scDark(col, .15), 2, { detail:false }); }
 scSet("blank,none,plain,white", (W, H) => ({ items:[], ground:H - 70, sky:[20, H * .35], plain:1 }));
 scSet("park,outside,outdoors,field,grass,meadow", (W, H, o) => { const g = scG(), hz = H * .55; scSky(g, W, 0, hz, o.night); scGround(g, W, H, hz, o.night ? "#166534" : "#86efac");
   if(!o.night && !/rain|storm|cloud|snow/.test(o.weather || "")) scPut(g, "sun", W - 80, 120, 80, { face:false }); else scPut(g, "moon", W - 80, 100, 60); scPut(g, "cloud", 160, 90, 40); scPut(g, "cloud", W * .55, 70, 34);
@@ -14484,11 +14500,25 @@ function scArr(n, iw, ih, mode, o){
   return { P, w, h, rings };
 }
 const SC_LAST = { names:[], unknown:[] };
+// the two collections: "detailed" (the default: real proportions, shading, texture) and "cartoon" (simple shapes, for the youngest)
+let SC_DET = true;
+const scDetailed = sp => !/^(cartoon|simple|flat|kids?|child(ish)?)$/i.test(String(sp.style || "detailed").trim());
+function scDraw(key, opts, rng){
+  if(SC_DET && SDA[key]) return SDA[key].fn(opts || {}, rng || scRng(5));
+  const d = SCA[key].fn(opts || {}, rng || scRng(5)); return SC_DET ? Object.assign({}, d, { items:sdFinish(d.items, d.w, d.h) }) : d;
+}
+const scMan = (o, rng) => (SC_DET ? sdPerson : scPerson)(o, rng);
 function scCompose(sp, W, H, pfx){
+  const prevDet = SC_DET; SC_DET = scDetailed(sp);
+  try{ return scCompose0(sp, W, H, pfx); } finally { SC_DET = prevDet; }
+}
+function scCompose0(sp, W, H, pfx){
   pfx = pfx || ""; const out = [], names = [], unknown = [], NM = s => (pfx + String(s)).toLowerCase().slice(0, 30);
   const night = /night|evening|dark/.test(String(sp.time || "")) || !!sp.night, setK = scSetKey(sp.setting), S = SC_SET[setK](W, H, { night, board:sp.board || "", weather:String(sp.weather || "").toLowerCase() });
   const skyT = S.sky ? S.sky[0] : 20; let ground = S.ground; const cap = sp.caption ? String(sp.caption).slice(0, 90) : "";
   S.items.forEach(z => { z.quick = 1; z.name = NM("setting"); out.push(z); });
+  if(SC_DET && S.indoor && S.hz){ for(let i = 0; i < 4; i++) out.push({ t:"rect", x:-2, y:-2, w:W + 4, h:S.hz * (.12 + i * .1), fill:"#2b1838", color:"transparent", width:1, square:1, opacity:5, quick:1, name:NM("setting") });   // light falls off toward the ceiling (overlapping veils, so no stripes)
+    out.push({ t:"rect", x:-2, y:S.hz - 10, w:W + 4, h:12, fill:"#2b1838", color:"transparent", width:1, square:1, opacity:10, quick:1, name:NM("setting") }); }
   if(sp.weather && SC_WEATHER[String(sp.weather).toLowerCase()] && !S.indoor){ const g = scG(); SC_WEATHER[String(sp.weather).toLowerCase()](g, W, S.sky || [20, 300]); g.it.forEach(z => { z.quick = 1; z.name = NM("weather"); out.push(z); }); }
   const groundLine = () => out.push({ t:"line", pts:[[40, ground + 2], [W - 40, ground + 2]], color:"#cbd5e1", width:2, quick:1, name:NM("ground") });
   // ---- presets
@@ -14513,14 +14543,14 @@ function scCompose(sp, W, H, pfx){
   if(setK === "blank" && ents.some(e => e.eachE)) ground -= 70;
   const PL = [], groups = [], heads = []; let seed = 11;
   const surfOf = w => { const l = scLook(w); return l && l.key ? l.key : null; };
-  const mkAsset = (key, opts, e, i) => { const d = SCA[key].fn(Object.assign({}, opts), scRng(scHash(key + "|" + i + "|" + (seed++)))); return d; };
+  const mkAsset = (key, opts, e, i) => { const d = scDraw(key, Object.assign({}, opts), scRng(scHash(key + "|" + i + "|" + (seed++)))); return d; };
   const findPl = w => { const l = scLook(w); if(l && l.person){ const nw = scWords(w); return PL.find(p => p.type === "person" && (scWords(p.nm) === nw || p.e.look.noun === l.noun)) || null; } const k = l && l.key; return k ? PL.find(p => p.key === k) : null; };
   const ensure = w => { let p = findPl(w); if(p) return p; const k = surfOf(w); if(!k || !SCA[k]) return null; const e = scParseEnt(w); e.n = 1; e.host = 1; addEnt(e); return PL.find(p => p.key === k); };
   function addEnt(e){
     const L = e.look;
     if(!L){ unknown.push(e.words || "?"); for(let i = 0; i < Math.min(e.n, 6); i++){ const d = scCard(e.words); PL.push({ type:"card", d, uh:64, uw:d.w, e, i, layer:"main", nm:(e.words || "thing") + (e.n > 1 ? " " + (i + 1) : "") }); } return; }
     if(L.person){ for(let i = 0; i < e.n; i++){ const o = scPersonOpts(L, e, i); if(e.holdE && !o.pose) o.pose = /balloon|kite|flag/.test(e.holdE.words) ? "wave" : "hold"; if(e.at && !o.pose) o.pose = "sit";
-        const d = scPerson(o, scRng(scHash(JSON.stringify(o) + i))), nm = e.names && e.names[i] ? e.names[i] : (e.n > 1 || e.ordinal ? (scSingulars(L.noun.split(" ").pop()).slice(-1)[0]) + " " + (i + 1) : L.noun);
+        const d = scMan(o, scRng(scHash(JSON.stringify(o) + i))), nm = e.names && e.names[i] ? e.names[i] : (e.n > 1 || e.ordinal ? (scSingulars(L.noun.split(" ").pop()).slice(-1)[0]) + " " + (i + 1) : L.noun);
         PL.push({ type:"person", d, o, uh:d.h * (o.age === "baby" ? 1 : 1) * (e.scale || 1), uw:d.w * (e.scale || 1), e, i, layer:"main", nm, show:!!(e.names && e.names[i]) }); } return; }
     const keys = L.group ? L.group : [L.key], small = k => scSz(k) < 36 && !SCA[k].surface;
     if(L.group && !e.nGiven) e.n = keys.length;
@@ -14534,7 +14564,7 @@ function scCompose(sp, W, H, pfx){
   groups.forEach(g => { const e = g.e; if(e.on) g.on = ensure(e.on); else if(e.in){ const p = ensure(e.in); if(p) g.inside = p; } });
   PL.slice().forEach(p => { const e = p.e; if(e.near && !p.nearP) p.nearP = ensure(e.near); if(e.under) p.underP = ensure(e.under); if(e.on && p.type !== "card"){ const t = ensure(e.on); if(t && t !== p) p.onP = t; } });
   // a plate, bowl or basket is drawn just big enough for what is on it or in it
-  groups.forEach(g => { const h = g.on || g.inside; if(h) g.natural = 1; if(!h || h.type !== "asset" || scSz(h.key) >= 40) return; const D = SCA[g.key].fn(Object.assign({}, g.e.opts), scRng(5)), ih = scSz(g.key), iw = D.w * ih / D.h;
+  groups.forEach(g => { const h = g.on || g.inside; if(h) g.natural = 1; if(!h || h.type !== "asset" || scSz(h.key) >= 40) return; const D = scDraw(g.key, Object.assign({}, g.e.opts), scRng(5)), ih = scSz(g.key), iw = D.w * ih / D.h;
     const A = scArr(g.n, iw, ih, g.e.arrange || (g.inside ? "pile" : g.n > 6 ? "grid" : "row"), Object.assign({ wide:1 }, g.e)), need = A.w * (g.inside ? 1.3 : 1.18); h.uh = Math.min(scSz(h.key) * 2.2, Math.max(h.uh, need * h.d.h / h.d.w)); h.uw = h.d.w * h.uh / h.d.h; });
   PL.forEach(t => { if(t.type !== "asset" || !SCA[t.key].surface) return; const kids = PL.filter(p => p.onP === t && p.type === "asset"), need = kids.reduce((a, p) => a + p.uw, 0) * 1.25;
     if(need > t.uw){ const f = Math.min(1.8, need / t.uw); t.uh *= f; t.uw *= f; } });
@@ -14555,7 +14585,7 @@ function scCompose(sp, W, H, pfx){
   if(!row.length && !loose.length && back.length){ back.forEach(p => { p.layer = "main"; row.push(p); }); back.length = 0; }
   // the small-item unit: things you count are drawn a little larger than life so they read clearly
   const unitSmall = g => g.natural ? scSz(g.key) * 1.05 : Math.max(scSz(g.key), 18) * 1.25;
-  const gdim = (g, k) => { const d = SCA[g.key].fn(Object.assign({}, g.e.opts), scRng(5)), ih = unitSmall(g) * k * (g.e.scale || 1), iw = d.w * ih / d.h; return { iw, ih, A:scArr(g.n, iw, ih, g.e.arrange || (g.n > 6 ? "grid" : "row"), Object.assign({ wide:1 }, g.e)) }; };
+  const gdim = (g, k) => { const d = scDraw(g.key, Object.assign({}, g.e.opts), scRng(5)), ih = unitSmall(g) * k * (g.e.scale || 1), iw = d.w * ih / d.h; return { iw, ih, A:scArr(g.n, iw, ih, g.e.arrange || (g.n > 6 ? "grid" : "row"), Object.assign({ wide:1 }, g.e)) }; };
   // slots: loose groups sit between people (in the middle of the row)
   const slots = row.map(p => ({ p })); if(loose.length){ const mid = Math.ceil(slots.length / 2); loose.forEach((g, j) => slots.splice(Math.min(slots.length, mid + j), 0, { g })); }
   const topRoom = (cap ? 46 : 12) + (PL.some(p => p.e.say) ? 64 : 0) + (persons.some(p => p.show && p.e.eachE) ? 26 : 0);
@@ -14603,7 +14633,7 @@ function scCompose(sp, W, H, pfx){
     const ox = !p.underP && onX.get(p); let h = p.uh * k * (ox ? ox.f : 1), yb = ground, cx = ox ? ox.cx : m > 1 ? t.x0 + t.w * (j + 1) / (m + 1) : t.cx;
     if(p.underP) h = Math.min(h, t.h * .7);
     else { const sy = t.y0 + t.s * ((tg.d.seat != null ? tg.d.seat : tg.d.top) || 0); if(m > 1 && !ox) h = Math.min(h, t.w / m * 1.6 * p.uh / p.uw);
-      if(p.type === "person" && (p.o.pose === "sit" || tg.d.seat != null)){ p.o.pose = "sit"; p.d = scPerson(p.o, scRng(scHash(JSON.stringify(p.o) + p.i))); const A = SC_AGE[p.o.age] || SC_AGE[(SC_ROLES[p.o.role] || {}).age] || SC_AGE.adult, hipS = A.hip + (A.H - A.hip) * .42; yb = sy + (A.H - hipS) / A.H * h; }
+      if(p.type === "person" && (p.o.pose === "sit" || tg.d.seat != null)){ p.o.pose = "sit"; p.d = scMan(p.o, scRng(scHash(JSON.stringify(p.o) + p.i))); const A = SC_AGE[p.o.age] || SC_AGE[(SC_ROLES[p.o.role] || {}).age] || SC_AGE.adult, hipS = A.hip + (A.H - A.hip) * .42; yb = sy + (A.H - hipS) / A.H * h; }
       else { yb = sy + 2; h = Math.min(h, t.h * 1.4); } }
     const r = drawD(p.d, cx, yb, h, false, p.nm); r.its.forEach(z => post.push(z)); placed.set(p, Object.assign(r, { cx, yb })); names.push(NM(p.nm)); });
   // groups of small things: on a surface, inside a container, or in their own place in the row
@@ -14630,7 +14660,7 @@ function scCompose(sp, W, H, pfx){
     g.it.forEach(z => { z.quick = 1; z.name = NM(hh.p.nm + " says"); post.push(z); }); post.push({ t:"text", x:cx, y:by + bh / 2, text:t, size:15, color:SC_INK, anchor:"center", name:NM(hh.p.nm + " says") }); });
   function drawGroup(g, D, cx, yb, nm, into){ const x0 = cx - D.A.w / 2, y0 = yb - D.A.h, ink = "#94a3b8";
     D.A.rings.forEach((rg, j) => into.push({ t:"rect", x:x0 + rg[0], y:y0 + rg[1], w:rg[2], h:rg[3], fill:"none", color:ink, width:2, square:0, quick:1, name:NM(nm + " group " + (j + 1)) }));
-    D.A.P.forEach((p, j) => { const kk = g.keys ? g.keys[j % g.keys.length] : g.key, d0 = SCA[kk].fn(Object.assign({}, g.e.opts), scRng(scHash(kk + j + nm))), sc = Math.min(D.ih / d0.h, D.iw * 1.15 / d0.w), its = scXf(d0.items, x0 + p[0] - d0.w * sc / 2, y0 + p[1] - d0.h * sc, sc, null); scFlags(its, NM(nm + "/" + (j + 1)), true); its.forEach(z => into.push(z)); });
+    D.A.P.forEach((p, j) => { const kk = g.keys ? g.keys[j % g.keys.length] : g.key, d0 = scDraw(kk, Object.assign({}, g.e.opts), scRng(scHash(kk + j + nm))), sc = Math.min(D.ih / d0.h, D.iw * 1.15 / d0.w), its = scXf(d0.items, x0 + p[0] - d0.w * sc / 2, y0 + p[1] - d0.h * sc, sc, null); scFlags(its, NM(nm + "/" + (j + 1)), true); its.forEach(z => into.push(z)); });
     if(D.A.rings.length && counts) D.A.rings.forEach((rg, j) => labels.push({ x:x0 + rg[0] + rg[2] / 2, y:Math.min(H - 12, y0 + rg[1] + rg[3] + 16), t:String(rg[4]), c:"#1d4ed8", nm:nm + " group " + (j + 1) })); }
   if(setK === "blank" && row.length) groundLine();
   draws.forEach(z => out.push(z)); post.forEach(z => out.push(z));
@@ -14647,7 +14677,7 @@ const scSingularPl = g => { const w = String(g.e.noun || g.e.words || g.key).spl
 function scPanels(sp, W){
   const P = sp.panels.slice(0, 4), n = P.length, cols = n === 3 ? 3 : n === 1 ? 1 : 2, rows = Math.ceil(n / cols), gw = 18, pw = Math.floor((W - gw * (cols - 1)) / cols), out = [], names = [], unknown = []; let ph = Math.round(Math.min(560, pw * (cols === 3 ? .95 : .78)));
   const top = z => z.pts ? Math.min(...z.pts.map(p => p[1])) : z.t === "circle" ? z.y - z.r : z.t === "ellipse" ? z.y - z.h / 2 : z.t === "text" ? z.y - (z.size || 14) * .7 : z.y;
-  const subs = P.map(q => Object.assign({ setting:sp.setting, weather:sp.weather, time:sp.time, counts:sp.counts }, typeof q === "string" ? { show:[q] } : q));
+  const subs = P.map(q => Object.assign({ setting:sp.setting, weather:sp.weather, time:sp.time, counts:sp.counts, style:sp.style }, typeof q === "string" ? { show:[q] } : q));
   const Rs = subs.map((sub, i) => scCompose(Object.assign({}, sub, { caption:sub.caption || "" }), pw, ph, i ? "p" + (i + 1) + " " : ""));
   if(subs.every(x => scSetKey(x.setting) === "blank")){ const gaps = Rs.map((R, i) => { const b = R.items.filter(z => !/caption$/.test(String(z.name || ""))); return Math.min(...b.map(top).filter(isFinite)) - (subs[i].title || subs[i].caption ? 64 : 24); }), g = Math.floor(Math.min(...gaps));
     if(g > 16){ Rs.forEach(R => { R.items = R.items.map(z => /caption$/.test(String(z.name || "")) ? z : scXf([z], 0, -g, 1, null)[0]); }); ph -= g; }
@@ -14672,8 +14702,626 @@ TPL.scene = o => {
       const bot = z => z.pts ? Math.max(...z.pts.map(p => p[1])) : z.t === "circle" ? z.y + z.r : z.t === "ellipse" ? z.y + z.h / 2 : z.t === "text" ? z.y + (z.size || 14) * .7 : z.t === "rect" ? z.y + z.h : z.y, by = Math.max(...R.items.map(bot).filter(isFinite));
       if(by + 24 < H) H = Math.max(200, Math.ceil(by + 24)); } }
   SC_LAST.names = R.names; SC_LAST.unknown = R.unknown;
-  return { w:W, h:H, items:R.items, scene:true };
+  return { w:W, h:H, items:o.shapes ? R.items : scToPictures(R.items, W, H), scene:true };
 };
+
+
+/* ===== DETAILED COLLECTION: the textbook-illustration look, drawn entirely by code.
+   Real proportions, light from the top left, soft shading built from see-through layers (shadow, half-tone, base, highlight),
+   thin outlines in a deep tone of each colour instead of black ink, and fine texture strokes (hair, fur, grain, folds). ===== */
+const sdShade = (c, t) => scMix(c, "#2b1838", t == null ? .3 : t);   // shadows lean cool and purple, like real paint
+const sdLight = (c, t) => scMix(c, "#fff8ec", t == null ? .45 : t);  // highlights lean warm
+const sdLine = c => scMix(c, "#1a0f22", .58);                          // the outline is a deep tone of the colour itself
+const sdCen = P => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; P.forEach(p => { if(p[0] < x0) x0 = p[0]; if(p[0] > x1) x1 = p[0]; if(p[1] < y0) y0 = p[1]; if(p[1] > y1) y1 = p[1]; });
+  return { cx:(x0 + x1) / 2, cy:(y0 + y1) / 2, w:x1 - x0, h:y1 - y0, x0, y0, x1, y1 }; };
+const sdEllP = (cx, cy, rx, ry, n, a0) => { const P = []; n = n || 28; a0 = a0 || 0; for(let i = 0; i < n; i++){ const a = a0 + i / n * Math.PI * 2; P.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); } return P; };
+const sdInset = (P, s, dx, dy, c) => { c = c || sdCen(P); return P.map(p => [c.cx + (p[0] - c.cx) * (1 - s) + dx, c.cy + (p[1] - c.cy) * (1 - s) + dy]); };
+function sdG(){
+  const it = [];
+  const close = P => { const Q = P.map(p => [p[0], p[1]]); const a = Q[0], b = Q[Q.length - 1]; if(a[0] !== b[0] || a[1] !== b[1]) Q.push([a[0], a[1]]); return Q; };
+  const g = {
+    it,
+    // a flat area of colour with no outline (o.op = opacity 5..100, o.poly = straight edges)
+    fill(P, col, o){ o = o || {}; const t = o.poly ? "poly" : "curve"; it.push({ t, pts:t === "curve" ? close(P) : P.map(p => [p[0], p[1]]), fill:col, color:o.edge || (o.op != null && o.op < 100 ? "transparent" : col), width:o.w || .6, opacity:o.op, part:o.part }); return g; },   // see-through layers get no edge, so their rims never show
+    // just the outline
+    outline(P, col, w, o){ o = o || {}; it.push({ t:o.poly ? "poly" : "curve", pts:o.poly ? P.map(p => [p[0], p[1]]) : close(P), fill:"none", color:col, width:w || 1.1, opacity:o.op, part:o.part }); return g; },
+    // an open stroke: hair strands, folds, fur, grain, creases
+    stroke(P, col, w, o){ o = o || {}; it.push({ t:P.length > 2 && !o.straight ? "curve" : "line", pts:P.map(p => [p[0], p[1]]), color:col, width:w || 1, opacity:o.op, part:o.part }); return g; },
+    // a shape with volume: shadow side bottom-right, light from the top left, then a thin deep-toned outline
+    vol(P, col, o){ o = o || {}; const c = sdCen(P), m = Math.max(c.w, c.h), L = o.light || [-1, -1], d = o.depth == null ? 1 : o.depth;
+      if(m < 5 || o.flat){ g.fill(P, col, o); if(o.line !== false) g.outline(P, o.lc || sdLine(col), o.lw || .9, o); return g; }
+      // light from the top left: each lighter layer shrinks and slides toward the light, so the shadow gathers on the far side (a soft gradient, not a ring)
+      const steps = m > 14 && o.soft !== false ? [[0, .27], [.05, .2], [.1, .13], [.15, .065], [.2, 0]] : [[0, .24], [.09, .11], [.17, 0]];
+      steps.forEach(st => { const sh = st[0] * d; g.fill(sh ? sdInset(P, sh, L[0] * sh * c.w * .42, L[1] * sh * c.h * .42, c) : P, st[1] ? sdShade(col, st[1] * d) : col, o); });
+      if(o.hl !== false){ const ho = o.hlOp || 16; [[.5, .3], [.64, .45], [.78, .6]].forEach(h => g.fill(sdInset(P, h[0] + (o.hlS ? o.hlS - .58 : 0), L[0] * c.w * (.12 + h[0] * .06), L[1] * c.h * (.14 + h[0] * .06), c), sdLight(col, h[1] * (o.hlT ? o.hlT / .5 : 1)), { op:ho, poly:o.poly })); }
+      if(o.line !== false) g.outline(P, o.lc || sdLine(col), o.lw || 1, o);
+      return g; },
+    ell(cx, cy, rx, ry, col, o){ return g.vol(sdEllP(cx, cy, rx, ry, (o && o.n) || 28), col, o); },
+    // a limb or tube that narrows from w0 to w1 along a path, shaded across its width
+    band(path, w0, w1, col, o){ o = o || {}; const n = path.length; if(n < 2) return g; const L = [], R = [];
+      for(let i = 0; i < n; i++){ const a = path[Math.max(0, i - 1)], b = path[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l, w = (w0 + (w1 - w0) * i / (n - 1)) / 2;
+        L.push([path[i][0] + nx * w, path[i][1] + ny * w]); R.push([path[i][0] - nx * w, path[i][1] - ny * w]); }
+      const cap = (c, from, to, r) => { const out = [], a0 = Math.atan2(from[1] - c[1], from[0] - c[0]); let a1 = Math.atan2(to[1] - c[1], to[0] - c[0]); if(a1 > a0) a1 -= 2 * Math.PI; for(let k = 1; k < 6; k++){ const a = a0 + (a1 - a0) * k / 6; out.push([c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r]); } return out; };
+      const P = L.concat(o.flatEnd ? [] : cap(path[n - 1], L[n - 1], R[n - 1], w1 / 2), R.slice().reverse(), o.flatStart ? [] : cap(path[0], R[0], L[0], w0 / 2));
+      if(o.flat){ g.fill(P, col, { poly:1, op:o.op }); if(o.line !== false) g.outline(P, sdLine(col), o.lw || .9, { poly:1 }); return g; }
+      // across the width: the side away from the light is in shadow
+      g.fill(P, sdShade(col, .27), { poly:1 });
+      const sh = (k, f) => { const LL = [], RR = []; for(let i = 0; i < n; i++){ const w = (w0 + (w1 - w0) * i / (n - 1)) / 2, a = path[Math.max(0, i - 1)], b = path[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+          let nx = -dy / l, ny = dx / l; if(nx * -1 + ny * -1 < 0){ nx = -nx; ny = -ny; }   // the normal that points toward the light
+          const c = [path[i][0] + nx * w * k, path[i][1] + ny * w * k]; LL.push([c[0] + nx * w * f, c[1] + ny * w * f]); RR.push([c[0] - nx * w * f, c[1] - ny * w * f]); }
+        return LL.concat(RR.reverse()); };
+      g.fill(sh(.06, .93), sdShade(col, .18), { poly:1 }); g.fill(sh(.14, .84), sdShade(col, .09), { poly:1 }); g.fill(sh(.22, .74), col, { poly:1 });
+      if(o.hl !== false){ g.fill(sh(.46, .26), sdLight(col, .35), { poly:1, op:20 }); g.fill(sh(.5, .13), sdLight(col, .55), { poly:1, op:20 }); }
+      if(o.line !== false) g.outline(P, sdLine(col), o.lw || .9, { poly:1 });
+      return g; },
+    // soft see-through glaze: blush, cast shadows, glints
+    glaze(P, col, op){ return g.fill(P, col, { op }); },
+    // a smooth colour change across a box (sky, wall, water) built from overlapping bands
+    grad(x, y, w, h, c1, c2, n, horiz){ n = n || 8; for(let i = 0; i < n; i++){ const t = i / (n - 1), c = scMix(c1, c2, t);
+        if(horiz) it.push({ t:"rect", x:x + w * i / n - 1, y, w:w / n + 2, h, fill:c, color:c, width:1, square:1 });
+        else it.push({ t:"rect", x, y:y + h * i / n - 1, w, h:h / n + 2, fill:c, color:c, width:1, square:1 }); } return g; },
+    text(x, y, s, size, color, o){ o = o || {}; it.push({ t:"text", x, y, text:String(s), size:size || 14, color:color || "#2a2230", anchor:o.anchor || "center", bold:o.bold }); return g; },
+    add(items){ items.forEach(x => it.push(x)); return g; }
+  };
+  return g;
+}
+// Give any cartoon asset the detailed finish: shaded volumes, thin outlines in the colour's own deep tone, softer detail lines.
+// Used for everything that has no hand-built detailed version yet, so a scene never mixes two looks.
+function sdFinish(items, W, H){
+  const out = [], big = Math.max(W || 100, H || 100);
+  items.forEach(z => {
+    const f = z.fill, hasFill = f && f !== "none" && f !== "transparent";
+    if(z.t === "text" || z.opacity != null){ out.push(z); return; }
+    if(!hasFill){ const n = Object.assign({}, z); if(n.color === SC_INK || !n.color) n.color = "#3b3046"; n.width = Math.max(1, (n.width || 2) * .62); out.push(n); return; }
+    let P = null;
+    if(z.t === "circle") P = sdEllP(z.x, z.y, z.r, z.r, 24);
+    else if(z.t === "ellipse") P = sdEllP(z.x, z.y, z.w / 2, z.h / 2, 24);
+    else if(z.t === "rect") P = [[z.x, z.y], [z.x + z.w, z.y], [z.x + z.w, z.y + z.h], [z.x, z.y + z.h]];
+    else if(z.pts && z.pts.length >= 3) P = z.pts;
+    if(!P){ out.push(z); return; }
+    const c = sdCen(P), g = sdG(), poly = z.t === "poly" || z.t === "rect";
+    if(Math.max(c.w, c.h) < big * .12) g.vol(P, f, { poly, flat:true, lw:.8, line:true });
+    else g.vol(P, f, { poly, lw:Math.max(.9, Math.min(1.5, (z.width || 2) * .6)), depth:z.t === "rect" ? .8 : 1 });
+    g.it.forEach(q => { if(z.part) q.part = z.part; out.push(q); }); });
+  return out;
+}
+
+
+/* ---- DETAILED PEOPLE: real proportions (an adult is about 7.5 heads tall, a child about 6), shaded skin, eyes with irises and lids,
+   noses, lips, ears, hair with strands, clothes with folds. Same options as the cartoon people, so every scene works with both. ---- */
+const SD_SKIN = ["#f5d6c3", "#eac09c", "#d7a27b", "#b77c53", "#8b5639", "#5f3b28"];
+const SD_HAIRC = ["#1d1714", "#3b2519", "#5c3a23", "#7b3d1e", "#b8915a", "#dcc08a", "#9b9b9b", "#e6e6e6"];
+const SD_IRIS = ["#4a2e1c", "#5d3b22", "#3d6b8f", "#4f7a4a", "#6b4a2b"];
+const SD_BODY = {
+  child:{ heads:6.1, hw:.80, sw:.84, ww:.6, hp:.68, crotch:.5, ua:1.18, fa:1.0, hand:.62, leg:.52 },
+  teen:{ heads:7.0, hw:.76, sw:.98, ww:.6, hp:.72, crotch:.515, ua:1.38, fa:1.18, hand:.7, leg:.56 },
+  adult:{ heads:7.5, hw:.74, sw:1.05, ww:.64, hp:.76, crotch:.52, ua:1.45, fa:1.25, hand:.72, leg:.58 },
+  elder:{ heads:7.2, hw:.75, sw:1.0, ww:.68, hp:.78, crotch:.52, ua:1.4, fa:1.22, hand:.7, leg:.56 },
+  baby:{ heads:4.0, hw:.9, sw:.82, ww:.72, hp:.76, crotch:.6, ua:.9, fa:.78, hand:.5, leg:.62 } };
+function sdPerson(o, rng){
+  o = Object.assign({}, SC_ROLES[o.role] || {}, o); const r = rng || scRng(scHash(JSON.stringify(o)));
+  const ageK = SC_AGE[o.age] ? o.age : "adult", A = SC_AGE[ageK], B = SD_BODY[ageK], H = A.H, g = sdG();
+  const acc = new Set([].concat(o.acc || [], o.accessories || [], o.wear || []).map(x => String(x).toLowerCase().replace(/[\s-]+/g, "")));
+  if(o.beard) acc.add("beard"); if(o.glasses) acc.add("glasses");
+  const fem = o.sex === "f" || (o.sex !== "m" && /^(long|ponytail|bob|braids|bun)$/.test(o.hair || "") && !acc.has("beard"));
+  const skin = scHex(o.skin, null) || (typeof o.skin === "number" ? SD_SKIN[o.skin % 6] : scPick(r, SD_SKIN));
+  const hair = SC_HAIR.indexOf(o.hair) >= 0 ? o.hair : scPick(r, ageK === "elder" ? ["short", "bald", "bun", "bob", "curly"] : ageK === "baby" ? ["bald", "curly", "short"] : SC_HAIR.slice(0, 9));
+  const hairC = scHex(o.hairColor, null) || (ageK === "elder" ? scPick(r, ["#9b9b9b", "#c9c9c9", "#e6e6e6"]) : scPick(r, SD_HAIRC.slice(0, 6)));
+  const iris = scPick(r, SD_IRIS), mood = SC_MOODS.indexOf(o.mood) >= 0 ? o.mood : "happy", pose = SC_ARMS[o.pose] ? o.pose : "stand";
+  const top = SC_TOPS.indexOf(o.top) >= 0 ? o.top : scPick(r, ageK === "child" ? ["tshirt", "tshirt", "dress", "hoodie"] : ["tshirt", "shirt", "dress", "hoodie", "jacket"]);
+  const topC = scHex(o.topColor || o.color, null) || scPick(r, ["#c0392b", "#2e6da4", "#3a8f5c", "#d4a017", "#7d4c9e", "#d35f2b", "#c2477a", "#2a8c8c", "#4b5bb5", "#6d8f2e"]);
+  const bottom = /^(trousers|shorts|skirt)$/.test(o.bottom) ? o.bottom : top === "dress" ? "none" : scPick(r, ageK === "child" ? ["shorts", "trousers", "skirt"] : ["trousers", "trousers", "skirt"]);
+  const botC = scHex(o.bottomColor, null) || scPick(r, ["#2c3e66", "#3a3f47", "#5b3a26", "#2f5f5a", "#463463", "#2a2d34", "#6a7b8c"]);
+  const shoeC = scHex(o.shoeColor, null) || scPick(r, ["#2a2228", "#5a3420", "#e8e4dc", "#a3312a", "#2f4a7a"]);
+  const hh = H / B.heads, w = Math.round(H * .52), cx = w / 2, sx = (fem ? .9 : 1.04) * B.sw * hh, wx = (fem ? .86 : 1) * B.ww * hh, hx = (fem ? 1.1 : .95) * B.hp * hh;
+  const sit = pose === "sit", hipS = A.hip + (A.H - A.hip) * .42, ycStand = H * B.crotch, yc = sit ? H - (A.H - hipS) / A.H * H : ycStand, dY = yc - ycStand;
+  const hy0 = hh * .06 + dY, hw2 = hh * B.hw / 2, ys = hy0 + hh * (ageK === "child" || ageK === "baby" ? 1.22 : 1.32);
+  const ywaist = ys + (yc - ys) * .62, ya = H - hh * .16, ink = sdLine(skin), hand = {};
+  const shirtLong = /shirt$|jacket|hoodie|labcoat/.test(top) && top !== "tshirt", skinShadow = sdShade(skin, .3);
+  // ---------- behind the body
+  if(acc.has("cape")){ const cc = scHex(o.capeColor, "#a8282a"); g.vol([[cx - sx * .8, ys], [cx + sx * .8, ys], [cx + sx * 1.35, yc + hh * 1.6], [cx, yc + hh * 1.75], [cx - sx * 1.35, yc + hh * 1.6]], cc, { poly:1 }); }
+  if(acc.has("backpack")){ const bc = scHex(o.bagColor, "#d98a1f"); g.vol([[cx - sx * 1.02, ys + hh * .25], [cx + sx * 1.02, ys + hh * .25], [cx + sx * 1.0, ywaist + hh * .15], [cx - sx * 1.0, ywaist + hh * .15]], bc, { poly:1 }); }
+  // back hair (falls behind the shoulders)
+  const backHair = () => {
+    if(acc.has("headscarf")){ g.vol([[cx - hw2 * 1.3, hy0 + hh * .9], [cx - hw2 * 1.25, hy0 + hh * .1], [cx, hy0 - hh * .12], [cx + hw2 * 1.25, hy0 + hh * .1], [cx + hw2 * 1.3, hy0 + hh * .9], [cx + hw2 * 1.55, ys + hh * .45], [cx - hw2 * 1.55, ys + hh * .45]], scHex(o.scarfColor, "#7b3f8c")); return; }
+    if(hair === "long") g.vol([[cx - hw2 * 1.12, hy0 + hh * .35], [cx - hw2 * 1.05, hy0 + hh * .05], [cx, hy0 - hh * .05], [cx + hw2 * 1.05, hy0 + hh * .05], [cx + hw2 * 1.12, hy0 + hh * .35], [cx + hw2 * 1.3, ys + hh * .9], [cx + hw2 * .6, ys + hh * 1.05], [cx - hw2 * .6, ys + hh * 1.05], [cx - hw2 * 1.3, ys + hh * .9]], hairC);
+    if(hair === "long") for(let i = 0; i < 9; i++){ const x = cx - hw2 * 1.15 + i * hw2 * .29; g.stroke([[x + hw2 * .1, hy0 + hh * .5], [x, ys + hh * .2], [x + (i - 4) * hh * .02, ys + hh * .95]], i % 2 ? sdShade(hairC, .4) : sdLight(hairC, .35), .7, { op:i % 2 ? 30 : 34 }); }
+    if(hair === "bob") g.vol([[cx - hw2 * 1.2, hy0 + hh * .4], [cx - hw2 * 1.1, hy0 + hh * .02], [cx + hw2 * 1.1, hy0 + hh * .02], [cx + hw2 * 1.2, hy0 + hh * .4], [cx + hw2 * 1.22, hy0 + hh * .92], [cx - hw2 * 1.22, hy0 + hh * .92]], hairC);
+    if(hair === "ponytail"){ g.band([[cx + hw2 * .6, hy0 + hh * .25], [cx + hw2 * 1.3, hy0 + hh * .55], [cx + hw2 * 1.45, ys - hh * .05], [cx + hw2 * 1.3, ys + hh * .4]], hh * .42, hh * .16, hairC);
+      for(let i = 0; i < 4; i++) g.stroke([[cx + hw2 * (.75 + i * .08), hy0 + hh * .32], [cx + hw2 * (1.25 + i * .07), hy0 + hh * .62], [cx + hw2 * (1.3 + i * .05), ys + hh * .25]], i % 2 ? sdShade(hairC, .4) : sdLight(hairC, .4), .7, { op:35 }); }
+    if(hair === "braids") [-1, 1].forEach(s => { for(let i = 0; i < 6; i++) g.ell(cx + s * hw2 * 1.02, hy0 + hh * (.75 + i * .22), hh * .1, hh * .13, hairC, { hl:false, lw:.7 }); });
+  };
+  backHair();
+  // ---------- legs, feet and what covers them
+  const legX = hx * .5, knee = yc + (ya - yc) * .48, legOff = pose === "walk" ? hh * .12 : pose === "run" ? hh * .3 : 0, legs = {};
+  [-1, 1].forEach(s => { const hip = [cx + s * legX * .95, yc - hh * .05];
+    let kn = [cx + s * (legX * .78 + legOff * .5), knee], an = [cx + s * (legX * .72 + legOff), ya];
+    if(sit){ kn = [cx + s * legX * 1.15, yc + hh * .22]; an = [cx + s * legX * 1.08, ya]; }
+    if(pose === "run" && s > 0){ kn = [cx + s * legX * 1.3, knee - hh * .35]; an = [cx + s * legX * 1.5, ya - hh * .55]; }
+    if(pose === "walk" && s > 0){ an = [an[0], ya - hh * .12]; }
+    legs[s] = { hip, kn, an }; });
+  const T = B.leg * hh, legBand = (s, col, wTop, wKnee, wAnk, to) => { const L = legs[s], end = to === "knee" ? L.kn : L.an;
+    if(sit && to !== "knee"){ g.ell((L.hip[0] + L.kn[0]) / 2, (L.hip[1] + L.kn[1]) / 2 + hh * .02, wTop * .55, (L.kn[1] - L.hip[1]) * .6 + wTop * .22, col, { hl:true }); g.band([L.kn, L.an], wKnee, wAnk, col); return; }
+    g.band(to === "knee" ? [L.hip, L.kn] : [L.hip, L.kn, end], wTop, to === "knee" ? wKnee * 1.05 : wAnk, col); };
+  const legSkin = !(bottom === "trousers" || acc.has("overalls") && bottom !== "shorts");
+  // bare legs first (shorts, skirt and dress show skin below)
+  if(legSkin) [-1, 1].forEach(s => legBand(s, skin, T * .95, T * .62, T * .46));
+  // shoes
+  [-1, 1].forEach(s => { const a = legs[s].an, sw = hh * (ageK === "baby" ? .26 : .34), shH = hh * .2;
+    g.vol([[a[0] - sw * .55, a[1] - shH * .2], [a[0] + sw * .55, a[1] - shH * .2], [a[0] + s * sw * .25 + sw * .62, a[1] + shH * .75], [a[0] + s * sw * .25, a[1] + shH], [a[0] + s * sw * .25 - sw * .62, a[1] + shH * .75]], shoeC, { lw:.9 });
+    g.stroke([[a[0] + s * sw * .25 - sw * .5, a[1] + shH * .82], [a[0] + s * sw * .25 + sw * .5, a[1] + shH * .82]], sdLight(shoeC, .55), 1, { op:60 }); });
+  // trousers, shorts, skirt
+  const trouserC = acc.has("overalls") ? scHex(o.overallColor, "#3b5f9a") : botC;
+  if(bottom === "trousers" || acc.has("overalls") && bottom !== "skirt"){
+    { const ot = legX * .95 + T * .58; g.fill([[cx - hx, ywaist], [cx + hx, ywaist], [cx + (hx + ot) / 2 + hh * .04, ywaist + (yc - ywaist) * .55], [cx + ot, yc + hh * .1], [cx, yc + hh * .2], [cx - ot, yc + hh * .1], [cx - (hx + ot) / 2 - hh * .04, ywaist + (yc - ywaist) * .55]], sdShade(trouserC, .06)); }   // the hips run smoothly into the thighs
+    if(bottom === "shorts"){ [-1, 1].forEach(s => legBand(s, trouserC, T * 1.12, T * .95, 0, "knee")); }
+    else [-1, 1].forEach(s => legBand(s, trouserC, T * 1.16, T * .78, T * .6));
+    g.stroke([[cx, ywaist + hh * .1], [cx, yc + hh * .16]], sdShade(trouserC, .35), .9, { op:50 });
+    if(!sit) [-1, 1].forEach(s => g.stroke([[legs[s].hip[0] + s * T * .1, yc + hh * .3], [legs[s].kn[0] + s * T * .05, knee - hh * .1]], sdShade(trouserC, .4), 1, { op:45 }));
+  } else if(bottom === "shorts"){ g.fill([[cx - hx, ywaist], [cx + hx, ywaist], [cx + hx, yc + hh * .1], [cx - hx, yc + hh * .1]], sdShade(botC, .06), { poly:1 }); [-1, 1].forEach(s => legBand(s, botC, T * 1.18, T * 1.0, 0, "knee")); }
+  else if(bottom === "skirt"){ const sl = sit ? yc + hh * .35 : knee - hh * .15; g.vol([[cx - hx * .95, ywaist], [cx + hx * .95, ywaist], [cx + hx * 1.45, sl], [cx - hx * 1.45, sl]], botC, { poly:1 });
+    for(let i = -2; i <= 2; i++) g.stroke([[cx + i * hx * .32, ywaist + hh * .2], [cx + i * hx * .5, sl - hh * .05]], sdShade(botC, .35), 1, { op:40 }); }
+  // ---------- torso: neck, then the top
+  const neckW = hh * (ageK === "child" ? .36 : .34) * (fem ? .92 : 1.06);
+  g.band([[cx, hy0 + hh * .78], [cx, ys + hh * .1]], neckW, neckW * 1.08, skin, { flatEnd:true, hl:false });
+  g.glaze([[cx - neckW * .5, hy0 + hh * .9], [cx + neckW * .5, hy0 + hh * .9], [cx + neckW * .45, hy0 + hh * 1.08], [cx - neckW * .45, hy0 + hh * 1.08]], skinShadow, 55);   // shadow under the chin
+  const hemY = top === "labcoat" ? (sit ? yc + hh * .4 : knee - hh * .05) : top === "dress" ? (sit ? yc + hh * .35 : knee - hh * .1) : top === "jacket" || top === "hoodie" ? yc + hh * .08 : ywaist + hh * .32;
+  const torso = [[cx - neckW * .62, ys - hh * .05], [cx + neckW * .62, ys - hh * .05], [cx + sx * .86, ys + hh * .07], [cx + sx * .97, ys + hh * .28], [cx + sx * .88, ys + hh * .85], [cx + wx, ywaist],
+    [cx + (top === "dress" || top === "labcoat" ? hx * 1.5 : hx * 1.02), hemY], [cx - (top === "dress" || top === "labcoat" ? hx * 1.5 : hx * 1.02), hemY], [cx - wx, ywaist], [cx - sx * .88, ys + hh * .85], [cx - sx * .97, ys + hh * .28], [cx - sx * .86, ys + hh * .07]];
+  const tc = top === "labcoat" ? "#f4f6f8" : topC;
+  if(top === "labcoat"){ g.vol(torso, tc, { poly:1, depth:.8 }); g.fill([[cx - neckW * .55, ys], [cx + neckW * .55, ys], [cx + hx * .45, hemY - hh * .05], [cx - hx * .45, hemY - hh * .05]], scHex(o.shirtColor, "#7aa3c9"), { poly:1 });
+    g.stroke([[cx - neckW * .55, ys], [cx - hx * .45, hemY]], sdLine(tc), 1); g.stroke([[cx + neckW * .55, ys], [cx + hx * .45, hemY]], sdLine(tc), 1);
+    g.vol([[cx - neckW * .55, ys], [cx - sx * .5, ys + hh * .1], [cx - hx * .35, ys + hh * 1.1]], "#e9edf1", { poly:1, hl:false }); g.vol([[cx + neckW * .55, ys], [cx + sx * .5, ys + hh * .1], [cx + hx * .35, ys + hh * 1.1]], "#e9edf1", { poly:1, hl:false });
+    g.vol([[cx - sx * .7, ys + hh * .9], [cx - sx * .3, ys + hh * .9], [cx - sx * .3, ys + hh * 1.05], [cx - sx * .7, ys + hh * 1.05]], "#ffffff", { poly:1, hl:false }); }
+  else g.vol(torso, tc, { poly:1 });
+  // folds and seams
+  if(top !== "labcoat"){ g.stroke([[cx + sx * .55, ys + hh * .55], [cx + wx * .7, ywaist + hh * .05]], sdShade(tc, .38), 1, { op:45 }); g.stroke([[cx - sx * .5, ys + hh * .7], [cx - wx * .55, ywaist]], sdShade(tc, .3), 1, { op:35 });
+    if(fem && ageK !== "child" && ageK !== "baby") g.stroke([[cx - sx * .55, ys + hh * .72], [cx, ys + hh * .82], [cx + sx * .55, ys + hh * .72]], sdShade(tc, .3), 1, { op:40 }); }
+  if(top === "shirt"){ g.vol([[cx - neckW * .62, ys - hh * .07], [cx - neckW * .05, ys + hh * .16], [cx - neckW * .1, ys + hh * .0]], sdLight(tc, .15), { poly:1, hl:false, lw:.7 }); g.vol([[cx + neckW * .62, ys - hh * .07], [cx + neckW * .05, ys + hh * .16], [cx + neckW * .1, ys + hh * .0]], sdLight(tc, .15), { poly:1, hl:false, lw:.7 });
+    g.stroke([[cx, ys + hh * .22], [cx, hemY - hh * .05]], sdLine(tc), .9, { op:70 }); for(let i = 0; i < 4; i++) g.ell(cx, ys + hh * (.4 + i * .42), hh * .035, hh * .035, sdLight(tc, .6), { flat:true, lw:.6 }); }
+  if(top === "tshirt" || top === "dress" || top === "jersey") g.outline([[cx - neckW * .62, ys - hh * .05], [cx, ys + hh * .14], [cx + neckW * .62, ys - hh * .05]], sdShade(tc, .45), 1.4, { op:80 });
+  if(top === "hoodie"){ g.vol([[cx - neckW * 1.1, ys - hh * .12], [cx + neckW * 1.1, ys - hh * .12], [cx + neckW * .9, ys + hh * .15], [cx - neckW * .9, ys + hh * .15]], sdShade(tc, .12), { hl:false });
+    [-1, 1].forEach(s => g.stroke([[cx + s * neckW * .3, ys + hh * .1], [cx + s * neckW * .34, ys + hh * .7]], "#f2efe9", 1.2)); g.outline([[cx - hx * .55, ywaist], [cx + hx * .55, ywaist], [cx + hx * .62, ywaist + hh * .45], [cx - hx * .62, ywaist + hh * .45]], sdShade(tc, .4), 1, { poly:1, op:70 }); }
+  if(top === "jacket"){ g.stroke([[cx, ys + hh * .1], [cx, hemY]], sdLine(tc), 1.1); [-1, 1].forEach(s => g.vol([[cx + s * neckW * .6, ys - hh * .05], [cx + s * sx * .55, ys + hh * .12], [cx + s * neckW * .2, ys + hh * .9]], sdShade(tc, .1), { poly:1, hl:false }));
+    g.fill([[cx - neckW * .45, ys], [cx + neckW * .45, ys], [cx, ys + hh * .55]], scHex(o.shirtColor, "#f1ede6"), { poly:1 }); }
+  if(top === "jersey"){ g.text(cx, ys + hh * .75, String(o.number || 7), Math.max(12, hh * .55), sdLight(tc, .85), { bold:true }); }
+  if(top === "dress"){ g.stroke([[cx - wx, ywaist], [cx + wx, ywaist]], sdShade(tc, .4), 1.2, { op:70 }); for(let i = -2; i <= 2; i++) g.stroke([[cx + i * wx * .4, ywaist + hh * .2], [cx + i * hx * .55, hemY - hh * .06]], sdShade(tc, .35), 1, { op:40 }); }
+  // accessories on the torso
+  if(acc.has("overalls")){ g.vol([[cx - wx * .8, ys + hh * .6], [cx + wx * .8, ys + hh * .6], [cx + wx * .9, ywaist + hh * .1], [cx - wx * .9, ywaist + hh * .1]], trouserC, { poly:1, hl:false }); [-1, 1].forEach(s => g.band([[cx + s * wx * .65, ys + hh * .62], [cx + s * sx * .62, ys]], hh * .12, hh * .12, trouserC, { hl:false })); [-1, 1].forEach(s => g.ell(cx + s * wx * .62, ys + hh * .66, hh * .05, hh * .05, "#d4b04a", { flat:true })); }
+  if(acc.has("apron")){ const ac = scHex(o.apronColor, "#f2efe8"); g.vol([[cx - wx * .75, ys + hh * .45], [cx + wx * .75, ys + hh * .45], [cx + hx * .95, sit ? yc + hh * .3 : knee - hh * .3], [cx - hx * .95, sit ? yc + hh * .3 : knee - hh * .3]], ac, { poly:1 }); g.stroke([[cx - wx * .75, ys + hh * .45], [cx - neckW * .6, ys - hh * .02]], sdShade(ac, .3), 1.2); g.stroke([[cx + wx * .75, ys + hh * .45], [cx + neckW * .6, ys - hh * .02]], sdShade(ac, .3), 1.2); }
+  if(acc.has("vest")){ g.vol([[cx - sx * .85, ys + hh * .05], [cx - neckW * .6, ys], [cx - neckW * .4, ywaist + hh * .3], [cx - hx * .95, ywaist + hh * .3]], "#c6e83a", { poly:1, hl:false }); g.vol([[cx + sx * .85, ys + hh * .05], [cx + neckW * .6, ys], [cx + neckW * .4, ywaist + hh * .3], [cx + hx * .95, ywaist + hh * .3]], "#c6e83a", { poly:1, hl:false });
+    [ywaist - hh * .2, ywaist + hh * .1].forEach(y => g.fill([[cx - hx * .92, y], [cx - neckW * .42, y], [cx - neckW * .42, y + hh * .08], [cx - hx * .92, y + hh * .08]], "#dfe6ea", { poly:1 }).fill([[cx + hx * .92, y], [cx + neckW * .42, y], [cx + neckW * .42, y + hh * .08], [cx + hx * .92, y + hh * .08]], "#dfe6ea", { poly:1 })); }
+  if(acc.has("tie")){ const tcol = scHex(o.tieColor, "#9e2a2b"); g.vol([[cx - hh * .07, ys + hh * .02], [cx + hh * .07, ys + hh * .02], [cx + hh * .1, ys + hh * 1.1], [cx, ys + hh * 1.25], [cx - hh * .1, ys + hh * 1.1]], tcol, { poly:1 }); }
+  if(acc.has("bowtie")){ const bcol = scHex(o.tieColor, "#1f1f26"); g.vol([[cx, ys + hh * .05], [cx - hh * .22, ys - hh * .06], [cx - hh * .22, ys + hh * .16]], bcol, { poly:1, hl:false }).vol([[cx, ys + hh * .05], [cx + hh * .22, ys - hh * .06], [cx + hh * .22, ys + hh * .16]], bcol, { poly:1, hl:false }); }
+  if(acc.has("scarf")){ const scc = scHex(o.scarfColor, "#b8343a"); g.band([[cx - neckW * .8, ys - hh * .12], [cx + neckW * .8, ys - hh * .12]], hh * .22, hh * .22, scc); g.band([[cx + neckW * .4, ys - hh * .05], [cx + neckW * .55, ys + hh * .9]], hh * .2, hh * .18, scc); }
+  if(acc.has("stethoscope")){ g.stroke([[cx - neckW * .7, ys - hh * .05], [cx - sx * .35, ys + hh * .6], [cx - sx * .1, ys + hh * .95]], "#2b2f36", 1.6); g.stroke([[cx + neckW * .7, ys - hh * .05], [cx + sx * .3, ys + hh * .55], [cx - sx * .1, ys + hh * .95]], "#2b2f36", 1.6); g.ell(cx - sx * .1, ys + hh * 1.0, hh * .08, hh * .08, "#b9c0c8"); }
+  if(acc.has("backpack")) [-1, 1].forEach(s => g.band([[cx + s * neckW * 1.0, ys - hh * .02], [cx + s * sx * .62, ys + hh * .8]], hh * .13, hh * .13, scHex(o.bagColor, "#b06d12"), { hl:false }));
+  // ---------- arms (skin), sleeves over them, then hands
+  const AR = SC_ARMS[pose], ua = B.ua * hh, fa = B.fa * hh, rad = d => d * Math.PI / 180;
+  [-1, 1].forEach(s => { const a1 = s < 0 ? AR[0] : AR[2], a2 = s < 0 ? AR[1] : AR[3], sh = [cx + s * (sx - hh * .16), ys + hh * .16];
+    const el = [sh[0] + Math.cos(rad(a1)) * ua, sh[1] + Math.sin(rad(a1)) * ua], wr = [el[0] + Math.cos(rad(a2)) * fa, el[1] + Math.sin(rad(a2)) * fa];
+    const aw = hh * (fem ? .37 : .43) * (ageK === "child" ? 1.04 : 1), long = shirtLong || top === "labcoat";
+    g.band([sh, el, wr], aw, aw * .66, skin);
+    if(long) g.band([sh, el, wr], aw * 1.14, aw * .9, tc, { flatEnd:true });
+    else { const mid = [sh[0] + (el[0] - sh[0]) * .55, sh[1] + (el[1] - sh[1]) * .55]; g.band([sh, mid], aw * 1.12, aw * 1.08, tc, { flatEnd:true }); }
+    // the hand: palm, thumb and a hint of fingers, turned along the forearm
+    const dx = Math.cos(rad(a2)), dy = Math.sin(rad(a2)), nx = -dy, ny = dx, hl = B.hand * hh, hw = hh * .3, hc = [wr[0] + dx * hl * .45, wr[1] + dy * hl * .45];
+    const pt = (u, v) => [wr[0] + dx * u + nx * v * s, wr[1] + dy * u + ny * v * s];
+    g.vol([pt(-hl * .05, -hw * .45), pt(hl * .55, -hw * .52), pt(hl * .95, -hw * .3), pt(hl * 1.0, hw * .1), pt(hl * .75, hw * .45), pt(hl * .1, hw * .48)], skin, { lw:.8, depth:.55, hlOp:10 });
+    g.vol([pt(hl * .15, hw * .4), pt(hl * .45, hw * .82), pt(hl * .62, hw * .72), pt(hl * .45, hw * .32)], skin, { lw:.8, hl:false, depth:.55 });
+    for(let f = -1; f <= 1; f++) g.stroke([pt(hl * .62, hw * f * .22 - hw * .05), pt(hl * .92, hw * f * .2 - hw * .05)], sdShade(skin, .45), .9, { op:55 });
+    if(long) g.band([[wr[0] - dx * hh * .1, wr[1] - dy * hh * .1], [wr[0] + dx * hh * .02, wr[1] + dy * hh * .02]], aw * 1.02, aw * 1.0, sdShade(tc, .08), { hl:false, flatStart:true, flatEnd:true });
+    hand[s < 0 ? "L" : "R"] = hc; });
+  // ---------- head
+  const ey = hy0 + hh * (ageK === "child" || ageK === "baby" ? .56 : .5), headP = [];
+  for(let a = 180; a <= 360; a += 12) headP.push([cx + Math.cos(rad(a)) * hw2, hy0 + hh * .5 + Math.sin(rad(a)) * hh * .5]);
+  const jaw = ageK === "child" || ageK === "baby" ? [.98, .9, .62, .3] : fem ? [.97, .82, .52, .22] : [.98, .86, .58, .26];
+  headP.push([cx + hw2 * jaw[0], hy0 + hh * .62], [cx + hw2 * jaw[1], hy0 + hh * .8], [cx + hw2 * jaw[2], hy0 + hh * .94], [cx + hw2 * jaw[3], hy0 + hh * 1.0], [cx - hw2 * jaw[3], hy0 + hh * 1.0], [cx - hw2 * jaw[2], hy0 + hh * .94], [cx - hw2 * jaw[1], hy0 + hh * .8], [cx - hw2 * jaw[0], hy0 + hh * .62]);
+  // ears behind the head
+  [-1, 1].forEach(s => { const ex = cx + s * hw2 * .96; g.vol([[ex, ey - hh * .03], [ex + s * hh * .075, ey - hh * .03], [ex + s * hh * .095, ey + hh * .08], [ex + s * hh * .05, ey + hh * .19], [ex, ey + hh * .18]], skin, { lw:.6, hl:false, depth:.7 });
+    g.stroke([[ex + s * hh * .015, ey + hh * .01], [ex + s * hh * .055, ey + hh * .06], [ex + s * hh * .03, ey + hh * .13]], sdShade(skin, .4), .8, { op:45 }); });
+  g.vol(headP, skin, { lw:.9, hlOp:12 });
+  // cheeks: a soft warmth built from faint layers
+  [-1, 1].forEach(s => [1, .72, .45].forEach(k => g.glaze(sdEllP(cx + s * hw2 * .56, ey + hh * .21, hh * .13 * k, hh * .085 * k, 16), "#d96b5f", ageK === "child" || ageK === "baby" || fem ? 8 : 5)));
+  // ---------- eyes and brows
+  const look = mood === "thinking" ? [-.35, -.35] : [0, 0], ch = ageK === "child" || ageK === "baby", ewd = hw2 * (ch ? .42 : .37), eht = ewd * (mood === "surprised" ? .72 : ch ? .6 : .5), exs = hw2 * .45;
+  const lash = scMix(hairC, "#150d10", .6);
+  [-1, 1].forEach(s => { const ex = cx + s * exs, closed = mood === "laugh";
+    // the socket: a faint shadow above and beside the eye
+    g.glaze(sdEllP(ex + s * ewd * .05, ey - eht * .35, ewd * .68, eht * 1.05, 16), skinShadow, 12);
+    if(closed){ g.stroke([[ex - ewd * .5, ey], [ex - ewd * .1, ey - eht * .5], [ex + ewd * .5, ey - eht * .05]], lash, 1.4); g.stroke([[ex - ewd * .35, ey + eht * .4], [ex + ewd * .35, ey + eht * .45]], sdShade(skin, .35), .8, { op:40 }); return; }
+    const up = mood === "angry" ? [[ex - s * ewd * .5, ey], [ex - s * ewd * .1, ey - eht * .3], [ex + s * ewd * .5, ey - eht * .55]].map(p => p) : [[ex - ewd * .52, ey + eht * .05], [ex - ewd * .2, ey - eht * .6], [ex + ewd * .18, ey - eht * .62], [ex + ewd * .52, ey - eht * .08]];
+    const upS = s > 0 ? up : up.map(p => [2 * ex - p[0], p[1]]).reverse();   // the outer corner is on the outside of the face
+    const white = upS.concat([[upS[upS.length - 1][0] - (upS[upS.length - 1][0] - ex) * .3, ey + eht * .42], [ex, ey + eht * .48], [upS[0][0] + (ex - upS[0][0]) * .3, ey + eht * .42]]);
+    g.fill(white, "#f6efe8", { edge:"#efe4da" });
+    const ir = eht * .68, ic = [ex + look[0] * ewd * .25, ey - eht * .02 + look[1] * eht * .3];
+    g.fill(sdEllP(ic[0], ic[1], ir, ir, 20), iris, { edge:sdShade(iris, .5), w:.8 }).fill(sdEllP(ic[0] + ir * .15, ic[1] + ir * .15, ir * .7, ir * .7, 16), sdLight(iris, .18), { op:40 }).fill(sdEllP(ic[0], ic[1], ir * .46, ir * .46, 14), "#120b0b").fill(sdEllP(ic[0] - ir * .32, ic[1] - ir * .34, ir * .2, ir * .2, 10), "#ffffff");
+    g.glaze(upS.concat([[upS[upS.length - 1][0], upS[upS.length - 1][1] + eht * .25], [upS[0][0], upS[0][1] + eht * .25]]), skinShadow, 22);   // the upper lid shades the top of the eye
+    g.stroke(upS, lash, ch ? 1.3 : 1.5);
+    const oc = s > 0 ? upS[upS.length - 1] : upS[0]; g.stroke([oc, [oc[0] + s * ewd * .14, oc[1] - eht * .18]], lash, 1.1);   // a flick of lashes at the outer corner
+    g.stroke([[ex - ewd * .4, ey + eht * .32], [ex, ey + eht * .5], [ex + ewd * .4, ey + eht * .34]], sdShade(skin, .3), .7, { op:35 });
+    g.stroke([[ex - ewd * .42, ey - eht * .95], [ex, ey - eht * 1.12], [ex + ewd * .42, ey - eht * .9]], sdShade(skin, .3), .7, { op:28 });   // lid crease
+    // the brow: thick at the inner end, thin at the tail
+    const by = ey - hh * (mood === "surprised" ? .19 : mood === "excited" ? .165 : .135), inner = mood === "angry" ? hh * .045 : mood === "sad" || mood === "worried" ? -hh * .045 : 0, raise = mood === "thinking" && s > 0 ? -hh * .05 : 0, bc = scMix(hairC, "#24170f", .2);
+    g.band([[ex - s * ewd * .55, by + inner + raise], [ex - s * ewd * .05, by - hh * .028 + raise], [ex + s * ewd * .62, by + hh * .012 + raise]], hh * .055, hh * .02, bc, { flat:true, line:false, op:92 });
+    if(acc.has("glasses")) g.outline(sdEllP(ex, ey, ewd * .8, eht * 1.3, 18), "#2b2b33", 1.2); });
+  if(acc.has("glasses")) g.stroke([[cx - exs + ewd * .78, ey], [cx, ey - eht * .3], [cx + exs - ewd * .78, ey]], "#2b2b33", 1.2);
+  // ---------- nose: a soft shadow down one side, the round of the tip, nostrils and the shadow beneath
+  const ny = hy0 + hh * (ch ? .7 : .73), nw = hw2 * (ch ? .27 : .33);
+  g.glaze([[cx + nw * .12, ey - hh * .02], [cx + nw * .42, ey + hh * .02], [cx + nw * .7, ny - hh * .06], [cx + nw * .55, ny], [cx + nw * .2, ny - hh * .05]], skinShadow, 20);
+  g.glaze(sdEllP(cx + nw * .1, ny - hh * .035, nw * .5, hh * .045, 14), skinShadow, 12);
+  g.glaze(sdEllP(cx - nw * .12, ny - hh * .055, nw * .26, hh * .022, 10), sdLight(skin, .6), 26);
+  [-1, 1].forEach(s => { g.fill(sdEllP(cx + s * nw * .32, ny - hh * .006, nw * .17, hh * .016, 10), sdShade(skin, .55), { op:60 }); g.stroke([[cx + s * nw * .66, ny - hh * .05], [cx + s * nw * .72, ny - hh * .018], [cx + s * nw * .5, ny + hh * .002]], sdShade(skin, .45), .8, { op:45 }); });
+  g.glaze(sdEllP(cx + nw * .1, ny + hh * .03, nw * .7, hh * .02, 12), skinShadow, 22);
+  // ---------- mouth: shaped lips, the line between them, a glint on the lower lip
+  const my = hy0 + hh * (ch ? .83 : .855), mw = hw2 * (mood === "laugh" || mood === "excited" ? .6 : .48), lipC = scMix(skin, "#b0485a", .42), lipD = scMix(skin, "#5e1c2a", .62), lipL = scMix(lipC, "#ffffff", .1);
+  if(mood === "laugh" || mood === "excited"){ const m = [[cx - mw, my - hh * .02], [cx - mw * .5, my - hh * .035], [cx + mw * .5, my - hh * .035], [cx + mw, my - hh * .02], [cx + mw * .62, my + hh * .085], [cx, my + hh * .115], [cx - mw * .62, my + hh * .085]];
+    g.fill(m, "#4c151d", { edge:lipD, w:1 }); g.fill([[cx - mw * .78, my - hh * .02], [cx + mw * .78, my - hh * .02], [cx + mw * .6, my + hh * .022], [cx - mw * .6, my + hh * .022]], "#f6f1e8", { poly:1 });
+    g.stroke([[cx - mw * .55, my + hh * .022], [cx + mw * .55, my + hh * .022]], "#d9cfc2", .6, { op:60 });
+    g.fill(sdEllP(cx, my + hh * .08, mw * .38, hh * .025, 12), "#b84a57"); g.fill([[cx - mw * .95, my - hh * .025], [cx - mw * .5, my - hh * .045], [cx + mw * .5, my - hh * .045], [cx + mw * .95, my - hh * .025], [cx + mw * .5, my - hh * .03], [cx - mw * .5, my - hh * .03]], lipC);
+    [-1, 1].forEach(s => g.stroke([[cx + s * mw * 1.08, my - hh * .05], [cx + s * mw * 1.12, my - hh * .005]], sdShade(skin, .4), .8, { op:40 })); }
+  else if(mood === "surprised"){ g.fill(sdEllP(cx, my + hh * .02, mw * .34, hh * .058, 16), "#4c151d", { edge:lipC, w:1.8 }); }
+  else { const curve = mood === "happy" ? hh * .04 : mood === "sad" ? -hh * .035 : mood === "angry" ? -hh * .022 : mood === "worried" ? -hh * .012 : 0, side = mood === "thinking" ? hw2 * .14 : 0;
+    const Lc = [cx - mw + side, my - curve], Rc = [cx + mw + side, my - curve * (mood === "thinking" ? -.5 : 1)];
+    g.fill([Lc, [cx - mw * .45 + side, my - hh * .032], [cx + side, my - hh * .018], [cx + mw * .45 + side, my - hh * .032], Rc, [cx + side, my + hh * .004]], lipC, { edge:lipC });   // upper lip with its bow
+    g.fill([Lc, [cx + side, my + hh * .004], Rc, [cx + mw * .5 + side, my + hh * .04 + Math.max(0, curve) * .25], [cx + side, my + hh * .058], [cx - mw * .5 + side, my + hh * .04 + Math.max(0, curve) * .25]], lipL, { edge:lipL });
+    g.stroke(mood === "worried" ? [Lc, [cx - mw * .4, my + hh * .01], [cx + mw * .1, my - hh * .006], [cx + mw * .5, my + hh * .01], Rc] : [Lc, [cx - mw * .4 + side, my + hh * .004 + Math.max(0, curve) * .25], [cx + side, my + hh * .006 + Math.max(0, curve) * .45], [cx + mw * .4 + side, my + hh * .004 + Math.max(0, curve) * .25], Rc], lipD, 1);
+    g.glaze(sdEllP(cx - mw * .12 + side, my + hh * .032, mw * .26, hh * .01, 10), "#ffffff", 22);
+    if(mood === "happy") [-1, 1].forEach(s => g.stroke([[cx + s * mw * 1.05 + side, my - curve - hh * .02], [cx + s * mw * 1.1 + side, my - curve + hh * .012]], sdShade(skin, .35), .7, { op:35 })); }
+  g.glaze(sdEllP(cx, my + hh * .095, mw * .45, hh * .02, 12), skinShadow, 14);   // the soft shadow under the lower lip
+  // ---------- facial hair, age lines
+  if(acc.has("moustache")) g.vol([[cx - mw * 1.05, my - hh * .005], [cx - mw * .4, my - hh * .07], [cx, my - hh * .045], [cx + mw * .4, my - hh * .07], [cx + mw * 1.05, my - hh * .005], [cx, my - hh * .025]], hairC, { lw:.8, hl:false });
+  if(acc.has("beard")){ const bd = [[cx - hw2 * .98, hy0 + hh * .6], [cx - hw2 * .7, my - hh * .02], [cx - mw * .9, my - hh * .05], [cx, my - hh * .06], [cx + mw * .9, my - hh * .05], [cx + hw2 * .7, my - hh * .02], [cx + hw2 * .98, hy0 + hh * .6], [cx + hw2 * .9, hy0 + hh * .86], [cx + hw2 * .5, hy0 + hh * 1.06], [cx, hy0 + hh * 1.12], [cx - hw2 * .5, hy0 + hh * 1.06], [cx - hw2 * .9, hy0 + hh * .86]];
+    g.vol(bd, hairC, { lw:.8 }); for(let i = 0; i < 9; i++){ const x = cx - hw2 * .7 + i * hw2 * .175; g.stroke([[x, my + hh * .08], [x + hh * .01, my + hh * .2]], sdLight(hairC, .35), .8, { op:45 }); }
+    g.fill([[cx - mw * .7, my - hh * .005], [cx + mw * .7, my - hh * .005], [cx + mw * .5, my + hh * .05], [cx - mw * .5, my + hh * .05]], lipC); }
+  if(ageK === "elder"){ [0, 1].forEach(i => g.stroke([[cx - hw2 * .45, hy0 + hh * (.28 + i * .06)], [cx, hy0 + hh * (.265 + i * .06)], [cx + hw2 * .45, hy0 + hh * (.28 + i * .06)]], sdShade(skin, .35), .8, { op:40 }));
+    [-1, 1].forEach(s => { g.stroke([[cx + s * nw * .9, ny - hh * .02], [cx + s * mw * 1.2, my + hh * .04]], sdShade(skin, .35), .8, { op:40 }); g.stroke([[cx + s * (exs + ewd * .6), ey - hh * .02], [cx + s * (exs + ewd * .85), ey + hh * .02]], sdShade(skin, .35), .7, { op:40 }); }); }
+  // ---------- front hair
+  const hairLine = (y) => { const P = []; for(let a = 180; a <= 360; a += 12) P.push([cx + Math.cos(rad(a)) * hw2 * 1.06, hy0 + hh * .5 + Math.sin(rad(a)) * hh * .55]); return P; };
+  const strands = (n, y0, y1, spread) => { for(let i = 0; i < n * 2; i++){ const t = (i + .5) / (n * 2), x = cx + (t - .5) * 2 * hw2 * spread, light = i % 2 === 0; g.stroke([[cx + (t - .5) * hw2 * .4, hy0 + hh * .02], [x + (t - .5) * hh * .05, (y0 + y1) / 2], [x + (t - .5) * hh * .08, y1]], light ? sdLight(hairC, .4) : sdShade(hairC, .4), .7, { op:light ? 34 : 30 }); } };
+  if(acc.has("headscarf")){ const sc2 = scHex(o.scarfColor, "#7b3f8c"), P = []; for(let a = 100; a <= 440; a += 12) P.push([cx + Math.cos(rad(a)) * hw2 * 1.08, hy0 + hh * .55 + Math.sin(rad(a)) * hh * .6]);
+    g.band(P, hh * .24, hh * .24, sc2, { flatStart:true, flatEnd:true }); }
+  else if(hair === "afro" || hair === "curly"){ const af = hair === "afro", R = af ? [hw2 * 1.72, hh * .7] : [hw2 * 1.17, hh * .56], C = [cx, hy0 + hh * (af ? .36 : .46)];
+    const P = [], N = af ? 54 : 42, a0 = af ? 158 : 172, a1 = af ? 382 : 368;
+    for(let i = 0; i <= N; i++){ const a = rad(a0 + (a1 - a0) * i / N), bump = 1 + (af ? .06 : .07) * Math.abs(Math.sin(i * Math.PI / 3)); P.push([C[0] + Math.cos(a) * R[0] * bump, C[1] + Math.sin(a) * R[1] * bump]); }
+    P.push([cx + hw2 * .98, ey - hh * .08], [cx + hw2 * .62, hy0 + hh * .25], [cx + hw2 * .2, hy0 + hh * .2], [cx - hw2 * .2, hy0 + hh * .21], [cx - hw2 * .62, hy0 + hh * .25], [cx - hw2 * .98, ey - hh * .08]);
+    g.vol(P, hairC, { lw:.8, hlOp:14 });
+    const cr = scRng(scHash(hairC + hair + H)), nC = af ? 46 : 26;
+    for(let i = 0; i < nC; i++){ const a = rad(a0 + 6 + cr() * (a1 - a0 - 12)), rr = .35 + cr() * .6, x = C[0] + Math.cos(a) * R[0] * rr, y = C[1] + Math.sin(a) * R[1] * rr; if(y > hy0 + hh * .24 && Math.abs(x - cx) < hw2 * .9) continue;
+      const k = hh * (af ? .07 : .06), light = i % 2 === 0; g.stroke([[x - k, y + k * .3], [x - k * .2, y - k * .7], [x + k * .6, y - k * .2], [x + k * .1, y + k * .5]], light ? sdLight(hairC, .38) : sdShade(hairC, .45), .8, { op:light ? 45 : 40 }); } }
+  else if(hair !== "bald"){
+    const fringeY = hy0 + hh * (hair === "short" || hair === "spiky" ? .2 : .26), templeY = ey - hh * (hair === "long" || hair === "bob" ? .02 : .1);
+    const cap = hairLine().concat(hair === "long" || hair === "bob" ? [[cx + hw2 * 1.02, templeY + hh * .15], [cx + hw2 * .86, templeY], [cx + hw2 * .5, fringeY + hh * .02], [cx + hw2 * .1, fringeY + hh * .05], [cx - hw2 * .15, fringeY - hh * .02], [cx - hw2 * .6, fringeY + hh * .06], [cx - hw2 * .88, templeY], [cx - hw2 * 1.02, templeY + hh * .15]]
+      : [[cx + hw2 * 1.0, templeY], [cx + hw2 * .82, fringeY + hh * .06], [cx + hw2 * .35, fringeY], [cx - hw2 * .2, fringeY + hh * .02], [cx - hw2 * .7, fringeY + hh * .05], [cx - hw2 * 1.0, templeY]]);
+    g.vol(cap, hairC, { lw:.8, hlOp:16 });
+    strands(hair === "long" ? 9 : 7, hy0 + hh * .1, fringeY, .85);
+    if(hair === "spiky") for(let i = 0; i < 7; i++){ const x = cx - hw2 * .9 + i * hw2 * .3; g.vol([[x - hh * .09, hy0 + hh * .2], [x + hh * .02, hy0 - hh * .1 - (i % 2) * hh * .05], [x + hh * .11, hy0 + hh * .2]], hairC, { poly:1, hl:false, lw:.7 }); }
+    if(hair === "bun"){ g.ell(cx, hy0 - hh * .08, hh * .24, hh * .2, hairC, { lw:.9 }); g.stroke([[cx - hh * .15, hy0 - hh * .1], [cx, hy0 - hh * .02], [cx + hh * .15, hy0 - hh * .1]], sdLight(hairC, .35), .9, { op:50 }); }
+    if(hair === "braids") for(let i = 0; i < 4; i++) g.stroke([[cx - hw2 * .45 + i * hw2 * .3, fringeY], [cx - hw2 * .4 + i * hw2 * .28, hy0 + hh * .02]], sdShade(hairC, .5), .9, { op:60 });
+    if(hair === "long" || hair === "bob") [-1, 1].forEach(s => g.band([[cx + s * hw2 * .95, templeY], [cx + s * hw2 * 1.08, ey + hh * .35], [cx + s * hw2 * (hair === "bob" ? 1.1 : 1.15), hair === "bob" ? hy0 + hh * .9 : ys + hh * .7]], hh * .16, hh * .1, hairC, { lw:.8 }));
+  } else { g.glaze(sdEllP(cx - hw2 * .3, hy0 + hh * .15, hw2 * .35, hh * .07, 12), "#ffffff", 30); if(ageK === "elder") [-1, 1].forEach(s => g.vol([[cx + s * hw2 * .9, ey - hh * .25], [cx + s * hw2 * 1.06, ey - hh * .1], [cx + s * hw2 * 1.0, ey + hh * .1], [cx + s * hw2 * .9, ey]], hairC, { hl:false, lw:.7 })); }
+  // ---------- headwear
+  const crown = hy0 - hh * .02;
+  if(acc.has("cap")){ const c2 = scHex(o.capColor, "#2c5aa0"); g.vol([[cx - hw2 * 1.08, hy0 + hh * .3], [cx - hw2 * .9, crown], [cx + hw2 * .9, crown], [cx + hw2 * 1.08, hy0 + hh * .3]], c2); g.vol(sdEllP(cx - hw2 * .2, hy0 + hh * .3, hw2 * 1.05, hh * .07, 20), sdShade(c2, .1), { hl:false }); }
+  if(acc.has("policecap") || acc.has("pilotcap")){ const c2 = acc.has("policecap") ? "#1d2f5a" : "#1b1f2a"; g.vol([[cx - hw2 * 1.15, hy0 + hh * .05], [cx + hw2 * 1.15, hy0 + hh * .05], [cx + hw2 * 1.02, hy0 + hh * .28], [cx - hw2 * 1.02, hy0 + hh * .28]], c2); g.fill([[cx - hw2 * 1.02, hy0 + hh * .24], [cx + hw2 * 1.02, hy0 + hh * .24], [cx + hw2 * 1.0, hy0 + hh * .3], [cx - hw2 * 1.0, hy0 + hh * .3]], "#11131a", { poly:1 }); g.vol(sdEllP(cx, hy0 + hh * .32, hw2 * .9, hh * .05, 16), "#11131a", { hl:false }); g.ell(cx, hy0 + hh * .14, hh * .07, hh * .07, "#d9b545"); }
+  if(acc.has("hat") || acc.has("strawhat")){ const c2 = acc.has("strawhat") ? "#dcc07a" : scHex(o.hatColor, "#6b4a2e"); g.vol(sdEllP(cx, hy0 + hh * .2, hw2 * 1.9, hh * .14, 24), c2); g.vol([[cx - hw2 * 1.0, hy0 + hh * .22], [cx - hw2 * .85, hy0 - hh * .22], [cx + hw2 * .85, hy0 - hh * .22], [cx + hw2 * 1.0, hy0 + hh * .22]], c2); g.fill([[cx - hw2 * .98, hy0 + hh * .08], [cx + hw2 * .98, hy0 + hh * .08], [cx + hw2 * .99, hy0 + hh * .16], [cx - hw2 * .99, hy0 + hh * .16]], acc.has("strawhat") ? "#9c3d2e" : sdShade(c2, .35), { poly:1 }); }
+  if(acc.has("chefhat")){ g.vol([[cx - hw2 * .95, hy0 + hh * .22], [cx + hw2 * .95, hy0 + hh * .22], [cx + hw2 * .95, hy0 - hh * .05], [cx - hw2 * .95, hy0 - hh * .05]], "#f6f6f4", { poly:1, hl:false }); [-1, 0, 1].forEach(i => g.ell(cx + i * hw2 * .62, hy0 - hh * .3, hw2 * .55, hh * .3, "#fbfbfa", { lw:.8 })); }
+  if(acc.has("hardhat") || acc.has("helmet")){ const c2 = acc.has("helmet") ? "#b3262a" : "#f2c230"; g.vol([[cx - hw2 * 1.12, hy0 + hh * .32], [cx - hw2 * 1.05, hy0], [cx, hy0 - hh * .14], [cx + hw2 * 1.05, hy0], [cx + hw2 * 1.12, hy0 + hh * .32]], c2); g.vol(sdEllP(cx, hy0 + hh * .32, hw2 * 1.35, hh * .07, 20), sdShade(c2, .1), { hl:false }); g.stroke([[cx, hy0 - hh * .12], [cx, hy0 + hh * .28]], sdLight(c2, .4), 1.6, { op:70 }); }
+  if(acc.has("crown")){ const c2 = "#e2b33c"; g.vol([[cx - hw2 * .85, hy0 + hh * .1], [cx - hw2 * .9, hy0 - hh * .25], [cx - hw2 * .45, hy0 - hh * .05], [cx, hy0 - hh * .3], [cx + hw2 * .45, hy0 - hh * .05], [cx + hw2 * .9, hy0 - hh * .25], [cx + hw2 * .85, hy0 + hh * .1]], c2, { poly:1 }); [-1, 0, 1].forEach(i => g.ell(cx + i * hw2 * .45, hy0 + hh * .02, hh * .045, hh * .045, ["#c0392b", "#2e86de", "#27ae60"][i + 1], { flat:true })); }
+  if(acc.has("headphones")){ g.stroke(sdEllP(cx, hy0 + hh * .45, hw2 * 1.12, hh * .52, 20).slice(10, 21), "#2a2a30", 2.4); [-1, 1].forEach(s => g.ell(cx + s * hw2 * 1.08, ey + hh * .05, hh * .12, hh * .17, "#2f2f36")); }
+  const topY = acc.has("chefhat") ? hy0 - hh * .6 : acc.has("crown") ? hy0 - hh * .3 : hair === "afro" ? hy0 - hh * .3 : hair === "bun" ? hy0 - hh * .28 : hy0 - hh * .05;
+  return { w, h:H, items:g.it, hand, head:[cx, hy0], top:topY };
+}
+
+
+/* ---- DETAILED ANIMALS, FOOD AND OBJECTS: hand-built textbook drawings. The keys match the cartoon library, so a scene in the
+   detailed style swaps them in automatically; anything without one gets the detailed finish (sdFinish). Animals face right. ---- */
+const SDA = {};
+const sdDef = (names, fn) => { const k = names.split(",")[0].trim(); SDA[k] = { k, fn }; };
+const sdC = (o, d) => scHex(o && o.color, d);
+const sdEye = (g, x, y, r, col) => { g.fill(sdEllP(x, y, r, r, 14), col || "#1b1210", { edge:"#0d0808", w:.6 }).fill(sdEllP(x - r * .35, y - r * .35, r * .32, r * .32, 8), "#ffffff"); };
+const sdFur = (g, pts, col, n, len, op, seed) => { const r = scRng(seed || 7); for(let i = 0; i < n; i++){ const p = pts[Math.floor(r() * pts.length)], a = -1.2 + r() * .6, l = len * (.6 + r() * .6);
+  g.stroke([[p[0], p[1]], [p[0] + Math.cos(a) * l * .5, p[1] + Math.sin(a) * l * .5 + l * .2], [p[0] + Math.cos(a) * l, p[1] + Math.sin(a) * l + l * .5]], col, .7, { op:op || 35 }); } };
+const sdScatter = (P, n, seed) => { const c = sdCen(P), r = scRng(seed || 3), out = []; let tries = 0;
+  const inside = (x, y) => { let k = false; for(let i = 0, j = P.length - 1; i < P.length; j = i++){ const a = P[i], b = P[j]; if((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) k = !k; } return k; };
+  while(out.length < n && tries++ < n * 30){ const x = c.x0 + r() * c.w, y = c.y0 + r() * c.h; if(inside(x, y)) out.push([x, y]); } return out; };
+
+/* ANIMALS */
+sdDef("dog", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#c8924a", "#7a4a26", "#e7dcc6", "#3a2b22", "#b9a487"])), dk = sdShade(c, .3), chest = scMix(c, "#f6efe3", .55);
+  g.band([[86, 50], [88, 70], [87, 86]], 12, 7.5, dk); g.band([[28, 50], [22, 66], [26, 86]], 14, 7.5, dk);                              // far legs
+  const body = [[90, 34], [80, 27], [56, 26], [32, 27], [17, 32], [13, 44], [19, 56], [38, 61], [62, 60], [82, 58], [93, 48]];
+  g.vol(body, c); g.glaze([[84, 42], [94, 44], [92, 56], [82, 58]], chest, 70);
+  g.band([[23, 36], [10, 24], [6, 12]], 7, 3.5, c);                                                                              // tail up
+  g.vol([[22, 38], [44, 40], [44, 58], [34, 66], [22, 58]], c, { lw:.6, lc:sdShade(c, .3) }); g.vol([[74, 36], [92, 40], [90, 58], [78, 60]], c, { lw:.6, lc:sdShade(c, .3) });   // thigh and shoulder
+  g.band([[80, 54], [82, 70], [81, 86]], 12, 8, c); g.band([[34, 58], [29, 72], [33, 86]], 13, 8, c);                         // near legs
+  [[87, 87], [37, 87]].forEach(p => g.ell(p[0], p[1], 6.5, 3, sdShade(c, .15), { hl:false, lw:.7 }));
+  g.vol([[84, 30], [92, 20], [100, 12], [110, 12], [116, 18], [124, 24], [124, 31], [114, 34], [104, 40], [94, 44]], c);         // neck and head
+  g.vol([[110, 22], [125, 24], [126, 31], [113, 33]], scMix(c, "#e9dcc9", .25), { hl:false, lw:.8 });                            // muzzle
+  g.vol([[100, 13], [96, 15], [92, 28], [97, 34], [103, 24], [105, 14]], sdShade(c, .2), { lw:.8 });                             // floppy ear
+  sdEye(g, 111, 19, 2); g.fill(sdEllP(124.5, 25, 2.4, 2, 10), "#1c1414").stroke([[118, 31], [123, 31]], "#3a2620", .8, { op:70 });
+  sdFur(g, [[60, 30], [45, 29], [70, 31], [30, 31], [86, 46]], sdShade(c, .35), 14, 4, 35, 5); sdFur(g, [[40, 40], [55, 42], [70, 42]], sdLight(c, .4), 8, 4, 30, 9);
+  return { w:128, h:91, items:g.it }; });
+sdDef("cat", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#e09a4c", "#5a5a5e", "#2a2524", "#e8e2d6", "#a67c52"])), dk = sdShade(c, .3);
+  g.band([[80, 50], [81, 66], [80, 78]], 6, 5, dk); g.band([[32, 50], [27, 64], [30, 78]], 8, 5, dk);
+  g.band([[20, 40], [8, 30], [6, 14], [12, 6]], 6, 4, c);                                                                        // tail
+  g.vol([[84, 36], [70, 30], [46, 30], [26, 33], [18, 42], [24, 52], [44, 55], [66, 54], [82, 52], [88, 44]], c);
+  g.vol([[26, 38], [46, 40], [44, 56], [34, 60], [24, 52]], c, { lw:.6, lc:sdShade(c, .3) }); g.band([[76, 48], [77, 64], [76, 78]], 9, 6, c); g.band([[36, 54], [32, 66], [36, 78]], 10, 6, c);
+  [[78, 79], [38, 79]].forEach(p => g.ell(p[0], p[1], 4.5, 2.2, sdShade(c, .12), { hl:false, lw:.6 }));
+  g.vol([[80, 36], [88, 26], [96, 22], [106, 24], [110, 30], [108, 38], [98, 42], [88, 44]], c);
+  g.vol([[92, 24], [93, 12], [100, 22]], c, { poly:1, lw:.8 }).vol([[101, 23], [106, 12], [108, 26]], c, { poly:1, lw:.8 }); g.fill([[94, 22], [94.5, 15], [98.5, 22]], "#e7a3a3", { poly:1 });
+  g.fill(sdEllP(101, 29, 2.6, 2.2, 12), "#b7c94a", { edge:"#3a3a20" }).fill([[100.6, 27.3], [101.4, 27.3], [101.4, 30.7], [100.6, 30.7]], "#120c0c", { poly:1 });
+  g.fill([[108.5, 33], [110, 32], [109.5, 34.2]], "#d98a8a", { poly:1 }); [[-1, 0], [1, -1], [1.5, 1]].forEach(k => g.stroke([[107, 35 + k[1]], [116, 33 + k[1] * 2 + k[0]]], "#f4efe8", .6, { op:80 }));
+  if(/^#(e0|a6)/.test(c)) for(let i = 0; i < 6; i++) g.stroke([[40 + i * 7, 31], [38 + i * 7, 40]], sdShade(c, .35), 1.6, { op:50 });
+  sdFur(g, [[50, 33], [64, 33], [36, 36]], sdShade(c, .35), 8, 3.5, 30, 4);
+  return { w:118, h:81, items:g.it }; });
+sdDef("cow", (o, r) => { const g = sdG(), c = "#f4f1ea", spot = sdC(o, scPick(r, ["#262222", "#6b3a22"]));
+  g.band([[118, 56], [119, 80], [118, 98]], 15, 10, "#cfc8bb"); g.band([[40, 56], [34, 78], [37, 98]], 17, 10, "#cfc8bb");
+  const body = [[124, 40], [112, 30], [80, 29], [44, 30], [24, 34], [18, 48], [22, 62], [40, 70], [80, 70], [112, 68], [126, 56]];
+  g.vol(body, c);
+  [[[44, 34], [62, 32], [66, 46], [52, 52], [40, 46]], [[86, 34], [104, 33], [108, 44], [94, 50], [84, 44]], [[60, 56], [76, 54], [80, 64], [64, 67]]].forEach(P => g.vol(P, spot, { hl:false, lw:.6, depth:.6 }));
+  g.vol([[88, 66], [100, 66], [98, 75], [90, 75]], "#eeb0a8", { lw:.7, hl:false });                                               // udder
+  g.band([[22, 38], [14, 52], [14, 70]], 4, 3, c); g.ell(14, 72, 3, 5, spot, { hl:false, lw:.6 });                                 // tail and tuft
+  g.vol([[26, 40], [56, 42], [56, 66], [44, 74], [26, 66]], c, { lw:.8, hl:false }); g.band([[112, 60], [114, 80], [113, 98]], 16, 10, c); g.band([[46, 64], [42, 80], [45, 98]], 17, 10, c);
+  [[113, 99], [45, 99], [118, 99], [37, 99]].forEach((p, i) => g.vol([[p[0] - 5, p[1] - 4], [p[0] + 5, p[1] - 4], [p[0] + 5.5, p[1] + 1], [p[0] - 5.5, p[1] + 1]], "#3a2e28", { poly:1, hl:false, lw:.6 }));
+  g.vol([[120, 34], [130, 22], [142, 20], [150, 26], [154, 40], [152, 50], [142, 52], [130, 46]], c);                              // head
+  g.vol([[132, 22], [140, 20], [146, 30], [136, 34]], spot, { hl:false, lw:.6, depth:.6 });
+  g.vol([[142, 42], [155, 39], [158, 48], [152, 53], [142, 51]], "#e8b4a8", { lw:.7 }); [[150, 46], [155, 45]].forEach(p => g.fill(sdEllP(p[0], p[1], 1.3, 1, 8), "#6b3b36"));
+  g.vol([[128, 25], [118, 22], [116, 27], [127, 30]], c, { lw:.7, hl:false }); g.band([[134, 21], [133, 13], [137, 10]], 3, 1.6, "#e6dcc4", { hl:false });
+  sdEye(g, 142, 32, 2.2);
+  return { w:160, h:101, items:g.it }; });
+sdDef("horse", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#8a4f2a", "#3a2418", "#c9a477", "#6b6b6b", "#f0ebe2"])), mane = scMix(c, "#1a110c", .6);
+  g.band([[110, 56], [112, 84], [111, 110]], 13, 7, sdShade(c, .3)); g.band([[42, 58], [36, 84], [40, 110]], 15, 7, sdShade(c, .3));
+  for(let i = 0; i < 6; i++) g.stroke([[24, 42], [14 + i, 60], [10 + i * 2, 82]], i % 2 ? mane : sdLight(mane, .3), 2.2, { op:85 });  // tail
+  g.vol([[118, 40], [104, 34], [70, 33], [42, 34], [26, 40], [22, 54], [32, 66], [60, 68], [92, 66], [112, 62], [122, 52]], c);
+  g.vol([[28, 42], [58, 44], [58, 66], [46, 74], [28, 64]], c, { lw:.8, hl:false }); g.vol([[98, 42], [118, 46], [114, 64], [100, 66]], c, { lw:.8, hl:false });
+  g.band([[104, 62], [106, 84], [105, 110]], 13, 7, c); g.band([[48, 66], [44, 84], [47, 110]], 14, 7, c);
+  [[105, 111], [47, 111], [111, 111], [40, 111]].forEach(p => g.vol([[p[0] - 4.5, p[1] - 4], [p[0] + 4.5, p[1] - 4], [p[0] + 5, p[1] + 1], [p[0] - 5, p[1] + 1]], "#2e2620", { poly:1, hl:false, lw:.6 }));
+  g.vol([[108, 44], [114, 26], [124, 12], [134, 8], [140, 12], [150, 30], [148, 36], [140, 36], [132, 24], [124, 34], [120, 48]], c);   // neck and head
+  for(let i = 0; i < 8; i++) g.stroke([[124 - i * 2, 10 + i * 4], [118 - i * 2.5, 14 + i * 4.5], [114 - i * 2.5, 18 + i * 4.5]], mane, 2, { op:85 });
+  g.vol([[127, 10], [130, 2], [133, 9]], c, { poly:1, lw:.7, hl:false }); sdEye(g, 136, 16, 1.8);
+  g.fill(sdEllP(147, 32, 1.4, 1, 8), "#1f1612"); g.stroke([[142, 35], [148, 35]], sdShade(c, .5), .7, { op:60 });
+  sdFur(g, [[70, 40], [90, 40], [50, 42]], sdLight(c, .35), 10, 5, 25, 3);
+  return { w:156, h:113, items:g.it }; });
+sdDef("sheep", (o, r) => { const g = sdG(), wool = sdC(o, "#f1ede4"), face = "#2b2523";
+  [[84, 52], [34, 52]].forEach(p => g.band([[p[0] + 4, p[1]], [p[0] + 4, p[1] + 26]], 5, 4, sdShade(face, .1)));
+  const P = []; for(let i = 0; i <= 40; i++){ const a = i / 40 * Math.PI * 2, b = 1 + .07 * Math.abs(Math.sin(i * Math.PI / 2.5)); P.push([58 + Math.cos(a) * 40 * b, 40 + Math.sin(a) * 22 * b]); }
+  g.vol(P, wool, { lw:.8 });
+  sdScatter(P, 34, 11).forEach((p, i) => { const k = 3; g.stroke([[p[0] - k, p[1] + 1], [p[0] - k * .2, p[1] - k * .8], [p[0] + k * .7, p[1] - k * .1], [p[0] + k * .1, p[1] + k * .6]], i % 2 ? sdShade(wool, .25) : "#ffffff", .7, { op:i % 2 ? 45 : 70 }); });
+  [[80, 54], [36, 54]].forEach(p => g.band([[p[0], p[1]], [p[0], p[1] + 26]], 5.5, 4.5, face));
+  g.vol([[92, 30], [106, 26], [114, 34], [112, 46], [102, 50], [94, 44]], face, { lw:.7 }); g.vol([[96, 30], [88, 26], [86, 32], [94, 35]], face, { hl:false, lw:.6 });
+  const tuft = []; for(let i = 0; i <= 14; i++){ const a = Math.PI + i / 14 * Math.PI, b = 1 + .1 * Math.abs(Math.sin(i * Math.PI / 2)); tuft.push([100 + Math.cos(a) * 9 * b, 30 + Math.sin(a) * 6 * b]); } g.vol(tuft, wool, { lw:.7, hl:false });
+  sdEye(g, 104, 35, 1.5, "#3a2f1f");
+  return { w:118, h:82, items:g.it }; });
+sdDef("pig", (o, r) => { const g = sdG(), c = sdC(o, "#f2b6b0"), dk = sdShade(c, .25);
+  g.band([[84, 54], [85, 70]], 7, 6, dk); g.band([[34, 54], [32, 70]], 8, 6, dk);
+  g.vol([[94, 36], [80, 26], [50, 25], [24, 30], [14, 42], [20, 56], [44, 62], [74, 61], [92, 54]], c);
+  g.stroke([[15, 38], [8, 36], [6, 30], [11, 28], [12, 33]], sdShade(c, .2), 1.6);                                              // curly tail
+  g.band([[78, 54], [79, 70]], 8, 7, c); g.band([[40, 56], [38, 70]], 9, 7, c); [[79, 71], [38, 71]].forEach(p => g.fill([[p[0] - 4, p[1] - 2], [p[0] + 4, p[1] - 2], [p[0] + 4, p[1] + 1.5], [p[0] - 4, p[1] + 1.5]], "#9a6b66", { poly:1 }));
+  g.vol([[88, 30], [100, 26], [108, 32], [110, 44], [100, 50], [90, 48]], c);
+  g.vol(sdEllP(111, 40, 4, 6, 14), scMix(c, "#e0918a", .4), { hl:false, lw:.7 }); [[111, 38], [111, 42.5]].forEach(p => g.fill(sdEllP(p[0], p[1], .9, 1.2, 8), "#7a4440"));
+  g.vol([[94, 28], [96, 16], [104, 26]], c, { poly:1, lw:.7, hl:false }); sdEye(g, 101, 35, 1.4);
+  return { w:118, h:74, items:g.it }; });
+sdDef("chicken,hen", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#f4efe6", "#b5642f", "#8a4a26"]));
+  [[34, 50], [44, 50]].forEach(p => { g.stroke([[p[0], p[1]], [p[0] - 1, p[1] + 14]], "#d9a33a", 2); g.stroke([[p[0] - 6, p[1] + 15], [p[0] - 1, p[1] + 14], [p[0] + 4, p[1] + 16]], "#d9a33a", 1.6); });
+  for(let i = 0; i < 4; i++) g.vol([[18, 34], [4 - i, 14 + i * 5], [10, 12 + i * 6], [22, 30]], sdShade(c, .08 * i), { lw:.6, hl:false });   // tail feathers
+  g.vol([[22, 30], [34, 24], [50, 26], [58, 34], [56, 46], [44, 52], [28, 50], [18, 40]], c);
+  g.vol([[30, 32], [46, 32], [50, 40], [38, 46], [28, 40]], sdShade(c, .06), { lw:.6 }); for(let i = 0; i < 4; i++) g.stroke([[32, 35 + i * 2.5], [46, 36 + i * 2.5]], sdShade(c, .3), .6, { op:40 });
+  g.vol([[52, 30], [54, 16], [62, 12], [68, 16], [66, 28], [58, 34]], c);
+  g.vol([[56, 13], [58, 6], [61, 10], [63, 5], [66, 10], [68, 8], [68, 15], [58, 15]], "#d33a2c", { lw:.6, hl:false }); g.vol([[64, 22], [67, 22], [66, 30], [63, 28]], "#d33a2c", { lw:.6, hl:false });
+  g.vol([[67, 17], [74, 19], [67, 21]], "#e3a12f", { poly:1, lw:.6, hl:false }); sdEye(g, 63, 17, 1.3, "#8a4a1a");
+  return { w:76, h:66, items:g.it }; });
+sdDef("bird", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#5b7fa8", "#c8543a", "#6d8a3d", "#c9a23a"])), belly = scMix(c, "#f3e7d3", .6);
+  g.stroke([[14, 30], [30, 31]], "#6b4a2b", 2.2); [[24, 31], [30, 31]].forEach(p => g.stroke([[p[0], p[1] - 4], [p[0], p[1]]], "#8a6a4a", 1));
+  g.vol([[4, 16], [14, 14], [22, 18], [8, 22]], sdShade(c, .2), { lw:.6, hl:false });                                            // tail
+  g.vol([[14, 16], [24, 10], [34, 10], [40, 16], [36, 24], [26, 28], [16, 24]], c); g.glaze([[24, 22], [34, 20], [34, 26], [26, 28]], belly, 85);
+  g.vol([[18, 16], [28, 13], [32, 18], [24, 22]], sdShade(c, .12), { lw:.6 }); g.vol([[39, 13], [45, 15], [39, 17]], "#d9a33a", { poly:1, lw:.5, hl:false });
+  sdEye(g, 35, 13, 1.1);
+  return { w:46, h:32, items:g.it }; });
+sdDef("fish", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#e0782f", "#4f86b8", "#d9b23a", "#8f8f9a"])), fin = sdShade(c, .15);
+  g.vol([[4, 8], [16, 20], [4, 32], [9, 20]], fin, { lw:.6, hl:false }); g.vol([[24, 9], [32, 2], [42, 4], [46, 9]], fin, { lw:.6, hl:false });
+  const body = [[12, 20], [22, 10], [36, 7], [50, 10], [58, 18], [56, 24], [46, 30], [30, 31], [18, 27]]; g.vol(body, c);
+  g.glaze([[22, 22], [46, 24], [44, 29], [26, 29]], sdLight(c, .5), 50);
+  for(let x = 22; x < 46; x += 5) for(let y = 13; y < 27; y += 5) g.stroke([[x, y], [x + 2.5, y + 2], [x, y + 4]], sdShade(c, .3), .6, { op:35 });
+  g.stroke([[46, 12], [44, 20], [46, 27]], sdShade(c, .4), .8, { op:60 }); g.vol([[36, 24], [42, 26], [36, 30]], fin, { poly:1, lw:.5, hl:false });
+  sdEye(g, 51, 16, 2, "#151010"); g.stroke([[57, 21], [55, 22]], sdShade(c, .5), .8);
+  return { w:60, h:33, items:g.it }; });
+sdDef("rabbit", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#b49a7c", "#e9e4dc", "#6b5a4a", "#9a9a9a"]));
+  g.vol([[46, 18], [44, 2], [50, 0], [52, 18]], sdShade(c, .15), { lw:.6, hl:false });                                           // far ear
+  g.vol([[12, 46], [10, 32], [20, 20], [38, 18], [50, 26], [52, 40], [44, 50], [24, 52]], c);
+  g.vol([[18, 34], [32, 34], [36, 46], [30, 52], [16, 52], [12, 44]], sdShade(c, .06));                                          // big hind leg
+  g.ell(10, 34, 5, 5, "#f6f2ea", { lw:.6 });                                                                                     // tail
+  g.vol([[44, 22], [50, 14], [58, 14], [64, 22], [62, 30], [52, 32]], c); g.vol([[50, 16], [52, -2], [57, -1], [56, 16]], c, { lw:.7 }); g.fill([[52, 14], [53.5, 1], [55.5, 1.5], [54.8, 14]], "#e8b5b0", { poly:1 });
+  g.band([[48, 44], [56, 50]], 5, 4, c); sdEye(g, 56, 21, 1.6); g.fill(sdEllP(63.5, 25, 1.2, 1, 8), "#c07a7a"); [[-1], [1]].forEach(k => g.stroke([[62, 26], [70, 25 + k[0] * 2]], "#f4f0ea", .5, { op:80 }));
+  return { w:70, h:54, items:g.it }; });
+sdDef("elephant", (o, r) => { const g = sdG(), c = sdC(o, "#9b9a9e"), dk = sdShade(c, .25);
+  g.band([[120, 70], [121, 104]], 18, 16, dk); g.band([[44, 70], [42, 104]], 19, 16, dk);
+  g.vol([[130, 40], [116, 22], [80, 18], [44, 20], [22, 32], [16, 52], [24, 72], [52, 80], [96, 80], [124, 74], [134, 58]], c);
+  g.band([[18, 40], [8, 58], [8, 74]], 4, 2.5, c); g.ell(8, 76, 2.5, 4, "#4a4648", { hl:false, lw:.5 });
+  g.band([[112, 72], [113, 104]], 19, 17, c); g.band([[52, 72], [50, 104]], 20, 17, c);
+  [[113, 105], [50, 105]].forEach(p => [-5, 0, 5].forEach(d => g.fill(sdEllP(p[0] + d, p[1], 2.4, 1.6, 8), "#d8d2c6")));
+  g.vol([[124, 30], [138, 20], [154, 22], [162, 36], [160, 52], [152, 62], [140, 60]], c);                                       // head
+  g.band([[158, 50], [162, 70], [160, 88], [154, 96], [150, 92]], 13, 6, c);                                                     // trunk
+  for(let i = 0; i < 7; i++) g.stroke([[154 + i * .6, 60 + i * 5], [162 - i * .2, 60 + i * 5]], dk, .7, { op:45 });
+  g.vol([[128, 26], [112, 24], [102, 40], [108, 62], [124, 62], [134, 46]], sdShade(c, .06), { lw:.8 });                          // ear
+  g.band([[150, 58], [160, 66], [168, 64]], 4.5, 2.2, "#f2ecdc", { hl:false }); sdEye(g, 150, 38, 1.8);
+  for(let i = 0; i < 6; i++) g.stroke([[60 + i * 12, 30], [56 + i * 12, 44]], dk, .7, { op:30 });
+  return { w:170, h:108, items:g.it }; });
+sdDef("lion", (o, r) => { const g = sdG(), c = "#d9a35a", mane = sdC(o, "#8a4f1e");
+  g.band([[100, 50], [101, 74]], 9, 8, sdShade(c, .3)); g.band([[36, 50], [32, 74]], 10, 8, sdShade(c, .3));
+  g.band([[20, 36], [8, 46], [6, 62]], 4, 3, c); g.ell(6, 64, 3.5, 4.5, mane, { hl:false, lw:.6 });
+  g.vol([[104, 34], [88, 26], [56, 25], [30, 28], [18, 38], [22, 52], [44, 58], [76, 58], [98, 54], [108, 44]], c);
+  g.vol([[22, 36], [48, 38], [48, 54], [38, 60], [22, 52]], c, { lw:.8, hl:false }); g.band([[94, 50], [95, 74]], 12, 9, c); g.band([[40, 54], [38, 74]], 12, 9, c);
+  const M = []; for(let i = 0; i <= 36; i++){ const a = i / 36 * Math.PI * 2, b = 1 + .1 * Math.abs(Math.sin(i * Math.PI / 2)); M.push([112 + Math.cos(a) * 20 * b, 28 + Math.sin(a) * 22 * b]); }
+  g.vol(M, mane, { lw:.8 }); sdScatter(M, 22, 5).forEach((p, i) => g.stroke([[p[0], p[1]], [p[0] - 2, p[1] + 4]], i % 2 ? sdLight(mane, .35) : sdShade(mane, .3), .8, { op:50 }));
+  g.vol([[104, 20], [116, 14], [126, 18], [130, 30], [126, 40], [114, 42], [104, 34]], c);
+  g.vol([[118, 30], [130, 29], [130, 38], [120, 40]], scMix(c, "#f3e2c4", .4), { hl:false, lw:.6 }); g.fill([[126, 28], [131, 28.5], [128.5, 32]], "#3a2620", { poly:1 });
+  sdEye(g, 118, 24, 1.6, "#8a5a1a"); g.stroke([[124, 36], [130, 35]], "#3a2620", .8, { op:70 });
+  return { w:136, h:78, items:g.it }; });
+sdDef("duck", (o, r) => { const g = sdG(), c = sdC(o, "#f4efe4"), bill = "#e8a12e";
+  [[34, 46], [42, 46]].forEach(p => g.stroke([[p[0], p[1]], [p[0], p[1] + 8]], bill, 2));
+  g.vol([[10, 32], [18, 24], [36, 24], [52, 30], [52, 40], [40, 48], [22, 48], [12, 42]], c); g.vol([[6, 30], [12, 26], [16, 32]], c, { poly:1, lw:.6, hl:false });
+  g.vol([[22, 30], [38, 30], [42, 38], [28, 42]], sdShade(c, .06), { lw:.6 });
+  g.vol([[44, 30], [44, 14], [52, 8], [60, 12], [60, 22], [52, 30]], c); g.vol([[59, 15], [70, 17], [70, 20], [59, 21]], bill, { lw:.6, hl:false }); sdEye(g, 54, 14, 1.4);
+  return { w:72, h:55, items:g.it }; });
+
+/* FOOD */
+sdDef("apple", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#c8302a", "#b52a24", "#7fae3a", "#d9b53a"]));
+  g.vol([[20, 9], [30, 6], [38, 13], [39, 25], [34, 35], [26, 39], [20, 37], [14, 39], [6, 35], [1, 25], [2, 13], [10, 6]], c, { hlOp:24 });
+  g.glaze(sdEllP(11, 15, 3, 5, 12), "#ffffff", 45); for(let i = 0; i < 9; i++){ const p = [8 + (i * 7) % 26, 12 + (i * 11) % 22]; g.fill(sdEllP(p[0], p[1], .6, .6, 6), sdLight(c, .5), { op:50 }); }
+  g.stroke([[18, 9], [20, 7], [22, 9]], sdShade(c, .5), .8, { op:60 }); g.band([[20, 8], [21, 1]], 2, 1.6, "#5b3a22", { hl:false, line:false });
+  g.vol([[22, 3], [28, -1], [33, 2], [27, 6]], "#4f8a2e", { lw:.6, hl:false }); g.stroke([[23, 3.5], [31, 1.5]], "#2f5a1a", .5, { op:70 });
+  return { w:40, h:40, items:g.it }; });
+sdDef("orange,tangerine", (o, r) => { const g = sdG(), c = sdC(o, "#f08a24"); g.ell(20, 21, 18.5, 18, c, { hlOp:22 });
+  for(let i = 0; i < 26; i++){ const a = i * 2.4, rr = 4 + (i * 5.3) % 13; g.fill(sdEllP(20 + Math.cos(a) * rr, 21 + Math.sin(a) * rr, .7, .7, 6), sdShade(c, .25), { op:45 }); }
+  g.glaze(sdEllP(13, 13, 4, 3, 12), "#ffffff", 40); g.fill(sdEllP(20, 4, 2, 1.4, 8), "#6b8a2a"); g.vol([[20, 3], [26, -1], [29, 2], [23, 5]], "#4f8a2e", { lw:.6, hl:false });
+  return { w:40, h:40, items:g.it }; });
+sdDef("banana", (o, r) => { const g = sdG(), c = sdC(o, "#f2cf3a");
+  g.vol([[4, 7], [9, 20], [20, 28], [34, 30], [46, 25], [52, 18], [50, 15], [42, 21], [30, 22], [18, 17], [10, 8], [7, 3]], c, { hlOp:22 });
+  g.stroke([[9, 10], [18, 21], [32, 26], [46, 22]], sdShade(c, .35), .8, { op:55 }); g.stroke([[12, 9], [20, 18], [32, 21]], sdLight(c, .5), 1, { op:45 });
+  g.band([[6, 4], [4, 0]], 3, 2.2, "#6b5a2a", { hl:false }); g.fill(sdEllP(51, 16.5, 1.6, 1.6, 8), "#3a2e1a");
+  return { w:54, h:32, items:g.it }; });
+sdDef("strawberry", (o, r) => { const g = sdG(), c = sdC(o, "#d42f3a");
+  const P = [[2, 9], [10, 5], [22, 5], [30, 9], [29, 19], [22, 30], [16, 36], [10, 30], [3, 19]]; g.vol(P, c, { hlOp:24 });
+  sdScatter(sdInset(P, .12, 0, 0), 16, 2).forEach(p => { g.fill(sdEllP(p[0] + .3, p[1] + .8, .7, .45, 6), sdShade(c, .35), { op:50 }); g.fill(sdEllP(p[0], p[1], .55, .85, 6), "#f2d27a"); });
+  g.vol([[5, 7], [9, 0], [13, 5], [16, -1], [19, 5], [24, 0], [27, 7], [16, 10]], "#3f8a2e", { lw:.6, hl:false });
+  return { w:32, h:36, items:g.it }; });
+sdDef("sweet,candy,sweets,toffee,lolly", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#d93a3a", "#e8a020", "#3a8ad9", "#3aa858", "#a855c7", "#e8559a"]));
+  [[0, 4, 9, 9, 0, 14], [36, 4, 27, 9, 36, 14]].forEach(q => { g.vol([[q[0], q[1]], [q[2], q[3]], [q[4], q[5]]], scLight(c, .25), { poly:1, lw:.6, hl:false }); g.stroke([[q[2], q[3]], [(q[0] + q[2]) / 2, q[1] + 2.5]], sdShade(c, .3), .5, { op:50 }); g.stroke([[q[2], q[3]], [(q[4] + q[2]) / 2, q[5] - 2.5]], sdShade(c, .3), .5, { op:50 }); });
+  g.ell(18, 9, 10, 7.5, c, { hlOp:26 }); g.glaze(sdEllP(14, 6, 3.5, 1.6, 10), "#ffffff", 60); g.stroke([[12, 12], [20, 13.5]], sdLight(c, .4), .7, { op:40 });
+  return { w:36, h:18, items:g.it }; });
+sdDef("cookie,biscuit", (o, r) => { const g = sdG(), c = "#c9893f"; g.ell(15, 15, 14, 13, c, { hlOp:18 });
+  [[8, 9], [17, 7], [22, 14], [11, 17], [18, 21], [7, 22]].forEach(p => g.vol(sdEllP(p[0], p[1], 2.2, 1.8, 10), "#4a2a18", { lw:.4, hl:false, depth:.6 }));
+  for(let i = 0; i < 10; i++) g.fill(sdEllP(5 + (i * 7) % 20, 6 + (i * 9) % 18, .5, .5, 6), sdShade(c, .35), { op:50 });
+  return { w:30, h:28, items:g.it }; });
+sdDef("bread,loaf", (o, r) => { const g = sdG(), c = "#c98a3e";
+  g.vol([[2, 26], [3, 12], [12, 4], [30, 2], [50, 4], [60, 12], [61, 26], [56, 32], [8, 32]], c);
+  [16, 28, 40, 52].forEach(x => g.vol([[x - 4, 8], [x + 3, 5], [x + 5, 7], [x - 2, 11]], sdLight(c, .35), { lw:.5, hl:false, depth:.5 }));
+  g.glaze([[4, 26], [60, 26], [56, 32], [8, 32]], sdShade(c, .3), 45); for(let i = 0; i < 14; i++) g.fill(sdEllP(6 + (i * 13) % 52, 14 + (i * 7) % 12, .5, .5, 6), sdShade(c, .4), { op:40 });
+  return { w:63, h:33, items:g.it }; });
+sdDef("cake,birthday cake", (o, r) => { const g = sdG(), c = sdC(o, "#f3b8c8"), n = Math.max(0, Math.min(12, Math.round(o.candles != null ? o.candles : 3)));
+  g.vol(sdEllP(40, 68, 38, 7, 28), "#eef1f4", { lw:.7 });                                                                          // plate
+  g.vol([[6, 34], [74, 34], [74, 64], [6, 64]], "#f2d9a6", { poly:1, depth:.7 }); g.vol(sdEllP(40, 64, 34, 5, 24), "#f2d9a6", { hl:false, line:false });
+  g.fill([[6, 47], [74, 47], [74, 51], [6, 51]], "#c2475a", { poly:1 }); g.fill([[6, 51], [74, 51], [74, 52.5], [6, 52.5]], "#f6efe6", { poly:1 });
+  g.vol(sdEllP(40, 34, 34, 7, 28), c, { lw:.8, hlOp:22 });
+  const drip = [[6, 34]]; for(let i = 0; i <= 12; i++){ const x = 6 + i * 68 / 12; drip.push([x, 38 + (i % 2 ? 6 + (i * 3) % 4 : 1)]); } drip.push([74, 34]); g.fill(drip, c, { edge:sdLine(c), w:.7 });
+  for(let i = 0; i < n; i++){ const x = 40 + (i - (n - 1) / 2) * Math.min(9, 56 / Math.max(1, n)), y = 33 + Math.abs(i - (n - 1) / 2) * .4, cc = ["#4f86c6", "#e8a020", "#5aa85a", "#c2477a", "#8a5ac2"][i % 5];
+    g.vol([[x - 1.6, y - 13], [x + 1.6, y - 13], [x + 1.6, y], [x - 1.6, y]], cc, { poly:1, lw:.5, hl:false }); for(let k = 0; k < 3; k++) g.stroke([[x - 1.6, y - 11 + k * 4], [x + 1.6, y - 12 + k * 4]], "#ffffff", .6, { op:70 });
+    g.fill([[x, y - 21], [x + 2.4, y - 16.5], [x, y - 13.5], [x - 2.4, y - 16.5]], "#f6b83a", { edge:"#e07a1a", w:.5 }); g.fill(sdEllP(x, y - 15.8, 1, 1.6, 8), "#fff3b0"); g.glaze(sdEllP(x, y - 17, 5, 5, 12), "#fff1a0", 20); }
+  return { w:80, h:75, items:g.it }; });
+sdDef("pizza", (o, r) => { const g = sdG(), n = Math.max(1, Math.min(16, Math.round(o.slices || 8))), eat = Math.max(0, Math.min(n, Math.round(o.eaten || 0))), R = 34, C = [36, 36];
+  g.ell(C[0], C[1] + 2, R + 3, R + 3, "#c9a26a", { hl:false, lw:.6 });                                                               // board
+  for(let i = 0; i < n; i++){ if(i < eat) continue; const a0 = -90 + i * 360 / n, a1 = a0 + 360 / n, P = [C]; for(let k = 0; k <= 8; k++){ const a = (a0 + (a1 - a0) * k / 8) * Math.PI / 180; P.push([C[0] + Math.cos(a) * R, C[1] + Math.sin(a) * R]); }
+    g.vol(P, "#d98c3a", { poly:1, lw:.8, hl:false, depth:.6 }); const Q = [C]; for(let k = 0; k <= 8; k++){ const a = (a0 + (a1 - a0) * k / 8) * Math.PI / 180; Q.push([C[0] + Math.cos(a) * R * .84, C[1] + Math.sin(a) * R * .84]); }
+    g.fill(Q, "#e8b84a", { poly:1 }); g.glaze(Q, "#c8402a", 55);
+    const am = ((a0 + a1) / 2) * Math.PI / 180; [[.5, 0], [.68, .28], [.68, -.28]].forEach((q, j) => { const rr = R * q[0], aa = am + q[1] * (2 * Math.PI / n) * .8; g.vol(sdEllP(C[0] + Math.cos(aa) * rr, C[1] + Math.sin(aa) * rr, 3.4, 3.4, 12), "#a8262a", { lw:.5, hl:true, hlOp:20 }); });
+    g.fill(sdEllP(C[0] + Math.cos(am) * R * .32, C[1] + Math.sin(am) * R * .32, 1.6, 1, 8), "#3f7a2a"); }
+  return { w:72, h:74, items:g.it }; });
+sdDef("egg", (o, r) => { const g = sdG(); g.vol([[14, 0], [22, 5], [26, 16], [24, 26], [14, 32], [4, 26], [2, 16], [6, 5]], sdC(o, "#f1e2c8"), { hlOp:26 }); return { w:28, h:32, items:g.it }; });
+sdDef("carrot", (o, r) => { const g = sdG(); g.vol([[8, 10], [20, 8], [17, 30], [12, 46], [9, 30]], "#e8782a", { hlOp:20 }); for(let i = 0; i < 5; i++) g.stroke([[9 + i * .4, 16 + i * 6], [13 + i * .2, 16 + i * 6]], "#b8551a", .7, { op:55 });
+  [[14, 9, 6, -6], [14, 9, 14, -4], [14, 9, 20, -2]].forEach(q => g.band([[q[0], q[1]], [q[2], q[3]]], 3, 1.5, "#4f8a2e", { hl:false })); return { w:24, h:46, items:g.it }; });
+sdDef("tomato", (o, r) => { const g = sdG(), c = "#d8342a"; g.vol([[20, 6], [32, 8], [38, 18], [34, 30], [20, 34], [6, 30], [2, 18], [8, 8]], c, { hlOp:24 }); g.glaze(sdEllP(12, 14, 3, 4, 10), "#ffffff", 45);
+  g.vol([[12, 6], [16, 2], [20, 5], [24, 1], [28, 6], [20, 9]], "#3f8a2e", { lw:.6, hl:false }); return { w:40, h:34, items:g.it }; });
+
+/* OBJECTS */
+sdDef("table", (o, r) => { const g = sdG(), c = sdC(o, "#9a5a2e"), lt = sdLight(c, .25);
+  [[14, 12], [118, 12]].forEach(p => g.vol([[p[0], p[1]], [p[0] + 8, p[1]], [p[0] + 7, 70], [p[0] + 1, 70]], sdShade(c, .25), { poly:1, lw:.7 }));
+  [[8, 10], [124, 10]].forEach(p => g.vol([[p[0], p[1]], [p[0] + 8, p[1]], [p[0] + 7.5, 70], [p[0] + .5, 70]], c, { poly:1, lw:.7 }));
+  g.vol([[0, 0], [140, 0], [140, 10], [0, 10]], lt, { poly:1, depth:.6 }); g.fill([[2, 10], [138, 10], [136, 14], [4, 14]], sdShade(c, .2), { poly:1 });
+  for(let i = 0; i < 5; i++) g.stroke([[6 + i * 26, 3], [30 + i * 26, 4], [48 + i * 26, 3]], sdShade(c, .25), .6, { op:40 });
+  return { w:140, h:70, items:g.it, top:0 }; });
+sdDef("chair", (o, r) => { const g = sdG(), c = sdC(o, "#a0602e");
+  [[6, 44], [40, 44]].forEach(p => g.vol([[p[0], p[1]], [p[0] + 4, p[1]], [p[0] + 4, 80], [p[0], 80]], sdShade(c, .2), { poly:1, lw:.6 }));
+  g.vol([[4, 0], [44, 0], [44, 8], [4, 8]], c, { poly:1, depth:.6 }); [14, 24, 34].forEach(x => g.vol([[x - 2, 8], [x + 2, 8], [x + 2, 40], [x - 2, 40]], sdShade(c, .08), { poly:1, lw:.5, hl:false }));
+  [[4, 0], [40, 0]].forEach(p => g.vol([[p[0], p[1]], [p[0] + 4, p[1]], [p[0] + 4, 80], [p[0], 80]], c, { poly:1, lw:.6 }));
+  g.vol([[0, 40], [48, 40], [48, 47], [0, 47]], sdLight(c, .2), { poly:1, depth:.6 });
+  return { w:48, h:80, items:g.it, seat:40 }; });
+sdDef("plate,dish", (o, r) => { const g = sdG(); g.vol(sdEllP(30, 6, 30, 6, 28), sdC(o, "#f4f6f8"), { lw:.7 }); g.fill(sdEllP(30, 5.4, 21, 3.8, 24), "#e6eaee"); g.glaze(sdEllP(22, 3.6, 8, 1.2, 12), "#ffffff", 60); return { w:60, h:12, items:g.it, top:2 }; });
+sdDef("cup,mug", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#f2f2ee", "#c0392b", "#2e6da4", "#3a8f5c"]));
+  g.band([[26, 8], [33, 9], [34, 16], [26, 19]], 4, 4, c, { hl:false }); g.vol([[2, 2], [28, 2], [26, 24], [4, 24]], c, { poly:1 });
+  g.vol(sdEllP(15, 2.5, 13, 2.8, 20), sdShade(c, .2), { hl:false, lw:.7 }); g.fill(sdEllP(15, 3, 10.5, 2, 18), "#5a3418"); return { w:36, h:25, items:g.it }; });
+sdDef("book", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#a32f2f", "#2e5aa0", "#2f7a4a", "#7a4a9e"]));
+  g.vol([[4, 2], [36, 2], [36, 26], [4, 26]], "#f3eee2", { poly:1, hl:false }); for(let i = 0; i < 4; i++) g.stroke([[6, 24 - i * 1.2], [36, 24 - i * 1.2]], "#cfc6b4", .5, { op:70 });
+  g.vol([[0, 0], [33, 0], [33, 23], [0, 23]], c, { poly:1 }); g.vol([[0, 0], [4, 0], [4, 23], [0, 23]], sdShade(c, .2), { poly:1, hl:false, lw:.6 });
+  g.fill([[9, 6], [28, 6], [28, 9], [9, 9]], sdLight(c, .55), { poly:1, op:70 }); return { w:37, h:27, items:g.it }; });
+sdDef("pencil", (o, r) => { const g = sdG(), c = sdC(o, "#e8b22a");
+  g.vol([[4, 0], [10, 0], [10, 50], [4, 50]], c, { poly:1, depth:.7 }); g.stroke([[7, 1], [7, 49]], sdShade(c, .25), .6, { op:60 });
+  g.vol([[4, 50], [10, 50], [7, 60]], "#e8c99a", { poly:1, hl:false, lw:.6 }); g.fill([[6.2, 57.5], [7.8, 57.5], [7, 60]], "#3a3a3a", { poly:1 });
+  g.vol([[4, -6], [10, -6], [10, 0], [4, 0]], "#c4c8cc", { poly:1, hl:false, lw:.6 }); g.vol([[4, -12], [10, -12], [10, -6], [4, -6]], "#e48a8a", { poly:1, hl:false, lw:.6 });
+  return { w:14, h:60, items:scXf(g.it, 0, 12, 1, null).map(x => x) }; });
+sdDef("ball,football", (o, r) => { const g = sdG(); g.ell(16, 16, 15, 15, "#f6f6f2", { hlOp:24 });
+  const pent = (cx, cy, s) => { const P = []; for(let i = 0; i < 5; i++){ const a = -Math.PI / 2 + i * 2 * Math.PI / 5; P.push([cx + Math.cos(a) * s, cy + Math.sin(a) * s]); } return P; };
+  g.fill(pent(16, 15, 4.5), "#252527", { poly:1 }); [[16, 4], [26, 11], [23, 25], [9, 25], [6, 11]].forEach(p => g.fill(pent(p[0], p[1], 3), "#252527", { poly:1, op:90 }));
+  return { w:32, h:32, items:g.it }; });
+sdDef("basket", (o, r) => { const g = sdG(), c = "#b8813e";
+  g.band([[5, 22], [12, 4], [24, -2], [36, 4], [43, 22]], 3.2, 3.2, sdShade(c, .1), { hl:true });
+  g.vol([[0, 20], [48, 20], [42, 46], [6, 46]], c, { poly:1 });
+  for(let y = 23; y < 45; y += 4) for(let x = 4; x < 44; x += 6) g.stroke([[x + (y % 8 ? 0 : 3), y], [x + 3 + (y % 8 ? 0 : 3), y + 2], [x + 6 + (y % 8 ? 0 : 3), y]], sdShade(c, .35), .6, { op:45 });
+  g.vol([[-1, 18], [49, 18], [49, 22], [-1, 22]], sdShade(c, .08), { poly:1, hl:false, lw:.6 });
+  return { w:48, h:46, items:g.it }; });
+sdDef("coin,coins,money", (o, r) => { const g = sdG(), c = sdC(o, o.value && /^R?(5|1)$/.test(String(o.value).replace(/c$/, "")) ? "#cfa443" : "#d8b24a");
+  g.ell(12, 12, 11.5, 11.5, sdShade(c, .15), { hl:false, lw:.7 }); g.ell(11.4, 11.4, 10, 10, c, { hlOp:28 }); g.outline(sdEllP(11.4, 11.4, 7.6, 7.6, 20), sdShade(c, .35), .6, { op:60 });
+  if(o.value != null) g.text(11.4, 11.6, String(o.value), 12, "#6b4a12", { bold:true }); return { w:24, h:24, items:g.it }; });
+sdDef("tree", (o, r) => { const g = sdG(), c = sdC(o, "#3f8a3a"), bark = "#6b4a2e", n = Math.max(0, Math.min(16, Math.round(o.fruit || 0)));
+  g.band([[60, 220], [58, 160], [60, 110]], 24, 15, bark); g.band([[60, 150], [40, 120]], 9, 5, bark); g.band([[60, 140], [82, 112]], 9, 5, bark);
+  for(let i = 0; i < 6; i++) g.stroke([[52 + i * 3, 215], [53 + i * 3, 150]], sdShade(bark, .4), .7, { op:40 });
+  const blobs = [[60, 74, 50, 46], [22, 98, 26, 24], [98, 98, 26, 24], [30, 56, 30, 28], [90, 54, 30, 28], [60, 28, 34, 26], [60, 112, 40, 24]];
+  blobs.forEach((b, i) => { const P = []; for(let k = 0; k <= 30; k++){ const a = k / 30 * Math.PI * 2, bb = 1 + .06 * Math.abs(Math.sin(k * Math.PI / 2.5)); P.push([b[0] + Math.cos(a) * b[2] * bb, b[1] + Math.sin(a) * b[3] * bb]); } g.vol(P, i % 2 ? sdShade(c, .06) : c, { lw:.8, hlOp:18 }); });
+  sdScatter([[20, 40], [100, 40], [116, 100], [80, 128], [40, 128], [6, 100]], 40, 9).forEach((p, i) => g.stroke([[p[0] - 2, p[1]], [p[0], p[1] - 2.5], [p[0] + 2.5, p[1] - .5]], i % 2 ? sdLight(c, .35) : sdShade(c, .35), .8, { op:45 }));
+  for(let i = 0; i < n; i++){ const a = i * 2.4, rr = 18 + (i * 13) % 34; g.vol(sdEllP(60 + Math.cos(a) * rr, 72 + Math.sin(a) * rr * .8, 5, 5, 12), "#c8302a", { lw:.5, hlOp:30 }); }
+  return { w:120, h:220, items:g.it }; });
+sdDef("flower", (o, r) => { const g = sdG(), c = sdC(o, scPick(r, ["#e0455a", "#f0b42a", "#a855c7", "#f08aa8", "#4f86c6"]));
+  g.band([[20, 60], [21, 40], [20, 22]], 2.2, 1.8, "#3f7a2e", { hl:false }); g.vol([[20, 46], [30, 38], [34, 42], [24, 48]], "#4f8a2e", { lw:.6, hl:false }); g.vol([[20, 50], [10, 42], [6, 46], [16, 52]], "#4f8a2e", { lw:.6, hl:false });
+  for(let i = 0; i < 6; i++){ const a = i * Math.PI / 3, x = 20 + Math.cos(a) * 7, y = 16 + Math.sin(a) * 7; g.vol(sdEllP(x, y, 6, 6, 16), i % 2 ? sdShade(c, .06) : c, { lw:.6, hlOp:20 }); }
+  g.vol(sdEllP(20, 16, 4.5, 4.5, 14), "#e8b22a", { lw:.6 }); for(let i = 0; i < 6; i++) g.fill(sdEllP(18 + (i % 3) * 2, 14.5 + Math.floor(i / 3) * 2.5, .5, .5, 6), "#8a5a1a");
+  return { w:40, h:60, items:g.it }; });
+
+
+/* ===== SCENES AS PICTURES: every object of a scene (each person, animal, sweet, the background) becomes one crisp vector picture
+   (SVG) on the board. A detailed person is a few hundred shapes; as separate board strokes a busy scene ran to thousands of them,
+   slow to draw and to save. As pictures a scene is a few dozen objects, still built up one object after another, and each picture
+   keeps its name, so the pointer lands on "child 2" or "sweets/3" with a clean box. Words stay real board text (the handwriting font). ===== */
+const SC_SVGX = 3;   // drawn at three times its size, so it stays sharp when zoomed in
+const scN = v => Math.round(v * 10) / 10;
+function scBez(P, closed){
+  const n = P.length; if(n < 3) return "M" + P.map(p => scN(p[0]) + " " + scN(p[1])).join(" L");
+  let d = "M" + scN(P[0][0]) + " " + scN(P[0][1]); const m = closed ? n : n - 1;
+  for(let i = 0; i < m; i++){ const p0 = closed ? P[(i - 1 + n) % n] : P[Math.max(0, i - 1)], p1 = P[i], p2 = closed ? P[(i + 1) % n] : P[i + 1], p3 = closed ? P[(i + 2) % n] : P[Math.min(n - 1, i + 2)];
+    d += " C" + scN(p1[0] + (p2[0] - p0[0]) / 6) + " " + scN(p1[1] + (p2[1] - p0[1]) / 6) + " " + scN(p2[0] - (p3[0] - p1[0]) / 6) + " " + scN(p2[1] - (p3[1] - p1[1]) / 6) + " " + scN(p2[0]) + " " + scN(p2[1]); }
+  return d + (closed ? "Z" : "");
+}
+function scSvgEl(z){
+  const fill = z.fill && z.fill !== "none" && z.fill !== "transparent" ? z.fill : "none", stroke = !z.color || z.color === "transparent" ? "none" : z.color;
+  const st = ' fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + scN(Math.max(.5, Math.min(8, z.width || 2))) + '"' + (z.opacity != null && z.opacity < 100 ? ' opacity="' + (Math.max(5, z.opacity) / 100) + '"' : "");
+  if(z.t === "rect"){ const r = z.square ? 0 : Math.min(z.w, z.h) * .18; return '<rect x="' + scN(z.x) + '" y="' + scN(z.y) + '" width="' + scN(z.w) + '" height="' + scN(z.h) + '"' + (r ? ' rx="' + scN(r) + '"' : "") + st + "/>"; }
+  if(z.t === "circle") return '<circle cx="' + scN(z.x) + '" cy="' + scN(z.y) + '" r="' + scN(z.r) + '"' + st + "/>";
+  if(z.t === "ellipse") return '<ellipse cx="' + scN(z.x) + '" cy="' + scN(z.y) + '" rx="' + scN(z.w / 2) + '" ry="' + scN(z.h / 2) + '"' + st + "/>";
+  const P = (z.pts || []).filter(p => isFinite(p[0]) && isFinite(p[1])); if(P.length < 2) return "";
+  if(z.t === "poly") return '<path d="M' + P.map(p => scN(p[0]) + " " + scN(p[1])).join(" L") + 'Z"' + st + "/>";
+  if(z.t === "curve"){ const n = P.length, cl = n >= 4 && Math.hypot(P[0][0] - P[n - 1][0], P[0][1] - P[n - 1][1]) < 1; return '<path d="' + scBez(cl ? P.slice(0, -1) : P, cl) + '"' + st.replace(/fill="[^"]*"/, cl ? 'fill="' + fill + '"' : 'fill="none"') + "/>"; }
+  return '<path d="M' + P.map(p => scN(p[0]) + " " + scN(p[1])).join(" L") + '"' + st.replace(/fill="[^"]*"/, 'fill="none"') + "/>";
+}
+function scBox(items){
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const add = (x, y, p) => { if(!isFinite(x) || !isFinite(y)) return; x0 = Math.min(x0, x - p); y0 = Math.min(y0, y - p); x1 = Math.max(x1, x + p); y1 = Math.max(y1, y + p); };
+  items.forEach(z => { const p = (z.width || 2) / 2 + 1;
+    if(z.pts) z.pts.forEach(q => add(q[0], q[1], p)); else if(z.t === "rect"){ add(z.x, z.y, p); add(z.x + z.w, z.y + z.h, p); } else if(z.t === "circle"){ add(z.x - z.r, z.y - z.r, p); add(z.x + z.r, z.y + z.r, p); } else if(z.t === "ellipse"){ add(z.x - z.w / 2, z.y - z.h / 2, p); add(z.x + z.w / 2, z.y + z.h / 2, p); } });
+  return x1 > x0 ? { x:Math.floor(x0), y:Math.floor(y0), w:Math.ceil(x1) - Math.floor(x0), h:Math.ceil(y1) - Math.floor(y0) } : null;
+}
+// turn the composed shapes into one picture per object (consecutive shapes with the same name); words stay as text
+function scToPictures(items, W, H){
+  if(typeof api === "undefined" || !api || !api.addFiles || typeof btoa !== "function") return items;
+  const out = [], files = [], seen = new Set(); let run = [];
+  const flush = () => { if(!run.length) return; const nm = run[0].name, b = scBox(run); if(!b){ run = []; return; }
+    // the background may run past the edges: it is cut to the scene
+    const bx = Math.max(-2, b.x), by = Math.max(-2, b.y), bw = Math.min(W + 2, b.x + b.w) - bx, bh = Math.min(H + 2, b.y + b.h) - by; if(bw < 1 || bh < 1){ run = []; return; }
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + bx + " " + by + " " + bw + " " + bh + '" width="' + Math.round(bw * (bw * bh > 120000 ? 2 : SC_SVGX)) + '" height="' + Math.round(bh * (bw * bh > 120000 ? 2 : SC_SVGX)) + '" stroke-linejoin="round" stroke-linecap="round">' + run.map(scSvgEl).join("") + "</svg>";
+    const id = "scn" + scHash(svg).toString(36) + svg.length.toString(36);
+    if(!seen.has(id)){ seen.add(id); files.push({ id, dataURL:"data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg))), mimeType:"image/svg+xml", created:Date.now() }); }
+    out.push({ t:"picture", name:nm, fileId:id, x:bx, y:by, w:bw, h:bh }); run = []; };
+  items.forEach(z => { if(z.t === "text"){ flush(); out.push(z); return; } if(run.length && z.name !== run[0].name) flush(); run.push(z); if(z.pop) flush(); });
+  flush();
+  try{ api.addFiles(files); }catch(e){ console.warn("scene pictures could not be added, drawing shapes instead", e); return items; }
+  return out;
+}
 
 /* ===== END SCENES ===== */
 /* expand every template item of a drawing into real items (the drawing takes the template's canvas size) */
@@ -14691,9 +15339,9 @@ function expandTemplates(c){
 function mkDrawing(c){
   if(!Array.isArray(c.items)||!c.items.length)throw new Error("add_drawing needs an items list");
   c=expandTemplates(c);   // {t:"template",...} becomes the full hand-built diagram
-  const big=c.__tpl||c.__ill,its0=c.items.filter(x=>x&&typeof x==="object"&&(c.__ill||String(x.t||x.type||"").toLowerCase()!=="picture"));   // painted pictures only come from add_illustration
+  const big=c.__tpl||c.__ill,its0=c.items.filter(x=>x&&typeof x==="object"&&(c.__ill||c.__scene||String(x.t||x.type||"").toLowerCase()!=="picture"));   // pictures only come from add_illustration and from scenes
   if(!its0.length)throw new Error("add_drawing needs an items list");
-  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?1000:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__scene?2400:c.__tpl||c.__ill?420:110),W0,H0,c.id)};
+  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?1000:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__scene?5200:c.__tpl||c.__ill?420:110),W0,H0,c.id)};
   if(big)d.tpl=1;if(c.__ill)d.ill=1;
   const tx=d.items.map(x=>x.t==="text"||x.t==="label"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
@@ -15050,11 +15698,12 @@ function emit(sp,col){
   const f=lay(sp),out=[],hl=!!sp.hl;let qn=0;
   const qid=i=>i.q?{id:"qk-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:i.sk?{id:"sk-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:i.pp?{id:"sc-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:{};   // "quick" items (ticks, grid, table rules) appear at once instead of being drawn stroke by stroke
   f.it.forEach(i=>{const sc=hl?HL:i.c;
-    if(i.k==="t"){out.push(Object.assign({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc},qid(i)));
+    const opq=i.op!=null?{opacity:i.op}:null;
+    if(i.k==="t"){out.push(Object.assign({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc},opq,qid(i)));
       if(i.b)out.push({type:"text",x:sp.x+i.x+Math.max(.6,i.fs*.045),y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc,id:"qk-"+Math.random().toString(36).slice(2,8)+"-b"+(qn++)});}   // bold: written twice, a hair apart
-    else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},qid(i)));}
-    else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,roundness:i.sq?null:{type:3}},i.opt!=null?{opt:i.opt}:{},qid(i)));
-    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},qid(i)));
+    else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},opq,qid(i)));}
+    else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,roundness:i.sq?null:{type:3}},i.opt!=null?{opt:i.opt}:{},opq,qid(i)));
+    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},opq,qid(i)));
     else if(i.k==="img"&&i.fileId)out.push({type:"image",fileId:i.fileId,x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h});   // the painted part of a labelled illustration
   });
   return out;
@@ -15204,7 +15853,8 @@ function build(sp,S){
   if(sp.ring&&sp.kind!=="edge"){const rg=ringOf(sp);if(rg)sk.push(rg);}
   sk.forEach(e=>{if(e&&e.type!=="text"&&e.roughness==null)e.roughness=0;});   // clean, straight strokes
   const src=sk.filter(Boolean);
-  return L.convertToExcalidrawElements(src,{regenerateIds:false}).map((e,k)=>Object.assign({},e,{groupIds:[sp.id],customData:src[k]&&src[k].opt!=null?{chalk:sp,opt:src[k].opt}:{chalk:sp}}));
+  SPECR.set(sp.id,sp);const stub={id:sp.id,kind:sp.kind,ref:1};
+  return L.convertToExcalidrawElements(src,{regenerateIds:false}).map((e,k)=>{const ck=k?stub:sp;return Object.assign({},e,{groupIds:[sp.id],customData:src[k]&&src[k].opt!=null?{chalk:ck,opt:src[k].opt}:{chalk:ck}});});
 }
 // Where an item goes when the tutor gives no position. Writing runs down the page in the order it was sent. Pictures can
 // float right or left (the writing wraps beside them), line up in a row, or stand alone in the middle, in several sizes.
@@ -16407,7 +17057,7 @@ add_quiz{id,question,options:[...],answer}: a card on the board with a question 
 QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of what you have just taught (a why, a how, an apply-it or a small calculation), never trivia and never something you have not taught yet. (2) The question stands on its own: if it refers to something on the board, name it or point at it first. (3) Exactly ONE option is correct. The wrong options are believable and come from real student mistakes (a sign slip, the neighbouring idea, a common misconception, the right method with one error), never silly and never also true. (4) Options are short, similar in length and wording; the right one is not the longest or the only detailed one. No all of the above, none of the above or both A and B. (5) Calculations use clean numbers and each wrong option is the result of one specific mistake. (6) True or false is fine, with the options True and False. (7) Ask ONE quiz at a time. When you add it, read the question out loud, tell the student to tap the answer they think is right, then STOP: no more commands after add_quiz in that turn and no hints. (8) When the student's tap comes back (My quiz answer): if right, say so in one short sentence, explain WHY in 1 to 2 sentences and point at the part of the lesson that proves it, then continue. If wrong, say not quite in a kind way, do NOT give the answer, point at the piece of the board that holds the clue, give one small hint and tell them to tap another answer (the card lets them try again). After a second miss, give a stronger hint (point at the clue and name the rule) and let them tap again; only after a third miss explain the right answer step by step with points, asking them to supply the small pieces.
 add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 to 4 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. The board turns every picture into a detailed hand-inked textbook illustration with soft pastel colours and removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a short English description of ONE clear subject that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 3 per turn, and usually 0 or 1, but ALWAYS one for every scene you ask the student to imagine (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs or tables (use add_drawing, add_plot or add_table), and never for a labelled picture of a real thing: use add_illustration for that, or the DIAGRAM PICTURE (add_image with diagram:true, of:the drawing id and labels, sent right after each add_drawing diagram; see DIAGRAM PICTURE RULE). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 add_illustration{id,prompt,labels:[...],title}: a LABELLED ILLUSTRATION, the best way to show a complex REAL thing. The board draws a detailed, professional textbook illustration of it live on the board, stroke by stroke (from its own library of anatomical and biological drawings when it has one: heart, heart outside, lungs, bronchi, eye, ear, brain, neuron, kidney, nephron, digestive system, stomach, liver, skin, bacterium, mitochondrion, DNA, virus, sperm, egg cell, red blood cell, artery, knee joint, muscle, small intestine; otherwise it draws a fresh one), then finds every part you list and writes each label itself, spelled exactly, in neat columns with a leader line and a dot ON the part. prompt = the subject as it really looks, with its view and its main parts (for example "a human eye cut in half from the side, showing the cornea, iris, pupil, lens, retina and optic nerve"); never ask for labels or text in it. labels = the exact part names to label (3 to 12, short, correctly spelled, each one really visible in that view). title = a short caption (under 48 characters). Every label is a named part: point{id,part:"retina"} points at it, and saying its name points at it too. USE IT INSTEAD OF add_drawing (no hand-drawn sketch, and then no DIAGRAM PICTURE either) whenever the subject is a complex real object, organism or landscape that no diagram template covers and that lines and curves cannot draw well: anatomy (eye, ear, brain, skin, kidney, nephron, lungs, alveoli, tooth, skeleton, joint, digestive system, neuron, sperm and egg), plants (flower, leaf cross-section, root, seed), organisms, landforms and geography (meander, waterfall, glacier, coastline, river valley, soil profile, rock cycle scene), apparatus and machines (microscope, Bunsen burner, distillation, electrolysis cell, electric motor, generator, transformer, engine, pulley system), buildings and historical objects. Keep add_drawing for templates, geometry, graphs, schematics, circuits, forces, rays and simple shapes. It takes a few seconds like any picture and counts as a picture (at most 3 per turn).
-add_scene{id,show:[...],setting?,weather?,time?,caption?,counts?,share?,groups?,array?,compare?,queue?,race?,panels?,title?}: a CARTOON SCENE that the board draws INSTANTLY from its own library (no image model, no waiting, exact numbers): people of every age, role, skin tone, hair style, mood and pose, animals, food, toys and everyday objects, furniture, plants and weather, vehicles, buildings, space, science equipment, and whole settings. Use it for EVERY everyday situation, story, analogy or word problem (friends sharing sweets, a queue at a shop, a farmer with cows, a family picnic, paying with coins, a race, a pizza in slices, objects in equal groups). show = a list of plain phrases, one per kind of thing, for example ["3 children each with 4 sweets","a teacher pointing","a table"], ["a girl holding a balloon","a dog next to the girl"], ["6 apples in a basket","a cake with 5 candles on the table"], ["4 students at desks","a teacher"], ["a boy saying \"I have 5 coins!\"","5 R2 coins"], ["a pizza cut into 8 slices with 3 eaten"], ["12 apples in 3 groups"], ["4 children playing with a ball"], ["the planets"]. A phrase is: a number (digits or words), optional colour, size (big, small), mood (happy, sad, surprised, thinking, worried, excited, angry) and pose (waving, pointing, cheering, holding, giving, walking, running, sitting) words, the thing, then optionally: each with N X, holding X, with X, on/in/under/next to X, at desks, in N groups, in groups of N, in rows of N, in a row/circle/pile, saying "...", named A, B and C. People words: child, boy, girl, baby, teen, man, woman, mum, dad, grandma, grandpa, friend, student, teacher, doctor, nurse, chef, baker, farmer, scientist, police officer, firefighter, builder, shopkeeper, customer, worker, manager, athlete, runner, pilot, mechanic, waiter, king, queen, family. Things: everyday words (apple, sweet, cookie, cake, pizza, coin, banknote, book, pencil, ball, teddy, balloon, cup, plate, table, chair, desk, bench, sofa, bed, laptop, phone, dog, cat, bird, fish, cow, sheep, lion, elephant, tree, flower, sun, cloud, car, bus, bicycle, train, plane, house, school, shop, hospital, factory, beaker, microscope, magnet, battery, planet, rocket, alien...) and kind words (fruit, vegetables, toys, farm animals, sea animals, vehicles, planets, stationery, tools). setting = blank (default), park, playground, garden, farm, beach, city, road, classroom, kitchen, living room, bedroom, shop, market, lab, office, hospital room, space, underwater, forest, desert, mountains, river, snow, sky, sports field. weather = sunny, rain, snow, storm, cloudy or windy; time = "night"; board = the words on a classroom blackboard. caption = one short line written at the top (a sum or a question). counts:true writes the number under every group. Ready-made situations (the board does the arithmetic and draws exactly the right number of things): share:{what:"14 sweets",among:"4 friends",show:"after"|"before"|"both",names?:[...]} (equal sharing: each person gets the same number in front of them and any remainder is drawn as left over; "both" draws Before and After panels); groups:{what:"12 apples",groups:3} or {what,of:4} (equal groups in rings); array:{what:"oranges",rows:3,cols:4}; compare:["5 red apples","3 green apples"]; queue:{what:"5 people",to:"shop"} (ordinal labels 1st, 2nd...); race:"4 runners"; panels:[{title:"Before",show:[...]},{title:"After",show:[...]}] for a story in 2 to 4 pictures (before and after, a sequence, a life cycle). Up to 12 people and 60 of any small thing. Every person and group is a named part you can point at: "child 1", "child 2" (or the names you gave), "child 1 sweets" (what child 1 has), "sweets" (a whole group), "sweets/3" (the third sweet), "left over", "table", "dog"; point{id,parts:["sweets/1","sweets/2","sweets/3"]} counts them one by one. update{id,show|share|...} draws the scene again with the change (for example after sharing). The scene builds on the board object by object while you speak. A word the library does not know is drawn as a word card, so use common words. Never use add_image for anything add_scene can draw.\nadd_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
+add_scene{id,show:[...],setting?,weather?,time?,caption?,counts?,share?,groups?,array?,compare?,queue?,race?,panels?,style?,title?}: a SCENE that the board draws INSTANTLY from its own library (no image model, no waiting, exact numbers), by default in a DETAILED textbook-illustration style (real body proportions, faces with eyes, noses and lips, shaded skin, clothes, fur and food, skies with gradients); style:"cartoon" gives simple shapes for very young learners. It has people of every age, role, skin tone, hair style, mood and pose, animals, food, toys and everyday objects, furniture, plants and weather, vehicles, buildings, space, science equipment, and whole settings. Use it for EVERY everyday situation, story, analogy or word problem (friends sharing sweets, a queue at a shop, a farmer with cows, a family picnic, paying with coins, a race, a pizza in slices, objects in equal groups). show = a list of plain phrases, one per kind of thing, for example ["3 children each with 4 sweets","a teacher pointing","a table"], ["a girl holding a balloon","a dog next to the girl"], ["6 apples in a basket","a cake with 5 candles on the table"], ["4 students at desks","a teacher"], ["a boy saying \"I have 5 coins!\"","5 R2 coins"], ["a pizza cut into 8 slices with 3 eaten"], ["12 apples in 3 groups"], ["4 children playing with a ball"], ["the planets"]. A phrase is: a number (digits or words), optional colour, size (big, small), mood (happy, sad, surprised, thinking, worried, excited, angry) and pose (waving, pointing, cheering, holding, giving, walking, running, sitting) words, the thing, then optionally: each with N X, holding X, with X, on/in/under/next to X, at desks, in N groups, in groups of N, in rows of N, in a row/circle/pile, saying "...", named A, B and C. People words: child, boy, girl, baby, teen, man, woman, mum, dad, grandma, grandpa, friend, student, teacher, doctor, nurse, chef, baker, farmer, scientist, police officer, firefighter, builder, shopkeeper, customer, worker, manager, athlete, runner, pilot, mechanic, waiter, king, queen, family. Things: everyday words (apple, sweet, cookie, cake, pizza, coin, banknote, book, pencil, ball, teddy, balloon, cup, plate, table, chair, desk, bench, sofa, bed, laptop, phone, dog, cat, bird, fish, cow, sheep, lion, elephant, tree, flower, sun, cloud, car, bus, bicycle, train, plane, house, school, shop, hospital, factory, beaker, microscope, magnet, battery, planet, rocket, alien...) and kind words (fruit, vegetables, toys, farm animals, sea animals, vehicles, planets, stationery, tools). setting = blank (default), park, playground, garden, farm, beach, city, road, classroom, kitchen, living room, bedroom, shop, market, lab, office, hospital room, space, underwater, forest, desert, mountains, river, snow, sky, sports field. weather = sunny, rain, snow, storm, cloudy or windy; time = "night"; board = the words on a classroom blackboard. caption = one short line written at the top (a sum or a question). counts:true writes the number under every group. Ready-made situations (the board does the arithmetic and draws exactly the right number of things): share:{what:"14 sweets",among:"4 friends",show:"after"|"before"|"both",names?:[...]} (equal sharing: each person gets the same number in front of them and any remainder is drawn as left over; "both" draws Before and After panels); groups:{what:"12 apples",groups:3} or {what,of:4} (equal groups in rings); array:{what:"oranges",rows:3,cols:4}; compare:["5 red apples","3 green apples"]; queue:{what:"5 people",to:"shop"} (ordinal labels 1st, 2nd...); race:"4 runners"; panels:[{title:"Before",show:[...]},{title:"After",show:[...]}] for a story in 2 to 4 pictures (before and after, a sequence, a life cycle). Up to 12 people and 60 of any small thing. Every person and group is a named part you can point at: "child 1", "child 2" (or the names you gave), "child 1 sweets" (what child 1 has), "sweets" (a whole group), "sweets/3" (the third sweet), "left over", "table", "dog"; point{id,parts:["sweets/1","sweets/2","sweets/3"]} counts them one by one. update{id,show|share|...} draws the scene again with the change (for example after sharing). The scene builds on the board object by object while you speak. A word the library does not know is drawn as a word card, so use common words. Never use add_image for anything add_scene can draw.\nadd_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
 update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} highlight{id,part?,nth?,color?,at?,label?,note?,parts?} (a real highlighter pen over exactly those words, default color yellow, the same as point with hl). On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it.
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
 focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,nth?,fx?,fy?,label?,at?,note?,mark?,hl?,read?,spot?,span?,parts?}: your TEACHING POINTER, used like a real tutor's finger, pen and highlighter together. It can EXPLAIN, not just point: note = a short explanation bubble (6 to 16 words) that pops up beside the piece while you talk, saying WHY it matters or what it means ("this minus sign flips when we divide by a negative"); mark = a pen mark drawn on it: "circle" (look here), "underline" (the key word), "double" (double underline: the final answer), "wavy" (wavy underline: careful, a common trap), "box" (the result or rule), "arrow" (start here), "cancel" (one stroke through: these cancel out), "cross" (a mistake, in red), "tick" (correct, in green), "star" (important), "question" (a ? beside it: what is this?), "brace" (a curly bracket down its right side: these lines belong together, use it with span) or "cover" (a sticky note hides it so the student has to work it out; the student can tap it to peek and it stays until they reply: use it when you ask them for the next step or the answer); hl = a HIGHLIGHTER pen colour, "yellow", "green", "pink", "blue", "orange" or "purple": the pointer sweeps a real marker stroke over exactly those words as you speak and it stays until the student replies; colour-code with it like a tutor does (one colour per idea: the given values blue, the unknown pink, every x term yellow and every constant green, a key term yellow); read:true = the finger reads along under the words, word by word, in time with your voice, while you read them aloud (say the same words in say; add hl and the highlighter follows the finger): use it for a definition, a rule, a question or a sentence of notes; spot:true = a spotlight dims everything else for this point (a busy board); nth = which one when the same word or number appears more than once (1 = the first, 2 = the second); with no nth, pointing at the same part again in the same step moves on to its next appearance, so walking along an equation just works; span = another object's id: the point and its mark cover everything from this object down to that one (a group of lines of working, with "brace" or "box"); part is matched EXACTLY, so give the exact words or number as written ("subtract 7", "3x", "19") and only those light up, never the whole sentence; parts = a list of pieces walked IN ORDER with numbered badges 1, 2, 3 (each item {part,at,label?,note?,mark?}), perfect for the steps of a process, the order of operations, a cycle or a sequence of lines. Marks, badges and notes stay up for the rest of the step and clear on the next one.
@@ -18980,7 +19630,7 @@ function loadLessons(){
     const r = jget(K(b.id)) || {}, seen = new Set(), sp = [];
     (r.elements || []).forEach(e => {
       const c = !e.isDeleted && e.customData && e.customData.chalk;
-      if(c && c.id && !seen.has(c.id)){ seen.add(c.id); sp.push(c); }
+      if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); sp.push(c); }
     });
     const heads = sp.filter(x => x.kind === 'heading' && x.id !== 'welcome' && x.text), turns = r.turns || [];
     const title = (heads.find(x => x.lvl === 'title') || heads[0] || {}).text;
