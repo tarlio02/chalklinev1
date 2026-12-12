@@ -6527,6 +6527,12 @@ body{
 #course-map .cm-pics{position:relative;height:120px;max-width:180px;margin:0 auto}
 #course-map .cm-pics img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:9px;background:#fff;opacity:0;transition:opacity .6s ease}
 #course-map .cm-pics img.on{opacity:1}
+#course-map .cm-pics.dg{height:auto;aspect-ratio:320/178}
+#course-map .cm-sl{position:absolute;inset:0;opacity:0;transition:opacity .6s ease}
+#course-map .cm-sl.on{opacity:1}
+#course-map .cm-sl svg{width:100%;height:100%;max-width:none}
+#course-map .cm-sl img{width:100%;height:100%;object-fit:contain}
+#course-map .cm-dots i{cursor:pointer}
 #course-map .cm-dots{display:flex;justify-content:center;gap:4px;margin-top:5px}
 #course-map .cm-dots i{width:5px;height:5px;border-radius:50%;background:#C9D1DE;transition:background .3s}
 #course-map .cm-dots i.on{background:#5C91E7}
@@ -9210,27 +9216,30 @@ body{background:#FFFFFF !important}
   function startMapRotator(name){
     clearInterval(mapTimer); mapTimer = null;
     const first = document.querySelector('#course-map .cm-box');
-    if(!first || !homeShellUser || openCourseName !== name) return;
-    const pics = courseBoardPics(homeShellUser.sub, name);
-    if(!pics.length) return;
-    const svg = first.querySelector('svg'), cap = first.querySelector('p'); if(!svg) return;
-    const wrap = document.createElement('div'); wrap.className = 'cm-pics';
-    pics.forEach(src => { const i = document.createElement('img'); i.alt = ''; i.src = src; wrap.appendChild(i); });
+    if(!first || openCourseName !== name) return;
+    const svg = first.querySelector('svg'), cap = first.querySelector('p'), head = first.querySelector('h4'); if(!svg || !cap || !head) return;
+    const fam = famOf(name), more = fam[7] || [];
+    const pics = homeShellUser ? courseBoardPics(homeShellUser.sub, name) : [];
+    if(!more.length && !pics.length) return;
+    // slides: this subject's own diagrams first, then pictures from this course's whiteboards
+    const slides = [{ el:svg, t:head.textContent, c:cap.textContent }];
+    more.forEach(m => { const d = document.createElement('div'); d.innerHTML = '<svg viewBox="0 0 320 178" role="img" aria-label="' + m[0] + '. ' + m[1] + '">' + m[2] + '</svg>'; slides.push({ el:d.firstChild, t:fam[1] + ' ' + m[0], c:m[1] }); });
+    pics.forEach(src => { const i = document.createElement('img'); i.alt = ''; i.src = src; i.className = 'on'; slides.push({ el:i, t:'🖼️ From your whiteboard', c:name }); });
+    const wrap = document.createElement('div'); wrap.className = 'cm-pics dg';
     svg.replaceWith(wrap);
-    if(cap) cap.textContent = 'From your ' + name + ' whiteboard';
-    const imgs = wrap.querySelectorAll('img'); imgs[0].classList.add('on');
-    if(imgs.length < 2) return;
+    slides.forEach(sl => { const d = document.createElement('div'); d.className = 'cm-sl'; d.appendChild(sl.el); wrap.appendChild(d); sl.box = d; });
     const dots = document.createElement('div'); dots.className = 'cm-dots';
-    dots.innerHTML = pics.map((_, i) => '<i' + (i ? '' : ' class="on"') + '></i>').join('');
+    dots.innerHTML = slides.map((_, i) => '<i' + (i ? '' : ' class="on"') + '></i>').join('');
     wrap.after(dots);
-    if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let k = 0;
+    const show = n => { k = n; slides.forEach((sl, j) => sl.box.classList.toggle('on', j === k)); dots.querySelectorAll('i').forEach((d, j) => d.classList.toggle('on', j === k)); head.textContent = slides[k].t; cap.textContent = slides[k].c; };
+    show(0);
+    dots.addEventListener('click', e => { const d = e.target.closest('i'); if(!d) return; show(Array.prototype.indexOf.call(dots.children, d)); });
+    if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     mapTimer = setInterval(() => {
       if(!wrap.isConnected || openCourseName !== name){ clearInterval(mapTimer); return; }
-      k = (k + 1) % imgs.length;
-      imgs.forEach((im, j) => im.classList.toggle('on', j === k));
-      dots.querySelectorAll('i').forEach((d, j) => d.classList.toggle('on', j === k));
-    }, 4000);
+      show((k + 1) % slides.length);
+    }, 5000);
   }
   window.startMapRotator = startMapRotator;
 
@@ -10831,6 +10840,121 @@ const CAT_ICONS = {
 const catIcon = name => { const i = CAT_ICONS[famOf(name)[1]] || CAT_ICONS['📘']; return '<svg class="cat-ico" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="23" fill="' + i[0] + '"/>' + i[1] + '</svg>'; };
 const catTitle = s => s.sys === 'uni' ? s.name : (s.sys === 'nsc' ? 'CAPS' : catSysById[s.sys].label.replace(' Diploma', '')) + ' ' + s.name;
 const famOf = n => FAMS.find(f => f[0].test(n)) || [null, '📘', '#2563EB', 'Other', 'Your study cycle', 'Repeat this loop for each new chapter.', cycle(['Learn','Make notes','Quiz','Review'])];
+/* More diagrams per subject: the card on each course cycles through these (all about that subject only). [title, caption, svg] */
+(function(){
+  const ex = (sample, list) => { const f = famOf(sample); if(f[0]) f[7] = list; };
+  const axes = P('M40 10V150H300', '#64748B');
+  ex('Accounting', [
+    ['The accounting cycle', 'Every transaction travels the same route, from first record to final report.', cycle(['Journal','Ledger','Trial balance','Statements'])],
+    ['Double entry', 'Every transaction has a debit and an equal credit. Debits sit on the left, credits on the right.',
+      P('M160 20V120M40 50H280', '#059669', null, 3) + T(100,40,'Debit') + T(220,40,'Credit') + T(100,75,'assets ↑') + T(100,95,'expenses ↑') + T(220,75,'liabilities ↑') + T(220,95,'capital ↑') + T(220,115,'income ↑') + T(160,150,'total debits = total credits')],
+    ['The financial statements', 'Three reports tell the story of a business: profit, position and cash.',
+      Bx(10,20,92,'Income stmt','#DCFCE7') + Bx(114,20,92,'Fin. position','#E8F0FE') + Bx(218,20,92,'Cash flows','#FEF3C7') + T(56,76,'profit or loss') + T(160,76,'assets, debts,') + T(160,92,'capital') + T(264,76,'cash in and out') + P('M56 100V130H264V100','#94A3B8') + T(160,152,'prepared from the trial balance')]
+  ]);
+  ex('Biology', [
+    ['Photosynthesis', 'Plants use light energy to turn carbon dioxide and water into glucose and oxygen.',
+      Bx(8,30,104,'6CO₂ + 6H₂O') + Bx(208,30,104,'C₆H₁₂O₆ + 6O₂','#DCFCE7') + Ar(112,46,206,46,'#16A34A') + T(160,36,'light','middle','#D97706') + T(160,66,'chlorophyll') + T(160,110,'in the chloroplasts of leaf cells') + C(160,140,12,'#FEF3C7','#F59E0B')],
+    ['From DNA to protein', 'Genes are copied into mRNA, then read to build a protein.',
+      Bx(10,30,80,'DNA','#EDE9FE') + Bx(120,30,80,'mRNA','#FCE7F3') + Bx(230,30,80,'Protein','#DCFCE7') + Ar(90,46,118,46) + Ar(200,46,228,46) + T(104,26,'transcription') + T(215,26,'translation') + T(50,86,'nucleus') + T(160,86,'carries the code') + T(270,86,'at the ribosome')],
+    ['Stages of mitosis', 'One cell divides into two identical cells.', cycle(['Prophase','Metaphase','Anaphase','Telophase'])]
+  ]);
+  ex('Chemistry', [
+    ['Energy profile of a reaction', 'Activation energy (Eₐ) is the hill the reactants must climb before they become products.',
+      P('M40 10V150H300') + P('M40 95H100C125 95 130 30 160 30S200 120 300 120','#9333EA') + P('M118 95V32','#DC2626',null,1.5) + T(126,66,'Eₐ','start','#DC2626') + T(70,88,'reactants') + T(262,112,'products') + T(170,165,'progress of reaction')],
+    ['The pH scale', 'Below 7 is acidic, 7 is neutral and above 7 is alkaline.',
+      '<rect x="20" y="55" width="110" height="34" fill="#FECACA"/><rect x="130" y="55" width="60" height="34" fill="#BBF7D0"/><rect x="190" y="55" width="110" height="34" fill="#BFDBFE"/>' + T(75,76,'Acid') + T(160,76,'Neutral') + T(245,76,'Alkali') + T(20,110,'0') + T(160,110,'7') + T(300,110,'14') + T(160,140,'a lower pH means more H⁺ ions')],
+    ['States of matter', 'Heating or cooling moves particles between solid, liquid and gas.',
+      Bx(8,62,76,'Solid','#DBEAFE') + Bx(122,62,76,'Liquid','#E0F2FE') + Bx(236,62,76,'Gas','#FEF3C7') + Ar(84,72,120,72) + Ar(198,72,234,72) + T(102,60,'melting') + T(216,60,'boiling') + Ar(234,86,200,86) + Ar(120,86,86,86) + T(102,112,'freezing') + T(216,112,'condensing')]
+  ]);
+  ex('Physics', [
+    ['Parts of a wave', 'Wavelength is the distance between two crests; amplitude is the height from the middle.',
+      P('M20 90H300','#CBD5E1',null,1) + P('M20 90C50 20 80 20 110 90S170 160 200 90S260 20 290 90','#DC2626') + T(65,32,'crest') + T(155,150,'trough') + P('M65 40H245','#2563EB',null,1.5) + T(155,56,'wavelength (λ)') + P('M290 90V45','#16A34A',null,1.5) + T(300,70,'A','start','#16A34A')],
+    ['A simple circuit', 'Current flows from the cell round the loop through the lamp when the switch is closed.',
+      P('M40 74V40H130M190 40H280V74M280 106V140H40V106','#475569') + Bx(130,24,60,'Lamp','#FEF3C7') + Bx(250,74,60,'Switch','#DCFCE7') + Bx(10,74,60,'Cell','#FEE2E2') + T(160,98,'current flows round the loop') + T(160,125,'V = I × R')],
+    ['Speed–time graph', 'The slope is acceleration; the area under the line is distance travelled.',
+      axes + P('M40 150L110 60H210L280 150','#2563EB') + T(66,92,'speeding up','middle') + T(160,52,'constant speed') + T(250,92,'slowing') + T(44,12,'Speed','start') + T(292,166,'Time','end')]
+  ]);
+  ex('Economics', [
+    ['A shift in demand', 'A change in income or tastes moves the whole demand curve, not just the price.',
+      axes + P('M60 30L230 130','#2563EB') + P('M110 30L280 130','#DC2626') + Ar(150,86,190,86,'#16A34A') + T(48,22,'D₁','start','#2563EB') + T(292,138,'D₂','end','#DC2626') + T(170,76,'demand rises') + T(44,12,'Price','start') + T(292,166,'Quantity','end')],
+    ['Elastic and inelastic demand', 'A steep curve means buyers barely react to price; a flat one means they react a lot.',
+      axes + P('M150 20L190 145','#2563EB') + P('M55 90L285 112','#DC2626') + T(205,40,'inelastic','start','#2563EB') + T(170,84,'elastic','middle','#DC2626') + T(44,12,'Price','start') + T(292,166,'Quantity','end')],
+    ['The production possibility curve', 'The curve shows the most of two goods an economy can make with its resources.',
+      axes + P('M45 30Q250 40 288 145','#059669') + T(235,60,'unattainable') + T(110,120,'attainable') + T(160,102,'(inside = wasted resources)','middle','#64748B') + T(44,12,'Good A','start') + T(292,166,'Good B','end')]
+  ]);
+  ex('Macroeconomics', [
+    ['The business cycle', 'Output rises and falls around a long-run trend of growth.',
+      P('M20 150L300 50','#94A3B8',null,1.5) + P('M20 110C50 40 90 40 120 90S190 150 220 90S270 40 300 60','#D97706') + T(70,38,'boom') + T(155,140,'recession') + T(255,34,'recovery') + T(160,168,'time')]
+  ]);
+  ex('Mathematics', [
+    ['The unit circle', 'The point on a circle of radius 1 at angle θ is (cos θ, sin θ).',
+      C(160,90,60,'none','#2563EB') + P('M90 90H230M160 25V155','#94A3B8',null,1) + P('M160 90L205 47','#DC2626') + P('M205 47V90','#16A34A') + P('M160 90H205','#D97706') + T(212,72,'sin θ','start','#16A34A') + T(182,106,'cos θ','middle','#D97706') + T(212,38,'(cos θ, sin θ)','start')],
+    ['Pythagoras’ theorem', 'In a right-angled triangle the square on the hypotenuse equals the sum of the squares on the other two sides.',
+      P('M70 140H240V50Z','#2563EB','#DBEAFE') + P('M228 140V128H240','#2563EB') + T(155,158,'a') + T(252,98,'b','start') + T(140,86,'c') + T(160,26,'a² + b² = c²')],
+    ['Gradient of a straight line', 'Gradient is the rise divided by the run, the m in y = mx + c.',
+      axes + P('M50 140L280 30','#2563EB') + P('M120 106H220V59','#DC2626') + T(170,122,'run') + T(232,86,'rise','start') + T(150,20,'gradient = rise ÷ run')]
+  ]);
+  ex('Geography', [
+    ['Plate boundaries', 'Where plates collide, land is pushed up into mountains and volcanoes form.',
+      '<rect x="20" y="70" width="130" height="40" fill="#FDE68A" stroke="#92400E"/><rect x="170" y="70" width="130" height="40" fill="#FDE68A" stroke="#92400E"/><rect x="20" y="112" width="280" height="42" fill="#FECACA"/>' + Ar(60,55,128,55,'#DC2626') + Ar(260,55,192,55,'#DC2626') + T(85,94,'plate') + T(235,94,'plate') + T(160,138,'mantle (hot rock)') + T(160,20,'convergent boundary') + T(160,36,'mountains · volcanoes · earthquakes','middle','#64748B')],
+    ['A river’s journey', 'A river starts steep and narrow in the hills and ends wide and slow at the sea.',
+      P('M30 40Q90 130 300 142','#0E7490') + T(40,28,'source','start') + T(130,92,'middle course') + T(262,128,'mouth') + T(70,68,'erosion','start','#64748B') + T(220,158,'deposition','start','#64748B')]
+  ]);
+  ex('History', [
+    ['Evaluating a source', 'Ask who made it, why, what it says and whether it can be trusted.', cycle(['Origin','Purpose','Content','Value'])],
+    ['A timeline of change', 'Turning points mark where events changed direction.',
+      Ar(10,100,310,100,'#92400E') + [50,125,200,270].map(x => C(x,100,6,'#92400E')).join('') + T(50,80,'cause') + T(125,80,'trigger') + T(200,80,'turning point') + T(270,80,'outcome') + T(160,135,'continuity and change over time')]
+  ]);
+  ex('Sociology', [
+    ['Social stratification', 'Societies rank people into layers by wealth, power and status.',
+      P('M160 15L40 160H280Z','#7C3AED','#EDE9FE') + P('M100 90H220M70 125H250','#7C3AED',null,1.5) + T(160,70,'elite') + T(160,112,'middle class') + T(160,150,'working class')]
+  ]);
+  ex('Psychology', [
+    ['The multi-store memory model', 'Information is held briefly, then rehearsed into long-term memory.',
+      Bx(6,30,84,'Sensory') + Bx(118,30,84,'Short-term','#FEF3C7') + Bx(230,30,84,'Long-term','#DCFCE7') + Ar(90,46,116,46) + Ar(202,46,228,46) + T(103,26,'attention') + T(216,26,'rehearsal') + T(48,86,'< 1 second') + T(160,86,'about 20 seconds') + T(272,86,'lasts a lifetime')],
+    ['Classical conditioning', 'A neutral signal paired with food comes to trigger the response by itself.',
+      Bx(6,8,112,'Food') + Ar(120,24,198,24) + Bx(200,8,112,'Saliva','#DCFCE7') + Bx(6,62,112,'Bell + food','#FEF3C7') + Ar(120,78,198,78) + Bx(200,62,112,'Saliva','#DCFCE7') + Bx(6,116,112,'Bell','#FCE7F3') + Ar(120,132,198,132) + Bx(200,116,112,'Saliva','#DCFCE7')]
+  ]);
+  ex('Statistics', [
+    ['Correlation', 'A scatter graph shows how two variables move together; the line is the best fit.',
+      axes + [[70,130],[95,112],[120,118],[150,90],[180,80],[205,62],[235,70],[265,38]].map(p => C(p[0],p[1],3.5,'#2563EB')).join('') + P('M60 135L275 38','#DC2626') + T(44,12,'y','start') + T(292,166,'x','end')],
+    ['A box plot', 'Five numbers summarise the data: minimum, lower quartile, median, upper quartile, maximum.',
+      P('M30 90H290','#94A3B8',null,1.5) + '<rect x="100" y="65" width="120" height="50" fill="#DBEAFE" stroke="#2563EB" stroke-width="2"/>' + P('M160 65V115','#DC2626',null,3) + P('M30 78V102M290 78V102','#2563EB') + T(30,130,'min') + T(100,130,'Q1') + T(160,130,'median') + T(220,130,'Q3') + T(290,130,'max')]
+  ]);
+  ex('Data structures', [
+    ['A stack', 'Last in, first out: you can only add or remove at the top.',
+      [0,1,2].map(i => Bx(110,100 - i * 38,100,['5','8','3'][i], ['#DCFCE7','#FEF3C7','#E8F0FE'][i])).join('') + Ar(260,40,260,64) + T(260,32,'push') + Ar(60,64,60,40) + T(60,84,'pop') + T(160,160,'top = 3')],
+    ['A queue', 'First in, first out: join at the back, leave from the front.',
+      [0,1,2].map(i => Bx(80 + i * 60,70,54,['A','B','C'][i], ['#DCFCE7','#FEF3C7','#E8F0FE'][i])).join('') + Ar(10,86,76,86) + T(40,76,'enqueue') + Ar(262,86,310,86) + T(290,76,'dequeue') + T(160,130,'front = A   back = C')]
+  ]);
+  ex('Programming', [
+    ['The software life cycle', 'Software is planned, built, tested and released, then the loop starts again.', cycle(['Plan','Build','Test','Release'])],
+    ['Client and server', 'A client asks, a server answers and a database stores the data.',
+      Bx(6,30,84,'Client') + Bx(118,30,84,'Server','#FEF3C7') + Bx(230,30,84,'Database','#DCFCE7') + Ar(90,40,116,40) + Ar(116,54,90,54) + Ar(202,40,228,40) + Ar(228,54,202,54) + T(48,96,'browser or app') + T(160,96,'runs the code') + T(272,96,'keeps records') + T(103,26,'request') + T(103,72,'response')]
+  ]);
+  ex('Finance', [
+    ['Risk and return', 'Higher possible returns come with higher risk.',
+      axes + P('M50 135Q150 120 285 30','#059669') + T(80,118,'savings') + T(160,96,'bonds') + T(250,40,'shares') + T(44,12,'Return','start') + T(292,166,'Risk','end')],
+    ['Simple and compound interest', 'Compound interest earns interest on interest, so it grows faster.',
+      axes + P('M50 130L285 70','#2563EB') + P('M50 130Q190 120 285 18','#059669') + T(246,86,'simple','middle','#2563EB') + T(200,40,'compound','end','#059669') + T(44,12,'Value','start') + T(292,166,'Years','end')]
+  ]);
+  ex('Marketing', [
+    ['The product life cycle', 'Sales climb, level out and fall, so firms plan for each stage.',
+      axes + P('M45 145C90 140 110 30 160 30S230 70 290 145','#EA580C') + T(75,128,'launch') + T(120,60,'growth') + T(165,20,'maturity') + T(262,100,'decline')]
+  ]);
+  ex('Management', [
+    ['Levels of management', 'Top managers set direction; those below turn it into daily work.',
+      P('M160 15L40 160H280Z','#EA580C','#FFEDD5') + P('M100 90H220M70 125H250','#EA580C',null,1.5) + T(160,70,'directors') + T(160,112,'managers') + T(160,150,'supervisors and staff')]
+  ]);
+  ex('Business', [
+    ['Break-even', 'A business breaks even where sales revenue equals total costs.',
+      axes + P('M45 140L290 30','#059669') + P('M45 105L290 65','#DC2626') + C(168,92,4.5,'#1D2330') + T(285,24,'revenue','end','#059669') + T(285,84,'total costs','end','#DC2626') + T(168,112,'break-even') + T(44,12,'$','start') + T(292,166,'Output','end')]
+  ]);
+  ex('Ecology', [
+    ['The carbon cycle', 'Carbon moves between air, living things and the ground.', cycle(['Air (CO₂)','Plants','Animals','Soil & fuels'])]
+  ]);
+})();
+
 const conceptHTML = name => { const f = famOf(name); return '<div class="cm-box"><h4>' + f[1] + ' ' + f[4] + '</h4><svg viewBox="0 0 320 178" role="img" aria-label="' + f[4] + '. ' + f[5] + '">' + f[6] + '</svg><p>' + f[5] + '</p></div>'; };
 const roadHTML = (name, topics) => '<div class="cm-box"><h4>📖 ' + topics.length + ' chapters</h4><ol class="cm-road" style="--c:' + famOf(name)[2] + '">' +
   topics.map((t, i) => '<li><i>' + (i + 1) + '</i><b>Chapter ' + (i + 1) + ': ' + catEsc(t.title) + '</b>' + (t.subs || []).map(s => '<em>' + catEsc(s) + '</em>').join('') + '</li>').join('') + '</ol></div>';
