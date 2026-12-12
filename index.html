@@ -5356,6 +5356,12 @@ window.addEventListener('message', (e)=>{
   if(d.requestSignOut){
     openSignOutConfirm();
   }
+  if(d.progressPopup){
+    const f = frames.home; ensureLoaded('home'); f.classList.add('plan-popup'); document.body.classList.add('popup-open');
+    onFrameReady('home', () => { try{ f.contentWindow.postMessage({ progressPopupOpen:true }, '*'); }catch(e){} });
+    return;
+  }
+  if(d.progressPopupClose){ frames.home.classList.remove('plan-popup'); document.body.classList.remove('popup-open'); return; }
   if(d.planPopup){
     const f = frames.plan, was = loaded.plan; ensureLoaded('plan'); f.classList.add('plan-popup'); document.body.classList.add('popup-open');
     const send = () => { try{ f.contentWindow.postMessage({ planPopupNew:true, presetSubject:d.presetSubject || '' }, '*'); }catch(e){} };
@@ -7163,6 +7169,7 @@ body{background:#FFFFFF !important}
 
     <nav class="sidebar-nav">
       <a href="#" class="active" onclick="parent.postMessage({nav:'home'},'*');closeSidebar();return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" id="op-side-btn" onclick="closeSidebar();opOpen();return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <!-- empty spacer: keeps Settings pinned to the bottom of the sidebar (Assistant sits under Dashboard) -->
@@ -7173,6 +7180,12 @@ body{background:#FFFFFF !important}
     </div>
   </aside>
   <div class="sidebar-scrim" id="sidebar-scrim"></div>
+
+      <div class="op-ov" id="op-ov" role="dialog" aria-modal="true" aria-label="Overall progress" onclick="if(event.target===this)opClose();">
+        <div class="op-card"><div class="op-hd"><span style="font-size:26px" aria-hidden="true">📊</span><div><h3>Overall progress</h3><p>Every course, in one place</p></div><button type="button" class="op-x" onclick="opClose();" aria-label="Close">✕</button></div>
+        <div id="op-body"><div class="op-empty">Adding it all up…</div></div></div>
+      </div>
+
 
   <div class="main-area">
     <!-- ---------- Course list view ---------- -->
@@ -7216,12 +7229,9 @@ body{background:#FFFFFF !important}
       .op-bar{height:8px;border-radius:99px;background:#E2E8F0;overflow:hidden;margin:7px 0 6px}.op-bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#3B82F6,#8B5CF6);transition:width .7s cubic-bezier(.22,.8,.24,1)}
       .op-rs{font-size:12px;color:#64748B;line-height:1.5}
       .op-empty{color:#64748B;font-size:14px;text-align:center;padding:20px 8px}
+      html.op-pop,html.op-pop body,html.op-pop #app-shell{background:transparent!important}
+      html.op-pop #app-shell>:not(#op-ov){display:none!important}
       </style>
-      <div class="op-ov" id="op-ov" role="dialog" aria-modal="true" aria-label="Overall progress" onclick="if(event.target===this)opClose();">
-        <div class="op-card"><div class="op-hd"><span style="font-size:26px" aria-hidden="true">📊</span><div><h3>Overall progress</h3><p>Every course, in one place</p></div><button type="button" class="op-x" onclick="opClose();" aria-label="Close">✕</button></div>
-        <div id="op-body"><div class="op-empty">Adding it all up…</div></div></div>
-      </div>
-
       <div class="dash-sec-label"><b>Your courses</b><i id="dc-mycount"></i></div>
       <div class="dash-grid" id="course-grid"></div>
       <div id="course-empty-state" class="dash-empty fade-up" style="display:none;">
@@ -8758,7 +8768,7 @@ body{background:#FFFFFF !important}
   }
   async function opOpen(){
     const ov = document.getElementById('op-ov'), body = document.getElementById('op-body');
-    if(!homeShellUser){ alert('Sign in to see your progress.'); return; }
+    if(!homeShellUser){ alert('Sign in to see your progress.'); opClose(); return; }
     ov.classList.add('open'); body.innerHTML = '<div class="op-empty">Adding it all up…</div>';
     let d; try{ d = await opCompute(); }catch(e){ console.error('overall progress', e); body.innerHTML = '<div class="op-empty">Could not load your progress right now.</div>'; return; }
     const h = escapeHtmlHome, T = d.tot, pct = (a, b) => b ? Math.round(100 * a / b) : 0;
@@ -8793,10 +8803,13 @@ body{background:#FFFFFF !important}
          c.quizzes ? 'quiz avg ' + c.qAvg + '% (' + c.quizzes + ')' : '', c.answered ? pct(c.right, c.answered) + '% accuracy' : '',
          c.cards ? c.known + '/' + c.cards + ' cards mastered' + (c.due ? ', ' + c.due + ' due' : '') : '', c.summaries ? c.summaries + ' AI note' + (c.summaries === 1 ? '' : 's') : ''].filter(Boolean).join(' · ') +
         '</div></button>').join('');
-    body.querySelectorAll('.op-row').forEach(b => b.addEventListener('click', () => { opClose(); openCourseDetail(b.getAttribute('data-c')); }));
+    body.querySelectorAll('.op-row').forEach(b => b.addEventListener('click', () => { const c = b.getAttribute('data-c'), pop = document.documentElement.classList.contains('op-pop'); opClose(); if(pop) parent.postMessage({ nav:'home', openCourse:c }, '*'); else openCourseDetail(c); }));
     requestAnimationFrame(() => requestAnimationFrame(() => body.querySelectorAll('.op-bar i').forEach(i => { i.style.width = Math.max(+i.getAttribute('data-w'), 2) + '%'; })));
   }
-  function opClose(){ document.getElementById('op-ov').classList.remove('open'); }
+  function opClose(){
+    document.getElementById('op-ov').classList.remove('open');
+    if(document.documentElement.classList.contains('op-pop')){ document.documentElement.classList.remove('op-pop'); try{ parent.postMessage({ progressPopupClose:true }, '*'); }catch(e){} }
+  }
   window.opOpen = opOpen; window.opClose = opClose;
   document.addEventListener('keydown', e => { if(e.key === 'Escape') opClose(); });
 
@@ -9368,6 +9381,7 @@ body{background:#FFFFFF !important}
   window.addEventListener('message', (e)=>{
     if(e.data && e.data.chalklineShowHome) backToCourseList(true);
     if(e.data && e.data.openCourse) openCourseDetail(e.data.openCourse, true);
+    if(e.data && e.data.progressPopupOpen){ document.documentElement.classList.add('op-pop'); try{ opOpen(); }catch(_){} }
     if(e.data && e.data.addCourse){ try{ backToCourseList(true); }catch(_){} try{ openAddCourseModal(); }catch(_){} }
   });
 
@@ -21993,6 +22007,7 @@ body{background:#FFFFFF !important}
 
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -23075,6 +23090,7 @@ html.pp .pl-note{font-size:12.5px!important}
 
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -24591,6 +24607,7 @@ body{background:#FFFFFF !important}
 
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -25808,6 +25825,7 @@ body{background:#FFFFFF !important}
 
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -26751,6 +26769,7 @@ body{background:#FFFFFF !important}
 
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -31857,6 +31876,7 @@ body{background:#FFFFFF !important}
 
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
