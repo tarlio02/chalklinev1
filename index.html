@@ -18247,7 +18247,7 @@ async function playTurn0(plan,res){
     const autoPts=(pts.length||!sayTxt||startAt>0?[]:newIds.filter(x=>{const k=res.S.get(x).kind;return !AUTOSKIP.has(k)&&k!=="quiz";}).slice(0,3).map(x=>mkA(x,""))).concat(newIds.filter(x=>res.S.get(x).kind==="quiz").slice(-1).map(x=>mkA(x,res.S.get(x).data&&res.S.get(x).data.reply?"Tap one":"Tap your answer")));
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
       for(let j=0;j<autoPts.length;j++){const isQz=autoPts[j].sp.kind==="quiz";if(talkDone&&!isQz)break;await sleep(j?500:200);if(talkDone&&!isQz)break;await pointAt(autoPts[j]);}})();
-    const talk=say(plan.steps[i].say,false,startAt).then(()=>{talkDone=true;}),nx=plan.steps[i+1];if(nx)ttsWarm(nx.say);
+    const talk=say(plan.steps[i].say,false,startAt).then(()=>{talkDone=true;}),nx=plan.steps[i+1],nx2=plan.steps[i+2];if(nx)ttsWarm(nx.say);if(nx2)setTimeout(()=>ttsWarm(nx2.say),1500);   // the next two steps' voice is made while this one plays
     await Promise.all([reveal,more,auto,talk]);if(dead())return;if(plan.steps[i].say)await sleep(650);if(dead())return;
     {const nxP=res.per[i+1];if(camSaved&&!(nxP&&nxP.ptrs&&nxP.ptrs.length)){const cs=camSaved;camSaved=null;await camTo(cs,600);}}
     return true;
@@ -18312,7 +18312,7 @@ const TL={rate:1,paused:false,_aBase:0,_aT0:performance.now(),step:null,tok:0,re
     const S=this.step={text:String(text==null?"":text),clean,L:Math.max(1,clean.length),words:tw,parts:[{c0:0,c1:clean.length,ws:tw.map((_,k)=>k),url:null,dur:0,est:true}],
       src:"virtual",vBase:startAt||0,vT0:this.aNow(),vRun:!voiceOn||!clean.trim(),hold:startAt||0,part:-1,conf:"exact",dur:0,t0:startAt||0,born:this.aNow()};
     this.retime();
-    if(!S.vRun){const me=S;setTimeout(()=>{if(this.step===me&&me.src==="virtual"&&!me.vRun){this.toVirtual();}},4000);}   // no audio after 4s: carry on at speaking pace
+    if(!S.vRun){const me=S;setTimeout(()=>{if(this.step===me&&me.src==="virtual"&&!me.vRun){this.toVirtual();}},8000);}   // no audio after 8s: carry on at speaking pace
     uiLoop();return S;},
   end(){this.step=null;},
   toVirtual(){const S=this.step;if(!S||S.vRun&&S.src==="virtual")return;const t=this.now();S.src="virtual";S.part=-1;S.vBase=t;S.vT0=this.aNow();S.vRun=true;},
@@ -18546,8 +18546,18 @@ function ttsGet(t){
   return p;
 }
 // A long line is voiced in two pieces (first sentence, then the rest) so the first one is ready much sooner.
-function ttsParts(t){const s=spoken(t),m=s.length>120&&/^[\s\S]{20,}?[.!?](?=\s+\S)/.exec(s);
-  return m&&s.length-m[0].length>40?[m[0],s.slice(m[0].length).trim()]:[s];}
+// The speech of a step is made in up to 3 pieces: the FIRST SENTENCE alone (it comes back from the voice service fast, so the
+// tutor starts talking almost at once even on a long step), then the rest in one or two pieces, made while the first one plays.
+function ttsParts(t){const s=spoken(t);if(s.length<=120)return[s];
+  const sent=s.replace(/([.!?])\s+(?=\S)/g,"$1\u0001").split("\u0001").map(x=>x.trim()).filter(Boolean);
+  if(sent.length<2)return[s];
+  let k=0,first="";while(k<sent.length&&(first+" "+sent[k]).trim().length<20)first=(first+" "+sent[k++]).trim();if(k<sent.length&&first.length<20)first=(first+" "+sent[k++]).trim();
+  const rest=sent.slice(k).join(" ").trim();if(!rest)return[s];if(rest.length<40)return[s];
+  if(rest.length<=260)return[first,rest];
+  // the rest in two, split at the sentence nearest its middle
+  const rs=sent.slice(k);let acc=0,cut=1;const half=rest.length/2;for(let i=0;i<rs.length-1;i++){acc+=rs[i].length+1;if(acc>=half){cut=i+1;break;}cut=i+1;}
+  const a=rs.slice(0,cut).join(" ").trim(),b=rs.slice(cut).join(" ").trim();
+  return b.length>=30?[first,a,b]:[first,rest];}
 function ttsWarm(t){if(voiceOn&&t)ttsParts(t).forEach(x=>ttsGet(x).catch(()=>{}));}
 let spk={before:0,share:1,gap:0};   // where the playing piece sits inside the whole line (0..1)
 const speechFrac=()=>{const a=alignFrac(player.src,player.currentTime);return spk.before+spk.share*(a!=null?a:(player.duration>0?player.currentTime/player.duration:0));};
