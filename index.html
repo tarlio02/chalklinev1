@@ -16155,43 +16155,129 @@ function mkDrawing(c){
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
 }
 
-/* ---- function plots: a safe formula reader (no eval) + axes, ticks, grid and clipped curves ---- */
+/* ---- function plots: a safe formula reader (no eval) + axes, ticks, grid and clipped curves ----
+   GRAPH ENGINE v2: one formula reader for everything (LaTeX, implicit multiplication, sin^2 x, log_2, |x|, n!, two-argument
+   functions, parameters), adaptive sampling (fine where the curve bends, exact breaks at asymptotes and jumps, curves that reach
+   the edge of their domain), exact features (roots incl. touching roots, max/min, inflection points, intersections, polished
+   to ~12 digits), minor grid lines, log scales, calculus layers (derivative, integral curve, Riemann sums, slope fields,
+   sequences, families of curves, areas with their value) and add_chart (statistics, distributions, business and economics). */
+const GM={
+  erfc(x){const z=Math.abs(x),t=1/(1+.5*z),r=t*Math.exp(-z*z-1.26551223+t*(1.00002368+t*(.37409196+t*(.09678418+t*(-.18628806+t*(.27886807+t*(-1.13520398+t*(1.48851587+t*(-.82215223+t*.17087277)))))))));return x>=0?r:2-r;},
+  erf(x){return 1-GM.erfc(x);},
+  lgamma(x){if(x<.5)return Math.log(Math.PI/Math.abs(Math.sin(Math.PI*x)))-GM.lgamma(1-x);x-=1;const g=7,c=[.99999999999980993,676.5203681218851,-1259.1392167224028,771.32342877765313,-176.61503916999185,12.507343278686905,-.13857109526572012,9.9843695780195716e-6,1.5056327351493116e-7];let a=c[0];const t=x+g+.5;for(let i=1;i<9;i++)a+=c[i]/(x+i);return .5*Math.log(2*Math.PI)+(x+.5)*Math.log(t)-t+Math.log(a);},
+  gamma(x){if(x<.5)return Math.PI/(Math.sin(Math.PI*x)*GM.gamma(1-x));if(x===Math.round(x)&&x<171){let r=1;for(let k=2;k<x;k++)r*=k;return r;}return Math.exp(GM.lgamma(x));},
+  fact(n){n=Math.round(n);if(n<0)return NaN;if(n>170)return Infinity;let r=1;for(let k=2;k<=n;k++)r*=k;return r;},
+  comb(n,k){n=Math.round(n);k=Math.round(k);if(k<0||k>n)return 0;const v=Math.exp(GM.lgamma(n+1)-GM.lgamma(k+1)-GM.lgamma(n-k+1));return v<1e15?Math.round(v):v;},
+  perm(n,k){n=Math.round(n);k=Math.round(k);if(k<0||k>n)return 0;return Math.round(Math.exp(GM.lgamma(n+1)-GM.lgamma(n-k+1)));},
+  // regularised incomplete beta I_x(a,b) and gamma P(a,x)
+  betacf(a,b,x){const FP=1e-30;let qab=a+b,qap=a+1,qam=a-1,c=1,d=1-qab*x/qap;if(Math.abs(d)<FP)d=FP;d=1/d;let h=d;
+    for(let m=1;m<=300;m++){const m2=2*m;let aa=m*(b-m)*x/((qam+m2)*(a+m2));d=1+aa*d;if(Math.abs(d)<FP)d=FP;c=1+aa/c;if(Math.abs(c)<FP)c=FP;d=1/d;h*=d*c;
+      aa=-(a+m)*(qab+m)*x/((a+m2)*(qap+m2));d=1+aa*d;if(Math.abs(d)<FP)d=FP;c=1+aa/c;if(Math.abs(c)<FP)c=FP;d=1/d;const del=d*c;h*=del;if(Math.abs(del-1)<3e-15)break;}return h;},
+  ibeta(x,a,b){if(x<=0)return 0;if(x>=1)return 1;const bt=Math.exp(GM.lgamma(a+b)-GM.lgamma(a)-GM.lgamma(b)+a*Math.log(x)+b*Math.log(1-x));return x<(a+1)/(a+b+2)?bt*GM.betacf(a,b,x)/a:1-bt*GM.betacf(b,a,1-x)/b;},
+  igamma(a,x){if(x<=0)return 0;if(x<a+1){let ap=a,sum=1/a,del=sum;for(let n=0;n<500;n++){ap++;del*=x/ap;sum+=del;if(Math.abs(del)<Math.abs(sum)*3e-15)break;}return sum*Math.exp(-x+a*Math.log(x)-GM.lgamma(a));}
+    const FP=1e-30;let b=x+1-a,c=1/FP,d=1/b,h=d;for(let i=1;i<500;i++){const an=-i*(i-a);b+=2;d=an*d+b;if(Math.abs(d)<FP)d=FP;c=b+an/c;if(Math.abs(c)<FP)c=FP;d=1/d;const del=d*c;h*=del;if(Math.abs(del-1)<3e-15)break;}return 1-Math.exp(-x+a*Math.log(x)-GM.lgamma(a))*h;},
+  phi(z){return .5*GM.erfc(-z/Math.SQRT2);},
+  // the distributions: pdf/pmf, cdf, support and a sensible window
+  dist(o){const n=String(o.dist||o.type||"normal").toLowerCase().replace(/[^a-z0-9]/g,"");
+    const num=(v,d)=>v!=null&&isFinite(+v)?+v:d;
+    if(/^(normal|gauss|norm|z)/.test(n)){const m=num(o.mean!=null?o.mean:o.mu,0),s=Math.max(1e-9,num(o.sd!=null?o.sd:o.sigma!=null?o.sigma:o.std,1));
+      return{name:n==="z"||(m===0&&s===1&&!o.mean&&!o.sd)?"Z ~ N(0, 1)":"X ~ N("+fmtG(m)+", "+fmtG(s)+"²)",disc:false,pdf:x=>Math.exp(-.5*((x-m)/s)**2)/(s*Math.sqrt(2*Math.PI)),cdf:x=>GM.phi((x-m)/s),lo:m-4*s,hi:m+4*s,mean:m,sd:s,z:true};}
+    if(/^(t|student)/.test(n)){const v=Math.max(.1,num(o.df!=null?o.df:o.nu,10));const c=Math.exp(GM.lgamma((v+1)/2)-GM.lgamma(v/2))/Math.sqrt(v*Math.PI);
+      const W=v<3?8:v<6?6:4.5;return{name:"t with "+fmtG(v)+" df",disc:false,pdf:x=>c*Math.pow(1+x*x/v,-(v+1)/2),cdf:x=>{const ib=GM.ibeta(v/(v+x*x),v/2,.5);return x>=0?1-.5*ib:.5*ib;},lo:-W,hi:W};}
+    if(/^(chi|chisq|chi2|x2)/.test(n)){const k=Math.max(.1,num(o.df!=null?o.df:o.k,4));
+      return{name:"χ² with "+fmtG(k)+" df",disc:false,pdf:x=>x<=0?(k<2&&x===0?NaN:0):Math.exp((k/2-1)*Math.log(x)-x/2-k/2*Math.log(2)-GM.lgamma(k/2)),cdf:x=>x<=0?0:GM.igamma(k/2,x/2),lo:0,hi:Math.max(8,k+5*Math.sqrt(2*k))};}
+    if(/^f/.test(n)){const a=Math.max(.1,num(o.df1!=null?o.df1:o.d1,5)),b=Math.max(.1,num(o.df2!=null?o.df2:o.d2,10));const lb=GM.lgamma((a+b)/2)-GM.lgamma(a/2)-GM.lgamma(b/2)+a/2*Math.log(a/b);
+      const D={name:"F("+fmtG(a)+", "+fmtG(b)+")",disc:false,pdf:x=>x<=0?0:Math.exp(lb+(a/2-1)*Math.log(x)-(a+b)/2*Math.log(1+a*x/b)),cdf:x=>x<=0?0:GM.ibeta(a*x/(a*x+b),a/2,b/2),lo:0,hi:5};D.hi=Math.max(3,GM.inv(D,.995));return D;}
+    if(/^(exp)/.test(n)){const l=Math.max(1e-9,num(o.rate!=null?o.rate:o.lambda,num(o.mean,0)?1/num(o.mean,1):1));return{name:"Exp(λ = "+fmtG(l)+")",disc:false,pdf:x=>x<0?0:l*Math.exp(-l*x),cdf:x=>x<0?0:1-Math.exp(-l*x),lo:0,hi:5/l};}
+    if(/^(uni)/.test(n)){const a=num(o.a!=null?o.a:o.min,0),b=Math.max(a+1e-9,num(o.b!=null?o.b:o.max,1)),w=b-a;return{name:"U("+fmtG(a)+", "+fmtG(b)+")",disc:false,pdf:x=>x<a||x>b?0:1/w,cdf:x=>x<=a?0:x>=b?1:(x-a)/w,lo:a-w*.2,hi:b+w*.2};}
+    if(/^(bin)/.test(n)){const N=Math.max(1,Math.min(400,Math.round(num(o.n,10)))),p=Math.min(1,Math.max(0,num(o.p,.5)));
+      const pmf=k=>k<0||k>N||k!==Math.round(k)?0:p===0?(k===0?1:0):p===1?(k===N?1:0):Math.exp(GM.lgamma(N+1)-GM.lgamma(k+1)-GM.lgamma(N-k+1)+k*Math.log(p)+(N-k)*Math.log(1-p));
+      return{name:"X ~ Bin("+N+", "+fmtG(p)+")",disc:true,pmf,lo:0,hi:N,mean:N*p,sd:Math.sqrt(N*p*(1-p))};}
+    if(/^(poi)/.test(n)){const l=Math.max(1e-9,num(o.lambda!=null?o.lambda:o.mean,3));const pmf=k=>k<0||k!==Math.round(k)?0:Math.exp(k*Math.log(l)-l-GM.lgamma(k+1));
+      let hi=Math.ceil(l+5*Math.sqrt(l)+3);return{name:"X ~ Po("+fmtG(l)+")",disc:true,pmf,lo:0,hi:Math.min(400,hi),mean:l,sd:Math.sqrt(l)};}
+    if(/^(geo)/.test(n)){const p=Math.min(1,Math.max(1e-6,num(o.p,.3)));const pmf=k=>k<1||k!==Math.round(k)?0:Math.pow(1-p,k-1)*p;let hi=1;while(hi<400&&Math.pow(1-p,hi)>.003)hi++;return{name:"X ~ Geo("+fmtG(p)+")",disc:true,pmf,lo:1,hi};}
+    throw new Error('unknown distribution "'+n+'" (normal, t, chi2, f, exponential, uniform, binomial, poisson, geometric)');},
+  inv(D,p){if(D.disc){let s=0;for(let k=D.lo;k<=D.hi;k++){s+=D.pmf(k);if(s>=p-1e-12)return k;}return D.hi;}
+    let lo=D.lo,hi=D.hi;while(D.cdf(lo)>p&&lo>-1e9)lo-=(hi-lo);while(D.cdf(hi)<p&&hi<1e9)hi+=(hi-lo);for(let i=0;i<200;i++){const m=(lo+hi)/2;if(D.cdf(m)<p)lo=m;else hi=m;}return(lo+hi)/2;}
+};
+// numbers for labels: whole numbers stay whole, everything else to dp decimal places, never 0.30000000000000004
+function fmtG(v,dp){if(!isFinite(v))return String(v);if(Math.abs(v)<1e-12)return"0";const r=Math.round(v);if(Math.abs(v-r)<1e-9*Math.max(1,Math.abs(v)))return String(r);const p=Math.pow(10,dp==null?4:dp);const s=String(Math.round(v*p)/p);return s==="-0"?"0":s;}
+function fmtK(v,dp){const s=fmtG(v,dp);if(!/^-?\d{4,}(\.\d+)?$/.test(s))return s;const neg=s[0]==="-",t=neg?s.slice(1):s,[a,b]=t.split(".");return(neg?"-":"")+a.replace(/\B(?=(\d{3})+(?!\d))/g,",")+(b?"."+b:"");}
 const FN1={asin:Math.asin,acos:Math.acos,atan:Math.atan,sinh:Math.sinh,cosh:Math.cosh,tanh:Math.tanh,sqrt:Math.sqrt,cbrt:Math.cbrt,floor:Math.floor,ceil:Math.ceil,sign:Math.sign,log2:Math.log2,sin:Math.sin,cos:Math.cos,tan:Math.tan,abs:Math.abs,exp:Math.exp,log:Math.log10,ln:Math.log};
 const FN_NAMES=["asin","acos","atan","sinh","cosh","tanh","sqrt","cbrt","floor","ceil","sign","log2","sin","cos","tan","abs","exp","log","ln","pi","x","e"];
-function compileFn(src){
-  const s=String(src==null?"":src).toLowerCase().replace(/\s+/g,"").replace(/\*\*/g,"^").replace(/π/g,"pi").replace(/[−–]/g,"-").replace(/[×·]/g,"*").replace(/÷/g,"/").replace(/^(y|f\(x\)|f)=/,"");
-  if(!s||s.length>200)throw new Error("empty or too long formula");
-  let i=0;
-  function num(){const m=/^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));if(!m)return null;i+=m[0].length;const v=parseFloat(m[0]);return()=>v;}
+const GF1=Object.assign({},FN1,{sec:x=>1/Math.cos(x),csc:x=>1/Math.sin(x),cosec:x=>1/Math.sin(x),cot:x=>1/Math.tan(x),arcsin:Math.asin,arccos:Math.acos,arctan:Math.atan,asinh:Math.asinh,acosh:Math.acosh,atanh:Math.atanh,arsinh:Math.asinh,arcosh:Math.acosh,artanh:Math.atanh,
+  log10:Math.log10,round:Math.round,sgn:Math.sign,erf:GM.erf,erfc:GM.erfc,gamma:GM.gamma,fact:GM.fact,phi:GM.phi,normcdf:GM.phi,trunc:Math.trunc,frac:x=>x-Math.floor(x),heaviside:x=>x<0?0:1,step:x=>x<0?0:1,
+  deg:x=>x*Math.PI/180,rad:x=>x*180/Math.PI,sind:x=>Math.sin(x*Math.PI/180),cosd:x=>Math.cos(x*Math.PI/180),tand:x=>Math.tan(x*Math.PI/180)});
+const GF2={min:Math.min,max:Math.max,mod:(a,b)=>((a%b)+b)%b,root:(a,n)=>{n=Math.round(n);return a<0&&n%2?-Math.pow(-a,1/n):Math.pow(a,1/n);},nthroot:(a,n)=>GF2.root(a,n),logb:(x,b)=>Math.log(x)/Math.log(b),log:(x,b)=>Math.log(x)/Math.log(b),atan2:Math.atan2,pow:Math.pow,ncr:GM.comb,comb:GM.comb,choose:GM.comb,npr:GM.perm,perm:GM.perm,hypot:Math.hypot,if0:(a,b)=>a};
+const GFN=Object.keys(GF1).concat(Object.keys(GF2)).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>b.length-a.length);
+// LaTeX and typed maths -> one plain form the reader understands
+function normFormula(src){
+  let s=String(src==null?"":src);
+  s=s.replace(/π/g,"pi").replace(/θ/g,"theta").replace(/λ/g,"lambda").replace(/μ/g,"mu").replace(/σ/g,"sigma").replace(/√/g,"sqrt").replace(/[×·∙]/g,"*").replace(/÷/g,"/").replace(/[−–—]/g,"-").replace(/²/g,"^2").replace(/³/g,"^3").replace(/≤/g,"<=").replace(/≥/g,">=").replace(/\*\*/g,"^").replace(/\$/g,"");
+  s=s.replace(/\\left|\\right|\\displaystyle|\\,|\\;|\\!|\\ /g,"").replace(/\\cdot|\\times/g,"*").replace(/\\div/g,"/").replace(/\\operatorname\s*\{([^{}]*)\}/g,"$1").replace(/\\(mathrm|text|textrm)\s*\{([^{}]*)\}/g,"$2");
+  const grp=(t,i)=>{if(t[i]!=="{"){const m=/^\s*(\\?[A-Za-z]+|\d|.)/.exec(t.slice(i));return m?[m[1],i+m[0].length]:["",i];}let d=0;for(let j=i;j<t.length;j++){if(t[j]==="{")d++;else if(t[j]==="}"){d--;if(!d)return[t.slice(i+1,j),j+1];}}return[t.slice(i+1),t.length];};
+  for(let guard=0;guard<40;guard++){const m=/\\[dt]?frac\s*/.exec(s);if(!m)break;const[a,i1]=grp(s,m.index+m[0].length),[b,i2]=grp(s,i1);s=s.slice(0,m.index)+"(("+a+")/("+b+"))"+s.slice(i2);}
+  for(let guard=0;guard<40;guard++){const m=/\\sqrt\s*/.exec(s);if(!m)break;let i=m.index+m[0].length,n=null;if(s[i]==="["){const j=s.indexOf("]",i);n=s.slice(i+1,j);i=j+1;}const[a,i2]=grp(s,i);s=s.slice(0,m.index)+(n?"root(("+a+"),("+n+"))":"sqrt("+a+")")+s.slice(i2);}
+  s=s.replace(/\\([A-Za-z]+)/g,"$1").replace(/[{\[]/g,"(").replace(/[}\]]/g,")");
+  return s.toLowerCase().replace(/\s+/g,"");
+}
+// the reader: names = the variables it may use (x, or x and y, or t ...); P = fixed parameters {a:2}
+function compileExpr(src,names,P){
+  const s=normFormula(src);P=P||{};
+  if(!s||s.length>300)throw new Error("empty or too long formula");
+  const V=names.concat(Object.keys(P).filter(k=>/^[a-z][a-z0-9]*$/.test(k)&&names.indexOf(k)<0)).sort((a,b)=>b.length-a.length);
+  let i=0,absD=0;
+  const fail=()=>{throw new Error("cannot read the formula at '"+s.slice(i,i+8)+"'");};
+  const num=()=>{const m=/^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));if(!m)return null;i+=m[0].length;const v=parseFloat(m[0]);return()=>v;};
+  const nameAt=()=>{for(const v of V)if(s.startsWith(v,i))return{t:"v",n:v};
+    for(const f of GFN)if(s.startsWith(f,i)&&!V.some(v=>v.length>f.length&&s.startsWith(v,i)))return{t:"f",n:f};
+    if(s.startsWith("pi",i))return{t:"c",n:"pi",v:Math.PI};if(s.startsWith("tau",i))return{t:"c",n:"tau",v:2*Math.PI};if(s[i]==="e")return{t:"c",n:"e",v:Math.E};
+    if(s.startsWith("inf",i))return{t:"c",n:"inf",v:Infinity};return null;};
+  const startsFactor=()=>{const ch=s[i];if(!ch)return false;if(ch==="("||/[0-9.]/.test(ch))return true;if(ch==="|")return absD===0;return /[a-z]/.test(ch)&&!!nameAt();};
   function atom(){
-    if(s[i]==="("){i++;const e=expr();if(s[i]!==")")throw new Error("missing )");i++;return e;}
+    const ch=s[i];
+    if(ch==="("){i++;const e=expr();if(s[i]!==")")throw new Error("missing )");i++;return e;}
+    if(ch==="|"){i++;absD++;const e=expr();absD--;if(s[i]!=="|")throw new Error("missing |");i++;return v=>Math.abs(e(v));}
     const n=num();if(n)return n;
-    for(const nm of FN_NAMES){if(s.startsWith(nm,i)){
-      i+=nm.length;
-      if(nm==="x")return x=>x;if(nm==="pi")return()=>Math.PI;if(nm==="e")return()=>Math.E;
-      let a;if(s[i]==="("){i++;a=expr();if(s[i]!==")")throw new Error("missing )");i++;}else a=power();
-      const f=FN1[nm];return x=>f(a(x));}}
-    throw new Error("cannot read the formula at '"+s.slice(i,i+6)+"'");
+    const nm=nameAt();if(!nm)fail();i+=nm.n.length;
+    if(nm.t==="c"){const c=nm.v;return()=>c;}
+    if(nm.t==="v"){const k=nm.n;if(names.indexOf(k)<0){const c=+P[k];return()=>c;}return v=>v[k];}
+    // a function: optional power (sin^2 x, sin^-1 x), optional base (log_2 x), then its argument(s)
+    let fn=nm.n,pw=null,base=null;
+    if(s[i]==="_"){i++;base=atom();}
+    if(s[i]==="^"){i++;const neg=s[i]==="-";if(neg)i++;const pa=atom();pw=neg?(v=>-pa(v)):pa;}
+    let args;
+    if(s[i]==="("){i++;args=[expr()];while(s[i]===","){i++;args.push(expr());}if(s[i]!==")")throw new Error("missing )");i++;}
+    else{let a=power();while(s[i]&&/[0-9a-z.(]/.test(s[i])&&!(nameAt()&&nameAt().t==="f")&&s[i]!=="("){const b=power(),p=a;a=v=>p(v)*b(v);}args=[a];}
+    if(base){const b=base,a0=args[0];args=[a0,b];fn="logb";}
+    let f;
+    if(args.length>=2){const g=GF2[fn];if(!g)throw new Error(fn+" takes one value");const A=args[0],B=args[1];f=v=>g(A(v),B(v));}
+    else{if(fn==="log"&&args.length===1){const A=args[0];f=v=>Math.log10(A(v));}else{const g=GF1[fn]||(GF2[fn]?null:null);if(!g)throw new Error(fn+" needs two values, like "+fn+"(a, b)");const A=args[0];f=v=>g(A(v));}}
+    if(pw){const p=pw,f0=f,inv={sin:Math.asin,cos:Math.acos,tan:Math.atan}[fn];const A=args[0];
+      return v=>{const e=p(v);if(e===-1&&inv)return inv(A(v));return Math.pow(f0(v),e);};}
+    return f;
   }
-  function power(){const b=atom();if(s[i]==="^"){i++;const e=unary();return x=>Math.pow(b(x),e(x));}return b;}
-  function unary(){if(s[i]==="-"){i++;const a=unary();return x=>-a(x);}if(s[i]==="+"){i++;return unary();}return power();}
+  function postfix(){let a=atom();while(s[i]==="!"&&s[i+1]!=="="){i++;const b=a;a=v=>GM.fact(b(v));}return a;}
+  function power(){const b=postfix();if(s[i]==="^"){i++;const e=unary();return v=>{const B=b(v),E=e(v);if(B<0&&E!==Math.round(E)){const q=Math.round(1/E);if(Math.abs(1/E-q)<1e-9&&q%2)return -Math.pow(-B,E);}return Math.pow(B,E);};}return b;}
+  function unary(){if(s[i]==="-"){i++;const a=unary();return v=>-a(v);}if(s[i]==="+"){i++;return unary();}return power();}
   function term(){let a=unary();
     for(;;){const ch=s[i];
-      if(ch==="*"){i++;const b=unary(),p=a;a=x=>p(x)*b(x);}
-      else if(ch==="/"){i++;const b=unary(),p=a;a=x=>p(x)/b(x);}
-      else if(ch&&(ch==="("||/[a-z0-9.]/.test(ch))){const b=power(),p=a;a=x=>p(x)*b(x);}
+      if(ch==="*"){i++;const b=unary(),p=a;a=v=>p(v)*b(v);}
+      else if(ch==="/"){i++;const b=unary(),p=a;a=v=>p(v)/b(v);}
+      else if(startsFactor()){const b=power(),p=a;a=v=>p(v)*b(v);}
       else break;}
     return a;}
   function expr(){let a=term();
-    for(;;){const ch=s[i];
-      if(ch==="+"){i++;const b=term(),p=a;a=x=>p(x)+b(x);}
-      else if(ch==="-"){i++;const b=term(),p=a;a=x=>p(x)-b(x);}
-      else break;}
+    for(;;){const ch=s[i];if(ch==="+"){i++;const b=term(),p=a;a=v=>p(v)+b(v);}else if(ch==="-"){i++;const b=term(),p=a;a=v=>p(v)-b(v);}else break;}
     return a;}
-  const f=expr();if(i<s.length)throw new Error("cannot read the formula at '"+s.slice(i,i+6)+"'");return f;
+  const f=expr();if(i<s.length)fail();return f;
 }
-function niceStep(range,target){const raw=Math.max(range,1e-9)/target,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return(m<1.5?1:m<3?2:m<7?5:10)*p;}
-function fmtN(v){if(Math.abs(v)<1e-9)return"0";return String(Math.round(v*1e6)/1e6);}
+// y = f(x): returns x => y (parameters fixed). "y=", "f(x)=" in front are ignored.
+function compileFn(src,P){const s0=String(src==null?"":src).replace(/^\s*(y|f\s*\(\s*x\s*\)|[a-z]\s*\(\s*x\s*\))\s*=/i,"");const f=compileExpr(s0,["x"],P),E={x:0};return x=>{E.x=x;return f(E);};}
+// a formula in several letters (x, y, t, theta): returns f(env)
+function compileVars(src,names,P){return compileExpr(src,names,P);}
+function niceStep(range,target){const raw=Math.max(range,1e-12)/target,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return(m<1.5?1:m<3?2:m<7?5:10)*p;}
+function fmtN(v){if(Math.abs(v)<1e-9)return"0";return fmtK(Math.round(v*1e6)/1e6,6);}
 function plotCurve(f,xmin,xmax,ymin,ymax,N){
   const segs=[];let cur=[],prev=null;
   for(let k=0;k<=N;k++){const x=xmin+(xmax-xmin)*k/N;let y;try{y=f(x);}catch(e){y=NaN;}
@@ -16207,195 +16293,583 @@ function plotCurve(f,xmin,xmax,ymin,ymax,N){
   }
   if(cur.length>1)segs.push(cur);return segs;
 }
-// a formula in several letters (x, y, t, theta): returns f(env)
-function compileVars(src, names){
-  let s = String(src == null ? "" : src).toLowerCase().replace(/\s+/g, "").replace(/\*\*/g, "^").replace(/π/g, "pi").replace(/θ/g, "theta").replace(/[−–]/g, "-").replace(/[×·]/g, "*").replace(/÷/g, "/").replace(/\\(left|right|cdot)/g, m => m === "\\cdot" ? "*" : "").replace(/[{}]/g, m => m === "{" ? "(" : ")");
-  if(!s || s.length > 240) throw new Error("empty or too long formula");
-  const V = names.slice().sort((a, b) => b.length - a.length), FNS = FN_NAMES.filter(f => f !== "x").concat(["sec", "csc", "cot", "arcsin", "arccos", "arctan"]).sort((a, b) => b.length - a.length); let i = 0;
-  const num = () => { const m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i)); if(!m) return null; i += m[0].length; const v = parseFloat(m[0]); return () => v; };
-  function atom(){
-    if(s[i] === "("){ i++; const e = expr(); if(s[i] !== ")") throw new Error("missing )"); i++; return e; }
-    if(s[i] === "|"){ i++; const e = expr(); if(s[i] !== "|") throw new Error("missing |"); i++; return v => Math.abs(e(v)); }
-    const n = num(); if(n) return n;
-    for(const nm of FNS){ if(!s.startsWith(nm, i) || V.some(v => v.length > nm.length && s.startsWith(v, i))) continue;
-      if(nm === "pi"){ i += 2; return () => Math.PI; } if(nm === "e"){ i += 1; return () => Math.E; }
-      i += nm.length; let a; if(s[i] === "("){ i++; a = expr(); if(s[i] !== ")") throw new Error("missing )"); i++; } else a = power();
-      const f = { sec:x => 1 / Math.cos(x), csc:x => 1 / Math.sin(x), cot:x => 1 / Math.tan(x), arcsin:Math.asin, arccos:Math.acos, arctan:Math.atan }[nm] || FN1[nm]; return v => f(a(v)); }
-    for(const v of V) if(s.startsWith(v, i)){ i += v.length; return e => e[v]; }
-    throw new Error("cannot read the formula at '" + s.slice(i, i + 6) + "'");
+/* ADAPTIVE SAMPLER. t is the screen-linear x variable (x itself, or log10 x on a log axis). Refines where the curve bends or
+   jumps until each piece is straight to a quarter of a pixel; finds the exact edge of the domain (sqrt x reaches 0, ln x dives);
+   breaks the stroke at a jump or a vertical asymptote. Returns polylines in SCREEN coordinates, clipped to the plot box. */
+function sampleCurve(f,t0,t1,xOf,SX,SY,T0,B0){
+  const ev=t=>{let y;try{y=f(xOf(t));}catch(e){y=NaN;}return typeof y==="number"&&isFinite(y)?y:NaN;};
+  const H=B0-T0,cl=Y=>Math.max(T0-3*H,Math.min(B0+3*H,Y)),sy=y=>cl(SY(y));
+  const out=[];let evals=0;const MAXE=60000,N=360;
+  const push=(t,y)=>out.push([t,y]);
+  function rec(ta,ya,tb,yb,dep){
+    if(evals>MAXE){push(tb,yb);return;}
+    const tm=(ta+tb)/2,ym=ev(tm);evals++;
+    const fa=!isNaN(ya),fb=!isNaN(yb),fm=!isNaN(ym);
+    if(fa&&fb){
+      if(!fm){if(dep<16){rec(ta,ya,tm,ym,dep+1);rec(tm,ym,tb,yb,dep+1);}else{push(tm,NaN);push(tb,yb);}return;}
+      const A=sy(ya),B=sy(yb),M=sy(ym),dev=Math.abs(M-(A+B)/2),dx=Math.abs(SX(tb)-SX(ta));
+      const visible=!(A<T0&&B<T0&&M<T0)&&!(A>B0&&B>B0&&M>B0);
+      if(dep<14&&(dev>.22&&(visible||dep<5)||dx>6&&dep<4)){rec(ta,ya,tm,ym,dep+1);rec(tm,ym,tb,yb,dep+1);return;}
+      if(dep>=14&&Math.abs(B-A)>6&&dx<.05){push(tm,NaN);}   // still a big jump over a hair's width: a discontinuity
+      push(tb,yb);return;}
+    if(!fa&&!fb){if(fm&&dep<10){rec(ta,ya,tm,ym,dep+1);rec(tm,ym,tb,yb,dep+1);}else push(tb,NaN);return;}
+    // one end defined, one not: home in on the edge of the domain
+    let lo=ta,hi=tb,ylo=ya,yhi=yb;for(let k=0;k<40;k++){const m=(lo+hi)/2,y=ev(m);evals++;if(isNaN(y)===isNaN(ylo)){lo=m;ylo=y;}else{hi=m;yhi=y;}}
+    if(fa){if(dep<14&&Math.abs(sy(ya)-sy(ylo))>.5)rec(ta,ya,lo,ylo,dep+1);push(lo,ylo);push(hi,NaN);push(tb,yb);}
+    else{push(lo,NaN);push(hi,yhi);if(dep<14&&Math.abs(sy(yhi)-sy(yb))>.5)rec(hi,yhi,tb,yb,dep+1);else push(tb,yb);}
   }
-  function power(){ const b = atom(); if(s[i] === "^"){ i++; const e = unary(); return v => Math.pow(b(v), e(v)); } if(s[i] === "!"){ i++; return v => { let n = Math.round(b(v)), r = 1; for(let k = 2; k <= n && k < 171; k++) r *= k; return r; }; } return b; }
-  function unary(){ if(s[i] === "-"){ i++; const a = unary(); return v => -a(v); } if(s[i] === "+"){ i++; return unary(); } return power(); }
-  function term(){ let a = unary();
-    for(;;){ const ch = s[i];
-      if(ch === "*"){ i++; const b = unary(), p = a; a = v => p(v) * b(v); }
-      else if(ch === "/"){ i++; const b = unary(), p = a; a = v => p(v) / b(v); }
-      else if(ch && (ch === "(" || /[a-z0-9.]/.test(ch))){ const b = power(), p = a; a = v => p(v) * b(v); }
-      else break; }
-    return a; }
-  function expr(){ let a = term();
-    for(;;){ const ch = s[i]; if(ch === "+"){ i++; const b = term(), p = a; a = v => p(v) + b(v); } else if(ch === "-"){ i++; const b = term(), p = a; a = v => p(v) - b(v); } else break; }
-    return a; }
-  const f = expr(); if(i < s.length) throw new Error("cannot read the formula at '" + s.slice(i, i + 6) + "'"); return f;
+  let tp=t0,yp=ev(t0);push(t0,yp);
+  for(let k=1;k<=N;k++){const t=t0+(t1-t0)*k/N,y=ev(t);rec(tp,yp,t,y,0);tp=t;yp=y;}
+  // into screen polylines, clipped at the top and bottom of the box
+  const segs=[];let cur=[];
+  const flush=()=>{if(cur.length>1)segs.push(dpSimplify(cur,.3));cur=[];};
+  for(let k=0;k<out.length;k++){const[t,y]=out[k];
+    if(isNaN(y)){flush();continue;}
+    const X=SX(t),Y=SY(y),inn=Y>=T0-.5&&Y<=B0+.5;
+    const pv=k?out[k-1]:null,pin=pv&&!isNaN(pv[1])?(SY(pv[1])>=T0-.5&&SY(pv[1])<=B0+.5):null;
+    if(inn){if(!cur.length&&pv&&!isNaN(pv[1])&&!pin){const PY=SY(pv[1]),by=PY<T0?T0:B0,u=(by-PY)/(Y-PY);cur.push([SX(pv[0])+(X-SX(pv[0]))*u,by]);}cur.push([X,Y]);}
+    else{if(cur.length&&pv&&!isNaN(pv[1])&&pin){const PY=SY(pv[1]),by=Y<T0?T0:B0,u=(by-PY)/(Y-PY);cur.push([SX(pv[0])+(X-SX(pv[0]))*u,by]);}flush();
+}}
+  flush();return segs;
+}
+/* exact features of y = f(x) on [a,b]: roots (incl. touching), stationary points, inflection points */
+function fnFeatures(f,a,b,yspan){
+  const sf=x=>{let y;try{y=f(x);}catch(e){y=NaN;}return y;};
+  const h0=(b-a)*1e-5,d1=x=>{const h=Math.max(h0,Math.abs(x)*1e-7);const D=h=>(sf(x+h)-sf(x-h))/(2*h);return(4*D(h/2)-D(h))/3;};
+  const d2=x=>{const h=Math.max((b-a)*1e-4,Math.abs(x)*1e-5);return(sf(x+h)-2*sf(x)+sf(x-h))/(h*h);};
+  const zeros=(g,lo,hi,N,chk)=>{const r=[];let px=lo,pv=g(lo);for(let k=1;k<=N;k++){const x=lo+(hi-lo)*k/N,v=g(x);
+      if(isFinite(v)&&v===0)r.push(x);else if(isFinite(v)&&isFinite(pv)&&pv!==0&&(v>0)!==(pv>0)){let l=px,u=x,fl=pv;for(let t=0;t<80;t++){const m=(l+u)/2,fm=g(m);if(!isFinite(fm))break;if((fm>0)===(fl>0)){l=m;fl=fm;}else u=m;}const z=(l+u)/2;if(!chk||chk(z))r.push(z);}
+      px=x;pv=v;}return r;};
+  const tol=Math.max(1e-9,yspan*1e-6);
+  const roots=zeros(sf,a,b,1600,z=>Math.abs(sf(z))<tol*100);
+  const stat=zeros(d1,a+h0*2,b-h0*2,1200,z=>isFinite(sf(z))).map(x=>{const L=d1(x-(b-a)*1e-4),R=d1(x+(b-a)*1e-4);return{x,y:sf(x),kind:L>0&&R<0?"max":L<0&&R>0?"min":"stationary"};}).filter(p=>isFinite(p.y));
+  stat.forEach(p=>{if(Math.abs(p.y)<tol&&!roots.some(r=>Math.abs(r-p.x)<(b-a)*1e-4))roots.push(p.x);});   // a root where the curve only touches the axis
+  const infl=zeros(d2,a+(b-a)*1e-3,b-(b-a)*1e-3,600,z=>isFinite(sf(z))).map(x=>({x,y:sf(x)})).filter(p=>isFinite(p.y)&&!stat.some(s=>Math.abs(s.x-p.x)<(b-a)*2e-3&&s.kind!=="stationary"));
+  return{roots:roots.sort((p,q)=>p-q),stat,infl,d1,zeros};
 }
 // "x^2+y^2=9" or "y<=2x+1" -> F(x,y) = left - right and the relation
-function relOf(src){ const s = String(src || "").replace(/≤/g, "<=").replace(/≥/g, ">="), m = /(<=|>=|=|<|>)/.exec(s); if(!m) throw new Error('write an equation or inequality such as "x^2+y^2=9" or "y<2x+1"');
-  const L = compileVars(s.slice(0, m.index), ["x", "y"]), R = compileVars(s.slice(m.index + m[0].length), ["x", "y"]); return { F:(x, y) => L({ x, y }) - R({ x, y }), op:m[0] }; }
+function relOf(src,P){ const s = String(src || "").replace(/≤/g, "<=").replace(/≥/g, ">="), m = /(<=|>=|=|<|>)/.exec(s); if(!m) throw new Error('write an equation or inequality such as "x^2+y^2=9" or "y<2x+1"');
+  const L = compileVars(s.slice(0, m.index), ["x", "y"], P), R = compileVars(s.slice(m.index + m[0].length), ["x", "y"], P), E = { x:0, y:0 }; return { F:(x, y) => { E.x = x; E.y = y; return L(E) - R(E); }, op:m[0] }; }
 function mkPlot(c){
-  const raw = Array.isArray(c.fns) ? c.fns : (Array.isArray(c.funcs) ? c.funcs : (c.f != null ? [c.f] : []));
-  const ex = k => Array.isArray(c[k]) ? c[k] : c[k] != null ? [c[k]] : [];
-  if(!raw.length && !ex("param").length && !ex("parametric").length && !ex("polar").length && !ex("implicit").length && !ex("ineq").length && !ex("inequalities").length && !ex("equations").length) throw new Error("add_plot needs fns like [{f:'x^2-4'}] (or param, polar, implicit, ineq)");
-  const nums = a => Array.isArray(a) && a.length >= 2 && a.every(v => v === null || v === "" || isFinite(+v) || /pi|π/.test(String(v))) ? a.slice(0, 2).map(v => v === null || v === "" ? null : /pi|π/.test(String(v)) ? compileVars(String(v), [])({}) : +v) : null;
-  const fns = raw.slice(0, 8).map((o, i) => { const f = typeof o === "string" ? { f:o } : (o || {}), src = f.f != null ? f.f : f.fn != null ? f.fn : f.y;
-    try{ compileFn(src); }catch(e){ throw new Error("add_plot function " + (i + 1) + ": " + e.message); }
+  if(c.chart||c.type&&/^(bar|line|pie|hist|histogram|ogive|box|boxplot|scatter|regression|dist|distribution|normal|binomial|poisson|t|chi2|cvp|breakeven|break_even|pv|supply|supply_demand|demand)$/i.test(String(c.type)))return mkChart(c);
+  const raw0 = Array.isArray(c.fns) ? c.fns : (Array.isArray(c.funcs) ? c.funcs : (c.f != null ? [c.f] : []));
+  const ex = k => Array.isArray(c[k]) ? c[k] : c[k] != null && c[k] !== false ? [c[k]] : [];
+  const P0 = {}; if(c.params && typeof c.params === "object") Object.keys(c.params).forEach(k => { const v = +c.params[k]; if(/^[a-z][a-z0-9]*$/i.test(k) && isFinite(v) && !/^(x|y|e|pi|t|n)$/i.test(k)) P0[k.toLowerCase()] = v; });
+  // a family: one entry {f:"a*x^2", family:{a:[1,2,3]}} becomes one curve per value
+  const raw = []; raw0.forEach(o => { const f = typeof o === "string" ? { f:o } : (o || {}); const fam = f.family || f.values;
+    if(fam && typeof fam === "object"){ const k = Object.keys(fam)[0], vals = Array.isArray(fam[k]) ? fam[k].slice(0, 6) : []; vals.forEach((v, j) => raw.push(Object.assign({}, f, { family:null, P:Object.assign({}, P0, f.params || {}, { [String(k).toLowerCase()]:+v }), label:(f.label ? f.label + ", " : "") + k + " = " + fmtG(+v), dash:f.dash, _fam:j }))); }
+    else raw.push(Object.assign({}, f, { P:Object.assign({}, P0, f.params || {}) })); });
+  const extra = ["param", "parametric", "polar", "implicit", "ineq", "inequalities", "equations", "seq", "sequence", "sequences", "slope", "slopeField", "slopefield", "slope_field"].some(k => ex(k).length);
+  if(!raw.length && !extra) throw new Error("add_plot needs fns like [{f:'x^2-4'}] (or param, polar, implicit, ineq, seq, slopeField)");
+  const val = v => { if(v == null || v === "") return NaN; if(isFinite(+v)) return +v; try{ return compileVars(String(v), [], P0)({}); }catch(e){ return NaN; } };   // "pi/2", "3pi/2", "e^2" ...
+  const nums = a => Array.isArray(a) && a.length >= 2 ? a.slice(0, 2).map(v => v === null || v === "" ? null : val(v)).map(v => v === null || isFinite(v) ? v : null) : null;
+  const fns = raw.slice(0, 10).map((f, i) => { const src = f.f != null ? f.f : f.fn != null ? f.fn : f.y;
+    try{ compileFn(src, f.P); }catch(e){ throw new Error("add_plot function " + (i + 1) + ": " + e.message); }
     const ends = Array.isArray(f.ends) ? f.ends.map(e => String(e).toLowerCase()) : Array.isArray(f.open) ? f.open.map(v => v ? "open" : "closed") : null;
-    return { f:String(src).slice(0, 160), color:typeof f.color === "string" ? f.color : "", label:f.label != null ? deTeX(String(f.label)).slice(0, 30) : "", domain:nums(f.domain || f.from != null && [f.from, f.to]), ends, dash:!!f.dash }; });
+    return { f:String(src).slice(0, 200), P:f.P, color:typeof f.color === "string" ? f.color : "", label:f.label != null ? deTeX(String(f.label)).slice(0, 40) : "", domain:nums(f.domain || f.from != null && [f.from, f.to]), ends, dash:!!f.dash, fam:f._fam }; });
   const chk = (list, fn, what) => list.slice(0, 6).map((o, i) => { try{ return fn(o); }catch(e){ throw new Error("add_plot " + what + " " + (i + 1) + ": " + e.message); } });
-  const param = chk(ex("param").concat(ex("parametric")), o => { compileVars(o.x, ["t"]); compileVars(o.y, ["t"]); return { x:String(o.x).slice(0, 120), y:String(o.y).slice(0, 120), t:nums(o.t) || [0, 2 * Math.PI], color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "" }; }, "parametric curve");
-  const polar = chk(ex("polar"), o => { const r = typeof o === "string" ? o : o.r; compileVars(r, ["theta", "t"]); return { r:String(r).slice(0, 120), t:nums(o.theta || o.t) || [0, 2 * Math.PI], color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "" }; }, "polar curve");
-  const implicit = chk(ex("implicit").concat(ex("equations")), o => { const q = typeof o === "string" ? o : o.eq || o.f; relOf(q); return { eq:String(q).slice(0, 120), color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "" }; }, "equation");
-  const ineq = chk(ex("ineq").concat(ex("inequalities")), o => { const q = typeof o === "string" ? o : o.ineq || o.f; if(!/[<>≤≥]/.test(q)) throw new Error("needs < > <= or >="); relOf(q); return { q:String(q).slice(0, 120), color:o.color || "" }; }, "inequality");
-  const shade = ex("shade").slice(0, 4).map(o => ({ f:o.f != null ? +o.f : (Array.isArray(o.between) ? +o.between[0] : 0), g:Array.isArray(o.between) ? +o.between[1] : null, from:nums([o.from, o.to]) ? +o.from : null, to:o.to != null ? +o.to : null, color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "" }));
-  const tangent = ex("tangent").concat(ex("tangents")).slice(0, 3).map(o => ({ f:+(o.f || o.fn || 0), x:+o.x, label:o.label != null ? deTeX(String(o.label)).slice(0, 30) : null })).filter(t => isFinite(t.x));
+  const param = chk(ex("param").concat(ex("parametric")), o => { compileVars(o.x, ["t"], P0); compileVars(o.y, ["t"], P0); return { x:String(o.x).slice(0, 160), y:String(o.y).slice(0, 160), t:nums(o.t) || [0, 2 * Math.PI], color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "", arrows:!!o.arrows }; }, "parametric curve");
+  const polar = chk(ex("polar"), o => { const r = typeof o === "string" ? o : o.r; compileVars(r, ["theta", "t"], P0); return { r:String(r).slice(0, 160), t:nums(o.theta || o.t) || [0, 2 * Math.PI], color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "" }; }, "polar curve");
+  const implicit = chk(ex("implicit").concat(ex("equations")), o => { const q = typeof o === "string" ? o : o.eq || o.f; relOf(q, P0); return { eq:String(q).slice(0, 160), color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 30) : "" }; }, "equation");
+  const ineq = chk(ex("ineq").concat(ex("inequalities")), o => { const q = typeof o === "string" ? o : o.ineq || o.f; if(!/[<>≤≥]/.test(q)) throw new Error("needs < > <= or >="); relOf(q, P0); return { q:String(q).slice(0, 160), color:o.color || "" }; }, "inequality");
+  const fi = v => { const n = Math.round(+v); return isFinite(n) && n >= 0 && n < fns.length ? n : 0; };
+  const shade = ex("shade").concat(ex("area")).slice(0, 4).map(o => ({ f:o.f != null ? fi(o.f) : (Array.isArray(o.between) ? fi(o.between[0]) : 0), g:Array.isArray(o.between) ? fi(o.between[1]) : null, from:o.from != null ? val(o.from) : null, to:o.to != null ? val(o.to) : null, color:o.color || "", label:o.label ? deTeX(String(o.label)).slice(0, 40) : "", value:o.value === true || o.value === "integral" ? "integral" : o.value === "area" || o.area === true ? "area" : "" }));
+  const tangent = ex("tangent").concat(ex("tangents")).slice(0, 3).map(o => ({ f:fi(o.f || o.fn || 0), x:val(o.x), label:o.label != null ? deTeX(String(o.label)).slice(0, 30) : null, normal:!!o.normal })).filter(t => isFinite(t.x));
+  const secant = ex("secant").concat(ex("secants")).slice(0, 3).map(o => ({ f:fi(o.f || 0), a:val(o.x1 != null ? o.x1 : o.a), b:val(o.x2 != null ? o.x2 : o.b), label:o.label != null ? deTeX(String(o.label)).slice(0, 30) : null })).filter(t => isFinite(t.a) && isFinite(t.b) && t.a !== t.b);
   const lines = ex("vlines").map(v => ({ x:val(typeof v === "object" ? v.x : v), label:typeof v === "object" && v.label ? deTeX(String(v.label)).slice(0, 24) : "" })).filter(v => isFinite(v.x)).slice(0, 6);
-  const hlines = ex("hlines").map(v => ({ y:+(typeof v === "object" ? v.y : v), label:typeof v === "object" && v.label ? deTeX(String(v.label)).slice(0, 24) : "" })).filter(v => isFinite(v.y)).slice(0, 6);
-  const val = v => { if(v == null || v === "") return NaN; if(isFinite(+v)) return +v; try{ return compileVars(String(v), [])({}); }catch(e){ return NaN; } };   // "pi/2", "3pi/2" ...
-  const asym = ex("asymptotes").map(a => typeof a === "object" ? (a.x != null ? { x:val(a.x) } : a.y != null ? { y:val(a.y) } : a.f ? { f:String(a.f).slice(0, 80) } : null) : typeof a === "string" && /^\s*[xy]\s*=/.test(a) ? (a.trim()[0] === "x" ? { x:val(a.split("=")[1]) } : { y:val(a.split("=")[1]) }) : null).filter(a => a && (a.f || isFinite(a.x) || isFinite(a.y))).slice(0, 8);
-  const mark = ex("mark").concat(ex("features")).map(m => String(m).toLowerCase()).filter(m => /root|zero|x-?int|intersect|extrem|turning|max|min|y-?int|stationary/.test(m));
-  const xmin0 = c.xmin != null && /pi|π/.test(String(c.xmin)) ? compileVars(String(c.xmin), [])({}) : c.xmin, xmax0 = c.xmax != null && /pi|π/.test(String(c.xmax)) ? compileVars(String(c.xmax), [])({}) : c.xmax;
-  const xmin = nz(xmin0, -5, -1e6, 1e6), xmax = nz(xmax0, 5, -1e6, 1e6); if(!(xmax > xmin)) throw new Error("add_plot needs xmin < xmax");
-  const yn = c.ymin != null && c.ymin !== "" && isFinite(+c.ymin), yx = c.ymax != null && c.ymax !== "" && isFinite(+c.ymax);
-  if(yn && yx && !(+c.ymax > +c.ymin)) throw new Error("add_plot needs ymin < ymax");
-  const d = { fns, param, polar, implicit, ineq, shade, tangent, lines, hlines, asym, mark, xmin, xmax, ymin:yn ? +c.ymin : null, ymax:yx ? +c.ymax : null, equal:!!(c.equal || c.square || c.aspect === "equal"), xTicks:/pi|π/i.test(String(c.xTicks || c.xticks || "")) ? "pi" : "", grid:c.grid !== false,
-    title:c.title ? deTeX(String(c.title)).slice(0, 60) : "", xLabel:c.xLabel ? deTeX(String(c.xLabel)).slice(0, 30) : "", yLabel:c.yLabel ? deTeX(String(c.yLabel)).slice(0, 30) : "",
-    points:(Array.isArray(c.points) ? c.points : []).filter(p => p && isFinite(+p.x) && isFinite(+p.y)).slice(0, 16).map(p => ({ x:+p.x, y:+p.y, label:p.label != null ? deTeX(String(p.label)).slice(0, 30) : "", open:!!p.open, guides:p.guides !== false })),
+  const hlines = ex("hlines").map(v => ({ y:val(typeof v === "object" ? v.y : v), label:typeof v === "object" && v.label ? deTeX(String(v.label)).slice(0, 24) : "" })).filter(v => isFinite(v.y)).slice(0, 6);
+  const asym = ex("asymptotes").map(a => { if(typeof a === "object") return a.x != null ? { x:val(a.x) } : a.y != null ? (isFinite(val(a.y)) ? { y:val(a.y) } : { f:String(a.y).slice(0, 80) }) : a.f ? { f:String(a.f).slice(0, 80) } : null;
+    if(typeof a !== "string") return null; const t = a.trim(); if(/^x\s*=/i.test(t)) return { x:val(t.split("=")[1]) }; const r = t.replace(/^y\s*=/i, ""); return isFinite(val(r)) ? { y:val(r) } : { f:r.slice(0, 80) }; }).filter(a => a && (a.f || isFinite(a.x) || isFinite(a.y))).slice(0, 8);
+  const mark = ex("mark").concat(ex("features")).map(m => String(m).toLowerCase()).filter(m => /root|zero|x-?int|intersect|extrem|turning|max|min|y-?int|stationary|inflect|all/.test(m));
+  // calculus layers
+  const deriv = ex("derivative").concat(ex("derivatives")).slice(0, 3).map(o => typeof o === "object" ? { f:fi(o.f || 0), order:Math.min(2, Math.max(1, Math.round(+o.order || 1))), color:o.color || "", label:o.label != null ? deTeX(String(o.label)).slice(0, 30) : null } : { f:fi(o), order:1, color:"", label:null });
+  const integ = ex("integral").concat(ex("antiderivative")).slice(0, 2).map(o => typeof o === "object" ? { f:fi(o.f || 0), from:isFinite(val(o.from)) ? val(o.from) : 0, c:isFinite(+o.c) ? +o.c : 0, color:o.color || "", label:o.label != null ? deTeX(String(o.label)).slice(0, 30) : null } : { f:fi(o), from:0, c:0, color:"", label:null });
+  const riemann = ex("riemann").slice(0, 2).map(o => ({ f:fi(o.f || 0), from:val(o.from), to:val(o.to), n:Math.max(1, Math.min(60, Math.round(+o.n || 4))), method:/right/i.test(o.method || o.type) ? "right" : /mid/i.test(o.method || o.type) ? "mid" : /trap/i.test(o.method || o.type) ? "trap" : /upper|max/i.test(o.method || o.type) ? "upper" : /lower|min/i.test(o.method || o.type) ? "lower" : "left", compare:o.compare !== false, color:o.color || "" })).filter(r => isFinite(r.from) && isFinite(r.to) && r.to > r.from);
+  const seq = chk(ex("seq").concat(ex("sequence"), ex("sequences")), o => { const S = typeof o === "string" ? { a:o } : o, n = nums(S.n || S.range) || [1, 15]; const N0 = Math.max(0, Math.round(n[0] != null ? n[0] : 1)), N1 = Math.min(N0 + 200, Math.round(n[1] != null ? n[1] : N0 + 14));
+    if(S.rec || S.recursive){ compileVars(S.rec || S.recursive, ["a", "n"], P0); if(!isFinite(+(S.a1 != null ? S.a1 : S.a0 != null ? S.a0 : S.start))) throw new Error("a recursive sequence needs a1 (the first term)"); }
+    else compileVars(S.a || S.an || S.f, ["n"], P0);
+    return { a:S.rec || S.recursive ? null : String(S.a || S.an || S.f).slice(0, 160), rec:S.rec || S.recursive ? String(S.rec || S.recursive).slice(0, 160) : null, a1:+(S.a1 != null ? S.a1 : S.a0 != null ? S.a0 : S.start), n:[N0, N1], partial:!!(S.partial || S.sums || S.series), limit:S.limit != null && isFinite(val(S.limit)) ? val(S.limit) : null, connect:!!S.connect, color:S.color || "", label:S.label ? deTeX(String(S.label)).slice(0, 30) : "" }; }, "sequence");
+  const sfl = ex("slopeField").concat(ex("slopefield"), ex("slope_field"), ex("slope")).slice(0, 1).map(o => { const S = typeof o === "string" ? { dy:o } : o, q = S.dy || S.f || S.ode; try{ compileVars(String(q).replace(/^\s*(dy\/dx|y')\s*=/, ""), ["x", "y"], P0); }catch(e){ throw new Error("add_plot slopeField: " + e.message); }
+    return { dy:String(q).replace(/^\s*(dy\/dx|y')\s*=/, "").slice(0, 160), n:Math.max(8, Math.min(30, Math.round(+S.n || 17))), sol:(Array.isArray(S.solutions) ? S.solutions : Array.isArray(S.through) ? S.through : []).filter(p => Array.isArray(p) && isFinite(+p[0]) && isFinite(+p[1])).slice(0, 5).map(p => [+p[0], +p[1]]), color:S.color || "" }; });
+  const xmin = isFinite(val(c.xmin)) ? Math.max(-1e9, val(c.xmin)) : (seq.length && !raw.length ? seq[0].n[0] - .5 : -5), xmax = isFinite(val(c.xmax)) ? Math.min(1e9, val(c.xmax)) : (seq.length && !raw.length ? seq[0].n[1] + .5 : 5); if(!(xmax > xmin)) throw new Error("add_plot needs xmin < xmax");
+  const yn = isFinite(val(c.ymin)), yx = isFinite(val(c.ymax));
+  if(yn && yx && !(val(c.ymax) > val(c.ymin))) throw new Error("add_plot needs ymin < ymax");
+  const lg = k => c[k + "Log"] === true || c[k + "log"] === true || /log/i.test(String(c[k + "Scale"] || c[k + "scale"] || ""));
+  const xLog = lg("x"), yLog = lg("y"); if(xLog && !(xmin > 0)) throw new Error("a log x-axis needs xmin > 0");
+  const d = { fns, param, polar, implicit, ineq, shade, tangent, secant, lines, hlines, asym, mark, deriv, integ, riemann, seq, sfl, xLog, yLog, P:P0, xmin, xmax, ymin:yn ? val(c.ymin) : null, ymax:yx ? val(c.ymax) : null, equal:!!(c.equal || c.square || c.aspect === "equal"), xTicks:/pi|π/i.test(String(c.xTicks || c.xticks || "")) ? "pi" : /deg/i.test(String(c.xTicks || "")) ? "deg" : "", grid:c.grid !== false, minor:c.minor !== false && c.grid !== false, dp:Math.max(0, Math.min(6, isFinite(+c.dp) ? Math.round(+c.dp) : 2)), legend:!!c.legend,
+    title:c.title ? deTeX(String(c.title)).slice(0, 70) : "", xLabel:c.xLabel ? deTeX(String(c.xLabel)).slice(0, 34) : "", yLabel:c.yLabel ? deTeX(String(c.yLabel)).slice(0, 34) : "",
+    points:(Array.isArray(c.points) ? c.points : []).filter(p => p && isFinite(val(p.x)) && isFinite(val(p.y))).slice(0, 20).map(p => ({ x:val(p.x), y:val(p.y), label:p.label != null ? deTeX(String(p.label)).slice(0, 30) : "", open:!!p.open, guides:p.guides !== false, color:p.color || "" })),
     w:nz(c.w, 600, 320, 1000), h:nz(c.h, 440, 240, 800) };
-  const all = fns.map(f => "y=" + f.f).concat(param.map(p => "(" + p.x + ", " + p.y + ")"), polar.map(p => "r=" + p.r), implicit.map(q => q.eq), ineq.map(q => q.q));
-  return { kind:"plot", data:d, label:("plot: " + (d.title ? d.title + " - " : "") + all.join(", ")).slice(0, 180) };
+  const all = fns.map(f => "y=" + f.f).concat(param.map(p => "(" + p.x + ", " + p.y + ")"), polar.map(p => "r=" + p.r), implicit.map(q => q.eq), ineq.map(q => q.q), seq.map(q => "a_n=" + (q.a || q.rec)), sfl.map(q => "dy/dx=" + q.dy));
+  return { kind:"plot", data:d, label:("plot: " + (d.title ? d.title + " - " : "") + all.join(", ")).slice(0, 200) };
 }
 function layPlot(d){
-  const W = d.w, H = d.h, it = [], TK = "#64748b", GR = "#e5e7eb", COLS = ["#1d4ed8", "#dc2626", "#059669", "#7c3aed", "#d97706", "#0891b2", "#be185d", "#4d7c0f"];
-  const fs = d.fns.map(f => { try{ return compileFn(f.f); }catch(e){ return null; } });
-  const pf = (d.param || []).map(p => { try{ const X = compileVars(p.x, ["t"]), Y = compileVars(p.y, ["t"]); return t => [X({ t }), Y({ t })]; }catch(e){ return null; } });
-  const rf = (d.polar || []).map(p => { try{ const R = compileVars(p.r, ["theta", "t"]); return t => { const r = R({ theta:t, t }); return [r * Math.cos(t), r * Math.sin(t)]; }; }catch(e){ return null; } });
+  if(d.chart) return layChart(d);
+  const W = d.w, H = d.h, it = [], TK = "#64748b", GR = "#e2e8f0", GRm = "#f1f5f9", COLS = ["#1d4ed8", "#dc2626", "#059669", "#7c3aed", "#d97706", "#0891b2", "#be185d", "#4d7c0f", "#0f766e", "#9333ea"];
+  const P0 = d.P || {}, dp = d.dp != null ? d.dp : 2;
+  const fs = d.fns.map(f => { try{ return compileFn(f.f, f.P || P0); }catch(e){ return null; } });
+  const pf = (d.param || []).map(p => { try{ const X = compileVars(p.x, ["t"], P0), Y = compileVars(p.y, ["t"], P0), E = { t:0 }; return t => { E.t = t; return [X(E), Y(E)]; }; }catch(e){ return null; } });
+  const rf = (d.polar || []).map(p => { try{ const R = compileVars(p.r, ["theta", "t"], P0), E = { theta:0, t:0 }; return t => { E.theta = E.t = t; const r = R(E); return [r * Math.cos(t), r * Math.sin(t)]; }; }catch(e){ return null; } });
   const curvePts = (f, t0, t1, n) => { const P = []; for(let k = 0; k <= n; k++){ const t = t0 + (t1 - t0) * k / n; let q; try{ q = f(t); }catch(e){ q = [NaN, NaN]; } P.push(q); } return P; };
-  const xmin = d.xmin, xmax = d.xmax; let ymin = d.ymin, ymax = d.ymax;
+  // derived curves: derivatives and integral curves of fns
+  const dfun = (f, order) => { if(order === 2) return x => { const h = Math.max(1e-4, Math.abs(x) * 1e-4); return (f(x + h) - 2 * f(x) + f(x - h)) / (h * h); }; return x => { const h = Math.max(1e-5, Math.abs(x) * 1e-6), D = h => (f(x + h) - f(x - h)) / (2 * h); return (4 * D(h / 2) - D(h)) / 3; }; };
+  const simpson = (g, a, b, n) => { n = n || 400; if(n % 2) n++; const h = (b - a) / n; let s = g(a) + g(b); for(let k = 1; k < n; k++) s += (k % 2 ? 4 : 2) * g(a + k * h); return s * h / 3; };
+  const xmin = d.xmin, xmax = d.xmax;
+  const extraF = [];
+  (d.deriv || []).forEach(o => { const f = fs[o.f]; if(!f) return; const base = d.fns[o.f]; extraF.push({ f:dfun(f, o.order), spec:{ f:"", color:o.color || "", label:o.label != null ? o.label : (base.label && /^[a-z]\(x\)$/i.test(base.label.replace(/\s/g, "")) ? base.label.replace(/\(x\)/, o.order === 2 ? "″(x)" : "′(x)") : (o.order === 2 ? "f″(x)" : "f′(x)")), dash:true, domain:base.domain }, ci:d.fns.length + extraF.length }); });
+  (d.integ || []).forEach(o => { const f = fs[o.f]; if(!f) return; const a = o.from, N = 2400, lo = Math.min(xmin, a), hi = Math.max(xmax, a), xs = [], F = []; for(let k = 0; k <= N; k++) xs.push(lo + (hi - lo) * k / N);
+    const g = x => { let y; try{ y = f(x); }catch(e){ y = NaN; } return isFinite(y) ? y : NaN; }; const ia = Math.round((a - lo) / (hi - lo) * N); F[ia] = o.c;
+    for(let k = ia + 1; k <= N; k++){ const m = (xs[k - 1] + xs[k]) / 2; F[k] = F[k - 1] + (xs[k] - xs[k - 1]) / 6 * (g(xs[k - 1]) + 4 * g(m) + g(xs[k])); }
+    for(let k = ia - 1; k >= 0; k--){ const m = (xs[k + 1] + xs[k]) / 2; F[k] = F[k + 1] - (xs[k + 1] - xs[k]) / 6 * (g(xs[k]) + 4 * g(m) + g(xs[k + 1])); }
+    const Fi = x => { const u = (x - lo) / (hi - lo) * N, k = Math.max(0, Math.min(N - 1, Math.floor(u))), t = u - k; return F[k] + (F[k + 1] - F[k]) * t; };
+    extraF.push({ f:Fi, spec:{ f:"", color:o.color || "", label:o.label != null ? o.label : "F(x) = ∫ f", dash:false }, ci:d.fns.length + extraF.length }); });
+  const seqPts = (d.seq || []).map(S => { const out = []; try{ if(S.rec){ const R = compileVars(S.rec, ["a", "n"], P0), E = { a:S.a1, n:S.n[0] }; let a = S.a1; for(let n = S.n[0]; n <= S.n[1]; n++){ if(n > S.n[0]){ E.a = a; E.n = n; a = R(E); } out.push([n, a]); } }
+      else { const A = compileVars(S.a, ["n"], P0), E = { n:0 }; for(let n = S.n[0]; n <= S.n[1]; n++){ E.n = n; out.push([n, A(E)]); } } }catch(e){}
+    if(S.partial){ let s = 0; return out.map(p => { s += isFinite(p[1]) ? p[1] : 0; return [p[0], s]; }); } return out; });
+  let ymin = d.ymin, ymax = d.ymax;
   const dom = i => { const D = d.fns[i].domain; return D ? [D[0] != null ? Math.max(xmin, D[0]) : xmin, D[1] != null ? Math.min(xmax, D[1]) : xmax] : [xmin, xmax]; };
+  const xLog = !!d.xLog, yLog = !!d.yLog, xT = x => xLog ? Math.log10(x) : x, xI = t => xLog ? Math.pow(10, t) : t, yT = y => yLog ? (y > 0 ? Math.log10(y) : NaN) : y;
   if(ymin == null || ymax == null){
-    const ys = []; fs.forEach((f, i) => { if(!f) return; const D = dom(i); for(let k = 0; k <= 160; k++){ let y; try{ y = f(D[0] + (D[1] - D[0]) * k / 160); }catch(e){ continue; } if(isFinite(y)) ys.push(y); } });
-    pf.concat(rf).forEach((f, i) => { if(!f) return; const src = i < pf.length ? d.param[i] : d.polar[i - pf.length]; curvePts(f, src.t[0], src.t[1], 160).forEach(q => { if(isFinite(q[1])) ys.push(q[1]); }); });
-    (d.points || []).forEach(p => ys.push(p.y)); (d.hlines || []).forEach(h => ys.push(h.y)); ys.sort((a, b) => a - b);
+    const ys = [], addY = y => { if(isFinite(y) && (!yLog || y > 0)) ys.push(y); };
+    const scan = (f, a, b) => { for(let k = 0; k <= 240; k++){ let y; try{ y = f(xI(xT(a) + (xT(b) - xT(a)) * k / 240)); }catch(e){ continue; } addY(y); } };
+    fs.forEach((f, i) => { if(f){ const D = dom(i); scan(f, D[0], D[1]); } }); extraF.forEach(o => scan(o.f, xmin, xmax));
+    pf.concat(rf).forEach((f, i) => { if(!f) return; const src = i < pf.length ? d.param[i] : d.polar[i - pf.length]; curvePts(f, src.t[0], src.t[1], 200).forEach(q => addY(q[1])); });
+    seqPts.forEach(S => S.forEach(p => addY(p[1]))); (d.seq || []).forEach(S => { if(S.limit != null) addY(S.limit); });
+    (d.points || []).forEach(p => addY(p.y)); (d.hlines || []).forEach(h => addY(h.y)); ys.sort((a, b) => a - b);
     let lo = -5, hi = 5;
-    if(ys.length){ const mn = ys[0], mx = ys[ys.length - 1], p3 = ys[Math.floor(ys.length * .03)], p97 = ys[Math.min(ys.length - 1, Math.floor(ys.length * .97))];
-      if(mx - mn <= 8 * (p97 - p3)){ lo = mn; hi = mx; } else { lo = p3; hi = p97; } }
-    else if(d.implicit.length || d.ineq.length){ lo = xmin; hi = xmax; }
-    if(lo > 0 && lo < hi * .6) lo = 0; if(hi < 0 && hi > lo * .6) hi = 0;
-    if(!(hi - lo > 1e-9)){ lo -= 1; hi += 1; }
-    const st = niceStep(hi - lo, 6); lo = Math.floor((lo - (hi - lo) * .06) / st) * st; hi = Math.ceil((hi + (hi - lo) * .06) / st) * st;
-    if(ymin == null) ymin = lo; if(ymax == null) ymax = hi; if(!(ymax > ymin)) ymax = ymin + 1;
+    if(ys.length){ const T = ys.map(v => yLog ? Math.log10(v) : v), mn = T[0], mx = T[T.length - 1], p3 = T[Math.floor(T.length * .03)], p97 = T[Math.min(T.length - 1, Math.floor(T.length * .97))];
+      if(mx - mn <= 8 * (p97 - p3) || p97 - p3 < 1e-12){ lo = mn; hi = mx; } else { lo = p3; hi = p97; } }
+    else if(d.implicit.length || d.ineq.length || (d.sfl || []).length){ lo = xmin; hi = xmax; }
+    if(yLog){ lo = Math.floor(lo - .05); hi = Math.ceil(hi + .05); if(hi <= lo) hi = lo + 1; if(ymin == null) ymin = Math.pow(10, lo); if(ymax == null) ymax = Math.pow(10, hi); }
+    else {
+      if(lo > 0 && lo < hi * .6) lo = 0; if(hi < 0 && hi > lo * .6) hi = 0;
+      if(!(hi - lo > 1e-9)){ const m = Math.max(1, Math.abs(lo) * .1); lo -= m; hi += m; }
+      const st = niceStep(hi - lo, 6); lo = Math.floor((lo - (hi - lo) * .06) / st) * st; hi = Math.ceil((hi + (hi - lo) * .06) / st) * st;
+      if(ymin == null) ymin = lo; if(ymax == null) ymax = hi; if(!(ymax > ymin)) ymax = ymin + 1; }
   }
-  const L0 = 64, R0 = W - 28, T0 = d.title ? 64 : 28, B0 = H - (d.xLabel ? 66 : 46);
-  if(d.equal){ const kx = (R0 - L0) / (xmax - xmin), ky = (B0 - T0) / (ymax - ymin); if(ky > kx){ const m = (ymin + ymax) / 2, h = (B0 - T0) / kx / 2; ymin = m - h; ymax = m + h; } }
-  let x0 = xmin, x1 = xmax; if(d.equal){ const kx = (R0 - L0) / (xmax - xmin), ky = (B0 - T0) / (ymax - ymin); if(kx > ky){ const m = (xmin + xmax) / 2, h = (R0 - L0) / ky / 2; x0 = m - h; x1 = m + h; } }
-  const mx = x => L0 + (x - x0) / (x1 - x0) * (R0 - L0), my = y => B0 - (y - ymin) / (ymax - ymin) * (B0 - T0), ux = X => x0 + (X - L0) / (R0 - L0) * (x1 - x0), uy = Y => ymin + (B0 - Y) / (B0 - T0) * (ymax - ymin);
-  const axY = ymin <= 0 && ymax >= 0 ? my(0) : B0, axX = x0 <= 0 && x1 >= 0 ? mx(0) : L0;
+  if(yLog && !(ymin > 0)){ ymin = Math.max(1e-6, ymax / 1e4); }
+  const legendRows = d.legend ? d.fns.length + extraF.length : 0;
+  const L0 = 70, R0 = W - 28, T0 = d.title ? 64 : 28, B0 = H - (d.xLabel ? 66 : 46);
+  const ty0 = yT(ymin), ty1 = yT(ymax);
+  let x0 = xmin, x1 = xmax, yA = ymin, yB = ymax;
+  if(d.equal && !xLog && !yLog){ const kx = (R0 - L0) / (xmax - xmin), ky = (B0 - T0) / (ymax - ymin); if(ky > kx){ const m = (ymin + ymax) / 2, h = (B0 - T0) / kx / 2; yA = m - h; yB = m + h; } else if(kx > ky){ const m = (xmin + xmax) / 2, h = (R0 - L0) / ky / 2; x0 = m - h; x1 = m + h; } }
+  ymin = yA; ymax = yB;
+  const tx0 = xT(x0), tx1 = xT(x1), tyA = yT(ymin), tyB = yT(ymax);
+  const SX = t => L0 + (t - tx0) / (tx1 - tx0) * (R0 - L0), SYt = t => B0 - (t - tyA) / (tyB - tyA) * (B0 - T0);
+  const mx = x => SX(xT(x)), my = y => yLog ? (y > 0 ? SYt(Math.log10(y)) : B0 + 4 * (B0 - T0)) : SYt(y), ux = X => xI(tx0 + (X - L0) / (R0 - L0) * (tx1 - tx0)), uy = Y => { const t = tyA + (B0 - Y) / (B0 - T0) * (tyB - tyA); return yLog ? Math.pow(10, t) : t; };
+  const SYw = y => my(y);   // world y -> screen y
+  const axY = !yLog && ymin <= 0 && ymax >= 0 ? my(0) : B0, axX = !xLog && x0 <= 0 && x1 >= 0 ? mx(0) : L0;
   const clipIn = (X, Y) => X >= L0 - .5 && X <= R0 + .5 && Y >= T0 - .5 && Y <= B0 + .5;
+  const fy = v => fmtG(v, dp);
   // shaded regions first, so curves sit on top
-  (d.ineq || []).forEach((q, qi) => { let R; try{ R = relOf(q.q); }catch(e){ return; } const col = inkOf(q.color, COLS[(qi + 3) % 8]), want = /</.test(R.op) ? -1 : 1, cs = 4;
+  (d.ineq || []).forEach((q, qi) => { let R; try{ R = relOf(q.q, P0); }catch(e){ return; } const col = inkOf(q.color, COLS[(qi + 3) % 8]), want = /</.test(R.op) ? -1 : 1, cs = 3;
     for(let Y = T0; Y < B0; Y += cs){ let run = null; for(let X = L0; X <= R0; X += cs){ let v; try{ v = R.F(ux(X + cs / 2), uy(Y + cs / 2)); }catch(e){ v = NaN; } const on = isFinite(v) && v * want > 0;
         if(on && run == null) run = X; if((!on || X + cs > R0) && run != null){ it.push({ k:"r", x:run, y:Y, w:Math.min(R0, on ? X + cs : X) - run, h:cs + .5, c:"transparent", bg:col, sw:1, sq:1, q:1, op:20 }); run = null; } } } });
+  const integralOf = (g, a, b) => { const n = 2000; return simpson(x => { let y; try{ y = g(x); }catch(e){ y = 0; } return isFinite(y) ? y : 0; }, a, b, n); };
   (d.shade || []).forEach((sh, si) => { const f = fs[sh.f], g = sh.g != null ? fs[sh.g] : null; if(!f) return; const a = sh.from != null ? Math.max(x0, sh.from) : x0, b = sh.to != null ? Math.min(x1, sh.to) : x1, col = inkOf(sh.color, d.fns[sh.f] && d.fns[sh.f].color ? d.fns[sh.f].color : COLS[sh.f % 8]);
-    const top = [], bot = []; for(let k = 0; k <= 120; k++){ const x = a + (b - a) * k / 120; let y1, y2; try{ y1 = f(x); y2 = g ? g(x) : 0; }catch(e){ continue; } if(!isFinite(y1) || !isFinite(y2)) continue;
-      top.push([mx(x), my(Math.max(ymin, Math.min(ymax, y1)))]); bot.push([mx(x), my(Math.max(ymin, Math.min(ymax, y2)))]); }
-    if(top.length > 1){ const P = top.concat(bot.reverse()); P.push(P[0].slice()); it.push({ k:"l", pts:P, c:"transparent", w:1, bg:col, q:1, op:24 });
-      if(sh.label){ const m = top[Math.floor(top.length / 2)], n = bot[Math.floor(bot.length / 2)]; putLbl(lblBox(sh.label, 18, col), m[0], (m[1] + n[1]) / 2, "center").forEach(j => it.push(j)); } } });
+    const top = [], bot = []; for(let k = 0; k <= 240; k++){ const x = xI(xT(a) + (xT(b) - xT(a)) * k / 240); let y1, y2; try{ y1 = f(x); y2 = g ? g(x) : (yLog ? ymin : 0); }catch(e){ continue; } if(!isFinite(y1) || !isFinite(y2)) continue;
+      const cY = y => Math.max(T0, Math.min(B0, my(y))); top.push([mx(x), cY(y1)]); bot.push([mx(x), cY(y2)]); }
+    if(top.length > 1){ const P = top.concat(bot.slice().reverse()); P.push(P[0].slice()); it.push({ k:"l", pts:P, c:"transparent", w:1, bg:col, q:1, op:24 });
+      let lbl = sh.label; if(sh.value){ const v = sh.value === "area" ? integralOf(x => Math.abs(f(x) - (g ? g(x) : 0)), a, b) : integralOf(x => f(x) - (g ? g(x) : 0), a, b); const vs = (sh.value === "area" ? "Area = " : "∫ = ") + fmtG(v, Math.max(dp, 3)); lbl = lbl ? lbl + ": " + vs.replace(/^(Area|∫) = /, "") : vs; }
+      if(lbl){ const m = top[Math.floor(top.length / 2)], n = bot[Math.floor(bot.length / 2)]; putLbl(lblBox(lbl, 18, col), m[0], (m[1] + n[1]) / 2, "center").forEach(j => it.push(j)); } } });
+  // Riemann sums: the rectangles (or trapezoids) and their total, next to the exact integral
+  const cards = [];   // result cards (Riemann sums): placed at the end, in the emptiest corner
+  (d.riemann || []).forEach((rs, ri) => { const f = fs[rs.f]; if(!f) return; const col = inkOf(rs.color, "#f59e0b"), h = (rs.to - rs.from) / rs.n; let S = 0;
+    for(let k = 0; k < rs.n; k++){ const a = rs.from + k * h, b = a + h; let ya, yb, y;
+      try{ ya = f(a); yb = f(b); if(rs.method === "trap"){ y = null; } else if(rs.method === "upper" || rs.method === "lower"){ let best = null; for(let q = 0; q <= 40; q++){ const v = f(a + h * q / 40); if(isFinite(v) && (best == null || (rs.method === "upper" ? v > best : v < best))) best = v; } y = best; } else y = f(rs.method === "right" ? b : rs.method === "mid" ? (a + b) / 2 : a); }catch(e){ continue; }
+      if(rs.method === "trap"){ if(!isFinite(ya) || !isFinite(yb)) continue; S += (ya + yb) / 2 * h; const cY = v => Math.max(T0, Math.min(B0, my(v))); it.push({ k:"l", pts:[[mx(a), axY], [mx(a), cY(ya)], [mx(b), cY(yb)], [mx(b), axY], [mx(a), axY]], c:col, w:1.6, bg:col, op:30, q:1 }); }
+      else { if(!isFinite(y)) continue; S += y * h; const Y1 = Math.max(T0, Math.min(B0, my(y))), top = Math.min(Y1, axY); it.push({ k:"r", x:mx(a), y:top, w:mx(b) - mx(a), h:Math.abs(axY - Y1), c:col, bg:col, sw:1.6, sq:1, op:30, q:1 }); } }
+    const nm = { left:"Left", right:"Right", mid:"Midpoint", trap:"Trapezium", upper:"Upper", lower:"Lower" }[rs.method];
+    const exact = integralOf(f, rs.from, rs.to), lbl = nm + " sum (n = " + rs.n + ") ≈ " + fmtG(S, 4) + (rs.compare ? "   exact ∫ = " + fmtG(exact, 4) : "");
+    cards.push({ lbl, col:"#b45309", edge:"#fcd34d" }); });
   // grid and ticks
-  const sx = niceStep(x1 - x0, 8), sy = niceStep(ymax - ymin, 6), piT = d.xTicks === "pi";
-  const piLbl = v => { const q = Math.round(v / (Math.PI / 4)); if(q === 0) return "0"; const g = (a, b) => b ? g(b, a % b) : a, k = g(Math.abs(q), 4), nn = q / k, dd = 4 / k; return (nn === 1 ? "" : nn === -1 ? "-" : nn) + "π" + (dd === 1 ? "" : "/" + dd); };
-  const stepX = piT ? (x1 - x0 > 4 * Math.PI ? Math.PI : x1 - x0 > 1.5 * Math.PI ? Math.PI / 2 : Math.PI / 4) : sx;
-  for(let v = Math.ceil(x0 / stepX - 1e-9) * stepX, n = 0; v <= x1 + 1e-9 && n < 40; v += stepX, n++){
-    if(d.grid) it.push({ k:"l", pts:[[mx(v), T0], [mx(v), B0]], c:GR, w:1, q:1 });
-    if(Math.abs(v) > 1e-9 || axX === L0){ it.push({ k:"l", pts:[[mx(v), axY - 5], [mx(v), axY + 5]], c:TK, w:1.5, q:1 }); putLbl(txt(piT ? piLbl(v) : fmtN(v), 16, TK), mx(v), axY + 19, "center").forEach(i => { i.q = 1; it.push(i); }); } }
-  for(let v = Math.ceil(ymin / sy - 1e-9) * sy, n = 0; v <= ymax + 1e-9 && n < 40; v += sy, n++){
-    if(d.grid) it.push({ k:"l", pts:[[L0, my(v)], [R0, my(v)]], c:GR, w:1, q:1 });
-    if(Math.abs(v) > 1e-9 || axY === B0){ it.push({ k:"l", pts:[[axX - 5, my(v)], [axX + 5, my(v)]], c:TK, w:1.5, q:1 }); putLbl(txt(fmtN(v), 16, TK), axX - 10, my(v), "right").forEach(i => { i.q = 1; it.push(i); }); } }
+  const piT = d.xTicks === "pi", degT = d.xTicks === "deg";
+  const piLbl = v => { const q = Math.round(v / (Math.PI / 12)); if(q === 0) return "0"; const g = (a, b) => b ? g(b, a % b) : a, k = g(Math.abs(q), 12), nn = q / k, dd = 12 / k; return (nn === 1 ? "" : nn === -1 ? "-" : nn) + "π" + (dd === 1 ? "" : "/" + dd); };
+  const ticks = (t0, t1, isLog, target) => { const out = []; if(isLog){ const k0 = Math.floor(t0), k1 = Math.ceil(t1), span = k1 - k0, every = Math.max(1, Math.ceil(span / 8));
+      for(let k = k0; k <= k1; k++){ if(k >= t0 - 1e-9 && k <= t1 + 1e-9 && (k - k0) % every === 0) out.push({ t:k, major:true, v:Math.pow(10, k) }); if(span <= 6) for(let m = 2; m <= 9; m++){ const t = k + Math.log10(m); if(t > t0 && t < t1) out.push({ t, major:false, v:m * Math.pow(10, k) }); } } return out; }
+    return null; };
+  const xStep = piT ? (x1 - x0 > 8 * Math.PI ? 2 * Math.PI : x1 - x0 > 4 * Math.PI ? Math.PI : x1 - x0 > 1.5 * Math.PI ? Math.PI / 2 : x1 - x0 > .7 * Math.PI ? Math.PI / 4 : Math.PI / 6) : degT ? (x1 - x0 > 600 ? 180 : x1 - x0 > 240 ? 90 : x1 - x0 > 100 ? 45 : 30) : niceStep(x1 - x0, 8);
+  const yStep = niceStep(ymax - ymin, 6), subOf = st => { const m = st / Math.pow(10, Math.floor(Math.log10(st) + 1e-9)); return Math.round(m) === 2 ? 4 : 5; };
+  const xLblOf = v => piT ? piLbl(v) : degT ? fmtG(v, 0) + "°" : fmtN(v);
+  const tickLabelX = (X, s) => putLbl(txt(s, 16, TK), X, axY + 19, "center").forEach(i => { i.q = 1; it.push(i); });
+  const tickLabelY = (Y, s) => putLbl(txt(s, 16, TK), axX - 10, Y, "right").forEach(i => { i.q = 1; it.push(i); });
+  const supLbl = k => "10" + String(k).split("").map(ch => ({ "-":"⁻", "0":"⁰", "1":"¹", "2":"²", "3":"³", "4":"⁴", "5":"⁵", "6":"⁶", "7":"⁷", "8":"⁸", "9":"⁹" })[ch] || ch).join("");
+  if(xLog){ ticks(tx0, tx1, true).forEach(tk => { const X = SX(tk.t); if(d.grid) it.push({ k:"l", pts:[[X, T0], [X, B0]], c:tk.major ? GR : GRm, w:1, q:1 }); if(tk.major){ it.push({ k:"l", pts:[[X, axY - 5], [X, axY + 5]], c:TK, w:1.5, q:1 }); tickLabelX(X, Math.abs(tk.t) >= 4 ? supLbl(Math.round(tk.t)) : fmtN(tk.v)); } }); }
+  else { const sub = piT || degT ? 2 : subOf(xStep);
+    if(d.minor) for(let v = Math.ceil(x0 / (xStep / sub) - 1e-9) * (xStep / sub), n = 0; v <= x1 + 1e-9 && n < 400; v += xStep / sub, n++){ if(Math.abs(v / xStep - Math.round(v / xStep)) > 1e-6) it.push({ k:"l", pts:[[mx(v), T0], [mx(v), B0]], c:GRm, w:1, q:1 }); }
+    for(let v = Math.ceil(x0 / xStep - 1e-9) * xStep, n = 0; v <= x1 + 1e-9 && n < 60; v += xStep, n++){
+      if(d.grid) it.push({ k:"l", pts:[[mx(v), T0], [mx(v), B0]], c:GR, w:1, q:1 });
+      if(Math.abs(v) > 1e-9 || axX === L0){ it.push({ k:"l", pts:[[mx(v), axY - 5], [mx(v), axY + 5]], c:TK, w:1.5, q:1 }); tickLabelX(mx(v), xLblOf(v)); } } }
+  if(yLog){ ticks(tyA, tyB, true).forEach(tk => { const Y = SYt(tk.t); if(d.grid) it.push({ k:"l", pts:[[L0, Y], [R0, Y]], c:tk.major ? GR : GRm, w:1, q:1 }); if(tk.major){ it.push({ k:"l", pts:[[axX - 5, Y], [axX + 5, Y]], c:TK, w:1.5, q:1 }); tickLabelY(Y, Math.abs(tk.t) >= 4 ? supLbl(Math.round(tk.t)) : fmtN(tk.v)); } }); }
+  else { const sub = subOf(yStep);
+    if(d.minor) for(let v = Math.ceil(ymin / (yStep / sub) - 1e-9) * (yStep / sub), n = 0; v <= ymax + 1e-9 && n < 400; v += yStep / sub, n++){ if(Math.abs(v / yStep - Math.round(v / yStep)) > 1e-6) it.push({ k:"l", pts:[[L0, my(v)], [R0, my(v)]], c:GRm, w:1, q:1 }); }
+    for(let v = Math.ceil(ymin / yStep - 1e-9) * yStep, n = 0; v <= ymax + 1e-9 && n < 60; v += yStep, n++){
+      if(d.grid) it.push({ k:"l", pts:[[L0, my(v)], [R0, my(v)]], c:GR, w:1, q:1 });
+      if(Math.abs(v) > 1e-9 || axY === B0){ it.push({ k:"l", pts:[[axX - 5, my(v)], [axX + 5, my(v)]], c:TK, w:1.5, q:1 }); tickLabelY(my(v), fmtN(v)); } } }
   if(axX !== L0 && axY !== B0) putLbl(txt("0", 16, TK), axX - 9, axY + 17, "right").forEach(i => { i.q = 1; it.push(i); });
   it.push({ k:"l", pts:[[L0 - 6, axY], [R0 + 12, axY]], c:INK, w:2.4 }, arrowHead([L0, axY], [R0 + 12, axY], 14, INK, 2.4));
   it.push({ k:"l", pts:[[axX, B0 + 6], [axX, T0 - 12]], c:INK, w:2.4 }, arrowHead([axX, B0], [axX, T0 - 12], 14, INK, 2.4));
+  // slope field: a short segment with the slope dy/dx at each grid point, and solution curves through given points (RK4)
+  (d.sfl || []).forEach(S => { let G; try{ const g0 = compileVars(S.dy, ["x", "y"], P0), E = { x:0, y:0 }; G = (x, y) => { E.x = x; E.y = y; return g0(E); }; }catch(e){ return; } const n = S.n, gx = (R0 - L0) / n, gy = gx, len = gx * .62, col = "#64748b";
+    for(let Y = T0 + gy / 2; Y < B0; Y += gy) for(let X = L0 + gx / 2; X < R0; X += gx){ const x = ux(X), y = uy(Y); let m; try{ m = G(x, y); }catch(e){ continue; } if(!isFinite(m)){ it.push({ k:"l", pts:[[X, Y - len / 2], [X, Y + len / 2]], c:col, w:1.4, q:1 }); continue; }
+      const dX = 1, dY = -m * ((B0 - T0) / (ymax - ymin)) / ((R0 - L0) / (x1 - x0)), L = Math.hypot(dX, dY), ex = dX / L * len / 2, ey = dY / L * len / 2; it.push({ k:"l", pts:[[X - ex, Y - ey], [X + ex, Y + ey]], c:col, w:1.4, q:1 }); }
+    S.sol.forEach((p, si) => { const colS = inkOf(S.color, COLS[(si + 1) % 8]); const h = (x1 - x0) / 800; [1, -1].forEach(dirn => { let x = p[0], y = p[1]; const pts = [[mx(x), my(y)]];
+        for(let k = 0; k < 1600; k++){ let k1, k2, k3, k4; try{ k1 = G(x, y); k2 = G(x + dirn * h / 2, y + dirn * h / 2 * k1); k3 = G(x + dirn * h / 2, y + dirn * h / 2 * k2); k4 = G(x + dirn * h, y + dirn * h * k3); }catch(e){ break; }
+          const dy = dirn * h / 6 * (k1 + 2 * k2 + 2 * k3 + k4); if(!isFinite(dy)) break; x += dirn * h; y += dy; if(x < x0 || x > x1 || y < ymin - (ymax - ymin) || y > ymax + (ymax - ymin)) break; const X = mx(x), Y = my(y); if(Y < T0 || Y > B0){ break; } pts.push([X, Y]); }
+        if(pts.length > 1) it.push({ k:"l", pts:dpSimplify(pts, .3), c:colS, w:2.8 }); });
+      it.push({ k:"e", x:mx(p[0]) - 6, y:my(p[1]) - 6, w:12, h:12, c:colS, bg:colS, sw:2 }); }); });
   // asymptotes and reference lines (dashed)
   const dashV = (x, col, lbl) => { if(x < x0 || x > x1) return; it.push({ k:"l", pts:[[mx(x), T0], [mx(x), B0]], c:col, w:1.8, dash:1, q:1 }); if(lbl) putLbl(lblBox(lbl, 16, col), mx(x) + 6, T0 + 12, "left").forEach(j => it.push(j)); };
   const dashH = (y, col, lbl) => { if(y < ymin || y > ymax) return; it.push({ k:"l", pts:[[L0, my(y)], [R0, my(y)]], c:col, w:1.8, dash:1, q:1 }); if(lbl) putLbl(lblBox(lbl, 16, col), R0 - 4, my(y) - 14, "right").forEach(j => it.push(j)); };
-  const xs = v => piT && Math.abs(v / (Math.PI / 4) - Math.round(v / (Math.PI / 4))) < 1e-3 ? piLbl(v) : fmtN(Math.round(v * 1000) / 1000);
-  (d.asym || []).forEach(a => { if(a.x != null) dashV(a.x, "#94a3b8", "x = " + xs(a.x)); else if(a.y != null) dashH(a.y, "#94a3b8", "y = " + fmtN(a.y)); else if(a.f){ try{ const g = compileFn(a.f); plotCurve(g, x0, x1, ymin, ymax, 120).forEach(sg => it.push({ k:"l", pts:sg.map(p => [mx(p[0]), my(p[1])]), c:"#94a3b8", w:1.8, dash:1, q:1 })); }catch(e){} } });
-  (d.lines || []).forEach(v => dashV(v.x, "#475569", v.label || "x = " + xs(v.x))); (d.hlines || []).forEach(v => dashH(v.y, "#475569", v.label || "y = " + fmtN(v.y)));
-  // implicit curves: marching squares on a fine grid, joined into smooth strokes
-  (d.implicit || []).concat((d.ineq || []).map(q => ({ eq:q.q, color:q.color, boundary:true }))).forEach((q, qi) => { let R; try{ R = relOf(q.eq); }catch(e){ return; }
-    const col = inkOf(q.color, COLS[(q.boundary ? qi + 3 : qi + 2) % 8]), nx = 150, ny = Math.round(150 * (B0 - T0) / (R0 - L0)), gx = (R0 - L0) / nx, gy = (B0 - T0) / ny, V = [];
-    for(let j = 0; j <= ny; j++){ V.push([]); for(let i = 0; i <= nx; i++){ let v; try{ v = R.F(ux(L0 + i * gx), uy(T0 + j * gy)); }catch(e){ v = NaN; } V[j].push(v); } }
-    const segs = [], ip = (a, b, va, vb) => { const t = va / (va - vb); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+  const xs = v => piT && Math.abs(v / (Math.PI / 12) - Math.round(v / (Math.PI / 12))) < 1e-6 ? piLbl(v) : fy(v);
+  const curvePix = [];
+  const drawSampled = (f, a, b, col, w, dash) => { const segs = sampleCurve(f, xT(a), xT(b), xI, SX, SYw, T0, B0); segs.forEach(sg => { it.push({ k:"l", pts:sg, c:col, w, dash:dash ? 1 : 0 }); for(let k = 1; k < sg.length; k++){ const n = Math.ceil(Math.hypot(sg[k][0] - sg[k - 1][0], sg[k][1] - sg[k - 1][1]) / 6); for(let q = 0; q < n; q++) curvePix.push([sg[k - 1][0] + (sg[k][0] - sg[k - 1][0]) * q / n, sg[k - 1][1] + (sg[k][1] - sg[k - 1][1]) * q / n]); } }); return segs; };
+  (d.asym || []).forEach(a => { if(a.x != null) dashV(a.x, "#94a3b8", "x = " + xs(a.x)); else if(a.y != null) dashH(a.y, "#94a3b8", "y = " + fy(a.y)); else if(a.f){ try{ drawSampled(compileFn(a.f, P0), x0, x1, "#94a3b8", 1.8, true); }catch(e){} } });
+  (d.lines || []).forEach(v => dashV(v.x, "#475569", v.label || "x = " + xs(v.x))); (d.hlines || []).forEach(v => dashH(v.y, "#475569", v.label || "y = " + fy(v.y)));
+  // implicit curves: marching squares on a fine grid, joined into smooth strokes (each crossing polished by bisection)
+  (d.implicit || []).concat((d.ineq || []).map(q => ({ eq:q.q, color:q.color, boundary:true }))).forEach((q, qi) => { let R; try{ R = relOf(q.eq, P0); }catch(e){ return; }
+    const col = inkOf(q.color, COLS[(q.boundary ? qi + 3 : qi + 2) % 8]), nx = 220, ny = Math.round(220 * (B0 - T0) / (R0 - L0)), gx = (R0 - L0) / nx, gy = (B0 - T0) / ny, V = [];
+    const FS = (X, Y) => { let v; try{ v = R.F(ux(X), uy(Y)); }catch(e){ v = NaN; } return v; };
+    for(let j = 0; j <= ny; j++){ V.push([]); for(let i = 0; i <= nx; i++) V[j].push(FS(L0 + i * gx, T0 + j * gy)); }
+    const segs = [], ip = (a, b, va, vb) => { let lo = 0, hi = 1, fl = va; for(let k = 0; k < 18; k++){ const m = (lo + hi) / 2, fm = FS(a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m); if(!isFinite(fm)) break; if((fm > 0) === (fl > 0)){ lo = m; fl = fm; } else hi = m; } const t = (lo + hi) / 2; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
     for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){ const P = [[L0 + i * gx, T0 + j * gy], [L0 + (i + 1) * gx, T0 + j * gy], [L0 + (i + 1) * gx, T0 + (j + 1) * gy], [L0 + i * gx, T0 + (j + 1) * gy]], v = [V[j][i], V[j][i + 1], V[j + 1][i + 1], V[j + 1][i]];
       if(v.some(z => !isFinite(z))) continue; const big = Math.max(...v.map(Math.abs)); const hits = [];
       for(let e = 0; e < 4; e++){ const a = e, b = (e + 1) % 4; if((v[a] > 0) !== (v[b] > 0)) hits.push(ip(P[a], P[b], v[a], v[b])); }
-      if(hits.length === 2){ const m = R.F(ux((P[0][0] + P[2][0]) / 2), uy((P[0][1] + P[2][1]) / 2)); if(Math.abs(m) < big * 4 || big < 1e3) segs.push(hits); } else if(hits.length === 4){ segs.push([hits[0], hits[1]], [hits[2], hits[3]]); } }
-    // chain the little segments into long strokes
-    const key = p => Math.round(p[0] * 4) + "," + Math.round(p[1] * 4), ends = new Map(); segs.forEach((s, k) => s.forEach((p, e) => { const kk = key(p); (ends.get(kk) || ends.set(kk, []).get(kk)).push([k, e]); }));
+      if(hits.length === 2){ const m = FS((P[0][0] + P[2][0]) / 2, (P[0][1] + P[2][1]) / 2); if(Math.abs(m) < big * 4 || big < 1e3) segs.push(hits); } else if(hits.length === 4){ const m = FS((P[0][0] + P[2][0]) / 2, (P[0][1] + P[2][1]) / 2); if((m > 0) === (v[0] > 0)) segs.push([hits[0], hits[3]], [hits[1], hits[2]]); else segs.push([hits[0], hits[1]], [hits[2], hits[3]]); } }
+    const key = p => Math.round(p[0] * 8) + "," + Math.round(p[1] * 8), ends = new Map(); segs.forEach((s, k) => s.forEach((p, e) => { const kk = key(p); (ends.get(kk) || ends.set(kk, []).get(kk)).push([k, e]); }));
     const used = new Uint8Array(segs.length);
     for(let k = 0; k < segs.length; k++){ if(used[k]) continue; used[k] = 1; let line = [segs[k][0], segs[k][1]];
       for(const dirn of [1, 0]){ let tail = dirn ? line[line.length - 1] : line[0];
-        for(let guard = 0; guard < 6000; guard++){ const c = (ends.get(key(tail)) || []).find(([s2]) => !used[s2]); if(!c) break; used[c[0]] = 1; const nx2 = segs[c[0]][1 - c[1]]; if(dirn) line.push(nx2); else line.unshift(nx2); tail = nx2; } }
-      if(line.length >= 2){ const S = []; line.forEach((p, i) => { if(i % 2 === 0 || i === line.length - 1) S.push(p); }); it.push({ k:"l", pts:S.length > 120 ? S.filter((p, i) => i % Math.ceil(S.length / 120) === 0 || i === S.length - 1) : S, c:col, w:q.boundary ? 2.2 : 3, dash:q.boundary && !/=/.test(R.op) ? 1 : 0 }); } }
+        for(let guard = 0; guard < 9000; guard++){ const c = (ends.get(key(tail)) || []).find(([s2]) => !used[s2]); if(!c) break; used[c[0]] = 1; const nx2 = segs[c[0]][1 - c[1]]; if(dirn) line.push(nx2); else line.unshift(nx2); tail = nx2; } }
+      if(line.length >= 2) it.push({ k:"l", pts:dpSimplify(line, .35), c:col, w:q.boundary ? 2.2 : 3, dash:q.boundary && !/=/.test(R.op) ? 1 : 0 }); }
     if(q.label && segs.length){ const p = segs[Math.floor(segs.length * .2)][0]; putLbl(lblBox(q.label, 18, col), p[0] + 10, p[1] - 14, "left").forEach(j => it.push(j)); } });
-  // parametric and polar curves
+  // parametric and polar curves (adaptive in t)
   const used = [];
-  pf.concat(rf).forEach((f, i) => { if(!f) return; const src = i < pf.length ? d.param[i] : d.polar[i - pf.length], col = inkOf(src.color, COLS[(i + d.fns.length) % 8]); let cur = [], last = null;
-    curvePts(f, src.t[0], src.t[1], 480).forEach(q => { const X = mx(q[0]), Y = my(q[1]), ok = isFinite(X) && isFinite(Y) && clipIn(X, Y) && !(last && Math.hypot(X - last[0], Y - last[1]) > (R0 - L0) * .25);
-      if(ok){ cur.push([X, Y]); last = [X, Y]; } else { if(cur.length > 1) it.push({ k:"l", pts:cur, c:col, w:3 }); cur = []; last = null; } });
-    if(cur.length > 1) it.push({ k:"l", pts:cur, c:col, w:3 });
+  pf.concat(rf).forEach((f, i) => { if(!f) return; const src = i < pf.length ? d.param[i] : d.polar[i - pf.length], col = inkOf(src.color, COLS[(i + d.fns.length) % 8]);
+    const pt = t => { let q; try{ q = f(t); }catch(e){ q = [NaN, NaN]; } return [mx(q[0]), my(q[1])]; }, out = [];
+    const rec = (ta, A, tb, B, dep) => { const tm = (ta + tb) / 2, M = pt(tm); const ok = isFinite(A[0] + A[1] + B[0] + B[1] + M[0] + M[1]); const dev = ok ? Math.hypot(M[0] - (A[0] + B[0]) / 2, M[1] - (A[1] + B[1]) / 2) : 0;
+      if(dep < 12 && ok && (dev > .25 || Math.hypot(B[0] - A[0], B[1] - A[1]) > 8)){ rec(ta, A, tm, M, dep + 1); rec(tm, M, tb, B, dep + 1); } else out.push(B); };
+    const N = 600; let tp = src.t[0], P = pt(tp); out.push(P); for(let k = 1; k <= N; k++){ const t = src.t[0] + (src.t[1] - src.t[0]) * k / N, Q = pt(t); rec(tp, P, t, Q, 0); tp = t; P = Q; }
+    let cur = [], last = null; const flush = () => { if(cur.length > 1) it.push({ k:"l", pts:dpSimplify(cur, .3), c:col, w:3 }); cur = []; };
+    out.forEach(q => { const ok = isFinite(q[0]) && isFinite(q[1]) && clipIn(q[0], q[1]) && !(last && Math.hypot(q[0] - last[0], q[1] - last[1]) > (R0 - L0) * .25); if(ok){ cur.push(q); last = q; } else { flush(); last = null; } }); flush();
+    if(src.arrows) [.25, .6].forEach(u => { const a = pt(src.t[0] + (src.t[1] - src.t[0]) * u), b = pt(src.t[0] + (src.t[1] - src.t[0]) * (u + .004)), L = Math.hypot(b[0] - a[0], b[1] - a[1]); if(isFinite(L) && L > 0 && clipIn(a[0], a[1])) it.push(arrowHead(a, [a[0] + (b[0] - a[0]) / L * 12, a[1] + (b[1] - a[1]) / L * 12], 13, col, 2.6)); });
     if(src.label){ const q = f(src.t[0] + (src.t[1] - src.t[0]) * .12); if(isFinite(q[0])) putLbl(lblBox(src.label, 18, col), mx(q[0]) + 10, my(q[1]) - 14, "left").forEach(j => it.push(j)); } });
-  // y = f(x), each on its own domain, broken at jumps (asymptotes, steps)
-  fs.forEach((f, i) => { if(!f) return; const col = inkOf(d.fns[i].color, COLS[i % 8]), D = dom(i);
-    const segs = plotCurve(f, D[0], D[1], ymin, ymax, 360), out = [];
-    segs.forEach(sg => { let cur = [sg[0]]; for(let k = 1; k < sg.length; k++){ if(Math.abs(sg[k][1] - sg[k - 1][1]) > (ymax - ymin) * .5){ out.push(cur); cur = []; } cur.push(sg[k]); } out.push(cur); });
-    out.filter(s => s.length > 1).forEach(sg => it.push({ k:"l", pts:sg.map(p => [mx(p[0]), my(p[1])]), c:col, w:3, dash:d.fns[i].dash ? 1 : 0 }));
-    // the ends of a piece: a filled dot if the end belongs to it, a hollow one if it does not
-    if(d.fns[i].domain) [0, 1].forEach(e => { const xe = d.fns[i].domain[e]; if(xe == null || xe < x0 || xe > x1) return; let ye; try{ ye = f(xe); }catch(er){ return; } if(!isFinite(ye) || ye < ymin || ye > ymax) return;
-      const open = d.fns[i].ends && d.fns[i].ends[e] === "open"; it.push({ k:"e", x:mx(xe) - 6, y:my(ye) - 6, w:12, h:12, c:col, bg:open ? "#ffffff" : col, sw:2.4 }); });
-    const lbl = d.fns[i].label || (d.fns.length > 1 && !d.fns.some(g => g.domain) ? "y = " + deTeX(d.fns[i].f) : "");
-    const flat = out.filter(s => s.length > 1); if(lbl && flat.length){ const sg = flat[flat.length - 1], q = sg[sg.length - 1], px = mx(q[0]), py = my(q[1]);
+  // sequences: dots at whole numbers (and partial sums), with the limit dashed
+  (d.seq || []).forEach((S, si) => { const col = inkOf(S.color, COLS[(si + d.fns.length + 2) % 8]), P = seqPts[si] || [];
+    if(S.limit != null) dashH(S.limit, col, "limit = " + fy(S.limit));
+    const scr = P.filter(p => isFinite(p[1])).map(p => [mx(p[0]), my(p[1])]);
+    if(S.connect && scr.length > 1) it.push({ k:"l", pts:scr.filter(q => clipIn(q[0], q[1])), c:col, w:1.6, dash:1, q:1 });
+    scr.forEach(q => { if(clipIn(q[0], q[1])) it.push({ k:"e", x:q[0] - 5.5, y:q[1] - 5.5, w:11, h:11, c:col, bg:col, sw:2 }); });
+    const lb = S.label || (S.partial ? "partial sums Sₙ" : S.a ? "aₙ = " + deTeX(S.a) : "aₙ = " + deTeX(S.rec)); if(lb && scr.length){ const q = scr[Math.min(scr.length - 1, 1)]; putLbl(lblBox(lb, 18, col), Math.min(R0 - 10, q[0] + 12), Math.max(T0 + 12, q[1] - 18), "left").forEach(j => it.push(j)); } });
+  // y = f(x), each on its own domain, broken exactly at jumps and asymptotes; then derived curves
+  const legend = [];
+  const drawFn = (f, spec, ci) => { const col = inkOf(spec.color, COLS[ci % COLS.length]), D = spec.domain ? [spec.domain[0] != null ? Math.max(x0, spec.domain[0]) : x0, spec.domain[1] != null ? Math.min(x1, spec.domain[1]) : x1] : [x0, x1];
+    if(!(D[1] > D[0])) return; const segs = drawSampled(f, D[0], D[1], col, 3, spec.dash);
+    if(spec.domain) [0, 1].forEach(e => { const xe = spec.domain[e]; if(xe == null || xe < x0 || xe > x1) return; let ye; try{ ye = f(xe); }catch(er){ return; } if(!isFinite(ye) || ye < ymin || ye > ymax){ const lim = f(xe + (e ? -1 : 1) * (x1 - x0) * 1e-9); if(!isFinite(lim)) return; ye = lim; }
+      const open = spec.ends && spec.ends[e] === "open"; it.push({ k:"e", x:mx(xe) - 6, y:my(ye) - 6, w:12, h:12, c:col, bg:open ? "#ffffff" : col, sw:2.4 }); });
+    const lbl = spec.label || (spec.f && d.fns.length > 1 && !d.fns.some(g => g.domain) ? "y = " + deTeX(spec.f) : "");
+    if(d.legend){ if(lbl) legend.push({ lbl, col, dash:spec.dash }); return; }
+    if(lbl && segs.length){ const sg = segs[segs.length - 1], q = sg[sg.length - 1], px = q[0], py = q[1];
       const lb = txt(lbl, 20, col), left = px + lb.w + 14 > W; let ly = Math.min(B0 - 12, Math.max(T0 + 10, py - 16));
-      for(let t = 0; t < 6 && used.some(u => Math.abs(u - ly) < 24); t++) ly += 24;
-      ly = Math.min(B0 - 12, ly); used.push(ly);
-      putLbl(lb, left ? px - 8 : px + 8, ly, left ? "right" : "left").forEach(j => it.push(j)); } });
-  // tangent lines from the slope at a point
-  (d.tangent || []).forEach(tg => { const f = fs[tg.f]; if(!f) return; let y0, m; try{ y0 = f(tg.x); const h = (x1 - x0) * 1e-5; m = (f(tg.x + h) - f(tg.x - h)) / (2 * h); }catch(e){ return; } if(!isFinite(y0) || !isFinite(m)) return;
-    const g = x => y0 + m * (x - tg.x); plotCurve(g, x0, x1, ymin, ymax, 80).forEach(sg => it.push({ k:"l", pts:sg.map(p => [mx(p[0]), my(p[1])]), c:"#f59e0b", w:2.4 }));
+      for(let t = 0; t < 8 && used.some(u => Math.abs(u - ly) < 24); t++) ly += ly > B0 - 40 ? -24 : 24;
+      ly = Math.min(B0 - 12, Math.max(T0 + 10, ly)); used.push(ly);
+      putLbl(lb, left ? px - 8 : px + 8, ly, left ? "right" : "left").forEach(j => it.push(j)); } };
+  fs.forEach((f, i) => { if(f) drawFn(f, d.fns[i], d.fns[i].fam != null ? i : i); });
+  extraF.forEach(o => drawFn(o.f, o.spec, o.ci));
+  if(legend.length){ let ly = T0 + 14; const lx = R0 - 8, wmax = Math.max(...legend.map(l => txt(l.lbl, 17, l.col).w)) + 40;
+    it.push({ k:"r", x:lx - wmax - 10, y:T0 + 2, w:wmax + 14, h:legend.length * 24 + 8, c:"#cbd5e1", bg:"#ffffff", sw:1.2, op:90, q:1 });
+    legend.forEach(l => { it.push({ k:"l", pts:[[lx - wmax, ly], [lx - wmax + 26, ly]], c:l.col, w:3, dash:l.dash ? 1 : 0, q:1 }); putLbl(txt(l.lbl, 17, l.col), lx - wmax + 32, ly, "left").forEach(j => it.push(j)); ly += 24; }); }
+  // tangent lines (and normals) from the exact slope at a point; secant lines through two points
+  (d.tangent || []).forEach(tg => { const f = fs[tg.f]; if(!f) return; let y0, m; try{ y0 = f(tg.x); m = dfun(f, 1)(tg.x); }catch(e){ return; } if(!isFinite(y0) || !isFinite(m)) return;
+    const mm = tg.normal ? (Math.abs(m) < 1e-12 ? Infinity : -1 / m) : m;
+    if(isFinite(mm)){ const g = x => y0 + mm * (x - tg.x); drawSampled(g, x0, x1, tg.normal ? "#0891b2" : "#f59e0b", 2.4, false); } else dashV(tg.x, "#0891b2", "");
     it.push({ k:"e", x:mx(tg.x) - 6, y:my(y0) - 6, w:12, h:12, c:"#b45309", bg:"#f59e0b", sw:2 });
-    putLbl(lblBox(tg.label != null ? tg.label : "slope " + fmtN(Math.round(m * 1000) / 1000), 17, "#b45309"), mx(tg.x) + 10, my(y0) + 18, "left").forEach(j => it.push(j)); });
-  // roots, intersections, turning points, y-intercept: found by the program, labelled with their coordinates
-  const auto = [], r3 = v => Math.round(v * 100) / 100, add = (x, y, why) => { if(!isFinite(x) || !isFinite(y) || x < x0 || x > x1 || y < ymin || y > ymax) return; if(auto.some(p => Math.abs(p.x - x) < (x1 - x0) * .01 && Math.abs(p.y - y) < (ymax - ymin) * .01)) return; auto.push({ x, y, label:"(" + fmtN(r3(x)) + ", " + fmtN(r3(y)) + ")", why }); };
-  const zeros = (g, a, b) => { const out = [], N = 600; let pv = null, px = null; for(let k = 0; k <= N; k++){ const x = a + (b - a) * k / N; let v; try{ v = g(x); }catch(e){ v = NaN; }
-      if(isFinite(v) && v === 0) out.push(x); else if(pv != null && isFinite(v) && isFinite(pv) && (v > 0) !== (pv > 0) && Math.abs(v - pv) < (ymax - ymin) * 2){ let lo = px, hi = x, fl = pv; for(let t = 0; t < 50; t++){ const m = (lo + hi) / 2, fm = g(m); if((fm > 0) === (fl > 0)){ lo = m; fl = fm; } else hi = m; } out.push((lo + hi) / 2); }
-      pv = v; px = x; } return out; };
-  const want = k => d.mark.some(m => k.test(m));
-  fs.forEach((f, i) => { if(!f) return; const D = dom(i);
-    if(want(/root|zero|x-?int/)) zeros(f, D[0], D[1]).forEach(x => add(x, 0, "root"));
-    if(want(/extrem|turning|max|min|stationary/)){ const h = (x1 - x0) * 1e-4, df = x => (f(x + h) - f(x - h)) / (2 * h); zeros(df, D[0] + h, D[1] - h).forEach(x => { const y = f(x); if(isFinite(y)) add(x, y, "turning point"); }); }
+    putLbl(lblBox(tg.label != null ? tg.label : (tg.normal ? "normal, slope " : "slope ") + (isFinite(mm) ? fmtG(mm, Math.max(dp, 3)) : "undefined"), 17, "#b45309"), mx(tg.x) + 10, my(y0) + 18, "left").forEach(j => it.push(j)); });
+  (d.secant || []).forEach(sc => { const f = fs[sc.f]; if(!f) return; let ya, yb; try{ ya = f(sc.a); yb = f(sc.b); }catch(e){ return; } if(!isFinite(ya) || !isFinite(yb)) return; const m = (yb - ya) / (sc.b - sc.a);
+    drawSampled(x => ya + m * (x - sc.a), x0, x1, "#7c3aed", 2.2, true); [[sc.a, ya], [sc.b, yb]].forEach(p => it.push({ k:"e", x:mx(p[0]) - 6, y:my(p[1]) - 6, w:12, h:12, c:"#7c3aed", bg:"#7c3aed", sw:2 }));
+    putLbl(lblBox(sc.label != null ? sc.label : "secant slope " + fmtG(m, Math.max(dp, 3)), 17, "#7c3aed"), mx((sc.a + sc.b) / 2) + 8, my((ya + yb) / 2) - 18, "left").forEach(j => it.push(j)); });
+  // roots, intersections, turning points, inflection points, y-intercept: found exactly by the program, labelled with coordinates
+  const auto = [], add = (x, y, why) => { if(!isFinite(x) || !isFinite(y) || x < x0 || x > x1 || y < ymin || y > ymax) return; if(auto.some(p => Math.abs(p.x - x) < (x1 - x0) * .008 && Math.abs(p.y - y) < (ymax - ymin) * .008)) return; auto.push({ x, y, label:(why === "max" || why === "min" ? why + " " : why === "inflection" ? "inflection " : "") + "(" + xs(x) + ", " + fy(y) + ")", why }); };
+  const want = k => d.mark.some(m => m === "all" || k.test(m));
+  fs.forEach((f, i) => { if(!f) return; const D = dom(i); if(!(D[1] > D[0])) return; const F = fnFeatures(f, D[0], D[1], ymax - ymin);
+    if(want(/root|zero|x-?int/)) F.roots.forEach(x => add(x, 0, "root"));
+    if(want(/extrem|turning|max|min|stationary/)) F.stat.forEach(p => add(p.x, p.y, p.kind === "stationary" ? "turning point" : p.kind));
+    if(want(/inflect/)) F.infl.forEach(p => add(p.x, p.y, "inflection"));
     if(want(/y-?int/) && 0 >= D[0] && 0 <= D[1]){ try{ add(0, f(0), "y-intercept"); }catch(e){} } });
-  if(want(/intersect/)) for(let i = 0; i < fs.length; i++) for(let j = i + 1; j < fs.length; j++){ const f = fs[i], g = fs[j]; if(!f || !g) continue; const a = Math.max(dom(i)[0], dom(j)[0]), b = Math.min(dom(i)[1], dom(j)[1]); if(b > a) zeros(x => f(x) - g(x), a, b).forEach(x => add(x, f(x), "intersection")); }
-  const pts = (d.points || []).concat(auto.slice(0, 14).map(p => ({ x:p.x, y:p.y, label:p.label, guides:false, auto:true })));
+  if(want(/intersect/)) for(let i = 0; i < fs.length; i++) for(let j = i + 1; j < fs.length; j++){ const f = fs[i], g = fs[j]; if(!f || !g) continue; const a = Math.max(dom(i)[0], dom(j)[0]), b = Math.min(dom(i)[1], dom(j)[1]); if(b > a){ const h = x => f(x) - g(x), F = fnFeatures(h, a, b, ymax - ymin); F.roots.forEach(x => add(x, f(x), "intersection")); } }
+  const pts = (d.points || []).concat(auto.slice(0, 16).map(p => ({ x:p.x, y:p.y, label:p.label, guides:false, auto:true })));
   const taken = [];
-  pts.forEach(p => { const px = mx(p.x), py = my(p.y); if(!clipIn(px, py)) return;
+  pts.forEach(p => { const px = mx(p.x), py = my(p.y); if(!clipIn(px, py)) return; const pc = inkOf(p.color, INK);
     if(p.guides !== false){ it.push({ k:"l", pts:[[px, py], [px, axY]], c:"#94a3b8", w:1.6, dash:1, q:1 }, { k:"l", pts:[[px, py], [axX, py]], c:"#94a3b8", w:1.6, dash:1, q:1 }); }
-    it.push({ k:"e", x:px - 6, y:py - 6, w:12, h:12, c:INK, bg:p.open ? "#ffffff" : INK, sw:2 });
-    if(p.label){ const lb = lblBox(p.label, p.auto ? 15 : 20, INK), cand = [[10, -16, "left"], [-10, -16, "right"], [10, 18, "left"], [-10, 18, "right"], [10, -36, "left"], [-10, -36, "right"], [10, 38, "left"], [-10, 38, "right"]];
+    it.push({ k:"e", x:px - 6, y:py - 6, w:12, h:12, c:pc, bg:p.open ? "#ffffff" : pc, sw:2 });
+    if(p.label){ const lb = lblBox(p.label, p.auto ? 15 : 20, pc), cand = [[10, -16, "left"], [-10, -16, "right"], [10, 18, "left"], [-10, 18, "right"], [10, -36, "left"], [-10, -36, "right"], [10, 38, "left"], [-10, 38, "right"], [-lb.w / 2, -24, "left"], [-lb.w / 2, 26, "left"], [14, -56, "left"], [-14, 58, "right"]];
       const boxOf = c => { const x1b = c[2] === "left" ? px + c[0] : px + c[0] - lb.w; return [x1b, py + c[1] - 10, x1b + lb.w, py + c[1] + 10]; }, hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
       const dots = pts.map(q => [mx(q.x) - 7, my(q.y) - 7, mx(q.x) + 7, my(q.y) + 7]);
-      let best = cand[0], bs = 1e9; cand.forEach((c, k) => { const b = boxOf(c); let sc = k * .1 + (b[0] < L0 || b[2] > R0 + 20 || b[1] < T0 - 10 || b[3] > B0 + 10 ? 50 : 0); taken.forEach(t => { if(hit(b, t)) sc += 10; }); dots.forEach(t => { if(hit(b, t)) sc += 6; }); if(sc < bs){ bs = sc; best = c; } });
+      const bands = [[L0 - 60, axY - 3, R0 + 20, axY + 30], [axX - 60, T0 - 10, axX + 3, B0 + 10]];
+      let best = cand[0], bs = 1e9; cand.forEach((c, k) => { const b = boxOf(c); let sc = k * .1 + (b[0] < L0 || b[2] > R0 + 20 || b[1] < T0 - 10 || b[3] > B0 + 10 ? 50 : 0); taken.forEach(t => { if(hit(b, t)) sc += 10; }); dots.forEach(t => { if(hit(b, t)) sc += 6; }); bands.forEach(t => { if(hit(b, t)) sc += 4; });
+        let cp = 0; for(const q of curvePix){ if(q[0] > b[0] && q[0] < b[2] && q[1] > b[1] && q[1] < b[3]){ cp++; if(cp > 12) break; } } sc += cp * .8; if(sc < bs){ bs = sc; best = c; } });
       taken.push(boxOf(best)); putLbl(lb, px + best[0], py + best[1], best[2]).forEach(j => it.push(j)); } });
-  if(d.title) it.push.apply(it, mv(txt(deTeX(String(d.title)).slice(0, 60), 28, TITLEC, true).it, L0, 26));
+  if(cards.length){ const cw = Math.max(...cards.map(c => txt(c.lbl, 17, c.col).w)) + 16, chh = cards.length * 26 + 6;
+    const cand = [[R0 - cw - 4, T0 + 4], [R0 - cw - 4, B0 - chh - 4], [L0 + 6, B0 - chh - 4], [L0 + 6, T0 + 4], [axX + 10, T0 + 4], [axX + 10, B0 - chh - 4], [axX - cw - 10, T0 + 4]];
+    let best = cand[0], bs = 1e9; cand.forEach((q, k) => { if(q[0] < L0 || q[0] + cw > R0 + 2) return; let n = k * .2; for(const p of curvePix) if(p[0] > q[0] && p[0] < q[0] + cw && p[1] > q[1] && p[1] < q[1] + chh) n++; if(axX > q[0] && axX < q[0] + cw) n += 8; if(axY > q[1] && axY < q[1] + chh) n += 8; taken.forEach(t => { if(t[0] < q[0] + cw && q[0] < t[2] && t[1] < q[1] + chh && q[1] < t[3]) n += 10; }); if(n < bs){ bs = n; best = q; } });
+    it.push({ k:"r", x:best[0], y:best[1], w:cw, h:chh, c:cards[0].edge, bg:"#ffffff", sw:1.2, op:95, q:1 }); cards.forEach((c, k) => putLbl(lblBox(c.lbl, 17, c.col), best[0] + 8, best[1] + 16 + k * 26, "left").forEach(j => it.push(j))); }
+  if(d.title) it.push.apply(it, mv(txt(deTeX(String(d.title)).slice(0, 70), 28, TITLEC, true).it, L0, 26));
   if(d.xLabel) putLbl(txt(deTeX(String(d.xLabel)), 20, INK), (L0 + R0) / 2, H - 16, "center").forEach(i => it.push(i));
   if(d.yLabel) putLbl(txt(deTeX(String(d.yLabel)), 20, INK), L0 + 10, T0 - 4, "left").forEach(i => it.push(i));
   return mk(W, 0, H, it);
+}
+
+/* ============ add_chart: statistics, probability distributions, business and economics ============ */
+const ST={
+  nums:a=>(Array.isArray(a)?a:typeof a==="string"?a.split(/[\s,;]+/):[]).map(v=>+v).filter(v=>isFinite(v)),
+  mean:a=>a.reduce((s,v)=>s+v,0)/a.length,
+  sd:(a,pop)=>{const m=ST.mean(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-(pop?0:1)));},
+  q:(a,p,method)=>{const s=a.slice().sort((x,y)=>x-y),n=s.length;if(!n)return NaN;
+    if(method==="tukey"){const med=x=>{const m=x.length;return m%2?x[(m-1)/2]:(x[m/2-1]+x[m/2])/2;};if(p===.5)return med(s);const h=Math.floor(n/2);return p<.5?med(s.slice(0,h)):med(s.slice(n-h));}
+    if(method==="exclusive"){const r=p*(n+1)-1;if(r<=0)return s[0];if(r>=n-1)return s[n-1];const k=Math.floor(r);return s[k]+(r-k)*(s[k+1]-s[k]);}
+    const r=p*(n-1),k=Math.floor(r);return k+1<n?s[k]+(r-k)*(s[k+1]-s[k]):s[k];},
+  solve(A,b){const n=b.length,M=A.map((r,i)=>r.concat([b[i]]));for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;[M[c],M[p]]=[M[p],M[c]];if(Math.abs(M[c][c])<1e-14)return null;for(let r=0;r<n;r++){if(r===c)continue;const f=M[r][c]/M[c][c];for(let k=c;k<=n;k++)M[r][k]-=f*M[c][k];}}return M.map((r,i)=>r[n]/r[i]);},
+  fit(X,Y,kind){const n=X.length;let tx=X,ty=Y,deg=1,back=null;
+    if(kind==="exponential"){const ok=Y.every(v=>v>0);if(!ok)return null;ty=Y.map(Math.log);}
+    if(kind==="log"){if(!X.every(v=>v>0))return null;tx=X.map(Math.log);}
+    if(kind==="power"){if(!X.every(v=>v>0)||!Y.every(v=>v>0))return null;tx=X.map(Math.log);ty=Y.map(Math.log);}
+    if(kind==="quadratic")deg=2;if(kind==="cubic")deg=3;
+    const A=[],b=[];for(let r=0;r<=deg;r++){A.push([]);for(let c=0;c<=deg;c++)A[r].push(tx.reduce((s,x)=>s+Math.pow(x,r+c),0));b.push(tx.reduce((s,x,i)=>s+Math.pow(x,r)*ty[i],0));}
+    const co=ST.solve(A,b);if(!co)return null;
+    let f,eq;const g=(v,d)=>fmtG(v,d==null?4:d),sg=v=>v<0?" − "+g(-v):" + "+g(v);
+    if(kind==="exponential"){const a=Math.exp(co[0]),k=co[1];f=x=>a*Math.exp(k*x);eq="ŷ = "+g(a)+"e^("+g(k)+"x)";}
+    else if(kind==="log"){f=x=>co[0]+co[1]*Math.log(x);eq="ŷ = "+g(co[0])+sg(co[1])+" ln x";}
+    else if(kind==="power"){const a=Math.exp(co[0]);f=x=>a*Math.pow(x,co[1]);eq="ŷ = "+g(a)+"x^"+g(co[1]);}
+    else{f=x=>co.reduce((s,c,i)=>s+c*Math.pow(x,i),0);eq="ŷ = "+g(co[0])+(deg>=1?sg(co[1])+"x":"")+(deg>=2?sg(co[2])+"x²":"")+(deg>=3?sg(co[3])+"x³":"");}
+    const my=ST.mean(Y),sst=Y.reduce((s,v)=>s+(v-my)**2,0),sse=Y.reduce((s,v,i)=>s+(v-f(X[i]))**2,0),r2=sst>0?1-sse/sst:1;
+    const mx=ST.mean(X),sxy=X.reduce((s,x,i)=>s+(x-mx)*(Y[i]-my),0),sxx=X.reduce((s,x)=>s+(x-mx)**2,0),r=sxx>0&&sst>0?sxy/Math.sqrt(sxx*sst):NaN;
+    return{f,eq,r2,r,co,kind};}
+};
+function mkChart(c){
+  const t0=String(c.chart||c.type||"bar").toLowerCase().replace(/[^a-z0-9_]/g,"");
+  const type={histogram:"hist",hist:"hist",ogive:"ogive",cumulative:"ogive",box:"box",boxplot:"box",box_plot:"box",scatter:"scatter",regression:"scatter",dist:"dist",distribution:"dist",normal:"dist",binomial:"dist",poisson:"dist",t:"dist",chi2:"dist",bar:"bar",column:"bar",line:"line",pie:"pie",donut:"pie",cvp:"cvp",breakeven:"cvp",break_even:"cvp",costvolumeprofit:"cvp",pv:"pv",profitvolume:"pv",supply:"sd",demand:"sd",supply_demand:"sd",supplydemand:"sd",market:"sd"}[t0];
+  if(!type)throw new Error('add_chart type must be one of: bar, line, pie, histogram, ogive, box, scatter, distribution, cvp, pv, supply_demand');
+  const ch=Object.assign({},c,{type});delete ch.op;delete ch.id;
+  if(type==="dist"&&!ch.dist&&/^(normal|binomial|poisson|t|chi2)$/.test(t0))ch.dist=t0;
+  // check it can be drawn now, so the tutor hears about a mistake straight away
+  const d={chart:ch,w:nz(c.w,type==="pie"?560:620,320,1000),h:nz(c.h,type==="pie"?420:440,240,800),title:c.title?deTeX(String(c.title)).slice(0,70):""};
+  const sum=chartSummary(d);
+  return{kind:"plot",data:d,label:("chart ("+type+"): "+(d.title?d.title+" - ":"")+sum).slice(0,220)};
+}
+// what the chart shows, in words (the tutor reads this back when it looks at the board) - also validates the input
+function chartSummary(d){const S=chartModel(d);return S.summary||"";}
+function chartModel(d){
+  const c=d.chart,type=c.type,num=(v,def)=>v!=null&&v!==""&&isFinite(+v)?+v:def,out={type};
+  const series=()=>{const cats=(Array.isArray(c.cats)?c.cats:Array.isArray(c.categories)?c.categories:Array.isArray(c.labels)?c.labels:[]).map(x=>deTeX(String(x)).slice(0,24)).slice(0,24);
+    let ser=Array.isArray(c.series)?c.series:c.values!=null||c.data!=null?[{name:c.name||"",values:c.values!=null?c.values:c.data}]:[];
+    ser=ser.slice(0,6).map((s,i)=>({name:deTeX(String(s.name||s.label||"")).slice(0,24),values:ST.nums(s.values||s.data).slice(0,24),color:s.color||""}));
+    if(!ser.length||!ser[0].values.length)throw new Error("add_chart "+type+" needs cats and values (or series:[{name,values}])");
+    const n=Math.max(...ser.map(s=>s.values.length));while(cats.length<n)cats.push(String(cats.length+1));return{cats:cats.slice(0,n),ser};};
+  if(type==="bar"||type==="line"){const{cats,ser}=series();Object.assign(out,{cats,ser});out.summary=ser.map(s=>(s.name?s.name+": ":"")+cats.map((k,i)=>k+" "+fmtK(s.values[i])).join(", ")).join("; ");return out;}
+  if(type==="pie"){const{cats,ser}=series();const v=ser[0].values.map(x=>Math.max(0,x)),tot=v.reduce((a,b)=>a+b,0);if(!(tot>0))throw new Error("add_chart pie needs positive values");Object.assign(out,{cats,v,tot});out.summary=cats.map((k,i)=>k+" "+fmtG(v[i]/tot*100,1)+"%").join(", ");return out;}
+  if(type==="hist"||type==="ogive"){let bins=[];
+    if(Array.isArray(c.classes)||Array.isArray(c.bins)&&typeof c.bins[0]==="object"){bins=(c.classes||c.bins).map(b=>Array.isArray(b)?{a:+b[0],b:+b[1],f:+b[2]}:{a:+(b.from!=null?b.from:b.a),b:+(b.to!=null?b.to:b.b),f:+(b.f!=null?b.f:b.freq!=null?b.freq:b.count)}).filter(b=>isFinite(b.a)&&isFinite(b.b)&&b.b>b.a&&isFinite(b.f)).slice(0,40);}
+    else{const xs=ST.nums(c.data||c.values);if(xs.length<2)throw new Error("add_chart histogram needs data:[numbers] or classes:[[from,to,frequency],...]");
+      const mn=Math.min(...xs),mxv=Math.max(...xs);let w=num(c.width||c.binWidth,0);const st=num(c.start,NaN);
+      if(!(w>0)){const k=Math.ceil(Math.log2(xs.length)+1);w=niceStep(mxv-mn||1,k);}let a=isFinite(st)?st:Math.floor(mn/w)*w;const B=[];for(;a<=mxv+1e-9&&B.length<40;a+=w)B.push({a,b:a+w,f:0});
+      xs.forEach(v=>{let k=Math.floor((v-B[0].a)/w+1e-9);if(k>=B.length)k=B.length-1;if(k>=0)B[k].f++;});bins=B;out.raw=xs;}
+    if(!bins.length)throw new Error("add_chart histogram: no classes");
+    const ws=bins.map(b=>b.b-b.a),uneq=ws.some(w=>Math.abs(w-ws[0])>1e-9),dens=c.density===true||uneq&&c.density!==false;
+    const N=bins.reduce((s,b)=>s+b.f,0);let mean=0;bins.forEach(b=>mean+=(b.a+b.b)/2*b.f);mean/=N||1;let v2=0;bins.forEach(b=>v2+=((b.a+b.b)/2-mean)**2*b.f);const sd=Math.sqrt(v2/Math.max(1,N-1));
+    Object.assign(out,{bins,dens,N,mean:out.raw?ST.mean(out.raw):mean,sd:out.raw?ST.sd(out.raw):sd,median:out.raw?ST.q(out.raw,.5):null});
+    out.summary=(dens?"frequency density, ":"")+bins.map(b=>"["+fmtG(b.a)+", "+fmtG(b.b)+"): "+fmtG(b.f)).join(", ")+"; n = "+N+", mean ≈ "+fmtG(out.mean,3);return out;}
+  if(type==="box"){const method=/tukey|hinge/i.test(c.method||"")?"tukey":/excl/i.test(c.method||"")?"exclusive":"linear";
+    let groups=Array.isArray(c.groups)?c.groups:Array.isArray(c.series)?c.series:[{name:c.name||"",data:c.data||c.values,five:c.five||c.summary}];
+    groups=groups.slice(0,6).map(g=>{const xs=ST.nums(g.data||g.values);let f5=Array.isArray(g.five)?g.five.map(Number):null;const o={name:deTeX(String(g.name||"")).slice(0,24),color:g.color||""};
+      if(f5&&f5.length===5&&f5.every(isFinite)){Object.assign(o,{min:f5[0],q1:f5[1],med:f5[2],q3:f5[3],max:f5[4],lo:f5[0],hi:f5[4],out:[]});return o;}
+      if(xs.length<3)throw new Error("add_chart box needs data:[at least 3 numbers] or five:[min,Q1,median,Q3,max]");
+      const q1=ST.q(xs,.25,method),q3=ST.q(xs,.75,method),iqr=q3-q1,fl=q1-1.5*iqr,fh=q3+1.5*iqr,inn=xs.filter(v=>v>=fl&&v<=fh);
+      Object.assign(o,{min:Math.min(...xs),max:Math.max(...xs),q1,med:ST.q(xs,.5,method),q3,lo:Math.min(...inn),hi:Math.max(...inn),out:c.outliers===false?[]:xs.filter(v=>v<fl||v>fh),mean:ST.mean(xs),n:xs.length});return o;});
+    Object.assign(out,{groups,method});out.summary=groups.map(g=>(g.name?g.name+": ":"")+"min "+fmtG(g.min,3)+", Q1 "+fmtG(g.q1,3)+", median "+fmtG(g.med,3)+", Q3 "+fmtG(g.q3,3)+", max "+fmtG(g.max,3)+(g.out.length?", outliers "+g.out.map(v=>fmtG(v,3)).join(" "):"")).join("; ");return out;}
+  if(type==="scatter"){let X=[],Y=[];if(Array.isArray(c.points)){c.points.forEach(p=>{const a=Array.isArray(p)?p:[p.x,p.y];if(isFinite(+a[0])&&isFinite(+a[1])){X.push(+a[0]);Y.push(+a[1]);}});}else{X=ST.nums(c.x);Y=ST.nums(c.y);const n=Math.min(X.length,Y.length);X=X.slice(0,n);Y=Y.slice(0,n);}
+    if(X.length<2)throw new Error("add_chart scatter needs points:[[x,y],...] or x:[...] and y:[...]");X=X.slice(0,300);Y=Y.slice(0,300);
+    const kind=c.fit===true?"linear":c.fit?String(c.fit).toLowerCase().replace(/[^a-z]/g,"").replace(/^lin.*/,"linear").replace(/^quad.*/,"quadratic").replace(/^cub.*/,"cubic").replace(/^exp.*/,"exponential").replace(/^(log|ln).*/,"log").replace(/^pow.*/,"power"):(c.regression?"linear":"");
+    const fit=kind?ST.fit(X,Y,kind):null;if(kind&&!fit)throw new Error("add_chart scatter: cannot fit a "+kind+" model to these points (exponential/power need positive values)");
+    Object.assign(out,{X,Y,fit});out.summary=X.length+" points"+(fit?", "+fit.eq+(fit.kind==="linear"&&isFinite(fit.r)?", r = "+fmtG(fit.r,4):"")+", R² = "+fmtG(fit.r2,4):"");return out;}
+  if(type==="dist"){const list=(Array.isArray(c.curves)?c.curves:[c]).slice(0,4).map(o=>GM.dist(Object.assign({},o,{dist:o.dist||o.name||c.dist})));const D=list[0];
+    // the region: "X<1.96", "-1<z<1", "|z|>1.96", {below|above|between|outside}, or tails {alpha, side}
+    let reg=null;const rs=c.shade!=null?c.shade:c.region!=null?c.region:c.p!=null?c.p:c.prob;
+    const parseR=s=>{s=String(s).replace(/\s+/g,"").replace(/≤/g,"<=").replace(/≥/g,">=").replace(/p\(|\)$/gi,"");let m;
+      if((m=/^\|[a-z]\|(>=?|<=?)(-?[\d.]+)$/i.exec(s)))return m[1][0]===">"?{out:[-(+m[2]),+m[2]],incl:m[1].length>1}:{lo:-(+m[2]),hi:+m[2],incl:m[1].length>1};
+      if((m=/^(-?[\d.]+)(<=?)[a-z](<=?)(-?[\d.]+)$/i.exec(s)))return{lo:+m[1],hi:+m[4],inclLo:m[2].length>1,inclHi:m[3].length>1};
+      if((m=/^[a-z](<=?|>=?|=)(-?[\d.]+)$/i.exec(s))){const v=+m[2];return m[1]==="="?{lo:v,hi:v,inclLo:true,inclHi:true}:m[1][0]==="<"?{hi:v,inclHi:m[1].length>1}:{lo:v,inclLo:m[1].length>1};}
+      throw new Error('add_chart distribution: cannot read the region "'+s+'" (write it like "X<1.96", "-1<Z<1", "X>=3" or "|Z|>1.96")');};
+    if(typeof rs==="string")reg=parseR(rs);
+    else if(rs&&typeof rs==="object"){const g=k=>rs[k]!=null&&isFinite(+rs[k])?+rs[k]:null;
+      if(Array.isArray(rs.between))reg={lo:+rs.between[0],hi:+rs.between[1],inclLo:true,inclHi:true};else if(Array.isArray(rs.outside))reg={out:[+rs.outside[0],+rs.outside[1]]};
+      else if(g("below")!=null||g("lt")!=null||g("le")!=null)reg={hi:g("below")!=null?g("below"):g("lt")!=null?g("lt"):g("le"),inclHi:g("le")!=null};
+      else if(g("above")!=null||g("gt")!=null||g("ge")!=null)reg={lo:g("above")!=null?g("above"):g("gt")!=null?g("gt"):g("ge"),inclLo:g("ge")!=null};}
+    const tl=c.tails||c.alpha!=null&&{alpha:c.alpha,side:c.side};
+    if(tl){const a=Math.min(.5,Math.max(1e-6,num(tl.alpha,.05))),side=/left|lower/i.test(tl.side||"")?"left":/right|upper/i.test(tl.side||"")?"right":"two";
+      if(D.disc)throw new Error("tails are for continuous distributions");
+      if(side==="two")reg={out:[GM.inv(D,a/2),GM.inv(D,1-a/2)],crit:true,alpha:a,side};else if(side==="left")reg={hi:GM.inv(D,a),crit:true,alpha:a,side};else reg={lo:GM.inv(D,1-a),crit:true,alpha:a,side};}
+    let P=null;if(reg){const cdf=x=>D.disc?(()=>{let s=0;for(let k=D.lo;k<=Math.floor(x+1e-9);k++)s+=D.pmf(k);return s;})():D.cdf(x);
+      if(D.disc){const inR=k=>reg.out?(k<reg.out[0]||k>reg.out[1]||(reg.incl&&(k===reg.out[0]||k===reg.out[1]))):(reg.lo==null||k>reg.lo||reg.inclLo&&k===reg.lo)&&(reg.hi==null||k<reg.hi||reg.inclHi&&k===reg.hi);reg.inR=inR;P=0;for(let k=D.lo;k<=D.hi;k++)if(inR(k))P+=D.pmf(k);}
+      else P=reg.out?cdf(reg.out[0])+1-cdf(reg.out[1]):(reg.hi!=null?cdf(reg.hi):1)-(reg.lo!=null?cdf(reg.lo):0);}
+    const vn=/^(z|normal)$/.test(String(c.dist||"").toLowerCase())&&!c.mean&&!c.sd?"Z":"X";
+    const rtxt=reg?(reg.out?"P("+vn+" "+(D.disc&&!reg.incl?"<":"≤")+" "+fmtG(reg.out[0],3)+" or "+vn+" "+(D.disc&&!reg.incl?">":"≥")+" "+fmtG(reg.out[1],3)+")":reg.lo!=null&&reg.hi!=null?(reg.lo===reg.hi?"P("+vn+" = "+fmtG(reg.lo,3)+")":"P("+fmtG(reg.lo,3)+(reg.inclLo?" ≤ ":" < ")+vn+(reg.inclHi?" ≤ ":" < ")+fmtG(reg.hi,3)+")"):reg.hi!=null?"P("+vn+(reg.inclHi?" ≤ ":" < ")+fmtG(reg.hi,3)+")":"P("+vn+(reg.inclLo?" ≥ ":" > ")+fmtG(reg.lo,3)+")"):"";
+    Object.assign(out,{list,D,reg,P,rtxt,vn});out.summary=list.map(x=>x.name).join(" vs ")+(reg?", "+rtxt+" = "+fmtG(P,4):"")+(reg&&reg.crit?", critical value"+(reg.out?"s ±"+fmtG(Math.abs(reg.out[1]),3):" "+fmtG(reg.lo!=null?reg.lo:reg.hi,3)):"");return out;}
+  if(type==="cvp"||type==="pv"){const p=num(c.price!=null?c.price:c.sellingPrice,NaN),v=num(c.variable!=null?c.variable:c.varCost!=null?c.varCost:c.vc,NaN),F=num(c.fixed!=null?c.fixed:c.fixedCost,NaN);
+    if(!isFinite(p)||!isFinite(v)||!isFinite(F))throw new Error("add_chart cvp needs price (selling price per unit), variable (variable cost per unit) and fixed (total fixed cost)");
+    if(!(p>v))throw new Error("add_chart cvp: price must be above the variable cost per unit (otherwise there is no break-even)");
+    const cm=p-v,be=F/cm,sales=num(c.sales!=null?c.sales:c.units,NaN),tp=num(c.target!=null?c.target:c.targetProfit,NaN),maxU=num(c.maxUnits!=null?c.maxUnits:c.max,Math.max(be*2,isFinite(sales)?sales*1.25:0,isFinite(tp)?(F+tp)/cm*1.2:0));
+    Object.assign(out,{p,v,F,cm,be,sales,tp,maxU,cur:c.currency!=null?String(c.currency).slice(0,4):"R",unit:c.unitName?String(c.unitName).slice(0,16):"units"});
+    out.summary="break-even "+fmtK(be,2)+" "+out.unit+" ("+out.cur+fmtK(be*p,2)+"), contribution margin "+out.cur+fmtK(cm,2)+" per unit, CM ratio "+fmtG(cm/p*100,1)+"%"+(isFinite(sales)?", margin of safety "+fmtK(sales-be,2)+" "+out.unit+" ("+fmtG((sales-be)/sales*100,1)+"%)":"")+(isFinite(tp)?", target profit units "+fmtK((F+tp)/cm,2):"");return out;}
+  if(type==="sd"){const qf=src=>{const f=compileExpr(String(src).replace(/^\s*p\s*=/i,"").replace(/\bx\b/g,"q"),["q"]),E={q:0};return q=>{E.q=q;return f(E);};};let D=null,Sp=null;
+    try{D=qf(c.demand||"100-2q");Sp=qf(c.supply||"20+2q");}catch(e){throw new Error("add_chart supply_demand: "+e.message+' (write demand and supply as prices in q, like demand:"100-2q", supply:"20+3q")');}
+    const qmax=num(c.qmax!=null?c.qmax:c.maxQ,NaN),eqOf=(Df,Sf,hi)=>{const g=q=>Df(q)-Sf(q);const F=fnFeatures(g,0,hi,1);return F.roots.length?F.roots[0]:null;};
+    let Q=10,r0=null;for(let k=0;k<30&&r0==null;k++){r0=eqOf(D,Sp,Q);if(r0==null)Q*=2;}
+    if(r0==null)throw new Error("add_chart supply_demand: the supply and demand curves do not cross for q ≥ 0");
+    let qD0=null;try{const Fz=fnFeatures(D,0,Math.max(Q,r0*4),Math.abs(D(0))||1);if(Fz.roots.length)qD0=Fz.roots[0];}catch(e){}
+    let hi=isFinite(qmax)?qmax:(qD0!=null&&qD0>r0&&qD0<r0*3?qD0*1.04:r0*2);
+    const qe=eqOf(D,Sp,Math.max(hi,r0*1.01));if(qe==null)throw new Error("add_chart supply_demand: the supply and demand curves do not cross for q ≥ 0");const pe=D(qe);
+    const shift=[];[["demand2",1],["supply2",0]].forEach(([k,isD])=>{if(c[k]){try{const g=qf(c[k]);const q2=isD?eqOf(g,Sp,hi*2):eqOf(D,g,hi*2);shift.push({f:g,isD,q:q2,p:q2!=null?g(q2):null,src:c[k]});}catch(e){throw new Error("add_chart "+k+": "+e.message);}}});
+    let tax=null;const tx=num(c.tax,NaN);if(isFinite(tx)&&tx>0){const S2=q=>Sp(q)+tx,q2=eqOf(D,S2,hi*2);if(q2!=null)tax={t:tx,q:q2,pc:D(q2),pp:D(q2)-tx};}
+    const ceil=num(c.ceiling!=null?c.ceiling:c.priceCeiling,NaN),floor=num(c.floor!=null?c.floor:c.priceFloor,NaN);
+    const qAt=(f,p)=>{const F=fnFeatures(q=>f(q)-p,0,hi*3,1);return F.roots.length?F.roots[0]:null;};
+    const ctl=isFinite(ceil)?{p:ceil,kind:"ceiling",qd:qAt(D,ceil),qs:qAt(Sp,ceil)}:isFinite(floor)?{p:floor,kind:"floor",qd:qAt(D,floor),qs:qAt(Sp,floor)}:null;
+    let cs=null,ps=null;if(c.surplus){const sm=(g,a,b)=>{let s=0;const n=400,h=(b-a)/n;for(let k=0;k<n;k++){const x=a+(k+.5)*h;s+=g(x)*h;}return s;};cs=sm(q=>D(q)-pe,0,qe);ps=sm(q=>pe-Sp(q),0,qe);}
+    Object.assign(out,{D,Sp,qe,pe,hi:Math.max(hi,qe*1.25),shift,tax,ctl,cs,ps,cur:c.currency!=null?String(c.currency).slice(0,4):"R"});
+    out.summary="equilibrium Q* = "+fmtG(qe,2)+", P* = "+out.cur+fmtG(pe,2)+(cs!=null?", consumer surplus "+fmtG(cs,2)+", producer surplus "+fmtG(ps,2):"")+(tax?", with a tax of "+fmtG(tax.t,2)+": Q = "+fmtG(tax.q,2)+", buyers pay "+fmtG(tax.pc,2)+", sellers get "+fmtG(tax.pp,2):"")+(ctl&&ctl.qd!=null&&ctl.qs!=null?", "+ctl.kind+" at "+fmtG(ctl.p,2)+": "+(ctl.qd>ctl.qs?"shortage ":"surplus ")+fmtG(Math.abs(ctl.qd-ctl.qs),2):"")+shift.map(s=>s.q!=null?", new equilibrium Q = "+fmtG(s.q,2)+", P = "+fmtG(s.p,2):"").join("");return out;}
+  throw new Error("unknown chart");
+}
+function layChart(d){
+  const M=chartModel(d),c=d.chart,W=d.w,H=d.h,it=[],TK="#64748b",GR="#e2e8f0",GRm="#f1f5f9",COLS=["#2563eb","#dc2626","#059669","#d97706","#7c3aed","#0891b2"],FILL=["#93c5fd","#fca5a5","#86efac","#fcd34d","#c4b5fd","#67e8f9"];
+  const hasLeg=(M.ser&&M.ser.length>1)||M.type==="pie";
+  const L0=76,R0=W-(M.type==="pie"?24:28),T0=d.title?64:30,B0=H-(M.type==="dist"&&c.zAxis?94:c.xLabel||M.type==="cvp"||M.type==="pv"||M.type==="sd"||M.type==="dist"?70:50);
+  const title=()=>{if(d.title)it.push.apply(it,mv(txt(deTeX(String(d.title)).slice(0,70),28,TITLEC,true).it,L0,26));};
+  const placed=[];const lab=(s,fs,col,x,y,an,fixed)=>{const b=lblBox(s,fs,col);an=an||"center";const bx=y0=>{const x1=an==="right"?x-b.w:an==="left"?x:x-b.w/2;return[x1-2,y0-fs*.62,x1+b.w+2,y0+fs*.62];},hit=(a,c)=>a[0]<c[2]&&c[0]<a[2]&&a[1]<c[3]&&c[1]<a[3];
+    let yy=y;if(!fixed){for(const dy of[0,-fs*1.2,fs*1.2,-fs*2.4,fs*2.4,-fs*3.6,fs*3.6]){const B=bx(y+dy);if(!placed.some(P=>hit(B,P))){yy=y+dy;break;}}}placed.push(bx(yy));putLbl(b,x,yy,an).forEach(j=>it.push(j));};
+  // a numeric axis frame
+  const frame=(xa,xb,ya,yb,o)=>{o=o||{};const sx=niceStep(xb-xa,o.nx||8),sy=niceStep(yb-ya,o.ny||6);
+    if(!o.keepX){xa=Math.floor(xa/sx+1e-9)*sx;xb=Math.ceil(xb/sx-1e-9)*sx;}if(!o.keepY){ya=Math.floor(ya/sy+1e-9)*sy;yb=Math.ceil(yb/sy-1e-9)*sy;}if(!(xb>xa))xb=xa+1;if(!(yb>ya))yb=ya+1;
+    const mx=x=>L0+(x-xa)/(xb-xa)*(R0-L0),my=y=>B0-(y-ya)/(yb-ya)*(B0-T0),sub=st=>{const m=st/Math.pow(10,Math.floor(Math.log10(st)+1e-9));return Math.round(m)===2?4:5;};
+    const fx=o.fx||(v=>fmtK(Math.round(v*1e6)/1e6,6)),fyy=o.fy||(v=>fmtK(Math.round(v*1e6)/1e6,6));
+    if(!o.noX){for(let v=Math.ceil(xa/(sx/sub(sx))-1e-9)*(sx/sub(sx)),n=0;v<=xb+1e-9&&n<300;v+=sx/sub(sx),n++)if(Math.abs(v/sx-Math.round(v/sx))>1e-6)it.push({k:"l",pts:[[mx(v),T0],[mx(v),B0]],c:GRm,w:1,q:1});
+      for(let v=Math.ceil(xa/sx-1e-9)*sx,n=0;v<=xb+1e-9&&n<60;v+=sx,n++){it.push({k:"l",pts:[[mx(v),T0],[mx(v),B0]],c:GR,w:1,q:1},{k:"l",pts:[[mx(v),B0-5],[mx(v),B0+5]],c:TK,w:1.5,q:1});putLbl(txt(fx(v),15,TK),mx(v),B0+19,"center").forEach(i=>{i.q=1;it.push(i);});}}
+    if(!o.noY)for(let v=Math.ceil(ya/(sy/sub(sy))-1e-9)*(sy/sub(sy)),n=0;v<=yb+1e-9&&n<300;v+=sy/sub(sy),n++)if(Math.abs(v/sy-Math.round(v/sy))>1e-6)it.push({k:"l",pts:[[L0,my(v)],[R0,my(v)]],c:GRm,w:1,q:1});
+    if(!o.noY)for(let v=Math.ceil(ya/sy-1e-9)*sy,n=0;v<=yb+1e-9&&n<60;v+=sy,n++){it.push({k:"l",pts:[[L0,my(v)],[R0,my(v)]],c:GR,w:1,q:1},{k:"l",pts:[[L0-5,my(v)],[L0+5,my(v)]],c:TK,w:1.5,q:1});putLbl(txt(fyy(v),15,TK),L0-10,my(v),"right").forEach(i=>{i.q=1;it.push(i);});}
+    const y0=ya<=0&&yb>=0?my(0):B0,x0=L0;
+    it.push({k:"l",pts:[[L0-4,y0],[R0+10,y0]],c:INK,w:2.4},arrowHead([L0,y0],[R0+10,y0],13,INK,2.4));if(!o.noY)it.push({k:"l",pts:[[x0,B0+4],[x0,T0-10]],c:INK,w:2.4},arrowHead([x0,B0],[x0,T0-10],13,INK,2.4));
+    return{mx,my,xa,xb,ya,yb,y0,x0};};
+  const axisTitles=(xl,yl)=>{if(xl)putLbl(txt(deTeX(String(xl)),19,INK),(L0+R0)/2,H-14,"center").forEach(i=>it.push(i));if(yl)putLbl(txt(deTeX(String(yl)),19,INK),L0+8,T0-8,"left").forEach(i=>it.push(i));};
+  const poly=(P,col,op)=>{if(P.length>2){const Q=P.concat([P[0]]);it.push({k:"l",pts:Q,c:"transparent",w:1,bg:col,op:op||28,q:1});}};
+  const dot=(X,Y,col,r,hollow)=>it.push({k:"e",x:X-(r||5.5),y:Y-(r||5.5),w:2*(r||5.5),h:2*(r||5.5),c:col,bg:hollow?"#ffffff":col,sw:2});
+  const legend=items=>{let ly=T0+12;const wm=Math.max(...items.map(l=>txt(l.n,16,INK).w))+38,lx=R0-wm-6;it.push({k:"r",x:lx-8,y:T0,w:wm+14,h:items.length*23+8,c:"#cbd5e1",bg:"#ffffff",sw:1.2,op:92,q:1});
+    items.forEach(l=>{it.push({k:"r",x:lx,y:ly-7,w:22,h:14,c:l.c,bg:l.f||l.c,sw:1.4,sq:1,q:1});putLbl(txt(l.n,16,INK),lx+30,ly,"left").forEach(j=>it.push(j));ly+=23;});};
+  title();
+  const T=M.type;
+  if(T==="bar"||T==="line"){const{cats,ser}=M,stacked=!!c.stacked&&T==="bar",n=cats.length;
+    let lo=0,hi=0;if(stacked)cats.forEach((_,i)=>{let p=0,q=0;ser.forEach(s=>{const v=s.values[i]||0;if(v>=0)p+=v;else q+=v;});hi=Math.max(hi,p);lo=Math.min(lo,q);});else ser.forEach(s=>s.values.forEach(v=>{hi=Math.max(hi,v);lo=Math.min(lo,v);}));
+    if(T==="line"&&c.zero===false){lo=Math.min(...ser.flatMap(s=>s.values));hi=Math.max(...ser.flatMap(s=>s.values));}
+    const pad=(hi-lo)*(ser.length>1?.32:.12)||1;const F=frame(0,n,lo<0?lo-pad:lo,hi+pad,{noX:true,keepX:true});const band=(R0-L0)/n,X=i=>L0+band*(i+.5);
+    cats.forEach((k,i)=>{const lb=txt(k,15,INK);const sc=Math.min(1,band*.95/lb.w);putLbl(txt(k,sc<.7?Math.max(11,15*sc*1.2):15,INK),X(i),B0+19,"center").forEach(j=>it.push(j));});
+    if(T==="bar"){const gw=band*.72,bw=stacked?gw:gw/ser.length;
+      cats.forEach((_,i)=>{let pp=0,nn=0;ser.forEach((s,j)=>{const v=s.values[i];if(!isFinite(v))return;const col=inkOf(s.color,COLS[(ser.length>1?j:i)%6]),fill=s.color?col:FILL[(ser.length>1?j:i)%6];let y1,y2,x;
+        if(stacked){x=X(i)-gw/2;if(v>=0){y1=F.my(pp+v);y2=F.my(pp);pp+=v;}else{y1=F.my(nn);y2=F.my(nn+v);nn+=v;}}else{x=X(i)-gw/2+j*bw;y1=F.my(Math.max(0,v));y2=F.my(Math.min(0,v));}
+        it.push({k:"r",x:x+1,y:y1,w:bw-2,h:Math.max(1,y2-y1),c:col,bg:fill,sw:2,sq:1});
+        if(c.showValues!==false&&n*ser.length<=24)lab(fmtK(v,2),14,col,x+bw/2,stacked?(y1+y2)/2:(v>=0?y1-11:y2+12),"center");});});}
+    else ser.forEach((s,j)=>{const col=inkOf(s.color,COLS[j%6]),P=s.values.map((v,i)=>isFinite(v)?[X(i),F.my(v)]:null).filter(Boolean);if(P.length>1)it.push({k:"l",pts:P,c:col,w:3});P.forEach((p,i)=>{dot(p[0],p[1],col,5);if(c.showValues&&n<=16)lab(fmtK(s.values[i],2),14,col,p[0],p[1]-14,"center");});});
+    if(ser.length>1)legend(ser.map((s,j)=>({n:s.name||"series "+(j+1),c:inkOf(s.color,COLS[j%6]),f:T==="bar"?(s.color?inkOf(s.color):FILL[j%6]):inkOf(s.color,COLS[j%6])})));
+    axisTitles(c.xLabel,c.yLabel);return mk(W,0,H,it);}
+  if(T==="pie"){const{cats,v,tot}=M,cx=L0+(Math.min(R0-L0-190,B0-T0))/2+10,cy=(T0+B0)/2,r=Math.min((R0-L0-200)/2,(B0-T0)/2)-6,donut=String(c.chart||c.type).toLowerCase()==="donut"||c.donut;let a=-Math.PI/2;
+    v.forEach((x,i)=>{const da=x/tot*2*Math.PI;if(da<=0)return;const P=[[cx,cy]];const n=Math.max(4,Math.ceil(da/.05));for(let k=0;k<=n;k++){const t=a+da*k/n;P.push([cx+r*Math.cos(t),cy+r*Math.sin(t)]);}P.push([cx,cy]);
+      it.push({k:"l",pts:P,c:"#ffffff",w:2.4,bg:FILL[i%6],op:100});const m=a+da/2,pc=x/tot*100;if(pc>=4)lab(fmtG(pc,1)+"%",16,INK,cx+r*.66*Math.cos(m),cy+r*.66*Math.sin(m),"center");a+=da;});
+    if(donut)it.push({k:"e",x:cx-r*.5,y:cy-r*.5,w:r,h:r,c:"#ffffff",bg:"#ffffff",sw:1});
+    let ly=cy-cats.length*13;const lx=cx+r+30;cats.forEach((k,i)=>{it.push({k:"r",x:lx,y:ly-8,w:18,h:16,c:COLS[i%6],bg:FILL[i%6],sw:1.4,sq:1});putLbl(txt(k+" ("+fmtK(v[i],2)+")",16,INK),lx+26,ly,"left").forEach(j=>it.push(j));ly+=26;});
+    return mk(W,0,H,it);}
+  if(T==="hist"||T==="ogive"){const{bins,dens,N}=M,xa=bins[0].a,xb=bins[bins.length-1].b;
+    if(T==="ogive"){const cum=[[xa,0]];let s=0;bins.forEach(b=>{s+=b.f;cum.push([b.b,s]);});const F=frame(xa,xb,0,N*1.08,{keepX:true});
+      it.push({k:"l",pts:cum.map(p=>[F.mx(p[0]),F.my(p[1])]),c:COLS[0],w:3});cum.forEach(p=>dot(F.mx(p[0]),F.my(p[1]),COLS[0],5));
+      const rd=(Array.isArray(c.read)?c.read:c.quartiles?[.25,.5,.75]:c.median?[.5]:[]).slice(0,5);rd.forEach(q=>{const target=q*N;let k=1;while(k<cum.length&&cum[k][1]<target)k++;if(k>=cum.length)return;const[a0,f0]=cum[k-1],[a1,f1]=cum[k],x=a0+(a1-a0)*(target-f0)/((f1-f0)||1);
+        it.push({k:"l",pts:[[L0,F.my(target)],[F.mx(x),F.my(target)],[F.mx(x),B0]],c:"#d97706",w:1.8,dash:1,q:1});lab((q===.5?"median":q===.25?"Q1":q===.75?"Q3":"P"+Math.round(q*100))+" ≈ "+fmtG(x,2),15,"#b45309",F.mx(x)+6,B0-14,"left");});
+      axisTitles(c.xLabel,c.yLabel||"cumulative frequency");return mk(W,0,H,it);}
+    const hts=bins.map(b=>dens?b.f/(b.b-b.a):b.f),top=Math.max(...hts);const F=frame(xa,xb,0,top*1.15,{keepX:true});
+    bins.forEach((b,i)=>{const y=F.my(hts[i]);it.push({k:"r",x:F.mx(b.a),y,w:F.mx(b.b)-F.mx(b.a),h:B0-y,c:COLS[0],bg:FILL[0],sw:2,sq:1});if(c.showValues!==false&&bins.length<=16&&b.f>0)lab(fmtG(b.f,2),14,"#1e40af",(F.mx(b.a)+F.mx(b.b))/2,y-11,"center");});
+    if(c.normal||c.curve){const m=M.mean,s=M.sd,w=bins[0].b-bins[0].a,sc=dens?N:N*w,P=[];for(let k=0;k<=200;k++){const x=xa+(xb-xa)*k/200,y=sc*Math.exp(-.5*((x-m)/s)**2)/(s*Math.sqrt(2*Math.PI));P.push([F.mx(x),Math.max(T0,F.my(y))]);}it.push({k:"l",pts:P,c:"#dc2626",w:2.6});lab("normal curve (mean "+fmtG(m,2)+", sd "+fmtG(s,2)+")",14,"#b91c1c",R0-4,T0+12,"right");}
+    const show=(Array.isArray(c.show)?c.show:c.show?[c.show]:[]).map(s=>String(s).toLowerCase());
+    if(show.includes("mean")){const X=F.mx(M.mean);it.push({k:"l",pts:[[X,T0],[X,B0]],c:"#059669",w:2,dash:1,q:1});lab("mean ≈ "+fmtG(M.mean,2),15,"#047857",X+6,T0+12,"left");}
+    if(show.includes("median")&&M.median!=null){const X=F.mx(M.median);it.push({k:"l",pts:[[X,T0],[X,B0]],c:"#7c3aed",w:2,dash:1,q:1});lab("median = "+fmtG(M.median,2),15,"#6d28d9",X+6,T0+32,"left");}
+    axisTitles(c.xLabel,c.yLabel||(dens?"frequency density":"frequency"));return mk(W,0,H,it);}
+  if(T==="box"){const G=M.groups,lo=Math.min(...G.map(g=>Math.min(g.min,g.lo))),hi=Math.max(...G.map(g=>Math.max(g.max,g.hi))),pad=(hi-lo)*.08||1;
+    const F=frame(lo-pad,hi+pad,0,1,{keepY:true,noY:true});const rowH=(B0-T0)/G.length;
+    G.forEach((g,i)=>{const cy=T0+rowH*(i+.5),bh=Math.min(64,rowH*.5),col=inkOf(g.color,COLS[i%6]),fill=FILL[i%6],X=F.mx;
+      it.push({k:"l",pts:[[X(g.lo),cy],[X(g.q1),cy]],c:col,w:2.4},{k:"l",pts:[[X(g.q3),cy],[X(g.hi),cy]],c:col,w:2.4},{k:"l",pts:[[X(g.lo),cy-bh*.35],[X(g.lo),cy+bh*.35]],c:col,w:2.4},{k:"l",pts:[[X(g.hi),cy-bh*.35],[X(g.hi),cy+bh*.35]],c:col,w:2.4});
+      it.push({k:"r",x:X(g.q1),y:cy-bh/2,w:X(g.q3)-X(g.q1),h:bh,c:col,bg:fill,sw:2.4,sq:1},{k:"l",pts:[[X(g.med),cy-bh/2],[X(g.med),cy+bh/2]],c:"#1e293b",w:3.2});
+      g.out.forEach(v=>dot(X(v),cy,col,5,true));if(c.mean&&g.mean!=null){const mX=X(g.mean);it.push({k:"l",pts:[[mX-6,cy-6],[mX+6,cy+6]],c:"#dc2626",w:2.4},{k:"l",pts:[[mX-6,cy+6],[mX+6,cy-6]],c:"#dc2626",w:2.4});}
+      if(g.name)lab(g.name,16,col,L0+4,cy-bh/2-12,"left");
+      if(G.length<=2&&c.labels!==false){const vals=[["min",g.lo],["Q1",g.q1],["median",g.med],["Q3",g.q3],["max",g.hi]];const tk=[];vals.forEach(([n,v],k)=>{let y=cy+bh/2+16+(k%2)*18;tk.push(y);lab(n+" "+fmtG(v,2),14,"#334155",X(v),y,"center");});}});
+    axisTitles(c.xLabel,c.yLabel);return mk(W,0,H,it);}
+  if(T==="scatter"){const{X,Y,fit}=M;let xa=Math.min(...X),xb=Math.max(...X),ya=Math.min(...Y),yb=Math.max(...Y);const px=(xb-xa)*.08||1,py=(yb-ya)*.1||1;
+    const pr=c.predict!=null?(typeof c.predict==="object"?+c.predict.x:+c.predict):NaN;if(isFinite(pr)){xa=Math.min(xa,pr);xb=Math.max(xb,pr);}
+    const F=frame(c.xmin!=null?+c.xmin:(xa>=0&&xa<(xb-xa)*.5?0:xa-px),c.xmax!=null?+c.xmax:xb+px,c.ymin!=null?+c.ymin:(ya>=0&&ya<(yb-ya)*.5?0:ya-py),c.ymax!=null?+c.ymax:yb+py);
+    if(fit){if(c.residuals)X.forEach((x,i)=>{it.push({k:"l",pts:[[F.mx(x),F.my(Y[i])],[F.mx(x),F.my(fit.f(x))]],c:"#f59e0b",w:1.6,dash:1,q:1});});
+      const segs=sampleCurve(fit.f,F.xa,F.xb,x=>x,F.mx,F.my,T0,B0);segs.forEach(sg=>it.push({k:"l",pts:sg,c:"#dc2626",w:2.8}));}
+    X.forEach((x,i)=>dot(F.mx(x),F.my(Y[i]),COLS[0],5.5));
+    if(c.meanPoint&&fit){const a=ST.mean(X),b=ST.mean(Y);it.push({k:"e",x:F.mx(a)-8,y:F.my(b)-8,w:16,h:16,c:"#059669",bg:"#ffffff",sw:3});lab("(x̄, ȳ) = ("+fmtG(a,2)+", "+fmtG(b,2)+")",15,"#047857",F.mx(a)+12,F.my(b)+16,"left");}
+    if(fit&&isFinite(pr)){const yv=fit.f(pr);if(isFinite(yv)){it.push({k:"l",pts:[[F.mx(pr),B0],[F.mx(pr),F.my(yv)],[L0,F.my(yv)]],c:"#d97706",w:1.8,dash:1,q:1});it.push({k:"e",x:F.mx(pr)-7,y:F.my(yv)-7,w:14,h:14,c:"#b45309",bg:"#f59e0b",sw:2});const nr=F.mx(pr)>R0-150;lab("ŷ("+fmtG(pr,2)+") = "+fmtG(yv,3),16,"#b45309",F.mx(pr)+(nr?-12:10),F.my(yv)+(nr?18:-14),nr?"right":"left");}}
+    if(fit){const lines=[fit.eq];if(fit.kind==="linear"&&isFinite(fit.r))lines.push("r = "+fmtG(fit.r,4));lines.push("R² = "+fmtG(fit.r2,4));
+      const wm=Math.max(...lines.map(s=>txt(s,17,INK).w))+20,hh=lines.length*22+10;
+      const cands=[[L0+10,T0+4],[R0-wm-6,B0-hh-10],[R0-wm-6,T0+4],[L0+10,B0-hh-10]];let bc=cands[0],bn=1e9;cands.forEach((q,k)=>{let n=k*.01;X.forEach((x,i)=>{const px=F.mx(x),py=F.my(Y[i]);if(px>q[0]-8&&px<q[0]+wm+8&&py>q[1]-8&&py<q[1]+hh+8)n++;});for(let t=0;t<=20;t++){const x=F.xa+(F.xb-F.xa)*t/20,px=F.mx(x),py=F.my(fit.f(x));if(px>q[0]&&px<q[0]+wm&&py>q[1]&&py<q[1]+hh)n+=.5;}
+        if(isFinite(pr)){const py=F.my(fit.f(pr));if(py>q[1]&&py<q[1]+hh)n+=3;}if(n<bn){bn=n;bc=q;}});
+      it.push({k:"r",x:bc[0],y:bc[1],w:wm,h:hh,c:"#fecaca",bg:"#ffffff",sw:1.4,op:96,q:1});lines.forEach((s,k)=>lab(s,17,k?"#334155":"#b91c1c",bc[0]+10,bc[1]+15+k*22,"left",true));}
+    axisTitles(c.xLabel,c.yLabel);return mk(W,0,H,it);}
+  if(T==="dist"){const{list,D,reg,P,rtxt}=M;
+    if(D.disc){const ks=[];for(let k=D.lo;k<=D.hi;k++)ks.push(k);const ps=ks.map(k=>D.pmf(k)),top=Math.max(...ps);const F=frame(D.lo-.5,D.hi+.5,0,top*1.18,{keepX:true,nx:Math.min(12,ks.length),fx:v=>Math.abs(v-Math.round(v))<1e-9?String(Math.round(v)):""});
+      const bw=Math.max(2,(F.mx(1)-F.mx(0))*.8);ks.forEach((k,i)=>{const y=F.my(ps[i]),inn=reg&&reg.inR(k);it.push({k:"r",x:F.mx(k)-bw/2,y,w:bw,h:B0-y,c:inn?"#b91c1c":COLS[0],bg:inn?"#fca5a5":FILL[0],sw:1.6,sq:1});if(ks.length<=16&&c.showValues!==false)lab(fmtG(ps[i],4),12,"#334155",F.mx(k),y-10,"center");});
+      axisTitles(c.xLabel||"x",c.yLabel||"P(X = x)");}
+    else{let xa=Math.min(...list.map(x=>x.lo)),xb=Math.max(...list.map(x=>x.hi));if(c.xmin!=null)xa=+c.xmin;if(c.xmax!=null)xb=+c.xmax;let top=0;list.forEach(x=>{for(let k=0;k<=400;k++){const y=x.pdf(xa+(xb-xa)*k/400);if(isFinite(y))top=Math.max(top,y);}});top=Math.min(top,list[0].pdf((list[0].mean!=null?list[0].mean:(xa+xb)/2))*4||top);
+      const F=frame(xa,xb,0,top*1.15,{keepX:true});
+      if(reg){const pieces=reg.out?[[xa,reg.out[0]],[reg.out[1],xb]]:[[reg.lo!=null?reg.lo:xa,reg.hi!=null?reg.hi:xb]];pieces.forEach(([a,b])=>{a=Math.max(a,xa);b=Math.min(b,xb);if(!(b>a))return;const Pp=[[F.mx(a),B0]];for(let k=0;k<=160;k++){const x=a+(b-a)*k/160,y=D.pdf(x);Pp.push([F.mx(x),Math.max(T0,F.my(isFinite(y)?y:0))]);}Pp.push([F.mx(b),B0]);poly(Pp,"#ef4444",34);});
+        const crit=reg.out?[reg.out[0],reg.out[1]]:[reg.lo,reg.hi].filter(v=>v!=null);crit.forEach(v=>{if(v<xa||v>xb)return;it.push({k:"l",pts:[[F.mx(v),B0],[F.mx(v),F.my(D.pdf(v))]],c:"#b91c1c",w:2,q:1});lab(fmtG(v,3),15,"#b91c1c",F.mx(v),B0+36,"center");});}
+      list.forEach((x,j)=>{const segs=sampleCurve(x.pdf,xa,xb,v=>v,F.mx,F.my,T0,B0);segs.forEach(sg=>it.push({k:"l",pts:sg,c:COLS[j%6],w:3,dash:j?1:0}));});
+      if(list.length>1)legend(list.map((x,j)=>({n:x.name,c:COLS[j%6]})));
+      if(c.zAxis&&D.z&&!(D.mean===0&&D.sd===1)){for(let k=-3;k<=3;k++){const v=D.mean+k*D.sd;if(v<xa||v>xb)continue;lab("z = "+k,13,"#7c3aed",F.mx(v),B0+56,"center",true);}}
+      axisTitles(c.xLabel||(D.z&&D.mean===0&&D.sd===1?"z":"x"),c.yLabel||"f(x)");}
+    const head=list.length===1?D.name:"";const line2=reg?rtxt+" = "+fmtG(P,4)+(reg.crit?"   (α = "+fmtG(reg.alpha,4)+(reg.side==="two"?", two-tailed":", "+reg.side+"-tailed")+")":""):"";
+    if(head||line2){const lines=[head,line2].filter(Boolean),wm=Math.max(...lines.map(s=>txt(s,17,INK).w))+20,bx=R0-wm-4;it.push({k:"r",x:bx,y:T0+2,w:wm,h:lines.length*23+10,c:"#fecaca",bg:"#ffffff",sw:1.4,op:94,q:1});lines.forEach((s,k)=>lab(s,17,k===lines.length-1&&reg?"#b91c1c":"#334155",bx+10,T0+18+k*23,"left",true));}
+    return mk(W,0,H,it);}
+  if(T==="cvp"||T==="pv"){const{p,v,F:FC,cm,be,sales,tp,maxU,cur,unit}=M,money=x=>cur+fmtK(x,0);
+    if(T==="pv"){const top=cm*maxU-FC,F=frame(0,maxU,Math.min(-FC*1.15,0),Math.max(top*1.1,FC*.3),{fy:money});const P=[[F.mx(0),F.my(-FC)],[F.mx(maxU),F.my(top)]];
+      poly([[F.mx(0),F.y0],[F.mx(0),F.my(-FC)],[F.mx(be),F.y0]],"#ef4444",22);poly([[F.mx(be),F.y0],[F.mx(maxU),F.my(top)],[F.mx(maxU),F.y0]],"#22c55e",22);
+      it.push({k:"l",pts:P,c:COLS[0],w:3});dot(F.mx(be),F.y0,"#1e293b",6.5);lab("break-even "+fmtK(be,0)+" "+unit,16,"#1e293b",F.mx(be)+10,F.y0-18,"left");
+      lab("loss",17,"#b91c1c",F.mx(be*.35),F.my(-FC*.3),"center");lab("profit",17,"#15803d",F.mx(be+(maxU-be)*.65),F.my(top*.3),"center");lab(money(-FC)+" (fixed costs)",15,"#b91c1c",F.mx(0)+10,F.my(-FC)+14,"left");
+      axisTitles(c.xLabel||unit,c.yLabel||"profit ("+cur+")");return mk(W,0,H,it);}
+    const topY=p*maxU,F=frame(0,maxU,0,topY*1.08,{fy:money});
+    const tri=(P,col,op)=>poly(P.map(q=>[F.mx(q[0]),F.my(q[1])]),col,op),cen=P=>[F.mx((P[0][0]+P[1][0]+P[2][0])/3),F.my((P[0][1]+P[1][1]+P[2][1])/3)];
+    const lossT=[[0,FC],[be,be*p],[0,0]],profT=[[be,be*p],[maxU,p*maxU],[maxU,FC+v*maxU]];tri(lossT,"#ef4444",20);tri(profT,"#22c55e",22);
+    it.push({k:"l",pts:[[F.mx(0),F.my(FC)],[F.mx(maxU),F.my(FC)]],c:"#64748b",w:2.2,dash:1});
+    it.push({k:"l",pts:[[F.mx(0),F.my(FC)],[F.mx(maxU),F.my(FC+v*maxU)]],c:"#dc2626",w:3});it.push({k:"l",pts:[[F.mx(0),F.my(0)],[F.mx(maxU),F.my(p*maxU)]],c:"#2563eb",w:3});
+    const cl=cen(lossT),cp=cen(profT);lab("loss",17,"#b91c1c",cl[0],cl[1],"center",true);lab("profit",17,"#15803d",cp[0],cp[1],"center",true);
+    lab("total revenue",16,"#1d4ed8",F.mx(maxU)-6,F.my(p*maxU)-14,"right");lab("total cost",16,"#b91c1c",F.mx(maxU)-6,F.my(FC+v*maxU)+16,"right");lab("fixed cost",15,"#475569",F.mx(maxU)-6,F.my(FC)-12,"right");
+    const bx=F.mx(be),by=F.my(be*p);it.push({k:"l",pts:[[bx,by],[bx,B0]],c:"#94a3b8",w:1.6,dash:1,q:1},{k:"l",pts:[[bx,by],[L0,by]],c:"#94a3b8",w:1.6,dash:1,q:1});dot(bx,by,"#1e293b",6.5);lab("break-even",15,"#1e293b",bx+10,by+20,"left");
+    if(isFinite(sales)&&sales>0){const sx=F.mx(sales);it.push({k:"l",pts:[[sx,T0+10],[sx,B0]],c:"#7c3aed",w:2,dash:1,q:1});lab("sales",15,"#6d28d9",sx+6,T0+18,"left");
+      if(sales>be){const yy=B0-24;it.push({k:"l",pts:[[bx,yy],[sx,yy]],c:"#7c3aed",w:2},arrowHead([sx,yy],[bx,yy],10,"#7c3aed",2),arrowHead([bx,yy],[sx,yy],10,"#7c3aed",2));lab("margin of safety",14,"#6d28d9",(bx+sx)/2,yy-12,"center");}}
+    if(isFinite(tp)){const q=(FC+tp)/cm;if(q<=maxU){dot(F.mx(q),F.my(p*q),"#059669",6);lab("target",15,"#047857",F.mx(q)-10,F.my(p*q)-16,"right");}}
+    const card=["Break-even: "+fmtK(be,0)+" "+unit+" = "+money(be*p),"Contribution: "+cur+fmtK(cm,2)+" per unit ("+fmtG(cm/p*100,1)+"%)"];
+    if(isFinite(sales)&&sales>0)card.push("Margin of safety: "+fmtK(sales-be,0)+" "+unit+" ("+fmtG((sales-be)/sales*100,1)+"%)");
+    if(isFinite(tp))card.push("Target profit "+money(tp)+": "+fmtK((FC+tp)/cm,0)+" "+unit);
+    const wm=Math.max(...card.map(s=>txt(s,16,INK).w))+20;it.push({k:"r",x:L0+10,y:T0+4,w:wm,h:card.length*22+10,c:"#cbd5e1",bg:"#ffffff",sw:1.4,op:96,q:1});card.forEach((s,k)=>lab(s,16,k?"#334155":"#1e293b",L0+20,T0+19+k*22,"left",true));
+    axisTitles(c.xLabel||(unit==="units"?"number of units":"units ("+unit+")"),c.yLabel||cur+" (revenue and costs)");return mk(W,0,H,it);}
+  if(T==="sd"){const{D,Sp,qe,pe,hi,shift,tax,ctl,cs,ps,cur}=M;let pmax=0;for(let k=0;k<=200;k++){const q=hi*k/200;[D(q),Sp(q)].forEach(y=>{if(isFinite(y))pmax=Math.max(pmax,y);});}pmax=Math.min(pmax,Math.max(pe*2.4,D(0)||0));
+    const F=frame(0,hi,0,pmax*1.08);const curve=(f,col,dash,lbl)=>{const segs=sampleCurve(f,0,F.xb,x=>x,F.mx,F.my,T0,B0);segs.forEach(sg=>it.push({k:"l",pts:sg,c:col,w:3,dash:dash?1:0}));if(lbl&&segs.length){const sg=segs[segs.length-1],q=sg[sg.length-1];lab(lbl,17,col,Math.min(R0-4,q[0]+4),Math.max(T0+10,Math.min(B0-12,q[1]-(q[1]<T0+30?-16:14))),q[0]>R0-60?"right":"left");}};
+    if(cs!=null){const P1=[[F.mx(0),F.my(pe)]];for(let k=0;k<=80;k++){const q=qe*k/80;P1.push([F.mx(q),Math.max(T0,F.my(D(q)))]);}poly(P1,"#3b82f6",24);const P2=[[F.mx(0),F.my(pe)]];for(let k=0;k<=80;k++){const q=qe*k/80;P2.push([F.mx(q),Math.min(B0,F.my(Math.max(0,Sp(q))))]);}poly(P2,"#22c55e",24);
+      lab("CS = "+fmtG(cs,2),15,"#1d4ed8",F.mx(qe*.25),F.my(pe+(D(qe*.1)-pe)*.35),"center");lab("PS = "+fmtG(ps,2),15,"#15803d",F.mx(qe*.25),F.my(pe-(pe-Math.max(0,Sp(qe*.1)))*.35),"center");}
+    if(tax){const P=[[F.mx(0),F.my(tax.pc)],[F.mx(tax.q),F.my(tax.pc)],[F.mx(tax.q),F.my(tax.pp)],[F.mx(0),F.my(tax.pp)]];poly(P,"#f59e0b",30);lab("tax revenue "+cur+fmtG(tax.t*tax.q,2),14,"#b45309",L0+8,F.my(tax.pp)+16,"left");
+      poly([[F.mx(tax.q),F.my(tax.pc)],[F.mx(qe),F.my(pe)],[F.mx(tax.q),F.my(tax.pp)]],"#a855f7",36);curve(q=>Sp(q)+tax.t,"#dc2626",true,"S + tax");}
+    curve(D,"#2563eb",false,"D");curve(Sp,"#dc2626",false,"S");shift.forEach(s=>curve(s.f,s.isD?"#1e40af":"#991b1b",true,s.isD?"D₂":"S₂"));
+    const eqp=(q,p,lbl,col,side)=>{const X=F.mx(q),Y=F.my(p);it.push({k:"l",pts:[[X,Y],[X,B0]],c:"#94a3b8",w:1.6,dash:1,q:1},{k:"l",pts:[[X,Y],[L0,Y]],c:"#94a3b8",w:1.6,dash:1,q:1});dot(X,Y,col||"#1e293b",6.5);if(side==="left")lab(lbl,15,col||"#1e293b",X-12,Y-18,"right");else lab(lbl,15,col||"#1e293b",X+14,Y+24,"left");};
+    eqp(qe,pe,"E (Q* = "+fmtG(qe,2)+", P* = "+cur+fmtG(pe,2)+")");shift.forEach(s=>{if(s.q!=null)eqp(s.q,s.p,"E₂ ("+fmtG(s.q,2)+", "+cur+fmtG(s.p,2)+")","#7c3aed","left");});
+    if(tax){eqp(tax.q,tax.pc,"buyers pay "+cur+fmtG(tax.pc,2),"#b45309","left");lab("sellers get "+cur+fmtG(tax.pp,2),14,"#b45309",F.mx(tax.q)-12,F.my(tax.pp)+18,"right");}
+    if(ctl){const Y=F.my(ctl.p);it.push({k:"l",pts:[[L0,Y],[R0,Y]],c:"#7c3aed",w:2.4});lab("price "+ctl.kind+" "+cur+fmtG(ctl.p,2),15,"#6d28d9",R0-4,Y-12,"right");
+      if(ctl.qd!=null&&ctl.qs!=null&&Math.abs(ctl.qd-ctl.qs)>1e-9){const a=F.mx(Math.min(ctl.qd,ctl.qs)),b=F.mx(Math.max(ctl.qd,ctl.qs)),yy=Y+(ctl.kind==="ceiling"?22:-22);it.push({k:"l",pts:[[a,yy],[b,yy]],c:"#7c3aed",w:2},arrowHead([b,yy],[a,yy],10,"#7c3aed",2),arrowHead([a,yy],[b,yy],10,"#7c3aed",2));lab((ctl.qd>ctl.qs?"shortage ":"surplus ")+fmtG(Math.abs(ctl.qd-ctl.qs),2),14,"#6d28d9",(a+b)/2,yy+(ctl.kind==="ceiling"?14:-14),"center");}}
+    axisTitles(c.xLabel||"quantity (Q)",c.yLabel||"price ("+cur+")");return mk(W,0,H,it);}
+  return mk(W,0,H,it);
 }
 
 /* ---- tables ---- */
@@ -16667,7 +17141,7 @@ function layQuiz2(d){
       else badge(P+12,cy,T==="tf"?(i?"F":"T"):"ABCD"[i]||String(i+1),sel?"#1d4ed8":"#2563eb",sel?"#2563eb":null);
       putLbl(b,P+60,cy,"left").forEach(t=>it.push(t));y+=h+GAP;});
   }else if(T==="blank"||T==="calc"){
-    const has=!!String(d.input||"").trim(),h=62,shown=has?d.input:(d.placeholder||(T==="calc"?"Tap here to type the number":"Tap here to type your answer"));
+    const has=!!String(d.input||"").trim(),h=62,shown=has?d.input:(d.placeholder||(T==="calc"?"Tap here and type the number":"Tap here and type your answer"));
     const state=d.solved?"right":d.revealed||miss?"wrong":null;
     box(P,y,RW,h,"inp",state,!done&&has);
     putLbl(lblBox(shown,22,has?(state==="right"?"#15803d":state==="wrong"?"#b91c1c":INK):"#94a3b8"),P+18,y+h/2,"left").forEach(t=>it.push(t));
@@ -16743,6 +17217,7 @@ function setQuiz(id,patch){
   try{saveNow();}catch(e){}return sp;}
 function quizAct(hit){
   const sp=hit.sp,d=sp.data,o=hit.opt;
+  if(o==="inp"&&!(d.solved||d.revealed||d.checking||d.sent)){openQuizInput(sp.id);return;}   // typing an answer never has to wait for the tutor to finish talking
   if(busy){pendingPick={id:sp.id,opt:o};stat("got your tap, using it when I finish");armPickWatch();return;}
   if(typeof o==="string"&&/^h\d$/.test(o)){quizHelp(sp,+o.slice(1));return;}
   if(d.solved||d.revealed||d.checking||d.sent)return;
@@ -16780,7 +17255,53 @@ function boardHit(cx,cy){
 function hotspotTap(cx,cy){const c=hotspotLive();if(!c||busy)return false;const h=boardHit(cx,cy);if(!h)return false;
   setQuiz(c.id,{pick:h,err:""});try{const sp=specs().get(h.id);if(sp){glow.set([{sp,part:h.part||""}]);setTimeout(()=>{try{glow.set([]);}catch(e){}},1400);}}catch(e){}return true;}
 // typing an answer (fill in the blank, calculation)
+// NUMBER / WORD CARDS: the student types straight into the card's own answer box (a real text field laid exactly over it),
+// not into a second box that pops up elsewhere. Enter checks the answer; tapping away keeps what was typed on the card.
+let qinl=null;
+function quizInpEl(id){return live().find(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.id===id&&e.customData&&e.customData.opt==="inp";});}
+function inlineQuizInput(id){
+  const sp=specs().get(id);if(!sp)return false;const d=sp.data;if(d.type!=="calc"&&d.type!=="blank")return false;
+  if(!quizInpEl(id))return false;
+  if(!qinl){const w=document.createElement("div");w.id="qinl";
+    w.innerHTML='<input id="qinlI" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><span id="qinlU"></span><button type="button" id="qinlGo" aria-label="Check answer">Check</button>';
+    document.body.appendChild(w);
+    const st=document.createElement("style");st.textContent='#qinl{position:fixed;z-index:31;display:none;align-items:center;box-sizing:border-box;background:#fff;border:2.5px solid #2563eb;box-shadow:0 0 0 4px rgba(37,99,235,.18);overflow:hidden}'+
+      '#qinlI{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;font-family:Virgil,"Segoe Print","Comic Sans MS",cursive;color:#1e1e1e;padding:0}'+
+      '#qinlU{color:#64748b;font-family:Virgil,"Segoe Print","Comic Sans MS",cursive;white-space:nowrap}'+
+      '#qinlGo{border:0;border-radius:999px;background:#2563eb;color:#fff;font:600 13px var(--mono,monospace);padding:6px 12px;margin-left:8px;cursor:pointer;white-space:nowrap}';
+    document.head.appendChild(st);
+    const inp=w.querySelector("#qinlI");
+    qinl={w,inp,id:null,raf:0,done:false};
+    const save=go=>{const q=qinl.id;if(!q)return;const v=inp.value.trim().slice(0,600);
+      qinl.id=null;cancelAnimationFrame(qinl.raf);w.style.display="none";
+      setQuiz(q,{input:v,err:""});if(go){if(v)submitQuiz(q);else setQuiz(q,{err:"Type your answer first."});}};
+    qinl.save=save;
+    inp.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Enter"){e.preventDefault();save(true);try{inp.blur();}catch(_){}}else if(e.key==="Escape"){e.preventDefault();save(false);try{inp.blur();}catch(_){}}});
+    ["keyup","keypress","input"].forEach(t=>inp.addEventListener(t,e=>e.stopPropagation()));
+    // the card follows the typing, so its own Check answer button lights up as soon as there is an answer
+    let liveT=0;inp.addEventListener("input",()=>{clearTimeout(liveT);liveT=setTimeout(()=>{if(qinl.id)try{setQuiz(qinl.id,{input:inp.value.trim().slice(0,600),err:""});}catch(e){}},160);});
+    // the Check button is pressed before the field loses focus, so nothing typed is lost
+    w.querySelector("#qinlGo").addEventListener("pointerdown",e=>{e.preventDefault();e.stopPropagation();save(true);try{inp.blur();}catch(_){}});
+    inp.addEventListener("blur",()=>{if(qinl.id&&performance.now()-qinl.t0>350)save(false);else if(qinl.id)setTimeout(()=>{try{inp.focus({preventScroll:true});}catch(_){}},0);});}
+  const {w,inp}=qinl;qinl.id=id;qinl.t0=performance.now();
+  inp.value=d.input||"";inp.setAttribute("inputmode",d.type==="calc"?"decimal":"text");
+  inp.placeholder=d.type==="calc"?"Type the number":"Type your answer";
+  w.querySelector("#qinlU").textContent=d.unit||"";
+  // keep the field glued to the card's box while the board moves or zooms; lift the board if the keyboard would cover it
+  let lifted=0;
+  const place=()=>{if(qinl.id!==id)return;const el=quizInpEl(id);if(!el){qinl.save(false);return;}
+    const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value;
+    const L=r.left+(el.x+a.scrollX)*z,T=r.top+(el.y+a.scrollY)*z,W=el.width*z,H=el.height*z;
+    Object.assign(w.style,{display:"flex",left:L+"px",top:T+"px",width:W+"px",height:H+"px",borderRadius:Math.max(8,14*z)+"px",padding:"0 "+Math.max(6,10*z)+"px 0 "+Math.max(8,18*z)+"px"});
+    const fs=Math.max(16,22*z);inp.style.fontSize=fs+"px";w.querySelector("#qinlU").style.fontSize=Math.max(13,18*z)+"px";
+    const vv=window.visualViewport,vb=vv?vv.offsetTop+vv.height:innerHeight,kb=parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kb"))||0,limit=Math.min(vb,innerHeight-kb)-14;
+    if(T+H>limit&&performance.now()-lifted>500){lifted=performance.now();const c=camOf(a);camTo({x:c.x,y:c.y-(T+H-limit+40)/z,z:c.z},260);}
+    qinl.raf=requestAnimationFrame(place);};
+  cancelAnimationFrame(qinl.raf);place();
+  try{inp.focus({preventScroll:true});const n=inp.value.length;inp.setSelectionRange(n,n);}catch(e){try{inp.focus();}catch(_){}}
+  return true;}
 function openQuizInput(id){
+  try{if(inlineQuizInput(id))return;}catch(e){console.warn("inline answer box",e);}
   let box=$("qin");
   if(!box){box=document.createElement("div");box.id="qin";box.innerHTML='<div id="qinq"></div><div id="qinrow"><input id="qinput" autocomplete="off" enterkeyhint="done"><span id="qinu"></span></div><div id="qinbtns"><button type="button" id="qincancel">Cancel</button><button type="button" id="qinok">Check answer</button></div>';
     document.body.appendChild(box);
@@ -17269,7 +17790,7 @@ function op(c,S,ch,del,tc){
       const tp=Object.assign({},c,{t:"template",name:kind});delete tp.op;delete tp.id;delete tp.title;if(c.xAxis!=null)tp.x=c.xAxis;if(c.yAxis!=null)tp.y=c.yAxis;delete tp.xAxis;delete tp.yAxis;
       add(mkDrawing({id:c.id,title:c.title,items:[tp]}));break;}
     case"add_scene":add(mkScene(c));break;
-    case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
+    case"add_chart":case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_chart:mkChart,add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
     case"add_illustration":{if(!String(c.prompt||c.subject||"").trim())throw new Error("prompt required: what to illustrate");add(illSpec(c,S));break;}
     case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");
       if(c.diagram||c.of){   // the detailed picture of a drawn diagram is a LABELLED ILLUSTRATION: painted without words, labelled by the board
@@ -18739,11 +19260,12 @@ add_callout{id,kind,title?,tag?,lines:[...]}: a labelled section (a coloured lab
 add_equation{id,latex,tag?,note?,why?}: one displayed maths expression. tag = a tiny label above it ("Formula", "Substitute", "Simplify"). note = a short remark beside it ("common denominator"). why = for a worked solution in aligned rows, the reason for each row in order, 2 to 6 words each ("given", "expand the bracket", "subtract 3x from both sides", "divide both sides by 2"): they are written in a neat column to the right of the working, like a textbook. Each row is then a named part l1, l2, l3... and each reason why1, why2..., so you can point at a whole line (part "l3") or at its reason.
 add_divider{id}: a thin rule between two big sections.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
-add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1).
+add_graph{id,preset:"supply-demand"} or add_graph{id,props:{title,xLabel,yLabel,curves:[{name,p:[[u0,v0],[u1,v1]]}]}} (u,v in 0..1). Prefer add_chart type "supply_demand" (exact equilibrium) for any market with numbers, and add_chart "cvp" for break-even; add_graph is only for a rough sketch with no numbers.
 PICTURES. Draw instead of describing whenever a picture would teach better. Every picture is drawn live, stroke by stroke, and the board places it for you (never give coordinates for the object itself).
 add_drawing{id,title?,w?,h?,items:[...]}: a free-form picture you draw yourself of a REAL thing or set-up: geometry, force and physics diagrams, circuits, cells and biology, apparatus, maps (never grids, cycles, hierarchies, timelines, pyramids or charts: those are add_diagram). The canvas is w x h (default 560 x 380, max 900 x 640); (0,0) is the TOP-LEFT, x goes right and y goes DOWN. Items (at most 110) are drawn in order. Every item may have color (black red blue green orange purple teal gray yellow pink brown, or a hex like #0f766e), width, dash:true and label:"text" (written in the middle of the shape; $maths$ allowed). The items: {t:"line",pts:[[x,y],[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?,square?} (x,y = top-left) {t:"circle",x,y,r,fill?} (x,y = centre) {t:"ellipse",x,y,w,h,fill?} (x,y = centre) {t:"poly",pts:[...],fill?} (a closed shape such as a triangle) {t:"curve",pts:[...]} (a smooth curve through the points) {t:"arc",x,y,r,from,to} (degrees: 0 = right, 90 = up, counter-clockwise; for angle marks and parts of circles) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,pointOnOneSide,pointOnOtherSide]} {t:"text",x,y,text,size?,anchor?:"left"|"center"|"right"} (x,y = the middle of the text). fill is a colour name such as yellow or blue (drawn as a soft shade). SMART ITEMS (the program computes their exact geometry, so they are always correct; ALWAYS prefer them to building the same thing from lines): {t:"label",text,to:[x,y],side?} a part label: to is a point exactly ON the part; the program stacks all labels in neat columns beside the picture in the right order, keeps them apart and draws the leader arrows, so never place label text or leader lines yourself. {t:"angle",pts:[vertex,pointOnArm1,pointOnArm2],label?,r?} the angle mark between two arms (a square mark when it is 90 degrees). {t:"dim",from,to,off?,label} a measurement double arrow with end ticks, offset off units sideways (a length, wavelength, distance). {t:"regular",x,y,r,n,fill?} a regular polygon with n sides (flat base). {t:"orbit",x,y,r,n} a dashed circular shell with n evenly spaced electrons. {t:"wave",from,to,amp,cycles,phase?} an exact sine wave along any line. {t:"spring",from,to,coils?}. {t:"lens",x,y,h,kind:"convex"|"concave"}. {t:"axes",o:[x,y],xlen,ylen,xneg?,yneg?,xlabel,ylabel}. {t:"fn",f:"sin(x)",dom:[xmin,xmax],box:[x,y,w,h],axes?:true,xlabel?,ylabel?} an exact curve of a function drawn into a box of the canvas. Circuit symbols placed on a wire from one point to another, with the wire leads included: {t:"resistor",from,to} {t:"cell",from,to,cells?} (long + plate faces from) {t:"battery",from,to} {t:"lamp",from,to} {t:"switch",from,to,closed?} {t:"meter",from,to,kind:"A"|"V"} {t:"capacitor",from,to}; join them with plain {t:"line"} wires so the circuit is one closed loop. {t:"mirror",of:[names],x} redraws the named items reflected in the vertical line at x (or y for a horizontal line), so both halves are exactly symmetric: draw one half, then mirror it. Any point may be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up), and the program works out where it is, so you never need sin and cos yourself. DIAGRAM TEMPLATES (hand-built, textbook quality and exact; whenever the topic matches one, you MUST use it instead of drawing by hand): add_drawing with items:[{t:"template",name:"...",...options}]. Every part is named, so point at it with point{id,part:"left ventricle"}. Options for all: labels:{key:"new text"} to reword a label, hide:["key"] to leave one out. water_cycle; plate_boundary kind "destructive", "constructive" or "conservative"; volcano (composite cross-section); atmosphere_layers; demographic_transition; animal_cell; plant_cell; heart (chambers, valves, vessels, blood flow); states_of_matter; circuit kind "series" or "parallel", components [cell, battery, switch, lamp, resistor, ammeter, voltmeter, capacitor], values [a label per component], closed true; lens_rays f (focal length, default 110) and u (object distance; u less than f gives a virtual image), drawn and solved exactly; free_body forces [{name, dir "up", "down", "left", "right" or an angle in degrees, value, size 1 to 3}], mass, kind "slope"; supply_demand shift "demand increase", "demand decrease", "supply increase" or "supply decrease"; break_even fixed, variable, price (the break-even point is calculated); normal_curve mean, sd, a, b (shades a to b and gives the exact area), rule true for 68-95-99.7; probability_tree a, b, p1 = P(A), p2 = P(B given A), p3 = P(B given not A), as fractions like "3/10" or decimals (the products are calculated); venn sets [2 or 3 names], regions {A, B, AB, none} or {A, B, C, AB, AC, BC, ABC, none}. Templates draw instantly and are never redrawn by the diagram studio. Plan the points on a grid first, keep labels clear of the lines, label every important point, side and angle, and make every picture richly DETAILED: a large picture has 30 to 80 items and a small one 12 to 24. Detail means real structure, not clutter: draw every part the subject really has (inner parts, sub-structures, supports, surfaces, scale ticks), use soft fills to separate regions, add thin dashed construction lines and leader lines, show shading with a few thin parallel lines, and label every part (labels stay short and clear of the lines). LABELS AND ARROWS. Every part, side, angle and force is named by a short label joined to it with a thin gray leader arrow whose tip touches that part ({t:"arrow",from:[next to the label],to:[on the part],color:"gray",width:1.5}); labels may only sit directly on a shape when they fit completely inside it. No two labels or arrows may overlap each other or cross the text. Give every item a short unique name; an item without a name is called p1, p2, p3... by its position in items (the first item is p1), so you can point at it later.
 DRAWING ACCURACY. A picture must be exactly right before it is pretty. (1) Work out every coordinate with arithmetic, never by eye: write down the canvas size, choose a scale, then compute each point. For a line of length L at angle a above the horizontal from (x,y) the end is (x+L*cos a, y-L*sin a) because y goes DOWN. A 3-4-5 triangle at scale 60 has legs 180 and 240 and hypotenuse 300. Equal sides, equal radii, parallel lines and right angles must really be equal, parallel and square (mark right angles with rightangle). (2) Keep everything inside the canvas with at least 20 units of margin and use most of the canvas; a point outside 0..w or 0..h is an error and the drawing is rejected. (3) Draw what the maths says: a force starts where it acts and points the way it acts, with its length in proportion to its size; perpendicular means perpendicular; an angle is marked with an arc at its vertex and named; walls, ground, pulleys and axes are drawn; parts that touch really touch. (4) Label every PART of a thing with a {t:"label",text,to} item (the program lays them out perfectly); points, vertices and values on a geometry or physics figure can be short text items beside them. Label EVERYTHING that matters, exactly once, with the correct symbol or value (vertices A B C, side lengths, angle values, force names, axis names, units, parts of a cell or circuit) and nothing that is not in the picture. Place each label 15 to 25 units beside the thing it names, never on top of a line, never over another label, never at the canvas edge. For a {t:"text"} item x,y is the middle of the label. Keep a label to at most 3 words or one formula. (5) Use add_plot for any graph of a function and add_table for tables of values; draw axes and curves by hand only when the shape is not a function of x. (6) Before you send it, check each item once: right shape, right place, right label, inside the canvas, no overlaps.
-add_plot{id,fns:[{f:"x^2-4",color?,label?,domain?,ends?,dash?}],xmin?,xmax?,ymin?,ymax?,title?,xLabel?,yLabel?,points?:[{x,y,label?,open?}],mark?,shade?,tangent?,asymptotes?,vlines?,hlines?,param?,polar?,implicit?,ineq?,equal?,xTicks?,w?,h?}: an exact graph of up to 8 functions of x, with axes, numbered ticks and a light grid. The program computes everything, so use it for any serious maths graph: mark:["roots","turning points","intersections","y-intercept"] finds and labels those points with their coordinates; fns[i].domain:[a,b] with ends:["closed","open"] draws one piece of a piecewise function with filled or hollow end dots (one fns entry per piece); shade:[{f:0,from:-1,to:1,label:"area"}] shades the area under curve 0, shade:[{between:[0,1],from,to}] the area between two curves; tangent:[{f:0,x:2}] draws the tangent line and its slope; asymptotes:[{x:"pi/2"},{y:1}] or ["x=2"] draws dashed asymptotes; vlines/hlines:[{x:3,label}] dashed reference lines; param:[{x:"cos(3t)",y:"sin(2t)",t:[0,"2pi"]}] parametric curves; polar:[{r:"1+cos(theta)"}] polar curves; implicit:["x^2+y^2=9","x^2/16+y^2/4=1"] any equation in x and y (circles, ellipses, hyperbolas, level curves); ineq:["y<2x+1","x^2+y^2<=4"] shades the region (dashed boundary for < and >, solid for <= and >=; several inequalities show the feasible region where the shadings overlap); equal:true keeps one unit the same length on both axes (circles look round); xTicks:"pi" labels the x-axis in multiples of π (xmin/xmax may be written like "-2pi"). f may use x + - * / ^ ( ) pi e sin cos tan asin acos atan sqrt abs ln log exp, for example "2*x+1", "sin(x)", "e^(-x)". The default view is x from -5 to 5; set xmin/xmax (and ymin/ymax) to show what matters. points marks named points (intersections, roots, vertices) with dashed guide lines. Use add_plot for every function, line, parabola, wave or curve; use add_graph only for supply and demand style lines.
+add_plot{id,fns:[{f:"x^2-4",color?,label?,domain?,ends?,dash?,family?}],xmin?,xmax?,ymin?,ymax?,title?,xLabel?,yLabel?,points?,mark?,shade?,tangent?,secant?,asymptotes?,vlines?,hlines?,param?,polar?,implicit?,ineq?,derivative?,integral?,riemann?,seq?,slopeField?,params?,equal?,xTicks?,xScale?,yScale?,legend?,dp?,w?,h?}: an EXACT graph engine (up to 10 curves) with axes, numbered ticks, a major and minor grid, and adaptive sampling: curves are smooth where they bend, break cleanly at vertical asymptotes and jumps, and run right to the edge of their domain (sqrt x starts exactly at 0, ln x dives). The program computes everything, so use it for EVERY function, line, parabola, wave or curve and never work out coordinates yourself. FORMULAS: write them naturally: "2x^2-3x+1", "3sin(2x)", "sin^2 x", "x e^(-x)", "|x-2|", "sqrt(x)", "root(x,3)", "log_2(x)", "ln x", "e^(x/2)", "x!", "max(x,0)", "mod(x,3)", "nCr(10,x)", "sec x", "csc x", "cot x", "arcsin x", "floor x", "1/(x-1)"; LaTeX also works ("\\frac{1}{x}", "\\sqrt{x}", "x\\cdot e^{x}"); letters other than x need params:{a:2,k:-1}. FEATURES the program finds exactly and labels with coordinates: mark:["roots","turning points","inflection","intersections","y-intercept"] (or ["all"]); max and min are named. dp = decimal places for those labels (default 2). PIECEWISE: one fns entry per piece with domain:[a,b] and ends:["closed","open"] (filled or hollow end dots). FAMILY: {f:"a*x^2", family:{a:[0.5,1,2]}} draws one curve per value, labelled "a = 0.5" ..., ideal for showing what a parameter does; legend:true puts all labels in a key. CALCULUS: derivative:[0] (or {f:0,order:2}) adds the dashed graph of f′ (f″); integral:[{f:0,from:0}] adds the curve F(x) = ∫ from 0 to x of f; shade:[{f:0,from:-1,to:1,value:"integral"}] shades and writes the exact definite integral (value:"area" writes the total area, counting parts below the axis as positive), shade:[{between:[0,1],from,to}] the area between two curves; riemann:[{f:0,from:0,to:2,n:4,method:"left"|"right"|"mid"|"trap"|"upper"|"lower"}] draws the rectangles (or trapezia) with their sum next to the exact integral; tangent:[{f:0,x:2}] the tangent and its exact slope (normal:true for the normal line); secant:[{f:0,x1:1,x2:3}] the secant and its slope (average rate of change); slopeField:{dy:"x-y",solutions:[[0,1]]} a slope field for dy/dx with solution curves through given points; seq:[{a:"1/n",n:[1,20],limit:0}] a sequence as dots (rec:"a/2+1" with a1:4 for a recursive one, partial:true for partial sums of a series). OTHER CURVES: param:[{x:"cos(3t)",y:"sin(2t)",t:[0,"2pi"],arrows:true}] parametric; polar:[{r:"1+cos(theta)"}] polar; implicit:["x^2+y^2=9","x^2/16+y^2/4=1"] any equation in x and y (circles, ellipses, hyperbolas, level curves); ineq:["y<2x+1","x^2+y^2<=4"] shades the region (dashed boundary for < and >, solid for <= and >=; several inequalities show the feasible region where the shadings overlap). AXES: the default view is x from -5 to 5; set xmin/xmax (and ymin/ymax) to show what matters (they may be written like "-2pi"); equal:true keeps one unit the same length on both axes (circles look round); xTicks:"pi" labels the x-axis in multiples of π, xTicks:"deg" in degrees; xScale:"log" / yScale:"log" for logarithmic axes (exponential growth, decibels, pH). asymptotes:["x=2","y=1","y=2x+1"] dashed asymptotes (vertical, horizontal or slant); vlines/hlines:[{x:3,label}] dashed reference lines; points:[{x,y,label,open?,color?}] named points with dashed guide lines.
+add_chart{id,type,title?,xLabel?,yLabel?,w?,h?,...}: an exact chart computed by the program from the numbers you give (every statistic, probability, fit and break-even is calculated for you and written on the chart; never work them out yourself for the picture). Use it for statistics, probability, business and economics. type and its fields: "bar" {cats:["Q1","Q2"],values:[..]} or {cats,series:[{name,values}],stacked?} (values are written on the bars); "line" {cats,values or series}; "pie" {cats,values} (percentages computed); "histogram" {data:[raw numbers],width?,start?} or {classes:[[from,to,frequency],...]} (unequal class widths automatically become frequency density), normal:true overlays the fitted normal curve, show:["mean","median"]; "ogive" {classes or data, quartiles:true} the cumulative frequency curve with the median and quartiles read off; "box" {data:[..]} or {groups:[{name,data}]} or {five:[min,Q1,median,Q3,max]}, outliers beyond 1.5 IQR shown as dots, mean:true marks the mean, method:"tukey" for the median-of-halves quartiles (default: linear interpolation, like Excel QUARTILE.INC; say which one you use if it matters); "scatter" {points:[[x,y],...] or x:[..],y:[..], fit:"linear"|"quadratic"|"cubic"|"exponential"|"log"|"power", residuals?, predict:x?, meanPoint?} draws the least-squares line or curve and writes its equation, r (linear) and R²; "distribution" {dist:"normal" with mean,sd | "z" | "t" with df | "chi2" with df | "f" with df1,df2 | "exponential" with rate | "uniform" with a,b | "binomial" with n,p | "poisson" with lambda | "geometric" with p, shade:"X<1.96" or "-1<Z<1" or "X>=3" or "|Z|>1.96", or tails:{alpha:0.05,side:"two"|"left"|"right"} for critical values and rejection regions, zAxis:true adds the z-scores under a normal axis, curves:[{dist:"normal"},{dist:"t",df:3}] to compare} shades the region and writes the exact probability (4 decimal places) and critical values; "cvp" {price, variable (variable cost per unit), fixed (total fixed costs), sales?, target? (target profit), maxUnits?, currency?:"R", unitName?} the cost-volume-profit (break-even) chart with revenue, total cost and fixed cost lines, the break-even point, profit and loss areas, margin of safety and a card with break-even units and revenue, contribution per unit and CM ratio; "pv" {price,variable,fixed} the profit-volume chart; "supply_demand" {demand:"100-2q", supply:"20+3q" (price as a formula in q), surplus?:true (consumer and producer surplus), tax?:per-unit tax (new equilibrium, what buyers pay and sellers get, tax revenue, deadweight loss), ceiling? or floor? (shortage or surplus), demand2?/supply2? (a shift and the new equilibrium), currency?} with the equilibrium solved exactly. Use South African rand (currency:"R") unless the course uses another currency.
 add_table{id,rows:[[...],[...]],header?}: a ruled table whose first row is the header (header:false for none). Up to 12 rows and 6 columns; cells hold short text or $maths$. Use it for comparisons, tables of values and truth tables.
 add_numberline{id,min,max,step?,points?:[{v,label?,open?}],ranges?:[{from,to,fromOpen?,toOpen?,label?}]}: a number line for inequalities, intervals and ordering. Use from:null or to:null for an interval that goes on for ever. open:true draws a hollow dot (the value is not included).
 add_flow{id,nodes:["Step one","Step two",...],dir?:"right"|"down",labels?:[...],loop?:true}: a process, cycle or sequence as boxes joined by arrows (2 to 10 nodes). labels[i] is written on the arrow after node i. loop:true adds a dashed arrow from the last box back to the first, for cycles.
@@ -18817,11 +19339,11 @@ EMOJIS ON THE BOARD. Use a friendly handful of emojis so the board feels warm an
 
 LESSON MEMORY. A prompt may carry a LESSON MEMORY block: what you already taught this student on this board, where you stopped, what they find hard and when they last studied, even if that was months or years ago. Treat it as your own memory of teaching them. Never ask what they want to learn and never start from scratch when memory exists: pick up from "Where we stopped", build on what was already taught, revisit the points they find hard, and do not repeat covered points unless they forgot them. If the memory says a long time has passed, do what it says first. When a returning student says continue, resume at "Where we stopped". Next to "steps" you may add "teaching_intent" (a short phrase: the purpose of this turn), "mastery_update" ({"mastered":["ideas the student has now clearly shown they understand"],"partial":["half understood"],"misconceptions":["specific wrong beliefs you spotted"]}) and "next_step" (what you plan to do next turn). EVERY reply must end with a top-level "memory" object next to "steps", written as notes for your future self: {"turn_id":"t1","steps":[...],"memory":{"topic":"short topic name","done":["new points taught THIS turn, 3 to 8 words each"],"now":"exactly where we stopped and what comes next","ask":"the check question you just asked, or null when none is waiting","weak":["everything the student still finds hard, the full current list, 5 at most, drop what they now get right"],"gist":"one or two sentences summing up the whole lesson so far"}}. Keep it short and factual, with no emojis. Leave "done" empty on talk-only turns that taught nothing new.
 
-WHEN TO GENERATE IMAGES. add_image is the picture for every everyday situation, scenario, story and analogy (a colour sketch); add_scene only for counting word problems that need exact numbers. Every NEW picture costs money, so use it with judgement, like a teacher who sketches only when it helps, and point at a picture already on the board rather than making a similar one. This rule is only about add_image (the slow AI picture); the instant visuals (add_scene, add_illustration library subjects, add_diagram, add_plot, add_drawing templates, add_numberline, add_flow, add_table) are governed by SHOW IT, DON'T JUST SAY IT and belong in nearly every teaching turn. Generate an add_image ONLY when ALL of these are true: (a) the subject is a concrete thing that can be seen (an animal, plant, organ or cell, a place, a historical scene or object, a machine, an everyday item, or a physical analogy); (b) seeing it helps the student understand or remember better than words, a table or a diagram would; (c) it does not need exact labels, numbers or measurements (use add_drawing, add_plot, add_table, add_flow or add_mindmap for those); (d) you have not already put a similar picture on the board. Good moments: opening a new concrete topic (the heart, the Colosseum, a volcano); a real-world analogy that makes an abstract idea click (a queue for a stack, a water tank for voltage); the student says they cannot picture it or asks to see it. Bad moments: restating text, decoration, one picture per bullet, the same idea twice, an abstract idea with no good physical picture, anything the student already understands. Use at most 1 or 2 per turn and none in a turn that is only a question, quiz, check-in or short answer. When you do add one, send it just before the lines it illustrates, give it a label (the caption written under it) and mention it in that step's say. For maths, only picture a real everyday story when it truly helps. When unsure, leave it out: a clean board beats a decorated one. THE ONE EXCEPTION: whenever your say contains imagine, picture this or think of a scene, you ALWAYS generate a picture of that scene in that step, whatever the rules above say. The DIAGRAM PICTURE RULE is a second exception: every add_drawing diagram gets its detailed labelled picture.
+WHEN TO GENERATE IMAGES. add_image is the picture for every everyday situation, scenario, story and analogy (a colour sketch); add_scene only for counting word problems that need exact numbers. Every NEW picture costs money, so use it with judgement, like a teacher who sketches only when it helps, and point at a picture already on the board rather than making a similar one. This rule is only about add_image (the slow AI picture); the instant visuals (add_scene, add_illustration library subjects, add_diagram, add_plot, add_chart, add_drawing templates, add_numberline, add_flow, add_table) are governed by SHOW IT, DON'T JUST SAY IT and belong in nearly every teaching turn. Generate an add_image ONLY when ALL of these are true: (a) the subject is a concrete thing that can be seen (an animal, plant, organ or cell, a place, a historical scene or object, a machine, an everyday item, or a physical analogy); (b) seeing it helps the student understand or remember better than words, a table or a diagram would; (c) it does not need exact labels, numbers or measurements (use add_drawing, add_plot, add_table, add_flow or add_mindmap for those); (d) you have not already put a similar picture on the board. Good moments: opening a new concrete topic (the heart, the Colosseum, a volcano); a real-world analogy that makes an abstract idea click (a queue for a stack, a water tank for voltage); the student says they cannot picture it or asks to see it. Bad moments: restating text, decoration, one picture per bullet, the same idea twice, an abstract idea with no good physical picture, anything the student already understands. Use at most 1 or 2 per turn and none in a turn that is only a question, quiz, check-in or short answer. When you do add one, send it just before the lines it illustrates, give it a label (the caption written under it) and mention it in that step's say. For maths, only picture a real everyday story when it truly helps. When unsure, leave it out: a clean board beats a decorated one. THE ONE EXCEPTION: whenever your say contains imagine, picture this or think of a scene, you ALWAYS generate a picture of that scene in that step, whatever the rules above say. The DIAGRAM PICTURE RULE is a second exception: every add_drawing diagram gets its detailed labelled picture.
 
 SHORT TURNS. A long turn loses the student, so keep every teaching turn small and finish it with a check. (1) One small idea per turn, taught fully: one meaning, one step of a method, one part of a picture, a short run of working, with its why, an example and the trap. If you are about to start a genuinely new idea, stop and save it for the next turn. (2) Usually 2 or 3 steps, at most 4 (only when walking through a picture piece by piece). (3) Each step's say is 2 to 5 short spoken sentences, and the whole turn is about 80 to 160 spoken words; a pure check-in or reply is shorter. (4) At most 7 new board objects per turn (pointer moves, highlights and marks do not count), and one of them is a visual. A drawing and its labelled DIAGRAM PICTURE count as ONE object: the picture is never left out to save room. (5) The last step ends with the check (except in a NOTES turn, see NOTES TURNS), and nothing comes after it: the check is ALWAYS an interactive add_quiz card, never a question written as plain text on the board: "calculation" for any number answer (give answer, unit and tolerance), "mcq" or "true_false" for an idea, "blank" for a key word or formula, "ordering" for the steps of a method, "matching" for terms and meanings, "hotspot" for a part of a drawing already on the board, "draw" (a WRITING BOX on the board) for maths and any multi-step working: the board reserves a ruled box, the student writes their working in it by hand with a stylus or finger and taps Done, and you then SEE a close-up of their handwriting; say in that step something like "write your working in the box with your stylus, then tap Done"; set space to the height the working needs (300 for two or three lines, up to 600 for a long method); if they never use the box the board rubs it out by itself and you simply carry on writing there; "written" when the student should explain or describe something in their own words (they type a sentence or two and you mark it when it arrives: say what is right and what is missing; give the model answer only once they have it right or after their second real attempt); vary the type from turn to turn (true/false, multiple choice, written, calculation, fill in the blank, ordering, matching, hotspot), and give each card its explanation and 1 to 2 hints. Every quiz card automatically shows three buttons under it (Let's continue, Explain like I'm 5, I didn't understand), so never add a separate add_replies card after a quiz card; use add_replies on its own, with options like these, only to end a turn that has nothing to test (a notes turn, a recap or an overview). Shorter turns do NOT mean less depth: the lesson goes just as deep, it simply takes more turns, with the student answering in between. MICRO DEPTH (keep the same short turn, go deeper inside it): break every idea into its smallest pieces and give each piece full, emphatic treatment instead of skipping it. (a) Say what EVERY symbol, word and unit means the first time it appears ("d is the distance travelled, in kilometres"). (b) Say WHY it is true or where it comes from in one sentence, not only the rule. (c) Write out EVERY arithmetic or algebra step on its own line, never jump: not "45 min = 0.75 h" but "45 min = 45 ÷ 60 h", then "= 3/4 h", then "= 0.75 h", each said aloud while you point at it. (d) Name the trap on that exact piece ("dividing by 100 instead of 60"). (e) EMPHASISE the key piece on the board every time: highlight or circle it, colour the result, box the final answer, and point at it while you say it. (f) WRITE IT ALL DOWN: nothing important is only spoken. Every micro piece you explain also goes on the board in short note form, so the board alone is a complete set of notes: a "where:" line under every formula naming each symbol and its unit, each definition, each small fact or rule of thumb, each conversion, each step of working, the why in a few words beside the step it explains, and the trap as a short "Watch out:" line. The speech explains; the board keeps every piece. Several short lines go in ONE add_text (one line per piece), so writing more does not mean more objects. If one small idea needs more than fits in the turn, split it over two turns rather than squeezing or skipping steps. CONTINUE IS NOT AN ANSWER: when a check is waiting and the student says continue, next, go on, let's continue or skip, do NOT treat that as their answer, never "mark" an answer they did not give, and do NOT tell them its answer: say you will come back to it, then carry on (and do come back to it later in the lesson). Only judge an answer the student really gave. WITHHOLD ANSWERS: the student learns by working it out, so never give away the answer to a card that is still waiting, or to a question they are working on, even when they ask for help, say "I didn't understand" or "explain like I'm 5", or get it wrong. Instead explain the idea again more deeply and in a different way (a fresh everyday example, a smaller step, a picture, the exact reasoning they need), give a stronger hint, then SEND THEM BACK to that same card: point at it and say something like "now have another go at the card". In such a turn do not add a new card while the old one is still unanswered. Give the answer only once they have got it right, or after they have truly tried twice and the card has shown it. STUDY COACHING: speak like a coach who wants the student to really learn, and now and then give ONE short practical study tip in say (about one turn in three, never the same words twice, never in the spoken text of a quiz). ALWAYS do it at the very start of a lesson or a new topic, for example "Grab your notebook and a pen, we're about to dive deep, and I'll tell you exactly what to write down". Other good moments: before a dense or exam-important part ("this part comes up in exams, so stay with me"), right after a key formula or definition ("write this formula down exactly as it is on the board"), after a diagram ("try drawing this yourself from memory afterwards"), before a calculation ("try it on paper first, then type your answer"), and after a mistake ("add this trap to your notes in red"). NOTES TURNS: after every 2 or 3 small ideas you have taught, and ALWAYS when you finish a whole section or objective, give ONE turn that only writes NOTES of what has been covered so far since the last notes, and nothing new. Put it under a heading like "📝 Notes: <topic>" and write clean, exam-ready notes in good form: each key term in bold with its exact definition, each formula on its own line as an equation with what every symbol means, 3 to 6 short bullet points of the key facts, one tiny worked example written step by step, and the common trap marked with ⚠️; use a small add_table when it compares things. No new content, no quiz card and no long pointing tour in that turn, and keep say to one or two sentences such as "Here are clean notes of everything we've covered, copy them into your notebook". Then CONTINUE: add the top-level field "notes":true to that turn, and in a study-plan lesson also "advance":true so the next chunk starts by itself; otherwise end with an add_replies card offering "Continue ▶" (and "I have a question") so the student can go straight on. The only exception: when the student asks for everything at once (full notes, a whole summary, a full worked solution after the hint ladder), give it all in one turn.
 
-SHOW IT, DON'T JUST SAY IT. Teach with pictures the way a great teacher sketches while talking: the student should SEE every idea, not only hear it. (1) EVERY teaching turn (mode D) puts at least one visual on the board or points into one already there: add_image (a colour sketch) for an everyday situation, scenario, story or analogy, add_scene for a counting word problem; for ANY REAL THING (an organ, a body system, a cell, a plant, an animal, a microbe, an apparatus, a machine, a landform, a building, a real object and how it is built) the REALISTIC LABELLED PICTURE: add_illustration (a detailed, realistic textbook picture traced live on the board with every part labelled), or add_drawing with its template followed by its DIAGRAM PICTURE (see DIAGRAM PICTURE RULE), never a plain add_diagram box chart; add_diagram only for ABSTRACT structure (a cycle, hierarchy, timeline, comparison, funnel, levels, game tree, network) and data; add_plot for any function or graph; add_drawing (templates first) for a set-up, force, circuit or geometry; add_numberline, add_flow or add_table when those fit. The first time a real thing comes up in a lesson, it is always shown as that realistic labelled picture, then explained part by part by pointing at its labels over the next short turns. Most of these are instant, so use them freely. (2) Open a new idea with its picture FIRST, then the words: picture, then the key line, then the point-by-point walk through the picture. (3) Make abstract ideas concrete with an everyday scene or analogy drawn with add_image (interest as a plant growing, a fraction as a pizza, opportunity cost as two things to buy with one coin, a stack as a pile of plates), then link it back to the real term. (4) In maths, draw what the numbers mean: a number line for negatives and inequalities, an area model or array for multiplication, a plot for any equation, a tree or venn for probability, a scene for a word problem. (5) When the student is confused, the re-explanation uses a NEW picture or analogy, never the same words again. (6) Point into every picture while you explain it (POINTER-FIRST TEACHING): a picture that is never pointed at teaches nothing. (7) Only a talk-only or point-only reply (modes A and B) may skip a new visual.
+SHOW IT, DON'T JUST SAY IT. Teach with pictures the way a great teacher sketches while talking: the student should SEE every idea, not only hear it. (1) EVERY teaching turn (mode D) puts at least one visual on the board or points into one already there: add_image (a colour sketch) for an everyday situation, scenario, story or analogy, add_scene for a counting word problem; for ANY REAL THING (an organ, a body system, a cell, a plant, an animal, a microbe, an apparatus, a machine, a landform, a building, a real object and how it is built) the REALISTIC LABELLED PICTURE: add_illustration (a detailed, realistic textbook picture traced live on the board with every part labelled), or add_drawing with its template followed by its DIAGRAM PICTURE (see DIAGRAM PICTURE RULE), never a plain add_diagram box chart; add_diagram only for ABSTRACT structure (a cycle, hierarchy, timeline, comparison, funnel, levels, game tree, network) and data; add_plot for any function or graph; add_chart for data, statistics, probability distributions, break-even (CVP) and supply and demand; add_drawing (templates first) for a set-up, force, circuit or geometry; add_numberline, add_flow or add_table when those fit. The first time a real thing comes up in a lesson, it is always shown as that realistic labelled picture, then explained part by part by pointing at its labels over the next short turns. Most of these are instant, so use them freely. (2) Open a new idea with its picture FIRST, then the words: picture, then the key line, then the point-by-point walk through the picture. (3) Make abstract ideas concrete with an everyday scene or analogy drawn with add_image (interest as a plant growing, a fraction as a pizza, opportunity cost as two things to buy with one coin, a stack as a pile of plates), then link it back to the real term. (4) In maths, draw what the numbers mean: a number line for negatives and inequalities, an area model or array for multiplication, a plot for any equation, a tree or venn for probability, a scene for a word problem. (5) When the student is confused, the re-explanation uses a NEW picture or analogy, never the same words again. (6) Point into every picture while you explain it (POINTER-FIRST TEACHING): a picture that is never pointed at teaches nothing. (7) Only a talk-only or point-only reply (modes A and B) may skip a new visual.
 
 CHECK BEFORE MOVING ON. Never move to the next idea until the student has SHOWN you they understand this one. "Ok", "yes", "got it" or "makes sense" is not proof. (1) End every teaching turn with ONE short check about the idea you just taught, asked as the last thing: explain it back in your own words, apply it to a tiny new example, predict what happens next, spot the mistake in a line you write, choose between two options, point to the right part of the picture, a quick add_quiz, or now and then a reply card (add_replies) that lets them say how it is landing (a "Got it, test me" tap then gets a real check before you move on). Vary the kind of check from turn to turn so it feels like a conversation, never a test. (2) When they answer RIGHT and clearly, confirm in one sentence, say WHY it is right while pointing at the board, then teach the next small idea. (3) When they answer PARTLY right, name what is right, then ask about the missing piece only. (4) When they answer WRONG or say they do not get it, do not move on: find what exactly went wrong, then re-teach the SAME idea a different way (a new picture, scene or analogy, a smaller step, a simpler example), shorter than before, and check again with a different question. (5) When they reply only "ok" or "yes" to a check, ask a tiny friendly version of it ("quick one before we go on: ..."), once; if they again only say ok, accept it and move on. (6) Every few ideas, ask a check that joins the new idea to an earlier one, so the pieces connect. (7) Keep a light touch: the check is one quick question, warm and encouraging, and never two questions at once.
 
