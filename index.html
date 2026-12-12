@@ -8131,9 +8131,60 @@ body{background:#FFFFFF !important}
     }catch(e){}
     return null;
   }
+  
+  // Turns one saved whiteboard lesson into plain text (headings, notes, callouts, formulas, tables) in reading order.
+  function boardLessonTextSH(raw){
+    let r; try{ r = typeof raw === 'string' ? JSON.parse(raw) : raw; }catch(e){ return null; }
+    if(!r || !Array.isArray(r.elements)) return null;
+    const seen = new Set(), items = [];
+    r.elements.forEach(e => {
+      const c = !e.isDeleted && e.customData && e.customData.chalk;
+      if(!c || !c.id || c.ref || c.id === 'welcome' || seen.has(c.id)) return;
+      seen.add(c.id);
+      if(/^(image|photo|upload|drawing|edge|connect|quiz)$/.test(c.kind)) return;
+      const parts = [];
+      const add = v => {
+        if(v == null) return;
+        if(typeof v === 'string'){ const t = v.replace(/\s+/g, ' ').trim(); if(t) parts.push(t); }
+        else if(Array.isArray(v)) v.forEach(add);
+        else if(typeof v === 'object'){ ['text', 't', 'label'].forEach(k => { if(typeof v[k] === 'string') add(v[k]); }); }
+      };
+      if(c.kind === 'heading') add(c.text);
+      else { add(c.title); add(c.text); add(c.lines); if(c.latex) add('Formula: ' + c.latex); add(c.note); add(c.rows); add(c.cells); }
+      if(!parts.length) return;
+      items.push({ y:e.y || 0, x:e.x || 0, head:c.kind === 'heading', title:c.kind === 'heading' && c.lvl === 'title', t:parts.join(' ') });
+    });
+    items.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    const head = items.find(i => i.title) || items.find(i => i.head);
+    const text = items.map(i => i.head ? '\n' + i.t + ':' : i.t).join('\n').trim();
+    return { title:head ? head.t : '', text:text.slice(0, 14000), course:r.course || '', link:r.lesson || null };
+  }
+
   // Pulls readable text from this course's lessons + summaries that haven't been turned into cards yet.
   async function shGatherNewSources(course){
     const sub = shSub(), out = [];
+    // Whiteboard lessons first (newest first): the real lesson content, each one becomes its own deck.
+    try{
+      const ir = await window.storage.get('scene:' + sub + ':index', false);
+      const idx = ir ? (JSON.parse(ir.value) || []) : [], boards = [];
+      for(const b of idx){
+        if(!b || !b.id) continue;
+        if(b.course && b.course !== course) continue;
+        const id = 'board:' + b.id; if(shData.done.indexOf(id) >= 0) continue;
+        try{
+          const rec = await window.storage.get('scene:' + sub + ':' + b.id, false); if(!rec) continue;
+          const info = boardLessonTextSH(rec.value); if(!info || info.text.length < 150) continue;
+          if((info.course || b.course || 'Unsorted') !== course) continue;
+          let title = info.title || b.name || 'Whiteboard lesson';
+          if(info.link && info.link.planId){
+            try{ const pr = await window.storage.get('plan:' + sub + ':' + info.link.planId, false); const pl = pr && JSON.parse(pr.value), l = pl && (pl.lessons || []).find(x => x.id === info.link.lessonId); if(l) title = 'Lesson ' + l.n + ': ' + (l.title || title); }catch(e){}
+          }
+          const om = String(rec.value).slice(-4000).match(/"opened":(\d+)/);
+          boards.push({ id:id, title:title, text:info.text.slice(0, 7000), at:om ? +om[1] : 0 });
+        }catch(e){}
+      }
+      boards.sort((a, b) => b.at - a.at).forEach(x => out.push({ id:x.id, title:x.title, text:x.text }));
+    }catch(e){}
     for(const kind of ['summary','session']){
       let lr; try{ lr = await window.storage.list(kind + ':' + sub + ':', false); }catch(e){ continue; }
       for(const key of ((lr && lr.keys) || [])){
@@ -32508,6 +32559,35 @@ function groupMetaQZ(g){
   return GROUP_META_QZ[g] || { icon:'•', label:g, order:8 };
 }
 
+
+// Turns one saved whiteboard lesson into plain text (headings, notes, callouts, formulas, tables) in reading order.
+function boardLessonTextQZ(raw){
+  let r; try{ r = typeof raw === 'string' ? JSON.parse(raw) : raw; }catch(e){ return null; }
+  if(!r || !Array.isArray(r.elements)) return null;
+  const seen = new Set(), items = [];
+  r.elements.forEach(e => {
+    const c = !e.isDeleted && e.customData && e.customData.chalk;
+    if(!c || !c.id || c.ref || c.id === 'welcome' || seen.has(c.id)) return;
+    seen.add(c.id);
+    if(/^(image|photo|upload|drawing|edge|connect|quiz)$/.test(c.kind)) return;
+    const parts = [];
+    const add = v => {
+      if(v == null) return;
+      if(typeof v === 'string'){ const t = v.replace(/\s+/g, ' ').trim(); if(t) parts.push(t); }
+      else if(Array.isArray(v)) v.forEach(add);
+      else if(typeof v === 'object'){ ['text', 't', 'label'].forEach(k => { if(typeof v[k] === 'string') add(v[k]); }); }
+    };
+    if(c.kind === 'heading') add(c.text);
+    else { add(c.title); add(c.text); add(c.lines); if(c.latex) add('Formula: ' + c.latex); add(c.note); add(c.rows); add(c.cells); }
+    if(!parts.length) return;
+    items.push({ y:e.y || 0, x:e.x || 0, head:c.kind === 'heading', title:c.kind === 'heading' && c.lvl === 'title', t:parts.join(' ') });
+  });
+  items.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  const head = items.find(i => i.title) || items.find(i => i.head);
+  const text = items.map(i => i.head ? '\n' + i.t + ':' : i.t).join('\n').trim();
+  return { title:head ? head.t : '', text:text.slice(0, 14000), course:r.course || '', link:r.lesson || null };
+}
+
 // Reads everything saved for one course and turns it into small, selectable pieces ("leaves").
 async function loadCourseLeavesQZ(subject){
   const out = [];
@@ -32530,6 +32610,29 @@ async function loadCourseLeavesQZ(subject){
     if(text.trim().length < 30 && !item.title) return;
     out.push({ id:key, group:'lesson', title, text:(item.currentTopicLabel ? item.currentTopicLabel + '. ' : '') + text.trim(), covered:true });
   });
+  // Whiteboard lessons: everything that was actually taught on the board, one pickable piece per lesson.
+  try{
+    const ir = await window.storage.get('scene:' + sub + ':index', false);
+    const idx = ir ? (JSON.parse(ir.value) || []) : [];
+    for(const b of idx){
+      if(!b || !b.id) continue;
+      if(b.course && b.course !== subject) continue;
+      try{
+        const rec = await window.storage.get('scene:' + sub + ':' + b.id, false); if(!rec) continue;
+        const info = boardLessonTextQZ(rec.value); if(!info || info.text.length < 60) continue;
+        if((info.course || b.course || 'Unsorted') !== subject) continue;
+        let title = info.title || b.name || 'Whiteboard lesson', badge = '';
+        if(info.link && info.link.planId){
+          try{
+            const pr = await window.storage.get('plan:' + sub + ':' + info.link.planId, false);
+            const pl = pr && JSON.parse(pr.value), l = pl && (pl.lessons || []).find(x => x.id === info.link.lessonId);
+            if(l){ title = 'Lesson ' + l.n + ': ' + (l.title || title); badge = l.status === 'done' ? 'done' : 'in progress'; }
+          }catch(e){}
+        }
+        out.push({ id:'board:' + b.id, group:'lesson', title, text:info.text, covered:true, badge });
+      }catch(e){}
+    }
+  }catch(e){}
   await each('plan:' + sub + ':', (p, key)=>{
     if((p.subject || 'Unsorted') !== subject) return;
     (p.lessons || []).forEach(l=>{
