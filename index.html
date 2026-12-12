@@ -8160,6 +8160,46 @@ body{background:#FFFFFF !important}
     return { title:head ? head.t : '', text:text.slice(0, 14000), course:r.course || '', link:r.lesson || null };
   }
 
+  
+  // Everything a planned lesson knows: summary, objectives with their subtopics and teaching notes, key terms, syllabus scope and ALL linked source material.
+  async function planLessonContextSH(p, l){
+    const parts = [];
+    const objs = (l.objectives || []).map(o => typeof o === 'string' ? { id:o, text:o } : o).filter(o => o && o.text);
+    const subs = l.subtopics || {}, bp = l.blueprint || {}, nt = bp.notes || {};
+    if(l.summary) parts.push(String(l.summary));
+    if(objs.length) parts.push('Objectives:\n' + objs.map(o => {
+      const st = (subs[o.id] || []).filter(Boolean), nn = (nt[o.id] || []).filter(Boolean);
+      return '- ' + o.text + (st.length ? ' (parts: ' + st.join('; ') + ')' : '') + (nn.length ? ' - ' + nn.join(' ') : '');
+    }).join('\n'));
+    if(bp.terms && bp.terms.length) parts.push('Key terms: ' + bp.terms.join(', '));
+    if(bp.pitfalls && bp.pitfalls.length) parts.push('Common mistakes: ' + bp.pitfalls.join('; '));
+    const sc = l.scope;
+    if(sc){
+      if(sc.revision) parts.push('Chapters revised:\n' + (sc.chapters || []).map(c => '- ' + c.title + ': ' + (c.subs || []).join('; ')).join('\n'));
+      else{
+        if(sc.chapterTitle) parts.push('Chapter: ' + sc.chapterTitle + (sc.subject ? ' (' + sc.subject + ')' : ''));
+        if((sc.subs || []).length) parts.push('Subtopics in this lesson: ' + sc.subs.join('; '));
+      }
+    }
+    let src = '';
+    if(l.srcText) src = String(l.srcText);
+    else{
+      const pieces = [];
+      for(const x of (l.sources || [])){
+        if(!x || !x.materialId) continue;
+        try{
+          const rec = await window.storage.get('material:' + shSub() + ':' + x.materialId, false);
+          const m = rec && JSON.parse(rec.value);
+          if(m && m.chunks) pieces.push(m.chunks.filter(c => c.n >= x.from && c.n <= x.to).map(c => '[' + c.label + '] ' + c.text).join('\n'));
+        }catch(e){}
+      }
+      src = pieces.join('\n\n');
+    }
+    if(src.trim()) parts.push('Source material:\n' + src.replace(/[ \t]+/g, ' ').trim().slice(0, 9000));
+    if(!parts.length && p.brief) parts.push(String(p.brief));
+    return ('Lesson ' + l.n + ': ' + (l.title || '') + '\n' + parts.join('\n\n')).trim();
+  }
+
   // Pulls readable text from this course's lessons + summaries that haven't been turned into cards yet.
   async function shGatherNewSources(course){
     const sub = shSub(), out = [];
@@ -8184,6 +8224,25 @@ body{background:#FFFFFF !important}
         }catch(e){}
       }
       boards.sort((a, b) => b.at - a.at).forEach(x => out.push({ id:x.id, title:x.title, text:x.text }));
+    }catch(e){}
+    // Then every planned lesson of this course (taught or not), with its full plan context. A lesson already turned into cards from its board is skipped.
+    try{
+      const pl = await window.storage.list('plan:' + sub + ':', false);
+      for(const key of ((pl && pl.keys) || [])){
+        try{
+          const rec = await window.storage.get(key, false); if(!rec) continue;
+          const p = JSON.parse(rec.value);
+          if(!p || (p.subject || 'Unsorted') !== course) continue;
+          for(const l of (p.lessons || [])){
+            const id = 'plan:' + (p.id || key) + ':' + (l.id || l.n);
+            if(shData.done.indexOf(id) >= 0) continue;
+            if(l.boardId && (shData.done.indexOf('board:' + l.boardId) >= 0 || out.some(x => x.id === 'board:' + l.boardId))) continue;
+            const text = await planLessonContextSH(p, l);
+            if(text.length < 150) continue;
+            out.push({ id:id, title:'Lesson ' + l.n + ': ' + (l.title || ''), text:text.replace(/^Lesson [^\n]*\n/, '').slice(0, 7000) });
+          }
+        }catch(e){}
+      }
     }catch(e){}
     for(const kind of ['summary','session']){
       let lr; try{ lr = await window.storage.list(kind + ':' + sub + ':', false); }catch(e){ continue; }
@@ -11264,11 +11323,13 @@ function saveLessonState(u){
 }
 async function lessonCtx(){
   if(!lessonLink)return null;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return null;
-  const p=o.plan,l=o.lesson,s=l.sources&&l.sources[0];let src="",mt="";
-  if(s){const ck=s.materialId+":"+s.from+":"+s.to;
+  const p=o.plan,l=o.lesson,ss=(l.sources||[]).filter(x=>x&&x.materialId);let src="",mt="";
+  if(ss.length){const ck=ss.map(s=>s.materialId+":"+s.from+":"+s.to).join("|");
     if(lessonSrc&&lessonSrc.k===ck){src=lessonSrc.t;mt=lessonSrc.m;}
-    else{try{const raw=await rdKey(PK("material",s.materialId)),m=raw?JSON.parse(raw):null;
-      if(m&&m.chunks){mt=m.title||"";src=m.chunks.filter(c=>c.n>=s.from&&c.n<=s.to).map(c=>"["+c.label+"]\n"+c.text).join("\n\n").slice(0,15000);}}catch(e){}
+    else{const pieces=[],titles=[];
+      for(const s of ss){try{const raw=await rdKey(PK("material",s.materialId)),m=raw?JSON.parse(raw):null;
+        if(m&&m.chunks){if(m.title&&titles.indexOf(m.title)<0)titles.push(m.title);pieces.push(m.chunks.filter(c=>c.n>=s.from&&c.n<=s.to).map(c=>"["+c.label+"]\n"+c.text).join("\n\n"));}}catch(e){}}
+      src=pieces.join("\n\n").slice(0,15000);mt=titles.join(" + ");
       lessonSrc={k:ck,t:src,m:mt};}}
   if(l.srcText){src=String(l.srcText).slice(0,15000);mt=l.srcTitle||"";}
   const done=new Set(l.covered||[]),objs=(l.objectives||[]).map(x=>"- "+x.id+(done.has(x.id)?" [already covered]":"")+": "+x.text).join("\n");
@@ -32588,6 +32649,46 @@ function boardLessonTextQZ(raw){
   return { title:head ? head.t : '', text:text.slice(0, 14000), course:r.course || '', link:r.lesson || null };
 }
 
+
+// Everything a planned lesson knows: summary, objectives with their subtopics and teaching notes, key terms, syllabus scope and ALL linked source material.
+async function planLessonContextQZ(p, l){
+  const parts = [];
+  const objs = (l.objectives || []).map(o => typeof o === 'string' ? { id:o, text:o } : o).filter(o => o && o.text);
+  const subs = l.subtopics || {}, bp = l.blueprint || {}, nt = bp.notes || {};
+  if(l.summary) parts.push(String(l.summary));
+  if(objs.length) parts.push('Objectives:\n' + objs.map(o => {
+    const st = (subs[o.id] || []).filter(Boolean), nn = (nt[o.id] || []).filter(Boolean);
+    return '- ' + o.text + (st.length ? ' (parts: ' + st.join('; ') + ')' : '') + (nn.length ? ' - ' + nn.join(' ') : '');
+  }).join('\n'));
+  if(bp.terms && bp.terms.length) parts.push('Key terms: ' + bp.terms.join(', '));
+  if(bp.pitfalls && bp.pitfalls.length) parts.push('Common mistakes: ' + bp.pitfalls.join('; '));
+  const sc = l.scope;
+  if(sc){
+    if(sc.revision) parts.push('Chapters revised:\n' + (sc.chapters || []).map(c => '- ' + c.title + ': ' + (c.subs || []).join('; ')).join('\n'));
+    else{
+      if(sc.chapterTitle) parts.push('Chapter: ' + sc.chapterTitle + (sc.subject ? ' (' + sc.subject + ')' : ''));
+      if((sc.subs || []).length) parts.push('Subtopics in this lesson: ' + sc.subs.join('; '));
+    }
+  }
+  let src = '';
+  if(l.srcText) src = String(l.srcText);
+  else{
+    const pieces = [];
+    for(const x of (l.sources || [])){
+      if(!x || !x.materialId) continue;
+      try{
+        const rec = await window.storage.get('material:' + quizUser.sub + ':' + x.materialId, false);
+        const m = rec && JSON.parse(rec.value);
+        if(m && m.chunks) pieces.push(m.chunks.filter(c => c.n >= x.from && c.n <= x.to).map(c => '[' + c.label + '] ' + c.text).join('\n'));
+      }catch(e){}
+    }
+    src = pieces.join('\n\n');
+  }
+  if(src.trim()) parts.push('Source material:\n' + src.replace(/[ \t]+/g, ' ').trim().slice(0, 9000));
+  if(!parts.length && p.brief) parts.push(String(p.brief));
+  return ('Lesson ' + l.n + ': ' + (l.title || '') + '\n' + parts.join('\n\n')).trim();
+}
+
 // Reads everything saved for one course and turns it into small, selectable pieces ("leaves").
 async function loadCourseLeavesQZ(subject){
   const out = [];
@@ -32633,14 +32734,23 @@ async function loadCourseLeavesQZ(subject){
       }catch(e){}
     }
   }catch(e){}
-  await each('plan:' + sub + ':', (p, key)=>{
-    if((p.subject || 'Unsorted') !== subject) return;
-    (p.lessons || []).forEach(l=>{
-      const done = l.status === 'done';
-      out.push({ id:key + ':' + (l.id || l.n), group:'plan', title:'Lesson ' + l.n + ': ' + (l.title || ''),
-        text:(l.summary ? l.summary + '. ' : '') + (l.objectives || []).map(o => o.text).join('; '), covered:done, badge: done ? 'done' : 'upcoming' });
-    });
-  });
+  // Planned lessons (taught or not yet): each one carries its full context so it can be quizzed on its own.
+  try{
+    const pl = await window.storage.list('plan:' + sub + ':', false);
+    for(const key of ((pl && pl.keys) || [])){
+      try{
+        const rec = await window.storage.get(key, false); if(!rec) continue;
+        const p = JSON.parse(rec.value);
+        if(!p || (p.subject || 'Unsorted') !== subject) continue;
+        for(const l of (p.lessons || [])){
+          const done = l.status === 'done', started = done || l.status === 'doing' || (l.covered || []).length > 0;
+          const text = await planLessonContextQZ(p, l);
+          out.push({ id:key + ':' + (l.id || l.n), group:'plan', title:'Lesson ' + l.n + ': ' + (l.title || ''),
+            text:text.replace(/^Lesson [^\n]*\n/, ''), covered:started, badge: done ? 'done' : started ? 'in progress' : 'upcoming' });
+        }
+      }catch(e){}
+    }
+  }catch(e){}
   await each('summary:' + sub + ':', (item, key)=>{
     if((item.subject || 'Unsorted') !== subject) return;
     const text = textFromHtmlQZ(item.html);
@@ -34718,7 +34828,12 @@ window.addEventListener('popstate', (e)=>{
   navDirHint = null;
 });
 
-const initial = location.hash ? location.hash.slice(1) : 'home';
+// A refresh of the open tab resumes where you were (the hash survives), but a brand-new launch of the app
+// (closed and removed from recents, or a fresh tab) always starts on the Dashboard, never inside a lesson.
+// sessionStorage lives exactly as long as the app/tab session, so a missing flag means this is a new launch.
+let freshLaunch = true;
+try{ freshLaunch = sessionStorage.getItem('chalkline_launched') !== '1'; sessionStorage.setItem('chalkline_launched', '1'); }catch(e){}
+const initial = (!freshLaunch && location.hash) ? location.hash.slice(1) : 'home';
 history.replaceState({page: initial, i:0}, '', '#' + initial);
 // On a real page refresh landing directly on tutor/summary (URL hash
 // already says so), try to resume whatever session was open before the
