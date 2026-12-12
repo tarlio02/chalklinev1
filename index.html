@@ -25,6 +25,9 @@
     }catch(e){}
   }
   window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); window.clInstallEvent=e; });
+  if(link && /^https?:$/.test(location.protocol)){
+    try{ fetch('manifest.webmanifest',{method:'HEAD',cache:'no-cache'}).then(function(r){ if(r.ok) link.href=new URL('manifest.webmanifest',location.href).href; }).catch(function(){}); }catch(e){}
+  }
 })();
 </script>
 <meta name="mobile-web-app-capable" content="yes">
@@ -33949,8 +33952,10 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
 
   function armRelock(){
     if(relockPending) return;
+    if(!/Android/i.test(navigator.userAgent)) return;   // only Android drops fullscreen by itself; elsewhere leaving it was the person's choice
     relockPending = true;
-    const tryRelock = ()=>{
+    const tryRelock = (ev)=>{
+      try{ if(ev && ev.target && ev.target.closest && ev.target.closest('#shell-install, #shell-install-help')) return; }catch(e){}
       relockPending = false;
       document.removeEventListener('touchend', tryRelock, true);
       document.removeEventListener('pointerup', tryRelock, true);
@@ -34217,8 +34222,14 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
   }
   btn.addEventListener('click',function(e){
     e.stopPropagation();
-    var ev=window.clInstallEvent;
-    if(ev){ window.clInstallEvent=null; ev.prompt(); return; }
+    var go=function(ev){ window.clInstallEvent=null; try{ ev.prompt(); if(ev.userChoice) ev.userChoice.then(function(c){ if(c && c.outcome==='accepted'){ done=true; window.clUpdateInstall(); } }).catch(function(){}); }catch(err){ help.innerHTML=steps(); help.hidden=false; } };
+    if(window.clInstallEvent){ go(window.clInstallEvent); return; }
+    // Chrome / Edge on Windows, Mac, ChromeOS and Android offer the one-tap install a moment after the page loads: wait for it briefly
+    if(!ios && /(Chrome|Edg)\//.test(ua)){
+      var t0=Date.now();help.innerHTML='Preparing the install…';help.hidden=false;
+      (function wait(){ if(window.clInstallEvent){ help.hidden=true; go(window.clInstallEvent); return; } if(Date.now()-t0<2500){ setTimeout(wait,150); return; } help.innerHTML=steps(); })();
+      return;
+    }
     help.innerHTML=steps(); help.hidden=!help.hidden;
   });
   document.addEventListener('click',function(e){ if(!help.contains(e.target)) help.hidden=true; });
