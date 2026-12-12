@@ -20220,8 +20220,20 @@ async function hydrateScenes(){const d=await ovOpen();if(!d)return;const pre="ch
 function ovPut(k,v){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readwrite").objectStore("kv").put(v,k);}catch(e){}});}
 const FRESH=new Set();   // keys that did not fit in localStorage during this visit
 const stamp=v=>{try{const o=JSON.parse(v);return(o&&o.opened)||0;}catch(e){return 0;}};
-function lget(k){const v=localStorage.getItem(k),o=OVC[k];if(o===undefined)return v;return v===null||FRESH.has(k)||stamp(o)>stamp(v)?o:v;}
-function lset(k,v){try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];}FRESH.delete(k);}catch(e){OVC[k]=v;FRESH.add(k);ovPut(k,v);}}
+function lget(k){const v=localStorage.getItem(k),o=OVC[k];if(o===undefined)return v;
+  // the list of lessons may have been saved in either store: keep every lesson in either list (newest name wins)
+  if(/:index$/.test(k)&&v!==null){try{const a=JSON.parse(v)||[],b=JSON.parse(o)||[],m=new Map();a.concat(b).forEach(x=>{if(x&&x.id)m.set(x.id,Object.assign({},m.get(x.id)||{},x));});return JSON.stringify([...m.values()]);}catch(e){}}
+  return v===null||FRESH.has(k)||stamp(o)>stamp(v)?o:v;}
+// PICTURES never go into localStorage (only ~5 MB, and full pictures quickly filled it, which pushed whole lessons out of it): they live in IndexedDB
+function lset(k,v){if(/:img:/.test(k)){OVC[k]=v;FRESH.add(k);ovPut(k,v);try{localStorage.removeItem(k);}catch(e){}return;}
+  try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];ovDel(k);}FRESH.delete(k);}catch(e){OVC[k]=v;FRESH.add(k);ovPut(k,v);}}
+function ovDel(k){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readwrite").objectStore("kv").delete(k);}catch(e){}});}
+// once: pictures saved in localStorage by older versions move to IndexedDB, freeing the room lessons need
+function ovPutP(k,v){return ovOpen().then(d=>new Promise(res=>{if(!d)return res(false);try{const t=d.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=()=>res(true);t.onerror=t.onabort=()=>res(false);}catch(e){res(false);}}));}
+async function moveImgsOut(){try{const ks=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf("chalkline:scene:")===0&&k.indexOf(":img:")>0)ks.push(k);}
+  for(const k of ks){const v=localStorage.getItem(k);if(v==null)continue;if(await ovPutP(k,v)){OVC[k]=v;try{localStorage.removeItem(k);}catch(e){}}}
+  if(ks.length)console.info("moved "+ks.length+" saved pictures out of localStorage");}catch(e){console.warn("moving pictures",e);}}
+setTimeout(moveImgsOut,2500);
 /* ============ 6. SCENES: key chalkline:scene:<sub>:<id>, images and versions under their own keys ============ */
 let sub="anon",turns=[],down=false,dirty=false,savedImgs=new Set(),lastSaved=0,mounted=false,lastNavReq=null;
 /* ===== LESSON MEMORY: what was taught, where we stopped and what the student finds hard. Saved with the board (and synced to the account), so the tutor can pick the lesson up again even a year later. ===== */
@@ -20344,7 +20356,10 @@ function schedule(){clearTimeout(saveT);dirty=true;saveT=setTimeout(()=>{if(down
 document.addEventListener("pointerdown",()=>{down=true;},true);
 document.addEventListener("pointerup",()=>{down=false;},true);
 function snapVersion(){try{const k=K(boardId,"v"),v=JSON.parse(localStorage.getItem(k)||"[]");v.push({at:Date.now(),elements:packEls(live().filter(e=>!e.isDeleted))});localStorage.setItem(k,JSON.stringify(v.slice(-3)));}catch(e){}}
-function loadFiles(r){const fs=[];(r.fileIds||[]).forEach(f=>{try{const d=JSON.parse(lget(K(boardId,"img",f)));if(d){fs.push(d);savedImgs.add(f);}}catch(e){}});if(fs.length)api.addFiles(fs);}
+function loadFiles(r){const fs=[],bid=boardId;(r.fileIds||[]).forEach(f=>{const k=K(bid,"img",f);let d=null;try{d=JSON.parse(lget(k));}catch(e){}
+    if(d){fs.push(d);savedImgs.add(f);}
+    else ovGet(k).then(v=>{if(!v||boardId!==bid||!api)return;try{OVC[k]=v;api.addFiles([JSON.parse(v)]);savedImgs.add(f);}catch(e){}});});   // a picture still on its way from IndexedDB
+  if(fs.length)api.addFiles(fs);}
 function applyNav(initial){
   const n=pendingNav;if(!n||!api||!boardId||!sceneReady)return false;pendingNav=null;
   if(n.orNew&&n.openBoard&&!n.newLesson&&!idx().some(x=>x.id===n.openBoard)){n.newLesson=true;n.openBoard=null;}   // saved board really is gone: start a fresh one
@@ -21421,9 +21436,18 @@ const esc = (str) => { const d = document.createElement('div'); d.textContent = 
 const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const jget = (k) => { try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } };
 
-function loadLessons(){
-  return (jget(K('index')) || []).map(b => {
-    const r = jget(K(b.id)) || {}, seen = new Set(), sp = [];
+// Lessons that did not fit in localStorage are saved in IndexedDB ("chalkline_overflow"): read both, newest copy wins.
+async function ovScenes(){const db=await ovOpen();if(!db)return{};const out={},pre=K('');
+  await new Promise(res=>{try{const q=db.transaction('kv','readonly').objectStore('kv').openCursor();q.onsuccess=()=>{const c=q.result;if(!c){res();return;}
+    if(typeof c.key==='string'&&c.key.indexOf(pre)===0&&c.key.indexOf(':img:')<0)out[c.key]=c.value;c.continue();};q.onerror=()=>res();}catch(e){res();}});return out;}
+async function loadLessons(){
+  let ov={};try{ov=await ovScenes();}catch(e){}
+  const stampOf=v=>{try{const o=JSON.parse(v);return(o&&o.opened)||0;}catch(e){return 0;}};
+  const pick=k=>{const v=localStorage.getItem(k),o=ov[k];if(o===undefined)return v;return v===null||stampOf(o)>stampOf(v)?o:v;};
+  const jg=k=>{try{return JSON.parse(pick(k));}catch(e){return null;}};
+  const idxAll=(()=>{const m=new Map();[jget(K('index')),(()=>{try{return JSON.parse(ov[K('index')]);}catch(e){return null;}})()].forEach(a=>(Array.isArray(a)?a:[]).forEach(x=>{if(x&&x.id)m.set(x.id,Object.assign({},m.get(x.id)||{},x));}));return[...m.values()];})();
+  return idxAll.map(b => {
+    const r = jg(K(b.id)) || {}, seen = new Set(), sp = [];
     (r.elements || []).forEach(e => {
       const c = !e.isDeleted && e.customData && e.customData.chalk;
       if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); sp.push(c); }
@@ -21546,7 +21570,7 @@ const clCountBy=(items,f)=>{const c={};items.forEach(i=>{const n=f(i)||'Unsorted
 async function refreshLessons(){
   const seq = ++refreshSeq;
   const content = document.getElementById('cl-content');
-  const all = loadLessons();
+  const all = await loadLessons();if(seq !== refreshSeq) return;
   if(!subject){
     let pl = []; try{ pl = await loadPlans(); }catch(e){}
     if(seq !== refreshSeq) return;
@@ -21704,6 +21728,10 @@ async function refreshLessons(){
           localStorage.setItem(K('index'), JSON.stringify((jget(K('index')) || []).filter(x => x.id !== l.id)));
           localStorage.removeItem(K(l.id)); localStorage.removeItem(K(l.id, 'v'));
           l.fileIds.forEach(f => localStorage.removeItem(K(l.id, 'img', f)));
+          ovOpen().then(db => { if(!db) return; try{ const st = db.transaction('kv','readwrite').objectStore('kv');
+            [K(l.id), K(l.id, 'v')].concat(l.fileIds.map(f => K(l.id, 'img', f))).forEach(k => st.delete(k));
+            const g = st.get(K('index')); g.onsuccess = () => { try{ const a = JSON.parse(g.result || 'null'); if(Array.isArray(a)) st.put(JSON.stringify(a.filter(x => x && x.id !== l.id)), K('index')); }catch(e){} };
+          }catch(e){} });
         }catch(err){ console.error('Delete lesson failed:', err); }
         refreshLessons();
       });
