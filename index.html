@@ -12296,13 +12296,14 @@ const SW=1600,HS=1.5,TW=756,M=64,GX=40,GY=16,BG=48,CW=SW-2*M,MAXZ=3,SHEET_H=1000
 const BOARD_SCALE=()=>(innerHeight>innerWidth?.828*1.05:.828*.85);   // board size: 5% bigger than before held upright, 15% smaller held sideways (base .828 = 0.9 then 8% smaller)
 const minZoom=vw=>BOARD_SCALE()*vw/SW;
 // The one clamp every camera move goes through. bot = bottom of the written area.
+const QR=Math.round(SW/.7);   // furthest right a centred quiz card can reach
 function zClamp(vw,z){const mz=minZoom(vw);return Math.min(Math.max(MAXZ,mz),Math.max(mz,z));}
 function clampCam(c,vw,vh,bot,rgt){
   if(!(vw>0))return{z:c.z,x:c.x,y:c.y};
   // The view always stays on the sheet. At the default zoom the whole writing column fits, so the board only scrolls up and down;
   // sideways movement only exists once you zoom in (or if something was written to the right of the column).
-  const mz=minZoom(vw),z=zClamp(vw,c.z),w=vw/z,h=vh/z,SH=Math.min(SHEET_H,Math.max((bot||0)+EXTRA,vh/mz)),R=Math.min(SW,Math.max(TW+2*M,M+Math.round(TW*HS)+10,(rgt||0)+M));
-  return{z,x:w>=SW?(w-SW)/2:Math.min(0,Math.max(w-R,c.x)),y:h>=SH?(h-SH)/2:Math.min(0,Math.max(h-SH,c.y))};
+  const mz=minZoom(vw),z=zClamp(vw,c.z),w=vw/z,h=vh/z,SH=Math.min(SHEET_H,Math.max((bot||0)+EXTRA,vh/mz)),R=Math.min(QR,Math.max(TW+2*M,M+Math.round(TW*HS)+10,(rgt||0)+M));
+  return{z,x:Math.min(0,Math.max(w-R,c.x)),y:h>=SH?(h-SH)/2:Math.min(0,Math.max(h-SH,c.y))};
 }
 // Word-wrap writing to a readable column so a line never runs off the sheet.
 function wrapText(t,fs){
@@ -12319,9 +12320,9 @@ function wrapText(t,fs){
 }
 const overlap=(obs,id,x,y,w,h)=>obs.find(o=>o.id!==id&&x<o.x+o.w+GX&&o.x<x+w+GX&&y<o.y+o.h+GY&&o.y<y+h+GY);
 // First free spot for a w x h box, starting from the preferred x,y. wrap: if it does not fit to the right, start a new row at the left margin.
-function findSlot(obs,id,w,h,x,y,wrap){
+function findSlot(obs,id,w,h,x,y,wrap,right){
   if(w>CW)return null;
-  const L0=M,R0=SW-M;
+  const L0=M,R0=Math.max(SW-M,right||0);
   const cx=(wrap&&x+w>R0)?L0:Math.min(Math.max(x,L0),R0-w);let cy=Math.max(y,M);
   for(let n=0;n<400&&cy+h<=SHEET_H-M;n++){
     const hit=overlap(obs,id,cx,cy,w,h);
@@ -12378,7 +12379,8 @@ function unpackEls(els){const full=new Map();(els||[]).forEach(e=>{const c=e&&e.
 function normalizeBoard(els){
   els=unpackEls(els||[]).filter(e=>e&&!isPage(e));
   const alive=els.filter(e=>!e.isDeleted);
-  if(alive.length){const b=boardBox(alive);if(b[0]<0||b[1]<0||b[2]>SW||b[3]>SHEET_H)els=reflow(els);}
+  if(alive.length){const b=boardBox(alive);const wideQuiz=alive.some(e=>{const c=chalk(e);return c&&c.kind==="quiz"&&e.x+(e.width||0)>SW;});
+    if(b[0]<0||b[1]<0||b[2]>(wideQuiz?QR:SW)||b[3]>SHEET_H)els=reflow(els);}
   return withPages(els);
 }
 
@@ -12473,7 +12475,7 @@ function enforce(st){
   if((Math.abs(k.x-st.scrollX)>.01||Math.abs(k.y-st.scrollY)>.01||Math.abs(k.z-st.zoom.value)>1e-4)&&!fixRaf)
     fixRaf=requestAnimationFrame(()=>{fixRaf=0;if(api)setCam(camOf(api.getAppState()));});
 }
-function onPages(e){const a=api.getAppState(),r=$("surface").getBoundingClientRect(),x=(e.clientX-r.left)/a.zoom.value-a.scrollX,y=(e.clientY-r.top)/a.zoom.value-a.scrollY;return x>=0&&y>=0&&x<=SW&&y<=SHEET_H;}
+function onPages(e){const a=api.getAppState(),r=$("surface").getBoundingClientRect(),x=(e.clientX-r.left)/a.zoom.value-a.scrollX,y=(e.clientY-r.top)/a.zoom.value-a.scrollY;return x>=0&&y>=0&&x<=Math.max(SW,rgtC())&&y<=SHEET_H;}
 function specs(){const m=new Map();live().forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;}
 const HL="#dc2626";
 const tsz=s=>{const ls=(s.text||"").split("\n"),fs=s.size||24;return[Math.max(40,Math.max(...ls.map(l=>l.length))*fs*.55+10),ls.length*fs*1.3+6];};
@@ -18029,9 +18031,9 @@ function flowSlot(obs,sp){
   }
   if(["rich","callout","equation","text"].includes(sp.kind)){
     const y=below(o.filter(q=>!isFloat(q)));
-    const f=o.filter(q=>isFloat(q)&&q.y+q.h>y+10).sort((m,n)=>n.y+n.h-m.y-m.h)[0];
+    const f=o.filter(q=>isFloat(q)&&q.at==="right"&&q.y+q.h>y+10).sort((m,n)=>n.y+n.h-m.y-m.h)[0];
     if(!f)return{x:M,y:below(o)};
-    const x=f.at==="left"?f.x+f.w+gap:M,room=f.at==="left"?M+col-x:f.x-gap-M;
+    const x=M,room=f.x-gap-M;
     if(room>=320){
       if(sp.w>room&&(sp.kind==="rich"||sp.kind==="callout")){sp.mw=Math.floor(room/1.18);const d=sz(sp);sp.w=d[0];sp.h=d[1];}
       if(sp.w<=room+2)return{x,y:Math.max(y,f.y)};
@@ -18042,6 +18044,8 @@ function flowSlot(obs,sp){
   const centred=["image","drawing","plot","graph","flow","numline"].includes(sp.kind);
   return{x:centred&&sp.w<col?M+Math.round((col-sp.w)/2):M,y:below(o)};
 }
+// Writing starts at the left margin, like a notebook, whatever position was asked for.
+const WRITING=new Set(["rich","text","equation","heading","callout","rule"]);
 // Relationships, not coordinates: right_of / below, then push clear of anything it overlaps.
 function place(S,sp,c,mv){
   const ref=S.get(c.right_of||c.below),obs=[...S.values()].filter(o=>o.kind!=="edge");
@@ -18051,7 +18055,9 @@ function place(S,sp,c,mv){
   else if(c.x!=null&&c.y!=null){x=+c.x;y=+c.y;}
   else if(mv)return;
   else{const t=flowSlot(obs,sp);x=t.x;y=t.y;}
-  const sl=findSlot(obs,sp.id,sp.w,sp.h,x,y,wrap);
+  if(WRITING.has(sp.kind)){x=M;wrap=false;}
+  else if(sp.kind==="quiz"){x=Math.max(M,Math.round(SW/(2*BOARD_SCALE())-sp.w/2));wrap=false;}   // middle of the screen
+  const sl=findSlot(obs,sp.id,sp.w,sp.h,x,y,wrap,sp.kind==="quiz"?x+sp.w:0);
   if(!sl)throw new Error(sp.w>CW?"too wide for the board: shorten it or split it":"the board is full: delete something first");
   sp.x=sl.x;sp.y=sl.y;
 }
@@ -18120,7 +18126,7 @@ function op(c,S,ch,del,tc){
       if(!c.fileId)c.fileId="gen"+uid()+uid();
       const n=[...S.values()].filter(v=>v.kind==="image"&&v.at).length;
       const size=IMG_SIZES[c.size]?c.size:["medium","small","medium","large"][n%4];
-      const at=["left","right","center","row"].includes(c.at)?c.at:size==="large"?"center":n%2?"left":"right";
+      const at=["center","row"].includes(c.at)?c.at:["left","right"].includes(c.at)||size!=="large"?"right":"center";
       c.px=size==="small"?420:size==="large"?800:560;
       let lab=deTeX(String(c.label||c.caption||"").replace(/[\r\n]+/g," ")).replace(/[*_$]/g,"").trim().slice(0,48);
       if(!lab){lab=pr.split(/,|;|\.| with | showing | seen | in the style| that | which /i)[0].replace(/^(a|an|the)\s+/i,"").trim().slice(0,40);lab=lab.charAt(0).toUpperCase()+lab.slice(1);}
@@ -19034,8 +19040,9 @@ async function playTurn0(plan,res){
       leadRes();   // the other pointers may start now, in parallel with the writing
       us({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
-      const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
-      const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.length*60)/Math.max(total,1)));
+      const quizId=e=>{const c=e.customData&&e.customData.chalk;return c&&c.kind==="quiz"?c.id:null;};
+      const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e)&&!quizId(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
+      const T=Math.min(7000,Math.max(1200,(plan.steps[i].say||"").length*60)),cd=Math.max(15,Math.min(70,(T-nw.filter(e=>!quizId(e)).length*60)/Math.max(total,1)));
       const nPop=nw.filter(isPop).length,popMs=nPop?Math.max(35,Math.min(110,2400/nPop)):0;
       let due=startAt>0?W0:TL.aNow();
       const show=k=>{us({elements:keep().concat(prior,nw.slice(0,k)),commitToHistory:false});};
@@ -19043,14 +19050,16 @@ async function playTurn0(plan,res){
       // natural writing time; when the voice would get there first, the pieces before that moment are written faster (or at once when it is past).
       const grpOf=[],baseDur=[];{let k=0;nwG.forEach((g,gi)=>{g.els.forEach(()=>{grpOf[k++]=gi;});});while(k<nw.length)grpOf[k++]=-1;}
       const modeOf=e=>{const ck=e.customData&&e.customData.chalk,kd=ck&&ck.kind;return isRingEl(e)?"ring":String(e.id).indexOf("sk-")===0?"sketch":(kd==="graph"||kd==="node"||kd==="edge")?"slow":"fast";};
-      nw.forEach((e,k)=>{baseDur[k]=(isQuick(e)&&k<nw.length-1)?0:typed(e)?cd*e.text.length:isPop(e)?popMs:(isQuick(e)?0:drawDur(e,modeOf(e)))+(SY.has(e.id)?0:60);});
+      nw.forEach((e,k)=>{baseDur[k]=quizId(e)||(isQuick(e)&&k<nw.length-1)?0:typed(e)?cd*e.text.length:isPop(e)?popMs:(isQuick(e)?0:drawDur(e,modeOf(e)))+(SY.has(e.id)?0:60);});
       const grpDl=gi=>{if(gi<0)return Infinity;const x=nwG[gi].x;let d=Infinity;pts.forEach(o=>{if(o.sp.id===x||(o.sp2&&o.sp2.id===x)){const tw=TL.tAtFrac(o._f!=null?o._f:atOf(o));if(tw>=0)d=Math.min(d,tw-.44*VOICE_SPEED-.15);}});
         if(illum.segs.some(sg=>sg.id===x)){const sg=illum.segs.filter(q=>q.id===x).sort((a,b)=>a.s-b.s)[0];d=Math.min(d,TL.tAtChar(sg.s)-.1);}return d;};
       const hurry=k=>{   // factor (0..1) for piece k's writing time
         if(grpOf[k]<0)return 1;let D=Infinity,gD=-1;for(let g=grpOf[k];g<nwG.length;g++){const d=grpDl(g);if(d<D){D=d;gD=g;}}if(!isFinite(D))return 1;
         let rem=0;for(let q=k;q<nw.length&&grpOf[q]>=0&&grpOf[q]<=gD;q++)rem+=baseDur[q];if(rem<=0)return 1;
         const avail=(D-TL.now())*1000/VOICE_SPEED;if(avail<=40)return 0;return Math.min(1,avail/rem);};
-      for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;if(dead())return;if(isQuick(e)&&k<nw.length-1)continue;
+      for(let k=0;k<nw.length;k++){const e=nw[k];let did=false;if(dead())return;
+        const qz=quizId(e);if(qz){while(k+1<nw.length&&quizId(nw[k+1])===qz)k++;show(k+1);wroteN=k+1;due=TL.aNow();await sleep(0);continue;}   // a quiz card is put up whole, at once
+        if(isQuick(e)&&k<nw.length-1)continue;
         {const tf=SY.get(e.id);if(tf!=null){await waitSpeech(tf);if(dead())return;due=Math.max(due,TL.aNow());}}
         {const tf=SY.get(e.id),te=SY.ends&&SY.ends.get(e.id),full=String(e.text||"");
           if(tf!=null&&te!=null&&te>tf&&e.type==="text"&&/^[\d.,]{2,}$/.test(full)){   // a number: each digit appears as its part of the number is spoken
