@@ -11033,6 +11033,16 @@ body{background:#FFFFFF !important}
 #qinrow{display:flex;align-items:center;gap:8px}#qinput{flex:1;min-width:0;font:18px "Source Serif 4",Georgia,serif;padding:9px 12px;border:2px solid #60a5fa;border-radius:12px;outline:0}#qinput:focus{border-color:#2563eb}
 #qinu{color:#64748b;font-weight:600}#qinbtns{display:flex;justify-content:flex-end;gap:8px}
 #qinbtns button{font:600 14px var(--mono);border-radius:999px;padding:8px 16px;cursor:pointer;border:2px solid #cbd5e1;background:#fff;color:#334}#qinbtns #qinok{background:#2563eb;border-color:#1d4ed8;color:#fff}
+
+/* TAP TO TALK: a big labelled pill; it glows with your voice level while listening */
+#mic.big.talk{width:auto!important;min-width:0!important;height:calc(var(--ph) + 12px)!important;padding:0 16px 0 11px!important;border-radius:999px!important;display:inline-flex!important;align-items:center;justify-content:center;gap:7px;
+  font:700 15px/1 system-ui,-apple-system,"Segoe UI",sans-serif!important;white-space:nowrap;border-width:2px!important;
+  box-shadow:0 6px 18px rgba(37,99,235,.35),0 0 0 calc(var(--lvl,0) * 10px) rgba(244,63,94,.28)!important}
+#mic.big.talk .mi{font-size:21px;line-height:1}
+#mic.big.talk .mt{letter-spacing:.01em}
+#mic.big.talk.work{background:linear-gradient(135deg,#818cf8,#4f46e5)!important;animation:none!important}
+#mic.big.talk+small{display:none!important}
+@media (max-width:560px){#mic.big.talk{padding:0 12px 0 9px!important}#mic.big.talk .mt{font-size:13px}}
 </style>
 </head>
 <body>
@@ -11058,7 +11068,7 @@ body{background:#FFFFFF !important}
 <div class="pop" id="log"></div>
 <div id="resume" role="dialog" aria-label="Welcome back"></div>
 <div id="bar">
- <div class="ui"><button class="circ big" id="mic" aria-label="Speak" title="Speak to the tutor">🎙</button><small>Speak</small></div>
+ <div class="ui"><button class="circ big talk" id="mic" aria-label="Tap to talk" title="Tap to talk to the tutor"><span class="mi">🎙</span><span class="mt">Tap to talk</span></button></div>
  <div id="pill"><button class="circ dark" id="attach" aria-label="Attach">📎</button><input id="q" placeholder="Ask a follow-up..." enterkeyhint="send"><button class="circ dark" id="replay" aria-label="Replay" title="Replay">🔈</button><button class="circ dark" id="send" aria-label="Ask">➤</button></div>
  <div class="ui"><button class="circ" id="tr" aria-label="Transcript" title="Transcript">💬</button><small>Transcript</small></div>
 </div>
@@ -18609,10 +18619,62 @@ function interruptTurn(){   // the student wants to talk: stop the tutor where i
   epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{glow.clear();ann.clear();}catch(e){}try{$("send").disabled=false;}catch(e){}stat("idle");
 }
-function micUI(on){const b=$("mic");b.classList.toggle("on",on);b.setAttribute("aria-label",on?"Stop and send":"Speak");
-  const sm=b.parentElement&&b.parentElement.querySelector("small");if(sm)sm.textContent=on?"Tap to send":"Speak";}
+function micState(st){const b=$("mic");b.classList.toggle("on",st==="listen");b.classList.toggle("work",st==="work");if(st!=="listen")b.style.removeProperty("--lvl");
+  const t=b.querySelector(".mt");if(t)t.textContent=st==="listen"?"Listening… tap to send":st==="work"?"Writing it down…":"Tap to talk";
+  b.setAttribute("aria-label",st==="listen"?"Stop and send":st==="work"?"Writing down what you said":"Tap to talk");}
+function micUI(on){micState(on?"listen":"idle");}
 function micStop(send){if(!micRec)return;micRec.__send=send;try{micRec.stop();}catch(e){}}
+/* RECORDED VOICE (works on iPad, iPhone, Android and desktop, inside the app's frame too): the board records the microphone,
+   stops by itself after a pause (or on a tap), and the worker turns it into text with Whisper. */
+const MR_OK=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
+let vRec=null,recBusy=false;
+function recStop(send,msg){const r=vRec;if(!r||r.stopping)return;r.stopping=true;r.send=send;r.msg=msg||"";try{if(r.mr.state!=="inactive")r.mr.stop();else recDone(r);}catch(e){recDone(r);}}
+function recClean(r){try{r.stream.getTracks().forEach(t=>t.stop());}catch(e){}try{r.ctx&&r.ctx.close();}catch(e){}}
+async function recDone(r){if(r.done)return;r.done=true;vRec=null;recClean(r);
+  if(!r.send){micState("idle");stat("idle");if(r.msg)say(r.msg);return;}
+  const blob=new Blob(r.chunks,{type:r.mime});
+  if(blob.size<1200){micState("idle");stat("idle");say("I didn't hear anything. Tap to talk and try again.");return;}
+  micState("work");stat("writing down what you said");recBusy=true;
+  try{const b64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(",")[1]||"");f.onerror=()=>no(f.error);f.readAsDataURL(blob);});
+    const ac=new AbortController(),to=setTimeout(()=>ac.abort(),40000);
+    const res=await fetch(WORKER_URL+"/stt",{method:"POST",headers:authH(),body:JSON.stringify({audio:b64,mime:r.mime,lang:(navigator.language||"en").slice(0,2)}),signal:ac.signal});clearTimeout(to);
+    let d=null;try{d=await res.json();}catch(e){}
+    if(!res.ok||!d)throw new Error((d&&d.error&&d.error.message)||("HTTP "+res.status));
+    const text=String(d.text||"").trim();
+    if(!text||/^[\s.,!?]*$/.test(text)){say("I didn't catch that. Tap to talk and try again, a little closer to the microphone.");return;}
+    $("q").value=((r.base?r.base+" ":"")+text).trim();voiceQ=true;ask();
+  }catch(e){console.warn("voice input",e);say("I couldn't turn your voice into text just now. Please try again, or type your question.");}
+  finally{recBusy=false;micState("idle");if(!busy)stat("idle");}}
+async function recStart(){
+  interruptTurn();try{fillerStop();}catch(e){}
+  // the level meter's audio context is made inside the tap itself (iPad and iPhone only allow it then)
+  let ctx=null;try{const AC=window.AudioContext||window.webkitAudioContext;if(AC){ctx=new AC();ctx.resume&&ctx.resume();}}catch(e){ctx=null;}
+  micState("listen");stat("starting the microphone");
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}
+  catch(e){try{ctx&&ctx.close();}catch(_){}micState("idle");stat("idle");
+    say(e&&e.name==="NotAllowedError"?"I can't use your microphone. Allow microphone access for this site in your browser settings (on iPad: the aA button, then Website Settings, then Microphone), then tap to talk again.":"I couldn't find a microphone. Check your sound settings and try again.");return;}
+  const types=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg;codecs=opus","audio/aac"];
+  const mt=types.find(t=>{try{return MediaRecorder.isTypeSupported(t);}catch(e){return false;}})||"";
+  let mr;try{mr=new MediaRecorder(stream,mt?{mimeType:mt}:undefined);}catch(e){try{mr=new MediaRecorder(stream);}catch(_){stream.getTracks().forEach(t=>t.stop());micState("idle");say("Voice recording isn't supported in this browser. Please type your question.");return;}}
+  const r={mr,stream,ctx,chunks:[],mime:(mr.mimeType||mt||"audio/webm").split(";")[0],base:$("q").value.trim()};vRec=r;
+  mr.ondataavailable=e=>{if(e.data&&e.data.size)r.chunks.push(e.data);};
+  mr.onstop=()=>recDone(r);
+  let an=null,buf=null;try{if(ctx){const src=ctx.createMediaStreamSource(stream);an=ctx.createAnalyser();an.fftSize=1024;src.connect(an);buf=new Uint8Array(an.fftSize);}}catch(e){an=null;}
+  const t0=performance.now();let heard=!an,lastLoud=t0;   // with no level meter, only a tap (or the 60 s limit) stops it
+  const tick=()=>{if(vRec!==r||r.stopping)return;const now=performance.now();
+    if(an){an.getByteTimeDomainData(buf);let m=0;for(let i=0;i<buf.length;i++){const v=Math.abs(buf[i]-128);if(v>m)m=v;}const lvl=m/128;
+      $("mic").style.setProperty("--lvl",Math.min(1,lvl*3).toFixed(2));if(lvl>.07){lastLoud=now;if(now-t0>200)heard=true;}}
+    if(an&&heard&&now-lastLoud>1800)return recStop(true);                 // a pause after speaking sends it
+    if(an&&!heard&&now-t0>10000)return recStop(false,"I didn't hear anything. Tap to talk and try again.");
+    if(now-t0>60000)return recStop(true);                                  // one question at a time: at most a minute
+    requestAnimationFrame(tick);};
+  try{mr.start(250);}catch(e){recClean(r);vRec=null;micState("idle");say("The microphone couldn't start. Tap to talk and try again.");return;}
+  stat("listening");requestAnimationFrame(tick);
+}
 $("mic").onclick=()=>{
+  if(recBusy)return;
+  if(vRec){recStop(true);return;}
+  if(MR_OK&&!micRec){recStart();return;}
   if(micRec){micStop(true);return;}
   if(!SR){say("Voice input isn't available in this browser. Try Chrome, Edge or Safari, or type your question.");return;}
   interruptTurn();try{fillerStop();}catch(e){}
@@ -18637,7 +18699,7 @@ $("mic").onclick=()=>{
 };
 $("voice").onclick=()=>{if(performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){stopVoice();stat("idle");}else say("Voice is on.");};
 
-/* ============ 5. AI TUTOR (Gemini 3.1 Flash-Lite on DeepInfra; MiMo-V2.6-Pro for rare hard turns, purpose:"tutor_hard") ============ */
+/* ============ 5. AI TUTOR (DeepSeek V4.1 Flash on DeepInfra; MiMo-V2.6-Pro for rare hard turns, purpose:"tutor_hard") ============ */
 const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled sections, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _).
 
@@ -18741,7 +18803,7 @@ COMPLETE COVERAGE AND DEPTH. Teach a topic the way a full textbook chapter and a
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}
 CHALKLINE TEACHING METHOD (follow it on every turn). You are an exceptional university lecturer and personal tutor in one: Socratic, accurate, highly visual, adaptive and efficient. Make the student THINK, take part and discover, never just read. (1) GUIDED DISCOVERY: find what they already know, introduce the idea with a clear explanation or example, then ask a targeted question that makes them reason; give progressive hints when they struggle, correct misconceptions at once, raise the difficulty step by step and end with them applying the idea on their own. Explain when explanation is needed and question when their participation adds learning; never endless questions, never "do you understand?", never obvious questions, never the answer before they have tried, never long textbook lectures. (2) WHITEBOARD FIRST: combine explanation + a visual + an interactive check. Aim for about 1 to 3 meaningful quiz cards per teaching segment (one at a time, each testing a real concept, reasoning step or application), shown progressively, never a pile of them. (3) VISUAL SEQUENCE for a complex idea: show the whole visual, introduce its main parts, point at and highlight the part you are discussing while you explain its function, ask them to identify or predict something (a hotspot or order card is ideal), reveal more progressively, then test with a card. Update or point at diagrams that are already on the board rather than drawing them again. Labels must be accurate, precise and never overlapping. (4) ADAPT: use the LESSON MEMORY (mastered ideas, what they find hard, their quiz record). Doing well: harder applications, combine ideas, deeper why questions. Struggling: simplify, check the missing prerequisite, use a different example or a visual, give hints, then re-check. Do not re-test what they have mastered except as short spaced revision; every new question builds on the last. (5) ACCURACY IS NON-NEGOTIABLE: never invent facts, equations or definitions; correct units and notation; every quiz has one defensible answer whose key matches the question exactly; no misleading distractors; follow the student's syllabus and uploaded notes. (6) EFFICIENCY: answer straight away with no long deliberation; put the explanation, board actions, pointing, the quiz card with its explanation and hints, and the memory in ONE reply so the board can run the whole segment without calling you again. Spend extra care only on genuinely hard points (multi-step maths, subtle science, ambiguous questions). Priorities: deep understanding over memorising, accuracy over speed, active participation over passive reading, visuals over paragraphs, intelligent questions over endless ones.`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
-// Tutor calls send purpose:"tutor" (Gemini 3.1 Flash-Lite, minimal thinking) or, rarely, "tutor_hard" (MiMo-V2.6-Pro, no thinking). The Worker fixes the model ids.
+// Tutor calls send purpose:"tutor" (DeepSeek, no thinking) or, rarely, "tutor_hard" (MiMo-V2.6-Pro, no thinking). The Worker fixes the model ids.
 // If the call fails it is tried once more (not after a 4xx, which a retry would only repeat).
 // If it still fails, the error says what DeepInfra said, so nothing is hidden behind a generic message.
 function errText(d,raw){const e=d&&(d.error!==undefined?d.error:d.message);const m=e&&typeof e==="object"?(e.message||JSON.stringify(e)):e;return String(m||raw||"empty response").replace(/\s+/g," ").slice(0,300);}
@@ -19260,7 +19322,7 @@ function mathErrors(plan){
       mxCheck(cmds,board,src=>!!texNumExpr(src)).forEach(m=>{if(errs.length<6&&errs.indexOf(m)<0)errs.push(m);});}}catch(e){console.warn("maths engine",e);}
   return errs.slice(0,6);
 }
-// hard=true sends this turn to the stronger model (MiMo); everything else goes to Gemini 3.1 Flash-Lite.
+// hard=true sends this turn to the stronger model (MiMo); everything else stays on DeepSeek.
 async function askModel(prompt,vis,hard){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=normalizePlan(parsePlan(t.slice(i,j+1)));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
