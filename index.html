@@ -12334,6 +12334,28 @@ function findSlot(obs,id,w,h,x,y,wrap,right){
 // Where the next unrelated item goes: left margin, just below everything written so far.
 function tailOf(obs,id,gb){const o=obs.filter(s=>s.id!==id);if(!o.length)return{x:M,y:M};let last=o[0];o.forEach(s=>{if(s.y+s.h>=last.y+last.h)last=s;});return{x:M,y:last.y+last.h+Math.max(gapOf(last)[1],gb==null?BG:gb)};}
 /*==PAGES-END==*/
+/*==QUIZ-CENTRE-START==*/
+// Quiz cards sit in the middle of the screen. Upright and sideways screens show different widths of board, so the cards
+// (and anything the student wrote on them) move across whenever the screen turns or a board saved the other way is opened.
+const isQuizEl=e=>{const c=e&&e.customData&&e.customData.chalk;return !!c&&c.kind==="quiz";};
+const quizX=w=>Math.max(M,Math.round(SW/(2*BOARD_SCALE())-w/2));
+function centred(els){
+  const cards=new Map();   // card id -> its outer box (the widest rectangle of the card, not counting a red ring round it)
+  els.forEach(e=>{if(e.isDeleted||e.type!=="rectangle"||!isQuizEl(e)||String(e.id).indexOf("ring-")===0)return;const id=e.customData.chalk.id,b=cards.get(id);if(!b||e.width>b.width)cards.set(id,e);});
+  const moves=[];
+  cards.forEach((b,id)=>{const x=quizX(b.width),dx=x-b.x;if(Math.abs(dx)<=1)return;moves.push({id,dx,x,b});const f=SPECR.get(id);if(f)f.x=x;});
+  if(!moves.length)return els;
+  const mid=(e,k,size,i)=>e.points&&e.points.length?e[k]+(e.points.reduce((m,p)=>Math.min(m,p[i]),0)+e.points.reduce((m,p)=>Math.max(m,p[i]),0))/2:e[k]+(e[size]||0)/2;
+  return els.map(e=>{const c=e.customData&&e.customData.chalk;
+    const m=c?moves.find(m=>m.id===c.id):moves.find(m=>{const x=mid(e,"x","width",0),y=mid(e,"y","height",1);return x>=m.b.x&&x<=m.b.x+m.b.width&&y>=m.b.y&&y<=m.b.y+m.b.height;});
+    if(!m)return e;
+    const o=Object.assign({},e,{x:e.x+m.dx,version:(e.version||1)+1,versionNonce:Math.floor(Math.random()*2**31)});
+    if(c&&!c.ref&&c.x!=null)o.customData=Object.assign({},e.customData,{chalk:Object.assign({},c,{x:m.x})});
+    return o;});
+}
+let cqRaf=0;
+function centreQuizzes(){try{if(!api)return;const els=live(),out=centred(els);if(out!==els)api.updateScene({elements:out,commitToHistory:false});}catch(e){console.warn("centre quiz",e);}}
+/*==QUIZ-CENTRE-END==*/
 const isPage=e=>!!(e&&e.customData&&e.customData.page);
 const rectsOfLive=()=>live().filter(e=>!e.isDeleted&&!isPage(e)&&!(chalk(e)&&chalk(e).kind==="edge")).map(e=>({id:e.id,x:e.x,y:e.y,w:e.width||0,h:e.height||0}));
 let _bc={a:null,t:0,b:0,r:0};
@@ -12429,9 +12451,10 @@ function goHome(ms){
   reach=0;camTo({x:homeX(a.width,z,a.height),y:0,z},ms||0);return true;
 }
 // turning the device over: the view takes the right size for the new shape, keeping the same place on the board
-(function(){let t=0;const re=()=>{clearTimeout(t);t=setTimeout(()=>{try{if(!api)return;const a=api.getAppState();if(!a.width||!a.height)return;
+(function(){let t=0,t2=0;const run=()=>{try{if(!api)return;centreQuizzes();const a=api.getAppState();if(!a.width||!a.height)return;
   const port=isPortrait(a.width,a.height);if(lastPort===null){lastPort=port;return;}if(port===lastPort)return;lastPort=port;
-  const c=camOf(a),z=homeZ(a.width,a.height);camTo({x:homeX(a.width,z,a.height),y:c.y,z},0);}catch(e){}},260);};
+  const c=camOf(a),z=homeZ(a.width,a.height);camTo({x:homeX(a.width,z,a.height),y:c.y,z},0);}catch(e){}};
+  const re=()=>{clearTimeout(t);clearTimeout(t2);t=setTimeout(run,260);t2=setTimeout(run,900);};
   addEventListener("resize",re);addEventListener("orientationchange",re);try{parent.addEventListener("resize",re);}catch(e){}})();
 function homeSoon(){let n=0;const iv=setInterval(()=>{if((api&&goHome(0))||++n>50)clearInterval(iv);},80);}
 // Bring a region into view (zoom out only if it does not fit), through the clamp.
@@ -18559,7 +18582,7 @@ function hushTutor(){
   try{$("send").disabled=false;}catch(e){}try{stat("idle");}catch(e){}try{saveNow();}catch(e){}
 }
 let turnSeq=0,lastTurn=null;
-const sceneSig=()=>{try{return live().filter(e=>!e.isDeleted).map(e=>e.id+":"+Math.round(e.x)+","+Math.round(e.y)).sort().join("|");}catch(e){return"";}};   // what is on the board and where (a student's own ink or a moved piece changes it)
+const sceneSig=()=>{try{return live().filter(e=>!e.isDeleted).map(e=>e.id+":"+(isQuizEl(e)?"q":Math.round(e.x))+","+Math.round(e.y)).sort().join("|");}catch(e){return"";}};   // what is on the board and where (a student's own ink or a moved piece changes it)
 async function playTurn(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
   catch(e){console.error("a step of this turn failed while playing: the rest is written out at once",e);try{if(curFinish)curFinish();}catch(_){}}finally{LT.sig=sceneSig();pen.hide();const e0=epoch;
   setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
@@ -18916,7 +18939,7 @@ function smartPts(pts0,say,res,vis,isNew){
 }
 
 async function playTurn0(plan,res){
-  const ep=epoch,sleep=asleep,us=o=>{if(ep===epoch)api.updateScene(o);};   // every wait in a turn runs on the animation clock: a pause stops it
+  const ep=epoch,sleep=asleep,us=o=>{if(ep===epoch)api.updateScene(Object.assign({},o,{elements:centred(o.elements)}));};   // every wait in a turn runs on the animation clock: a pause stops it
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
@@ -21272,7 +21295,7 @@ function cloudSoon(now){try{if(now){clearTimeout(syncT);syncT=0;parent.postMessa
 function rememberBoard(){try{localStorage.setItem("chalkline:wb:last:"+sub,boardId);}catch(e){}}
 function boardCourse(id){const x=idx().find(b=>b.id===id)||{};const r=rec(id);return(r.course!=null&&r.course!==""?r.course:x.course)||"";}
 // "edited" moves only when the lesson itself changes (not each time it is just opened)
-const lessonSig=r=>JSON.stringify([(r.elements||[]).filter(e=>!e.isDeleted).map(e=>[e.id,Math.round(e.x),Math.round(e.y),e.text||""]),(r.turns||[]).map(t=>t.t),(r.mem&&r.mem.n)||0,r.course||"",(r.lesson&&r.lesson.lessonId)||""]);
+const lessonSig=r=>JSON.stringify([(r.elements||[]).filter(e=>!e.isDeleted).map(e=>[e.id,isQuizEl(e)?0:Math.round(e.x),Math.round(e.y),e.text||""]),(r.turns||[]).map(t=>t.t),(r.mem&&r.mem.n)||0,r.course||"",(r.lesson&&r.lesson.lessonId)||""]);
 let sceneReady=false,wantCourse="";
 // a lesson from a study plan always belongs to that plan's course; otherwise the board's own saved course
 function fixCourse(fallback){let p="";try{const pl=lessonLink&&!isSolo(lessonLink.planId)&&readPlan(lessonLink.planId);p=(pl&&pl.subject)||"";}catch(e){}
@@ -21286,9 +21309,9 @@ function whenLoaded(r,fn){const want=normalizeBoard(r.elements).filter(e=>!e.isD
     sceneReady=true;fn();};
   setTimeout(t,60);}
 /* ===== RESUME: remember the view, an unanswered question, unsent typing and exercise mode, so a refresh continues where the student was ===== */
-function camSnap(){try{if(vpWant)return vpWant;if(!api)return undefined;const c=camOf(api.getAppState());if(!c||!isFinite(c.x)||!isFinite(c.y)||!isFinite(c.z)||!(c.z>0))return undefined;return{x:Math.round(c.x),y:Math.round(c.y),z:+c.z.toFixed(3)};}catch(e){return undefined;}}
+function camSnap(){try{if(vpWant)return vpWant;if(!api)return undefined;const c=camOf(api.getAppState());if(!c||!isFinite(c.x)||!isFinite(c.y)||!isFinite(c.z)||!(c.z>0))return undefined;const a=api.getAppState();return{x:Math.round(c.x),y:Math.round(c.y),z:+c.z.toFixed(3),k:a.width?+(c.z/homeZ(a.width,a.height)).toFixed(3):undefined};}catch(e){return undefined;}}
 function restoreExtra(r){pendRestore=(r&&typeof r.pend==="string")?r.pend.slice(0,2000):"";exState=(r&&r.ex)?EXERCISE_STATE:"";vpWant=(r&&r.vp&&isFinite(r.vp.x)&&isFinite(r.vp.y)&&r.vp.z>0)?r.vp:null;try{$("q").value=(r&&typeof r.draft==="string")?r.draft.slice(0,2000):"";}catch(e){}}
-function applyVp(retry){const v=vpWant;if(!v||!api)return false;const bid=boardId,go=()=>{try{if(boardId===bid&&api&&!busy)camTo(v,0);}catch(e){}};go();if(retry)[150,450,900].forEach(ms=>setTimeout(go,ms));vpWant=null;return true;}
+function applyVp(retry){const v=vpWant;if(!v||!api)return false;const bid=boardId,go=()=>{try{if(boardId===bid&&api&&!busy){const a=api.getAppState();if(a.width)camTo({x:v.x,y:v.y,z:homeZ(a.width,a.height)*(v.k>0?v.k:1)},0);}}catch(e){}};go();if(retry)[150,450,900].forEach(ms=>setTimeout(go,ms));vpWant=null;return true;}
 function saveNow(){if(!api||!boardId||!sceneReady)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
@@ -21590,6 +21613,7 @@ function onChange(els,st){enforce(st);
   const camOnly=st&&_oc.els===els&&selKey===_oc.sel&&(st.scrollX!==_oc.sx||st.scrollY!==_oc.sy||(st.zoom&&st.zoom.value!==_oc.z)||!!st.shouldCacheIgnoreZoom!==_oc.ci);
   if(st){_oc={els,sx:st.scrollX,sy:st.scrollY,z:st.zoom&&st.zoom.value,ci:!!st.shouldCacheIgnoreZoom,sel:selKey};}
   if(camOnly)return;   // only the view moved: nothing to save and the selection panel is unchanged
+  if(!down&&!cqRaf)cqRaf=requestAnimationFrame(()=>{cqRaf=0;centreQuizzes();});
   schedule();if(mode==="auto"&&!penId&&st&&!st.newElement&&!st.editingElement)ensureTool();const s=selectionContext()[0],p=$("sel");
   if(!s||!s.kind){p.style.display="none";return;}p.style.display="block";
   p.innerHTML="<b>"+s.kind+"</b> · "+s.id+(s.kind==="equation"&&window.katex?"<div>"+katex.renderToString(s.label||"",{throwOnError:false})+"</div>":"")+"<div style='opacity:.6;margin-top:4px'>Ask the tutor about this</div>";}
