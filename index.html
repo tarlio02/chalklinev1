@@ -289,9 +289,14 @@
   #paywall-reason{ font-size:13.5px; line-height:1.45; color:#5B6270; text-align:center; margin:14px 12px 0; }
   .pw-chart{ display:block; width:100%; max-width:360px; margin:14px auto 6px; }
   .pw-compare{ width:100%; max-width:380px; margin:0 auto; }
-  .pw-compare-head, .pw-compare-row{ display:grid; grid-template-columns:1fr 54px 54px; align-items:center; }
+  .pw-compare-head, .pw-compare-row{ display:grid; grid-template-columns:1fr 46px 46px 46px; align-items:center; }
   .pw-compare-head{ font-size:15px; font-weight:600; color:#5B6270; padding-bottom:6px; }
   .pw-compare-head span:not(:first-child){ text-align:center; font-size:13px; }
+  .pw-compare-head .pw-max{ color:#2563EB; font-weight:800; }
+  .pw-compare-row .pw-ltd{ justify-self:center; font-size:11px; font-weight:700; color:#8A909C; }
+  .pw-tiers{ display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; margin:0 0 16px; background:#EEF2F8; border-radius:999px; }
+  .pw-tier{ border:none; background:transparent; border-radius:999px; padding:10px 8px; font:700 15px system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif; color:#5B6270; cursor:pointer; transition:background .15s,color .15s; }
+  .pw-tier.on{ background:linear-gradient(135deg,#3B82F6,#1D4ED8); color:#fff; box-shadow:0 6px 14px -8px rgba(29,78,216,.8); }
   .pw-compare-head .pw-inf{ color:#2563EB; font-size:22px; line-height:1; font-weight:800; }
   .pw-compare-row{ font-size:14.5px; padding:9px 0; color:#1D2330; }
   .pw-compare-row .pw-no{ justify-self:center; width:14px; height:3px; border-radius:3px; background:#CBD0D8; }
@@ -2763,7 +2768,7 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
     <button type="button" id="paywall-close" aria-label="Close">✕</button>
     <div id="paywall-buy">
       <div class="pw-left">
-        <h2 id="paywall-title">Turn Hours of Studying into Minutes, Unlock <b>Chalkline Pro</b></h2>
+        <h2 id="paywall-title">Turn Hours of Studying into Minutes, Unlock <b id="paywall-tier-name">Chalkline Pro</b></h2>
         <p id="paywall-reason"></p>
         <svg class="pw-chart" viewBox="0 0 360 190" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
           <defs>
@@ -2786,17 +2791,18 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
           <text x="290" y="64" font-size="30" text-anchor="middle">🚀</text>
         </svg>
         <div class="pw-compare">
-          <div class="pw-compare-head"><span>Features</span><span>Free</span><span class="pw-inf" aria-label="Pro">∞</span></div>
+          <div class="pw-compare-head"><span>Features</span><span>Free</span><span>Pro</span><span class="pw-max">Max</span></div>
           <div id="paywall-features"></div>
         </div>
       </div>
       <div class="pw-right">
         <p class="pw-join">Join thousands of students<br>getting better grades with less effort</p>
+        <div class="pw-tiers" id="paywall-tiers" role="tablist" aria-label="Choose a tier"></div>
         <div id="paywall-plans" role="radiogroup" aria-label="Choose a plan"></div>
         <button type="button" id="paywall-cta">Unlock for $1.99</button>
         <div id="paywall-note"></div>
         <div id="paywall-msg" role="alert"></div>
-        <div id="paywall-fine">Your subscription renews automatically until you cancel. Cancel any time from Settings → Plan &amp; billing; you keep Pro until the end of the period you paid for. Secure checkout by Polar.</div>
+        <div id="paywall-fine">Your subscription renews automatically until you cancel. Cancel any time from Settings → Plan &amp; billing; you keep your plan until the end of the period you paid for. Secure checkout by Polar.</div>
       </div>
     </div>
     <div id="paywall-pro-state">
@@ -3029,21 +3035,31 @@ function toggleShellAccountMenu(forceOpen){
 // user a personal link so the Polar webhook can tell which account paid.
 const PAYWALL_CONFIG = {
   portalUrl: '',                          // optional: Polar customer-portal link for "Manage subscription"
+  // [label, Free, Pro, Max]  (1 = included, 0 = not included, 'ltd' = included with usage limits)
   features: [
-    'Unlimited AI whiteboard lessons',
-    'Unlimited PDF summaries and quizzes',
-    'Cloud sync across all your devices',
-    'Priority speed on the tutor and Assistant',
-    'Everything new we ship while you subscribe',
+    ['AI whiteboard lessons',            0, 1, 1],
+    ['PDF summaries and quizzes',        0, 1, 1],
+    ['Cloud sync across all devices',    0, 1, 1],
+    ['Priority speed on tutor and Assistant', 0, 1, 1],
+    ['No usage limits',                  0, 0, 1],
   ],
 };
-// The three plans shown in the paywall. Keep the prices in step with your Polar products.
-// The worker receives the chosen plan key ("weekly" | "monthly" | "yearly") in /checkout/start.
-const PAYWALL_PLANS = {
-  weekly:  { label:'Weekly',  price:'$1.99',  unit:'1st wk', strike:'$5.99/wk', tag:'SAVE 67%', cta:'Unlock for $1.99',  note:'then $5.99/wk. Cancel anytime.' },
-  monthly: { label:'Monthly', price:'$11.99', unit:'/mo',                                       cta:'Unlock for $11.99', note:'Billed monthly. Cancel anytime.' },
-  yearly:  { label:'Yearly',  price:'$59.99', unit:'/yr',  sub:'That’s just $5.00/mo', tag:'SAVE 58%', cta:'Unlock for $59.99', note:'Billed yearly. Cancel anytime.' },
+// Two tiers (Pro, Max), each with three billing cycles. Keep the prices in step with your Polar products.
+// The worker receives the tier ("pro" | "max") and the cycle ("weekly" | "monthly" | "yearly") in /checkout/start.
+const PAYWALL_TIERS = {
+  pro: { name:'Chalkline Pro', label:'Pro', plans:{
+    weekly:  { label:'Weekly',  price:'$1.99',  unit:'1st wk', strike:'$6.99/wk', tag:'SAVE 72%', cta:'Unlock for $1.99',  note:'then $6.99/wk. Usage limits apply. Cancel anytime.' },
+    monthly: { label:'Monthly', price:'$12.99', unit:'/mo',                                       cta:'Unlock for $12.99', note:'Billed monthly. Usage limits apply. Cancel anytime.' },
+    yearly:  { label:'Yearly',  price:'$59.99', unit:'/yr',  sub:'That’s just $5.00/mo', tag:'SAVE 62%', cta:'Unlock for $59.99', note:'Billed yearly. Usage limits apply. Cancel anytime.' },
+  }},
+  max: { name:'Chalkline Max', label:'Max', plans:{
+    weekly:  { label:'Weekly',  price:'$9.99',  unit:'/wk',                                       cta:'Unlock for $9.99',  note:'Billed weekly. No usage limits. Cancel anytime.' },
+    monthly: { label:'Monthly', price:'$19.99', unit:'/mo',                                       cta:'Unlock for $19.99', note:'Billed monthly. No usage limits. Cancel anytime.' },
+    yearly:  { label:'Yearly',  price:'$89.99', unit:'/yr',  sub:'That’s just $7.50/mo', tag:'SAVE 62%', cta:'Unlock for $89.99', note:'Billed yearly. No usage limits. Cancel anytime.' },
+  }},
 };
+let paywallTier = 'pro';
+let PAYWALL_PLANS = PAYWALL_TIERS[paywallTier].plans;
 const PAYWALL_REASONS = {
   default:  'Get the full Chalkline experience, with no limits on how much you can learn.',
   limit:    "You've reached the limit on the Free plan. Upgrade to keep learning without interruption.",
@@ -3102,7 +3118,21 @@ async function refreshPlan(){
 }
 
 function paywallRender(){
+  PAYWALL_PLANS = PAYWALL_TIERS[paywallTier].plans;
   if(!PAYWALL_PLANS[paywallCycle]) paywallCycle = 'weekly';
+  const tn = document.getElementById('paywall-tier-name'); if(tn) tn.textContent = PAYWALL_TIERS[paywallTier].name;
+  const tb = document.getElementById('paywall-tiers');
+  if(tb){
+    tb.innerHTML = '';
+    Object.keys(PAYWALL_TIERS).forEach(k => {
+      const t = document.createElement('button');
+      t.type = 'button'; t.className = 'pw-tier' + (k === paywallTier ? ' on' : '');
+      t.setAttribute('role','tab'); t.setAttribute('aria-selected', k === paywallTier ? 'true' : 'false');
+      t.textContent = PAYWALL_TIERS[k].label;
+      t.addEventListener('click', () => { paywallTier = k; paywallRender(); });
+      tb.appendChild(t);
+    });
+  }
   const box = document.getElementById('paywall-plans');
   box.innerHTML = '';
   Object.keys(PAYWALL_PLANS).forEach(key => {
@@ -3130,12 +3160,18 @@ function openPaywall(reason){
   toggleShellAccountMenu(false);
   closeSettingsModal();
   const ul = document.getElementById('paywall-features');
-  if(!ul.childElementCount) PAYWALL_CONFIG.features.forEach(t => {
+  if(!ul.childElementCount) PAYWALL_CONFIG.features.forEach(f => {
     const row = document.createElement('div'); row.className = 'pw-compare-row';
-    const name = document.createElement('span'); name.textContent = t;
-    const no = document.createElement('span'); no.className = 'pw-no';
-    const yes = document.createElement('span'); yes.className = 'pw-yes'; yes.textContent = '✓';
-    row.appendChild(name); row.appendChild(no); row.appendChild(yes); ul.appendChild(row);
+    const name = document.createElement('span'); name.textContent = f[0];
+    row.appendChild(name);
+    f.slice(1).forEach(v => {
+      const c = document.createElement('span');
+      if(v === 1){ c.className = 'pw-yes'; c.textContent = '✓'; }
+      else if(v === 'ltd'){ c.className = 'pw-ltd'; c.textContent = 'LTD'; }
+      else { c.className = 'pw-no'; }
+      row.appendChild(c);
+    });
+    ul.appendChild(row);
   });
   document.getElementById('paywall-reason').textContent = PAYWALL_REASONS[reason] || PAYWALL_REASONS.default;
   document.getElementById('paywall-msg').textContent = '';
@@ -3165,7 +3201,7 @@ async function startCheckout(){
     const s0 = readWorkerSession();
     const r = await fetch(WORKER_URL + '/checkout/start', {
       method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ idToken: s0.token, email: shellUser.email || '', plan: paywallCycle }),
+      body: JSON.stringify({ idToken: s0.token, email: shellUser.email || '', plan: paywallCycle, tier: paywallTier }),
     });
     const j = await r.json().catch(()=>null);
     if(!r.ok || !j || !j.url){
