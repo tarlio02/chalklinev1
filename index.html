@@ -19831,9 +19831,10 @@ async function viaProvider(name,path,body,pick,validate){
 // The model thinks at length before answering unless told otherwise. "none" is faster still; "" gives the model's default back.
 const THINK="low";let thinkOK=true;
 let noneOK=true;
+let HARD_VIS_OFF=false;   // MiMo (the drawing model) refused pictures: only MiMo goes text-only, the tutor keeps its board screenshots
 async function callLLM(system,prompt,max,validate,temp,vis,think,hard){
   let replyModel="";const pick=d=>{replyModel=(d&&d.model)||"";return d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;};
-  const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF);
+  const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF&&!(hard&&HARD_VIS_OFF));
   const txt=withImg=>String(prompt).replace("@@VIS@@",withImg?vis.note:"");
   let shorter="";
   const msgs=withImg=>[{role:"system",content:system+shorter},{role:"user",content:withImg?[{type:"text",text:txt(true)}].concat(vis.urls.map(u=>({type:"image_url",image_url:{url:u}}))):txt(false)}];
@@ -19846,7 +19847,7 @@ async function callLLM(system,prompt,max,validate,temp,vis,think,hard){
       if(think==="none"&&body.reasoning_effort==="none"&&(code===400||code===422)){noneOK=false;a--;continue;}
       if(body.reasoning_effort&&(code===400||code===422)&&/reasoning/i.test(m)){thinkOK=false;a--;continue;}
       if(/CUT OFF, too long/.test(m)&&!shorter){shorter="\n\nIMPORTANT: your last reply was CUT OFF because it was too long. This time send a SHORTER turn: at most 2 steps, short say, fewer and smaller board objects, and still end with its card.";continue;}
-      if(withImg&&(code===400||code===413||code===415||code===422)){visionOff(true);console.warn("tutor: the model refused the board screenshots, vision is off for this session",m);a=tries.length-2;continue;}
+      if(withImg&&(code===400||code===413||code===415||code===422)){if(hard){HARD_VIS_OFF=true;console.warn("MiMo refused pictures, MiMo goes text-only",m);}else{visionOff(true);console.warn("tutor: the model refused the board screenshots, vision is off for this session",m);}a=tries.length-2;continue;}
       if(code>=400&&code<500)break;}
   }
   console.error("tutor: DeepInfra failed",last);throw last;
@@ -19909,7 +19910,7 @@ async function illustrate(c,plan,ctx,sayTxt,first){
     "\nThe canvas is FIXED at w "+W0+" x h "+H0+": use exactly these values for w and h.\nThe tutor's rough draft (same canvas), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
     "\nNow draw the final diagram, following every rule.";
   let d=null;
-  try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2);const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
+  try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2,null,undefined,true);/* drawing = MiMo Pro */const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
   catch(e){console.warn("illustrator pass failed",e);}
   if(first&&d&&!missing(d).length){first.d=d;if(first.onFirst)try{first.onFirst();}catch(e){}}   // usable even if the review pass takes too long
   if(d){   // second pass: look at the picture and fix what is wrong with it
@@ -19917,7 +19918,7 @@ async function illustrate(c,plan,ctx,sayTxt,first){
       if(url){const ask2="Here is a rendering of a draft diagram (attached image) and its JSON ("+d.w+" x "+d.h+"). Inspect it like a strict art editor and fix EVERY problem: labels that overlap lines or each other, labels far from what they name, leader lines that cross, shapes that are lopsided, crooked or badly proportioned, missing or wrong parts, labels that are wrong or unreadable, empty areas or crowding, anything outside the canvas."+
           (missing(d).length?" These part names are still missing and must each be an item with exactly this \"name\": "+missing(d).join(", ")+".":"")+
           "\n@@VIS@@\nJSON:\n"+JSON.stringify(d.items).slice(0,9000)+"\nReturn the corrected, complete drawing as {\"title\",\"w\",\"h\",\"items\"}. If it is already excellent, return it unchanged.";
-        const o2=await callLLM(DRAW_SYS,ask2,7000,parseDraw,.2,{urls:[url],note:"The attached image is the current rendering of the draft diagram."});
+        const o2=await callLLM(DRAW_SYS,ask2,7000,parseDraw,.2,{urls:[url],note:"The attached image is the current rendering of the draft diagram."},undefined,true);/* drawing = MiMo Pro */
         const sp2=mkDrawing(Object.assign({},c,{id:c.id,items:o2.items,w:o2.w||d.w,h:o2.h||d.h,title:o2.title||d.title}));
         if(!missing(sp2.data).length||missing(d).length)d=sp2.data;}}
     catch(e){console.warn("diagram review pass failed",e);}
@@ -20330,6 +20331,15 @@ function mathErrors(plan){
   return errs.slice(0,6);
 }
 // hard=true sends this turn to the stronger model (MiMo); everything else stays on DeepSeek.
+// DRAWING RULE: anything that draws a diagram, graph, chart or picture runs on MiMo Pro.
+//  - the Diagram Studio (illustrate) always uses MiMo
+//  - a student message that asks for something visual goes straight to MiMo (wantsVisual)
+//  - if DeepSeek answers a chat turn with a plan that draws on its own, that plan is dropped before it touches the board and the turn is asked again on MiMo
+//    (if MiMo fails, the DeepSeek plan is kept). Set MIMO_FOR_DRAWING=false to switch off only this last safety net.
+const MIMO_FOR_DRAWING=true;
+const DRAW_OPS=/^(add_drawing|add_plot|add_graph|add_chart|add_diagram|add_flow)$/;
+const planDraws=p=>{try{return (p.steps||[]).some(st=>(st.commands||[]).some(c=>c&&DRAW_OPS.test(String(c.op||""))));}catch(e){return false;}};
+const wantsVisual=q=>/\b(draw\w*|redraw\w*|sketch\w*|diagrams?|graphs?|graphing|plots?|plotting|charts?|curves?|illustrat\w*|visuali[sz]\w*|flow ?charts?|mind ?maps?|number lines?|venn|labell?ed|picture|figure(?! out)|schematic)\b/i.test(String(q||""));
 async function askModel(prompt,vis,hard){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=normalizePlan(parsePlan(t.slice(i,j+1)));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
@@ -21232,8 +21242,8 @@ async function ask(){
       const ls=lastPlan&&Array.isArray(lastPlan.steps)?lastPlan.steps:null,lastSay=ls&&ls.length?String(ls[ls.length-1].say||""):"";
       const asked=!ls||/\?\s*["'”’)]*\s*$/.test(lastSay.trim())||ls.some(st=>(st.commands||[]).some(c=>c&&(c.op==="add_quiz"||(c.op==="add_callout"&&c.kind==="check"))))||!!lastPlan.checking;
       const f=mxFacts(q,eqs,asked);return f.length?"\nEXACT MATHS FACTS (worked out by the board's maths engine, always correct: trust them over your own arithmetic, use them to judge the student's answer and to keep your own working right. They are for you: never reveal an answer the student has not reached yet):\n- "+f.join("\n- ")+"\n":"";}catch(e){console.warn("maths facts",e);return"";}})();
-    const hardQ=/\b(prove|proof|derive|derivation)\b/i.test(q);
-    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+hint,vis,hardQ||a>0);if(ep!==epoch)return;ensureEndCard(plan);ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
+    const hardQ=/\b(prove|proof|derive|derivation)\b/i.test(q)||wantsVisual(q);
+    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+hint,vis,hardQ||a>0);if(ep!==epoch)return;if(MIMO_FOR_DRAWING&&!hardQ&&a===0&&planDraws(plan)){const dsPlan=plan;try{plan=await askModel(prompt+mf+visual+hint,vis,true);}catch(e){console.warn("MiMo drawing pass failed, keeping the DeepSeek plan",e);plan=dsPlan;}if(ep!==epoch)return;}ensureEndCard(plan);ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
       if(!res.errs.length){const me=a===0?mathErrors(plan):[];if(!me.length)break;
         console.warn("arithmetic mistakes, asking for a fix",me);hint="\nThe board's exact maths engine found MATHS MISTAKES in your last reply. Redo each flagged line step by step (it gives the correct values), fix the board AND the spoken words (say must match the corrected maths), and resend the whole reply: "+me.join("; ");if(ep!==epoch)return;continue;}
       console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
