@@ -11690,7 +11690,7 @@ body{background:#FFFFFF !important}
 
 <div id="topr"><button id="fs" type="button" title="Full screen" aria-label="Full screen">⛶</button><button id="exit" title="Exit lesson">🚪 Exit</button></div>
 <button class="chip" id="voice">🔊 Voice on</button>
-<div class="pop" id="menu"><select id="boards" aria-label="Board"></select><button id="exp">📄 Export PDF</button><button id="ccb">💬 Captions: on</button><button id="tutb" type="button">🎓 Tutor: Emma</button><button id="chkb">🖍 Chalk buddy: on</button><button id="newb">New board</button><button id="eqb">Insert equation</button><button id="pngb">Export PNG</button><button id="svgb">Export SVG</button></div>
+<div class="pop" id="menu"><select id="boards" aria-label="Board"></select><button id="exp">📄 Export PDF</button><button id="ccb">💬 Captions: on</button><button id="tutb" type="button">🎓 Tutor: Emma</button><button id="bargeb" type="button">🗣 Talk over tutor: off</button><button id="chkb">🖍 Chalk buddy: on</button><button id="newb">New board</button><button id="eqb">Insert equation</button><button id="pngb">Export PNG</button><button id="svgb">Export SVG</button></div>
 <div id="sel"></div>
 <div class="pop" id="log"></div>
 <div id="tutpick" role="dialog" aria-modal="true" aria-label="Choose your tutor"><div class="tp-card"><h3>Choose your tutor</h3><p>Their voice and little avatar change together.</p><div class="tp-row"><button type="button" class="tp-opt" data-t="emma"><span class="tp-av"></span><b>Emma</b><small>Female voice</small></button><button type="button" class="tp-opt" data-t="ben"><span class="tp-av"></span><b>Ben</b><small>Male voice</small></button></div><button type="button" id="tpclose">Done</button></div></div>
@@ -11764,7 +11764,7 @@ body{background:#FFFFFF !important}
 'use strict';
 const WORKER_URL="https://api.takundamambudzi02.workers.dev", L=window.ExcalidrawLib, E=React.createElement;
 const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slice(2,9), sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const LOG=[];let lastPlan=null;let statHold=0,statPend=null;const stat=t=>{if(Date.now()<statHold)statPend=t;else{$("stat").textContent=t;statPend=null;}if(window.chalky)window.chalky.state(t);};function statReplied(model){const n=String(model||"").split("/").pop()||"MiMo";const el=$("stat");if(!el)return;if(statHold<=Date.now())statPend=el.textContent;el.textContent="\u2713 "+n+" replied";el.classList.add("replied");statHold=Date.now()+3500;clearTimeout(statReplied.t);statReplied.t=setTimeout(()=>{statHold=0;el.classList.remove("replied");if(statPend!=null){el.textContent=statPend;statPend=null;}},3500);}
+const LOG=[];let lastPlan=null;let statHold=0,statPend=null;const stat=t=>{if(Date.now()<statHold)statPend=t;else{$("stat").textContent=t;statPend=null;}if(window.chalky)window.chalky.state(t);try{tutorStat(t);}catch(e){}};function statReplied(model){const n=String(model||"").split("/").pop()||"MiMo";const el=$("stat");if(!el)return;if(statHold<=Date.now())statPend=el.textContent;el.textContent="\u2713 "+n+" replied";el.classList.add("replied");statHold=Date.now()+3500;clearTimeout(statReplied.t);statReplied.t=setTimeout(()=>{statHold=0;el.classList.remove("replied");if(statPend!=null){el.textContent=statPend;statPend=null;}},3500);}
 function logRender(){const l=$("log");if(!l)return;l.innerHTML=LOG.map(m=>"<p><b>"+(m[0]=="you"?"You":"Tutor")+":</b> "+String(m[1]).replace(/</g,"&lt;")+"</p>").join("");l.scrollTop=1e9;}
 function logAdd(w,t){LOG.push([w,t]);if(LOG.length>200)LOG.splice(0,LOG.length-200);logRender();try{schedule();}catch(e){}}
 /* The transcript belongs to ONE lesson (board): it is saved in that board's record and restored only when that board opens. */
@@ -18928,7 +18928,7 @@ let curFinish=null;
 function hushTutor(){
   const fin=curFinish;curFinish=null;if(fin)try{fin();}catch(e){}
   autoNext=false;viaAuto=false;pendingPick=null;try{clearInterval(pickTimer);}catch(e){}
-  try{if(micRec)micStop(false);}catch(e){}
+  try{if(micRec)micStop(false);}catch(e){}try{brgStop();brgArm();}catch(e){}
   epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{glow.clear();ann.clear(true);illum.clear();}catch(e){}try{camStop();}catch(e){}try{TL.end();TL.turn=null;if(TL.paused)TL.resume();tlUi();}catch(e){}
   try{$("send").disabled=false;}catch(e){}try{stat("idle");}catch(e){}try{saveNow();}catch(e){}
@@ -19940,19 +19940,71 @@ function say(t,isF,startAt){
   });
 }
 setBtn();
+/* ===== INTERRUPTING THE TUTOR =====
+   The student can cut the tutor off at any moment: tap the microphone ("Tap to interrupt"), type and press send, or (optional,
+   Menu > Talk over tutor) just start talking. The tutor stops mid-sentence, the board is completed silently, and the AI is told
+   exactly what it had said and what it had not said yet, so it answers the student first and then offers to carry on. */
+var tutTalk=false,tutSpeakAt=0,intrCtx=null,brgOn=false,brg=null,brgArmed=false;
+try{brgOn=localStorage.getItem("chalkline:wb:barge")==="1";}catch(e){}
+function interruptCtx(){   // what the tutor had said, and what she still had to say, at this moment
+  const S=TL.step;if(!S||!S.clean)return null;
+  const L=S.clean.length;let c=Math.max(0,Math.min(L,Math.round(TL.frac()*L)));while(c<L&&!/\s/.test(S.clean[c]))c++;   // finish the word she was in
+  const said=S.clean.slice(0,c).trim();let rest=S.clean.slice(c).trim();
+  try{const T=lastTurn&&lastTurn.plan,i=TL.turn?TL.turn.i:-1;
+    if(T&&Array.isArray(T.steps)&&i>=0){const more=T.steps.slice(i+1).map(x=>String(x&&x.say||"").replace(/\*\*|__|\$/g,"")).filter(Boolean).join(" ");if(more)rest=(rest+" "+more).trim();}}catch(e){}
+  if(said.length<3&&!rest)return null;
+  return{said:said.slice(-260),rest:rest.slice(0,800),at:Date.now()};
+}
+function intrNote(q){   // one-time note for the AI after an interruption
+  const c=intrCtx;intrCtx=null;
+  if(!c||Date.now()-c.at>240000||/^(Start lesson:|Continue:|My quiz answer|Give me an exercise|Give me a short recap|I'm back)/i.test(q))return"";
+  return"\nINTERRUPTION: the student cut you off while you were speaking."+(c.said?" You had just said: \u201c\u2026"+c.said+"\u201d":"")+(c.rest?" You had NOT yet said: \u201c"+c.rest+"\u201d":"")+" Everything you had planned for that turn is already written on the board. Answer what the student says now FIRST and directly, in a short natural way (no apology, no \u201cas I was saying\u201d, do not repeat what you already said). If they only had a question or were confused, fix that, then in one short phrase offer to carry on with the part you had not reached yet, and wait for them. If they say to stop, move on or that they understand, go with that.\n";
+}
+function tutorStat(t){   // called by stat(): the mic button says "Tap to interrupt" while the tutor is talking or working
+  const sp=t==="speaking",on=sp||(!!busy&&!/^(idle|error|listening|tap to hear)/.test(t));
+  if(sp){if(!tutSpeakAt)tutSpeakAt=performance.now();}else tutSpeakAt=0;
+  if(on!==tutTalk){tutTalk=on;const b=$("mic");if(b&&!b.classList.contains("on")&&!b.classList.contains("work"))micState("idle");
+    try{$("q").placeholder=on?"Type to interrupt…":"Ask a follow-up...";}catch(e){}}
+}
+function userSend(){if(busy&&$("q").value.trim())interruptTurn();ask();}   // typing and sending while the tutor talks cuts her off
+/* talk over the tutor (optional): the microphone listens while she speaks, and a real voice (well above the speaker echo that
+   the browser cancels) stops her and starts the recording at once. Works best with headphones. */
+function brgLabel(){const b=$("bargeb");if(b)b.textContent="🗣 Talk over tutor: "+(brg?"on":"off");}
+function brgStop(){const g=brg;brg=null;if(g){clearInterval(g.iv);try{g.stream.getTracks().forEach(t=>t.stop());}catch(e){}try{g.ctx.close();}catch(e){}}brgLabel();}
+function brgArm(){if(brgArmed||!brgOn||brg)return;brgArmed=true;   // a saved "on" needs one tap on the page before the browser lets the microphone start
+  document.addEventListener("pointerdown",()=>{brgArmed=false;if(brgOn&&!brg)brgStart(true);},{once:true,capture:true});}
+async function brgStart(quiet){
+  if(brg)return true;
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder)){if(!quiet)say("Talking over me needs microphone recording, which this browser doesn't offer. You can still tap the microphone to interrupt.");return false;}
+  let ctx=null;try{const AC=window.AudioContext||window.webkitAudioContext;ctx=new AC();ctx.resume&&ctx.resume();}catch(e){ctx=null;}
+  if(!ctx)return false;
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}
+  catch(e){try{ctx.close();}catch(_){}if(!quiet)say("I can't use your microphone. Allow microphone access for this site, then switch talk over tutor on again.");return false;}
+  const an=ctx.createAnalyser();an.fftSize=1024;ctx.createMediaStreamSource(stream).connect(an);
+  const g={stream,ctx,an,buf:new Uint8Array(an.fftSize),ema:.01,loud:0,iv:0};brg=g;g.iv=setInterval(()=>brgTick(g),40);brgLabel();return true;
+}
+function brgTick(g){
+  if(brg!==g)return;
+  if(vRec||recBusy||micRec||!tutSpeakAt||document.hidden){g.loud=0;return;}   // only while the tutor is talking and nobody is recording
+  g.an.getByteTimeDomainData(g.buf);let sum=0;for(let i=0;i<g.buf.length;i++){const v=(g.buf[i]-128)/128;sum+=v*v;}const rms=Math.sqrt(sum/g.buf.length);
+  if(performance.now()-tutSpeakAt<700){g.ema=g.ema*.9+rms*.1;g.loud=0;return;}   // first learn how loud her own voice is in the microphone
+  if(rms>Math.max(.07,g.ema*2.8+.03))g.loud+=40;else{g.loud=Math.max(0,g.loud-25);g.ema=g.ema*.98+rms*.02;}
+  if(g.loud>=280){g.loud=0;try{recStart({stream:g.stream,ctx:g.ctx});}catch(e){console.warn("talk over",e);}}
+}
 /* ===== VOICE INPUT: the student talks, the words appear live in the box, and when they pause (or tap again) the question is
    sent to the tutor marked as spoken, so the AI allows for mishearings and maths said in words. ===== */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let micRec=null,voiceQ=false;
 function interruptTurn(){   // the student wants to talk: stop the tutor where it is
+  try{const c=interruptCtx();if(c)intrCtx=c;}catch(e){}   // remember what she had said and what she had not said yet
   if(!busy){try{stopVoice();}catch(e){}return;}
   {const fin=curFinish;curFinish=null;if(fin)try{fin();}catch(e){}}
   epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{glow.clear();ann.clear();}catch(e){}try{$("send").disabled=false;}catch(e){}stat("idle");
 }
 function micState(st){const b=$("mic");b.classList.toggle("on",st==="listen");b.classList.toggle("work",st==="work");if(st!=="listen")b.style.removeProperty("--lvl");
-  const t=b.querySelector(".mt");if(t)t.textContent=st==="listen"?"Listening… tap to send":st==="work"?"Writing it down…":"Tap to talk";
-  b.setAttribute("aria-label",st==="listen"?"Stop and send":st==="work"?"Writing down what you said":"Tap to talk");}
+  const t=b.querySelector(".mt");if(t)t.textContent=st==="listen"?"Listening… tap to send":st==="work"?"Writing it down…":(tutTalk?"Tap to interrupt":"Tap to talk");
+  b.setAttribute("aria-label",st==="listen"?"Stop and send":st==="work"?"Writing down what you said":(tutTalk?"Tap to interrupt the tutor":"Tap to talk"));}
 function micUI(on){micState(on?"listen":"idle");}
 function micStop(send){if(!micRec)return;micRec.__send=send;try{micRec.stop();}catch(e){}}
 /* RECORDED VOICE (works on iPad, iPhone, Android and desktop, inside the app's frame too): the board records the microphone,
@@ -19960,11 +20012,11 @@ function micStop(send){if(!micRec)return;micRec.__send=send;try{micRec.stop();}c
 const MR_OK=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
 let vRec=null,recBusy=false;
 function recStop(send,msg){const r=vRec;if(!r||r.stopping)return;r.stopping=true;r.send=send;r.msg=msg||"";try{if(r.mr.state!=="inactive")r.mr.stop();else recDone(r);}catch(e){recDone(r);}}
-function recClean(r){try{r.stream.getTracks().forEach(t=>t.stop());}catch(e){}try{r.ctx&&r.ctx.close();}catch(e){}}
+function recClean(r){if(r.keep){try{r.src&&r.src.disconnect();}catch(e){}return;}try{r.stream.getTracks().forEach(t=>t.stop());}catch(e){}try{r.ctx&&r.ctx.close();}catch(e){}}
 async function recDone(r){if(r.done)return;r.done=true;vRec=null;recClean(r);
-  if(!r.send){micState("idle");stat("idle");if(r.msg)say(r.msg);return;}
+  if(!r.send){micState("idle");stat("idle");if(r.msg&&!r.barge)say(r.msg);return;}
   const blob=new Blob(r.chunks,{type:r.mime});
-  if(blob.size<1200){micState("idle");stat("idle");say("I didn't hear anything. Tap to talk and try again.");return;}
+  if(blob.size<1200){micState("idle");stat("idle");if(!r.barge)say("I didn't hear anything. Tap to talk and try again.");return;}
   micState("work");stat("writing down what you said");recBusy=true;
   try{const b64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(",")[1]||"");f.onerror=()=>no(f.error);f.readAsDataURL(blob);});
     const ac=new AbortController(),to=setTimeout(()=>ac.abort(),40000);
@@ -19972,26 +20024,26 @@ async function recDone(r){if(r.done)return;r.done=true;vRec=null;recClean(r);
     let d=null;try{d=await res.json();}catch(e){}
     if(!res.ok||!d)throw new Error((d&&d.error&&d.error.message)||("HTTP "+res.status));
     const text=String(d.text||"").trim();
-    if(!text||/^[\s.,!?]*$/.test(text)){say("I didn't catch that. Tap to talk and try again, a little closer to the microphone.");return;}
+    if(!text||/^[\s.,!?]*$/.test(text)){if(!r.barge)say("I didn't catch that. Tap to talk and try again, a little closer to the microphone.");return;}
     $("q").value=((r.base?r.base+" ":"")+text).trim();voiceQ=true;ask();
   }catch(e){console.warn("voice input",e);say("I couldn't turn your voice into text just now. Please try again, or type your question.");}
   finally{recBusy=false;micState("idle");if(!busy)stat("idle");}}
-async function recStart(){
+async function recStart(pre){
   interruptTurn();try{fillerStop();}catch(e){}
   // the level meter's audio context is made inside the tap itself (iPad and iPhone only allow it then)
-  let ctx=null;try{const AC=window.AudioContext||window.webkitAudioContext;if(AC){ctx=new AC();ctx.resume&&ctx.resume();}}catch(e){ctx=null;}
+  let ctx=pre?pre.ctx:null;if(!ctx)try{const AC=window.AudioContext||window.webkitAudioContext;if(AC){ctx=new AC();ctx.resume&&ctx.resume();}}catch(e){ctx=null;}
   micState("listen");stat("starting the microphone");
-  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}
+  let stream=pre?pre.stream:null;if(!stream)try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}
   catch(e){try{ctx&&ctx.close();}catch(_){}micState("idle");stat("idle");
     say(e&&e.name==="NotAllowedError"?"I can't use your microphone. Allow microphone access for this site in your browser settings (on iPad: the aA button, then Website Settings, then Microphone), then tap to talk again.":"I couldn't find a microphone. Check your sound settings and try again.");return;}
   const types=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg;codecs=opus","audio/aac"];
   const mt=types.find(t=>{try{return MediaRecorder.isTypeSupported(t);}catch(e){return false;}})||"";
   let mr;try{mr=new MediaRecorder(stream,mt?{mimeType:mt}:undefined);}catch(e){try{mr=new MediaRecorder(stream);}catch(_){stream.getTracks().forEach(t=>t.stop());micState("idle");say("Voice recording isn't supported in this browser. Please type your question.");return;}}
-  const r={mr,stream,ctx,chunks:[],mime:(mr.mimeType||mt||"audio/webm").split(";")[0],base:$("q").value.trim()};vRec=r;
+  const r={mr,stream,ctx,chunks:[],mime:(mr.mimeType||mt||"audio/webm").split(";")[0],base:$("q").value.trim(),keep:!!pre,barge:!!pre};vRec=r;
   mr.ondataavailable=e=>{if(e.data&&e.data.size)r.chunks.push(e.data);};
   mr.onstop=()=>recDone(r);
-  let an=null,buf=null;try{if(ctx){const src=ctx.createMediaStreamSource(stream);an=ctx.createAnalyser();an.fftSize=1024;src.connect(an);buf=new Uint8Array(an.fftSize);}}catch(e){an=null;}
-  const t0=performance.now();let heard=!an,lastLoud=t0;   // with no level meter, only a tap (or the 60 s limit) stops it
+  let an=null,buf=null;try{if(ctx){const src=ctx.createMediaStreamSource(stream);r.src=src;an=ctx.createAnalyser();an.fftSize=1024;src.connect(an);buf=new Uint8Array(an.fftSize);}}catch(e){an=null;}
+  const t0=performance.now();let heard=!an||!!pre,lastLoud=t0;   // with no level meter, only a tap (or the 60 s limit) stops it
   const tick=()=>{if(vRec!==r||r.stopping)return;const now=performance.now();
     if(an){an.getByteTimeDomainData(buf);let m=0;for(let i=0;i<buf.length;i++){const v=Math.abs(buf[i]-128);if(v>m)m=v;}const lvl=m/128;
       $("mic").style.setProperty("--lvl",Math.min(1,lvl*3).toFixed(2));if(lvl>.07){lastLoud=now;if(now-t0>200)heard=true;}}
@@ -20002,6 +20054,14 @@ async function recStart(){
   try{mr.start(250);}catch(e){recClean(r);vRec=null;micState("idle");say("The microphone couldn't start. Tap to talk and try again.");return;}
   stat("listening");requestAnimationFrame(tick);
 }
+$("bargeb").onclick=async()=>{try{$("menu").style.display="none";}catch(e){}
+  if(brgOn||brg){brgOn=false;try{localStorage.setItem("chalkline:wb:barge","0");}catch(e){}brgStop();return;}
+  brgOn=true;const ok=await brgStart(false);
+  if(!ok){brgOn=false;brgLabel();return;}
+  try{localStorage.setItem("chalkline:wb:barge","1");}catch(e){}
+  if(!busy&&!tutSpeakAt)try{say("Okay. Talk over me any time and I'll stop and listen. Headphones work best.");}catch(e){}
+};
+brgLabel();brgArm();
 $("mic").onclick=()=>{
   if(recBusy)return;
   if(vRec){recStop(true);return;}
@@ -21552,7 +21612,7 @@ async function ask(){
   if(!busy&&api&&$("q").value.trim()&&!/^I have written my working for/.test($("q").value)){const ex=wsTidy();if(ex)$("q").value=$("q").value.trim()+ex;}
   const q=$("q").value.trim();if(!q||busy||!api){voiceQ=false;return;}
   const spoken=voiceQ;voiceQ=false;
-  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;pendQ=q.slice(0,2000);$("q").value="";$("send").disabled=true;stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}fillerStart(q);
+  const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();busy=true;pendQ=q.slice(0,2000);$("q").value="";stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}fillerStart(q);
   try{
     const hist=((mem&&mem.log.length)?mem.log.slice(-10):LOG.slice(-9,-1)).map(m=>(m[0]=="you"?"Student: ":"Tutor: ")+String(m[1]).slice(0,lessonLink?700:240)).join("\n");
     await FONT_READY;
@@ -21560,7 +21620,7 @@ async function ask(){
     const shotP=needVis?boardShots().catch(e=>{console.warn("board screenshot failed",e);return null;}):null;   // taken while the lesson context loads
     const lc=await lessonCtx();if(ep!==epoch)return;
     if(shotP){stat("looking at the board");vis=await shotP;}if(ep!==epoch)return;stat("thinking");
-    const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q;
+    const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q+intrNote(q);
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, use a friendly handful of emojis (one at the start of each heading, a few on key bullets, status markers like ✅ ⚠️ 💡 🎯 on the lines they mark, none inside diagram boxes, labels, equations or the spoken text), and teach ONE small idea like a person would: usually open it with a visual (a scene, illustration, diagram, plot or drawing), explain it in short spoken sentences while pointing into the visual, explain fully and never rush, with turns that are not all the same size or shape (typically 3 or 4 steps and about 300 spoken words; anywhere from 2 to 6 steps and 160 to 480 words as the idea needs; write only what is NEW, as short note lines, and NEVER write or draw again anything already on the board: point at it and explain it instead), and end with ONE quick check (except in a NOTES turn) that makes the student show they understood before you move on: the check is usually ONE SPOKEN question that ends the last step's say (never written as plain text on the board); use an interactive add_quiz card ONLY when the CARD RULE at the end of the turn prompt allows it, and then choose the type that fits: \"calculation\" for any number answer (give answer, unit and tolerance), \"mcq\" or \"true_false\" for an idea, \"blank\" for a key word or formula, \"ordering\" for the steps of a method, \"matching\" for terms and meanings, \"hotspot\" for a part of a drawing already on the board, \"draw\" (a WRITING BOX on the board) for maths and any multi-step working: the board reserves a ruled box, the student writes their working in it by hand with a stylus or finger and taps Done, and you then SEE a close-up of their handwriting; say in that step something like \"write your working in the box with your stylus, then tap Done\"; set space to the height the working needs (300 for two or three lines, up to 600 for a long method); if they never use the box the board rubs it out by itself and you simply carry on writing there; \"written\" when the student should explain or describe something in their own words (they type a sentence or two and you mark it when it arrives: say what is right and what is missing; give the model answer only once they have it right or after their second real attempt); vary the type from turn to turn (true/false, multiple choice, written, calculation, fill in the blank, ordering, matching, hotspot), and give each card its explanation and 1 to 2 hints. Every quiz card automatically shows three buttons under it (Let's continue, Explain like I'm 5, I didn't understand), so never add a separate add_replies card after a quiz card; use add_replies on its own, with options like these, only to end a turn that has nothing to test (a notes turn, a recap or an overview). Go DEEP on the one small idea (see MICRO DEPTH): every symbol and unit explained, every arithmetic step written out, the key part emphasised on the board. Use add_image only when the topic is a concrete thing that is better seen than told and add_scene cannot draw it (never as decoration), but ALWAYS show the scene (an add_image colour sketch, or add_scene for a counting word problem) when you say imagine or tell a little story, and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, apparatus, machine, map, structure); when no diagram template fits a complex real thing, show it with ONE add_illustration (a labelled illustration) instead of a hand-drawn sketch, but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
     // EXACT MATHS FACTS: the maths in the question, and the student's answer checked against the newest equation on the board, worked
@@ -21622,7 +21682,7 @@ async function greet(){
     const plan={steps:[{say:txt,commands:empty?[{op:"add_title",id:"welcome",text:"Welcome"+(me?", "+me:"")+"!"},{op:"add_text",id:"topic",text:String(course||"What shall we learn today?").slice(0,60),size:30}]:[]}]};
     lastPlan=plan;await FONT_READY;await playTurn(plan,runTurn(plan));}catch(e){console.warn("greet failed",e);await say(txt);}setTimeout(()=>{$("log").style.display="none";},6000);
 }
-$("send").onclick=ask;$("q").onkeydown=e=>{if(e.key==="Enter")ask();};$("q").addEventListener("input",()=>{try{schedule();}catch(e){}});
+$("send").onclick=userSend;$("q").onkeydown=e=>{if(e.key==="Enter")userSend();};$("q").addEventListener("input",()=>{try{schedule();}catch(e){}});
 
 /* Scenes that did not fit in localStorage live in IndexedDB ("chalkline_overflow"); keep a synchronous copy so boards from other devices still open. */
 const OVC={};
