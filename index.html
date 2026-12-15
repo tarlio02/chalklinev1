@@ -34347,6 +34347,9 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
 .pp-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
 .pp-wait{text-align:center;padding:70px 20px;font-size:16px}
 .pp-toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-bottom));transform:translateX(-50%);background:#1D2330;color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;z-index:120;max-width:90vw;text-align:center}
+.pp-fig{margin:12px 0;text-align:center}.pp-fig svg{max-width:100%;height:auto;background:#fff;border:1px solid #D5DBE7;border-radius:8px}
+.pp-fig table{margin:0 auto;border-collapse:collapse;font-size:14px;background:#fff}.pp-fig th,.pp-fig td{border:1px solid #1D2330;padding:6px 12px;text-align:left}.pp-fig th{background:#F4F6FA}
+.pp-fig figcaption{font-size:12.5px;font-style:italic;color:#4B5563;margin-top:6px}
 </style>
 </head>
 <body>
@@ -36450,7 +36453,7 @@ function ppWrittenPrompt(kind, n){
   const what = kind === 'B'
     ? 'structured short-answer questions worth 3 to 6 marks each (where natural, use parts (a) and (b) on separate lines)'
     : 'extended-response questions worth 8 to 15 marks each (analyse, evaluate, derive, solve a multi-step problem or discuss)';
-  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. Test real understanding at genuine university level. Plain text only, using real Unicode symbols (², √, ≤), never LaTeX. Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":4,"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks.';
+  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. Test real understanding at genuine university level. Plain text only, using real Unicode symbols (², √, ≤), never LaTeX. Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":4,"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks. FIGURES: where the subject suits it (data-response, experiments, graphs, circuits, anatomy, processes, geometry, financial tables), give about a third to half of the questions a figure by adding a "figure" field, and refer to it in the question as Figure 1. Never put the answer in the figure. Choose one: (1) a table {"type":"table","caption":"...","headers":["..",".."],"rows":[["..",".."]]}; (2) a graph {"type":"chart","kind":"line"|"scatter","title":"...","xLabel":"... (units)","yLabel":"... (units)","series":[{"name":"...","points":[[0,1],[1,3]]}]} or a bar chart {"type":"chart","kind":"bar","title":"...","xLabel":"...","yLabel":"...","categories":["A","B"],"series":[{"name":"...","values":[3,5]}]} with real, plausible numbers; (3) a labelled diagram {"type":"svg","caption":"...","svg":"<svg viewBox=\'0 0 400 300\'>...</svg>"} using only simple shapes, lines, arrows and text labels, black strokes on a white background, SINGLE quotes for every SVG attribute, no scripts, no images, text at least 12 px, nothing overlapping. Omit the figure when none helps.';
 }
 async function ppGenWritten(kind, n, userMsg){
   if(!n) return [];
@@ -36459,7 +36462,7 @@ async function ppGenWritten(kind, n, userMsg){
     const qs = (o && Array.isArray(o.questions) ? o.questions : []).map(q => {
       if(!q || typeof q.question !== 'string' || !q.question.trim()) return null;
       const m = Math.max(1, Math.min(20, Math.round(+q.marks) || (kind === 'B' ? 4 : 10)));
-      return { q:q.question.trim(), marks:m, model:String(q.answer || '').slice(0, 2500), scheme:(Array.isArray(q.scheme) ? q.scheme : []).map(String).slice(0, 12) };
+      return { q:q.question.trim(), marks:m, model:String(q.answer || '').slice(0, 2500), scheme:(Array.isArray(q.scheme) ? q.scheme : []).map(String).slice(0, 12), figure:ppCleanFig(q.figure) };
     }).filter(Boolean);
     if(qs.length) return qs.slice(0, n);
   }
@@ -36500,6 +36503,84 @@ async function startPaperPP(qk, subj){
   ppTabs = {}; ppSave(false); showScreen('qz-paper'); ppRender(); window.scrollTo(0, 0);
 }
 
+
+/* ---------- figures: tables, graphs and diagrams ---------- */
+function ppSanSVG(src){
+  try{
+    src = String(src || ''); if(src.length > 14000) return null;
+    const doc = new DOMParser().parseFromString(src, 'image/svg+xml'), r = doc.documentElement;
+    if(!r || r.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return null;
+    r.querySelectorAll('script,foreignObject,image,use,iframe,style,a,animate,set').forEach(n => n.remove());
+    [r].concat(Array.from(r.querySelectorAll('*'))).forEach(n => Array.from(n.attributes).forEach(at => { if(/^on/i.test(at.name) || /href$/i.test(at.name) || /javascript:/i.test(at.value)) n.removeAttribute(at.name); }));
+    if(!r.getAttribute('viewBox')){ const w = parseFloat(r.getAttribute('width')), h = parseFloat(r.getAttribute('height')); r.setAttribute('viewBox', '0 0 ' + (w || 400) + ' ' + (h || 300)); }
+    r.removeAttribute('width'); r.removeAttribute('height'); r.setAttribute('role', 'img'); if(!r.getAttribute('font-family')) r.setAttribute('font-family', 'Arial, sans-serif');
+    return new XMLSerializer().serializeToString(r);
+  }catch(e){ return null; }
+}
+function ppCleanFig(f){
+  if(!f || typeof f !== 'object') return null;
+  const t = String(f.type || '').toLowerCase(), cap = String(f.caption || f.title || '').slice(0, 200), num = v => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && isFinite(+v) ? +v : null;
+  if(t === 'table'){
+    const hd = (Array.isArray(f.headers) ? f.headers : []).slice(0, 8).map(String), rows = (Array.isArray(f.rows) ? f.rows : []).slice(0, 20).map(r => (Array.isArray(r) ? r : []).slice(0, 8).map(c => String(c == null ? '' : c)));
+    return hd.length && rows.length ? { type:'table', caption:cap, headers:hd, rows } : null;
+  }
+  if(t === 'chart'){
+    const kind = ['line', 'bar', 'scatter'].indexOf(f.kind) >= 0 ? f.kind : 'line', base = { type:'chart', kind, title:String(f.title || '').slice(0, 120), caption:cap, xLabel:String(f.xLabel || '').slice(0, 80), yLabel:String(f.yLabel || '').slice(0, 80) };
+    const ss = Array.isArray(f.series) ? f.series.slice(0, 4) : [];
+    if(kind === 'bar'){
+      const cats = (Array.isArray(f.categories) ? f.categories : []).slice(0, 12).map(String);
+      const series = ss.map(s => ({ name:String(s.name || ''), values:(Array.isArray(s.values) ? s.values : []).slice(0, cats.length).map(num) })).filter(s => s.values.length === cats.length && s.values.every(v => v !== null));
+      return cats.length >= 2 && series.length ? Object.assign(base, { categories:cats, series }) : null;
+    }
+    const series = ss.map(s => ({ name:String(s.name || ''), points:(Array.isArray(s.points) ? s.points : []).slice(0, 60).map(p => Array.isArray(p) ? [num(p[0]), num(p[1])] : [null, null]).filter(p => p[0] !== null && p[1] !== null) })).filter(s => s.points.length >= 2);
+    return series.length ? Object.assign(base, { series }) : null;
+  }
+  if(t === 'svg'){ const c = ppSanSVG(f.svg); return c ? { type:'svg', caption:cap, svg:c } : null; }
+  return null;
+}
+function ppTicks(lo, hi){
+  if(lo === hi) hi = lo + 1;
+  const raw = (hi - lo) / 5, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p, st = (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p, a = Math.floor(lo / st + 1e-9) * st, t = [];
+  for(let v = a; v <= Math.ceil(hi / st - 1e-9) * st + st / 2; v += st) t.push(+v.toFixed(10));
+  return t;
+}
+function ppChartSVG(f){
+  const W = 520, H = 330, L = 58, R = 18, T = 38, B = 58, pw = W - L - R, ph = H - T - B, cols = ['#2563EB', '#D14343', '#1F9D63', '#B7791F'], bar = f.kind === 'bar', ys = [], xs = [];
+  if(bar){ f.series.forEach(s => s.values.forEach(v => ys.push(v))); ys.push(0); } else f.series.forEach(s => s.points.forEach(p => { xs.push(p[0]); ys.push(p[1]); }));
+  const yt = ppTicks(Math.min.apply(null, ys), Math.max.apply(null, ys)), y0 = yt[0], y1 = yt[yt.length - 1], sy = v => T + ph - (v - y0) / (y1 - y0) * ph;
+  let xt = [], x0 = 0, x1 = 1; if(!bar){ xt = ppTicks(Math.min.apply(null, xs), Math.max.apply(null, xs)); x0 = xt[0]; x1 = xt[xt.length - 1]; }
+  const sx = v => L + (v - x0) / (x1 - x0) * pw, tx = (x, y, s, extra) => '<text x="' + x + '" y="' + y + '" ' + (extra || '') + '>' + ppE(s) + '</text>';
+  let o = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img" font-family="Arial, sans-serif" font-size="11" fill="#1D2330">';
+  yt.forEach(v => { o += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + sy(v) + '" y2="' + sy(v) + '" stroke="#E3E8F1"/>' + tx(L - 6, sy(v) + 4, v, 'text-anchor="end"'); });
+  o += '<line x1="' + L + '" x2="' + L + '" y1="' + T + '" y2="' + (T + ph) + '" stroke="#1D2330"/><line x1="' + L + '" x2="' + (W - R) + '" y1="' + sy(Math.max(y0, 0)) + '" y2="' + sy(Math.max(y0, 0)) + '" stroke="#1D2330"/>';
+  if(bar){
+    const n = f.categories.length, g = pw / n, bw = Math.min(46, g * .8 / f.series.length);
+    f.categories.forEach((c, i) => { o += tx(L + g * (i + .5), T + ph + 16, c.length > 14 ? c.slice(0, 13) + '…' : c, 'text-anchor="middle"'); f.series.forEach((s, k) => { const x = L + g * (i + .5) - bw * f.series.length / 2 + bw * k, a = sy(s.values[i]), b = sy(Math.max(y0, 0)); o += '<rect x="' + x + '" y="' + Math.min(a, b) + '" width="' + (bw - 2) + '" height="' + Math.abs(b - a) + '" fill="' + cols[k] + '"/>'; }); });
+  } else {
+    xt.forEach(v => { o += '<line x1="' + sx(v) + '" x2="' + sx(v) + '" y1="' + T + '" y2="' + (T + ph) + '" stroke="#F0F3F9"/>' + tx(sx(v), T + ph + 16, v, 'text-anchor="middle"'); });
+    f.series.forEach((s, k) => { if(f.kind === 'line') o += '<polyline fill="none" stroke="' + cols[k] + '" stroke-width="2" points="' + s.points.map(p => sx(p[0]) + ',' + sy(p[1])).join(' ') + '"/>'; s.points.forEach(p => { o += '<circle cx="' + sx(p[0]) + '" cy="' + sy(p[1]) + '" r="3.2" fill="' + cols[k] + '"/>'; }); });
+  }
+  if(f.title) o += tx(W / 2, 20, f.title, 'text-anchor="middle" font-size="13" font-weight="700"');
+  if(f.xLabel) o += tx(L + pw / 2, H - 10, f.xLabel, 'text-anchor="middle"');
+  if(f.yLabel) o += tx(14, T + ph / 2, f.yLabel, 'text-anchor="middle" transform="rotate(-90 14 ' + (T + ph / 2) + ')"');
+  if(f.series.length > 1) f.series.forEach((s, k) => { o += '<rect x="' + (L + 8 + k * 110) + '" y="' + (T + 4) + '" width="10" height="10" fill="' + cols[k] + '"/>' + tx(L + 22 + k * 110, T + 13, s.name); });
+  return o + '</svg>';
+}
+function ppFigHTML(f){
+  if(!f) return '';
+  let b = '';
+  if(f.type === 'table') b = '<div style="overflow-x:auto"><table><thead><tr>' + f.headers.map(h => '<th>' + ppE(h) + '</th>').join('') + '</tr></thead><tbody>' + f.rows.map(r => '<tr>' + f.headers.map((_, i) => '<td>' + ppE(r[i] || '') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  else if(f.type === 'chart') b = ppChartSVG(f);
+  else if(f.type === 'svg') b = ppSanSVG(f.svg) || '';
+  return b ? '<figure class="pp-fig">' + b + (f.caption ? '<figcaption>' + ppE(f.caption) + '</figcaption>' : '') + '</figure>' : '';
+}
+function ppFigText(f){
+  if(!f) return '';
+  if(f.type === 'table') return '\n\nFigure (table): ' + f.headers.join(' | ') + '\n' + f.rows.map(r => r.join(' | ')).join('\n');
+  if(f.type === 'chart') return '\n\nFigure (' + f.kind + ' graph "' + f.title + '", x: ' + f.xLabel + ', y: ' + f.yLabel + '): ' + JSON.stringify(f.kind === 'bar' ? { categories:f.categories, series:f.series } : f.series);
+  return f.caption ? '\n\nFigure (diagram): ' + f.caption : '';
+}
+
 /* ---------- saving and reopening ---------- */
 async function ppSave(done){
   if(!quizUser || !PP) return false;
@@ -36532,7 +36613,7 @@ function ppSecHTML(s, marked){
 }
 function ppQHTML(q, marked){
   const r = (PP.res && PP.res[q.id]) || null, a = PP.ans[q.id] || {};
-  let h = '<div class="pp-q" id="q-' + q.id + '"><div class="pp-qn">' + q.n + '</div><div><div class="pp-qt">' + ppE(q.q) + '</div>';
+  let h = '<div class="pp-q" id="q-' + q.id + '"><div class="pp-qn">' + q.n + '</div><div><div class="pp-qt">' + ppE(q.q) + '</div>' + ppFigHTML(q.figure);
   if(q.kind === 'mc'){
     h += '<div class="pp-opts">' + q.options.map((o, i) => {
       let c = 'pp-opt' + (a.choice === i ? ' on' : '');
@@ -36752,7 +36833,7 @@ async function ppMark(q){
   let tr = ''; if(imgs.length){ tr = await ppTranscribe(imgs.slice(0, 6)); if(tr) ev.push('[Read from the student\'s handwriting / photos]\n' + tr); }
   if(!ev.length) return imgs.length ? { got:0, max:q.marks, self:1, fb:'I could not read your handwriting automatically. Compare your work with the model answer below and set your own marks with − / +.' } : { got:0, max:q.marks, fb:'No answer given.' };
   const sys = 'You are a strict but fair university examiner marking one exam answer out of ' + q.marks + '. Award marks only for creditworthy points from the scheme, or equally correct ones; accept different wording and ignore spelling and handwriting-transcription slips. Whole marks only. Reply with ONLY JSON: {"marks":0,"feedback":"2-3 sentences to the student: what earned marks and what was missing"}';
-  const user = 'Question (' + q.marks + ' marks):\n' + q.q + '\n\nModel answer:\n' + q.model + '\n\nMark scheme:\n- ' + q.scheme.join('\n- ') + '\n\nStudent answer:\n' + ev.join('\n\n').slice(0, 6000);
+  const user = 'Question (' + q.marks + ' marks):\n' + q.q + ppFigText(q.figure) + '\n\nModel answer:\n' + q.model + '\n\nMark scheme:\n- ' + q.scheme.join('\n- ') + '\n\nStudent answer:\n' + ev.join('\n\n').slice(0, 6000);
   const o = parseObjQZ(await callQuizAI(sys, user, 900));
   if(!o || isNaN(+o.marks)) return { got:0, max:q.marks, self:1, tr, fb:'I could not mark this one automatically. Compare your answer with the model answer below and set your own marks with − / +.' };
   return { got:Math.max(0, Math.min(q.marks, Math.round(+o.marks))), max:q.marks, tr, fb:String(o.feedback || '').slice(0, 500) };
