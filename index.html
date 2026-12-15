@@ -8489,8 +8489,8 @@ body{background:#FFFFFF !important}
   }
 
   // Pulls readable text from this course's lessons + summaries that haven't been turned into cards yet.
-  async function shGatherNewSources(course){
-    const sub = shSub(), out = [];
+  async function shGatherNewSources(course, opt){
+    const sub = shSub(), out = [], all = !!(opt && opt.all), lessonsOnly = !!(opt && opt.lessonsOnly);
     // Whiteboard lessons first (newest first): the real lesson content, each one becomes its own deck.
     try{
       const ir = await window.storage.get('scene:' + sub + ':index', false);
@@ -8498,7 +8498,7 @@ body{background:#FFFFFF !important}
       for(const b of idx){
         if(!b || !b.id) continue;
         if(b.course && b.course !== course) continue;
-        const id = 'board:' + b.id; if(shData.done.indexOf(id) >= 0) continue;
+        const id = 'board:' + b.id; if(!all && shData.done.indexOf(id) >= 0) continue;
         try{
           const rec = await window.storage.get('scene:' + sub + ':' + b.id, false); if(!rec) continue;
           const info = boardLessonTextSH(rec.value); if(!info || info.text.length < 150) continue;
@@ -8523,16 +8523,18 @@ body{background:#FFFFFF !important}
           if(!p || (p.subject || 'Unsorted') !== course) continue;
           for(const l of (p.lessons || [])){
             const id = 'plan:' + (p.id || key) + ':' + (l.id || l.n);
-            if(shData.done.indexOf(id) >= 0) continue;
-            if(l.boardId && (shData.done.indexOf('board:' + l.boardId) >= 0 || out.some(x => x.id === 'board:' + l.boardId))) continue;
+            if(!all && shData.done.indexOf(id) >= 0) continue;
             const text = await planLessonContextSH(p, l);
+            const bi = l.boardId ? out.findIndex(x => x.id === 'board:' + l.boardId) : -1;
+            if(all && bi >= 0){ const bx = out[bi]; out[bi] = { id:bx.id, title:'Lesson ' + l.n + ': ' + (l.title || bx.title), text:(bx.text + '\n\nLesson plan:\n' + text.replace(/^Lesson [^\n]*\n/, '')).slice(0, 9000) }; continue; }   // one entry per lesson: what was taught on its board plus its plan
+            if(l.boardId && ((!all && shData.done.indexOf('board:' + l.boardId) >= 0) || out.some(x => x.id === 'board:' + l.boardId))) continue;
             if(text.length < 150) continue;
             out.push({ id:id, title:'Lesson ' + l.n + ': ' + (l.title || ''), text:text.replace(/^Lesson [^\n]*\n/, '').slice(0, 7000) });
           }
         }catch(e){}
       }
     }catch(e){}
-    for(const kind of ['summary','session']){
+    for(const kind of (lessonsOnly ? [] : ['summary','session'])){
       let lr; try{ lr = await window.storage.list(kind + ':' + sub + ':', false); }catch(e){ continue; }
       for(const key of ((lr && lr.keys) || [])){
         try{
@@ -8662,8 +8664,9 @@ body{background:#FFFFFF !important}
     });
     return added;
   }
-  async function shMakeFromInput(course, topic, file, want, setLabel, deckId){
+  async function shMakeFromInput(course, topic, file, want, setLabel, deckId, lesson){
     let text = '';
+    if(lesson) text = String(lesson.text || '').replace(/[ \t]+/g, ' ').trim();   // ONE lesson: the cards come only from it
     if(file){
       setLabel('Reading file…');
       text = (await shReadFile(file, (i, n) => setLabel('Reading page ' + i + ' of ' + n + '…'))).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -8674,11 +8677,11 @@ body{background:#FFFFFF !important}
     if(text){ const size = 9000, n = Math.min(Math.ceil(text.length / size), 5); const step = Math.ceil(Math.min(text.length, SH_UP_MAX) / n); for(let i = 0; i < n; i++) chunks.push(text.slice(i * step, (i + 1) * step)); }
     else chunks.push('');
     const per = Math.max(4, Math.ceil(want / chunks.length)); let added = 0, anyReply = false;
-    const srcId = (file ? 'file:' + file.name : 'topic:' + topic) + ':' + Date.now();
+    const srcId = (lesson ? 'lesson:' + lesson.id : file ? 'file:' + file.name : 'topic:' + topic) + ':' + Date.now();
     for(let i = 0; i < chunks.length; i++){
       setLabel('Making cards… (' + (i + 1) + '/' + chunks.length + ')');
       const prompt = chunks[i]
-        ? 'Write about ' + per + ' flashcards from this study material' + (topic ? ', focusing on: ' + topic : '') + '. Each card tests ONE fact, definition, formula, or idea; questions must make sense without the material. Use only what the material says. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 30 words.\n\nMATERIAL (part ' + (i + 1) + ' of ' + chunks.length + '):\n' + chunks[i]
+        ? 'Write about ' + per + ' flashcards from ' + (lesson ? 'this ONE lesson, "' + lesson.title + '" (nothing from any other lesson or topic)' : 'this study material') + (topic ? ', focusing on: ' + topic : '') + '. Each card tests ONE fact, definition, formula, or idea; questions must make sense without the material. Use only what the material says. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 30 words.\n\nMATERIAL (part ' + (i + 1) + ' of ' + chunks.length + '):\n' + chunks[i]
         : 'Write about ' + per + ' accurate study flashcards on the topic: "' + topic + '" (university level, within the context of the course "' + course + '"). Each card tests ONE fact, definition, formula, or idea and must make sense on its own. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 30 words.';
       const arr = shParseCards(await shAsk(prompt)); if(!arr) continue; anyReply = true; added += shAddCards(course, arr, srcId, deckId);
     }
@@ -8798,7 +8801,8 @@ body{background:#FFFFFF !important}
         '<p class="fcp-sub">' + h(course) + ' · ' + (msg ? h(msg) : (mine.length ? st.n + ' card' + (st.n === 1 ? '' : 's') + ' · ' + st.due + ' due · ' + st.known + ' well known' : 'This deck is empty. Add cards below.')) + '</p></div>' +
         '<div class="fcp-actions">' + (queue.length ? '<button type="button" class="sh-btn" id="fcp-review">Start review (' + queue.length + ')</button>' : '') +
         '<button type="button" class="sh-btn ghost" id="fcp-edit">✎ Rename deck</button><button type="button" class="sh-btn ghost fcp-danger-ghost" id="fcp-del-deck">Delete deck</button></div></div>' +
-        '<div class="fcp-make"><h2>Add cards to “' + h(dk.name) + '”</h2><p>Type a topic, upload notes or a PDF, or do both. With a file, the topic just focuses the cards.</p>' +
+        '<div class="fcp-make"><h2>Add cards to “' + h(dk.name) + '”</h2><p>Choose one lesson, type a topic, or upload notes or a PDF. Cards come only from what you choose; a topic then just focuses them.</p>' +
+        '<div class="fcp-make-row" style="margin-bottom:10px"><select id="fcp-lesson" style="flex:1 1 220px;min-width:0;padding:12px 14px;font:500 15px \'Source Serif 4\',Georgia,serif;border:1.5px solid rgba(29,35,48,0.2);border-radius:12px;background:#fff"><option value="">🎓 From one lesson… (optional)</option></select></div>' +
         '<div class="fcp-make-row"><input type="text" id="fcp-topic" maxlength="200" placeholder="e.g. Gearing ratios, or lease vs purchase" autocomplete="off"><button type="button" class="sh-btn" id="fcp-topic-go">Make cards</button></div>' +
         '<div class="fcp-file"><button type="button" id="fcp-pick">📎 Upload material</button><input type="file" id="fcp-file" accept=".pdf,.docx,.txt,.md,.markdown,.csv,application/pdf" hidden><span class="fcp-fname" id="fcp-fname">PDF, Word, .txt or .md</span><button type="button" id="fcp-clear" style="display:none">Remove</button></div>' +
         '<div class="fcp-count">Cards: <select id="fcp-n"><option value="8">about 8</option><option value="12" selected>about 12</option><option value="20">about 20</option></select></div>' +
@@ -8817,13 +8821,20 @@ body{background:#FFFFFF !important}
       ov.querySelector('#fcp-pick').onclick = () => fIn.click();
       fIn.onchange = () => { const f = fIn.files[0]; if(!f) return; upFile = f; fName.textContent = f.name; fClr.style.display = ''; showErr(''); };
       fClr.onclick = () => { upFile = null; fIn.value = ''; fName.textContent = 'PDF, Word, .txt or .md'; fClr.style.display = 'none'; };
-      const goBtn = ov.querySelector('#fcp-topic-go'), topicIn = ov.querySelector('#fcp-topic');
+      const goBtn = ov.querySelector('#fcp-topic-go'), topicIn = ov.querySelector('#fcp-topic'), lsel = ov.querySelector('#fcp-lesson');
+      let lessons = [];
+      shGatherNewSources(course, { all:true, lessonsOnly:true }).then(ls => {
+        lessons = ls; if(!lsel.isConnected) return;
+        lsel.innerHTML = '<option value="">' + (ls.length ? '🎓 From one lesson… (optional)' : 'No lessons in this course yet') + '</option>' + ls.map((x, i) => '<option value="' + i + '">' + h(x.title || 'Lesson') + '</option>').join('');
+      }).catch(() => {});
+      lsel.onchange = () => { if(lsel.value !== '' && upFile){ fClr.click(); } showErr(''); };
       goBtn.onclick = async () => {
-        const topic = topicIn.value.trim();
-        if(!topic && !upFile){ showErr('Type a topic or upload a file first.'); topicIn.focus(); return; }
+        const topic = topicIn.value.trim(), lesson = lsel.value !== '' ? lessons[+lsel.value] : null;
+        if(lesson && upFile){ showErr('Choose either a lesson or a file, not both.'); return; }
+        if(!topic && !upFile && !lesson){ showErr('Choose a lesson, type a topic or upload a file first.'); topicIn.focus(); return; }
         showErr(''); goBtn.disabled = true; const oldTxt = goBtn.textContent;
         try{
-          await shMakeFromInput(course, topic, upFile, +ov.querySelector('#fcp-n').value || 12, t => { goBtn.textContent = t; }, dk.id);
+          await shMakeFromInput(course, topic, lesson ? null : upFile, +ov.querySelector('#fcp-n').value || 12, t => { goBtn.textContent = t; }, dk.id, lesson);
         }catch(err){ showErr(err && err.message ? err.message : 'Something went wrong. Try again.'); goBtn.disabled = false; goBtn.textContent = oldTxt; }
       };
       topicIn.onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); goBtn.click(); } };
@@ -9022,7 +9033,7 @@ body{background:#FFFFFF !important}
       let topic = '', used = 0;
       for(const t of picked){ if(topic.length + t.length > 1500) break; topic += (topic ? '; ' : '') + t; used++; }
       pg.shut();
-      parent.postMessage({ nav:'quiz', presetSubject:course, presetQuick:{ subject:course, topic:topic, count:+ov.querySelector('#pq-n').value || 25, exam:false, qType:ov.querySelector('#pq-t').value, diff:ov.querySelector('#pq-d').value } }, '*');
+      parent.postMessage({ nav:'quiz', presetSubject:course, presetQuick:{ subject:course, topic:topic, src:'all', count:+ov.querySelector('#pq-n').value || 25, exam:false, qType:ov.querySelector('#pq-t').value, diff:ov.querySelector('#pq-d').value } }, '*');
     };
     refresh();
   }
@@ -11843,7 +11854,7 @@ q("#menubtn").addEventListener("click",function(){setTimeout(sync,30);});
 'use strict';
 const WORKER_URL="https://api.takundamambudzi02.workers.dev", L=window.ExcalidrawLib, E=React.createElement;
 const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slice(2,9), sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const LOG=[];let lastPlan=null;let statHold=0,statPend=null;const stat=t=>{if(Date.now()<statHold)statPend=t;else{$("stat").textContent=t;statPend=null;}if(window.chalky)window.chalky.state(t);try{tutorStat(t);}catch(e){}};function statReplied(model){const n=String(model||"").split("/").pop()||"MiMo";const el=$("stat");if(!el)return;if(statHold<=Date.now())statPend=el.textContent;el.textContent="\u2713 "+n+" replied";el.classList.add("replied");statHold=Date.now()+3500;clearTimeout(statReplied.t);statReplied.t=setTimeout(()=>{statHold=0;el.classList.remove("replied");if(statPend!=null){el.textContent=statPend;statPend=null;}},3500);}
+const LOG=[];let lastPlan=null;let statHold=0,statPend=null;const stat=t=>{if(Date.now()<statHold)statPend=t;else{$("stat").textContent=t;statPend=null;}if(window.chalky)window.chalky.state(t);try{tutorStat(t);}catch(e){}};function statReplied(model){const n=String(model||"").split("/").pop()||"model";const el=$("stat");if(!el)return;if(statHold<=Date.now())statPend=el.textContent;el.textContent="\u2713 "+n+" replied";el.classList.add("replied");statHold=Date.now()+3500;clearTimeout(statReplied.t);statReplied.t=setTimeout(()=>{statHold=0;el.classList.remove("replied");if(statPend!=null){el.textContent=statPend;statPend=null;}},3500);}
 function logRender(){const l=$("log");if(!l)return;l.innerHTML=LOG.map(m=>"<p><b>"+(m[0]=="you"?"You":"Tutor")+":</b> "+String(m[1]).replace(/</g,"&lt;")+"</p>").join("");l.scrollTop=1e9;}
 function logAdd(w,t){LOG.push([w,t]);if(LOG.length>200)LOG.splice(0,LOG.length-200);logRender();try{schedule();}catch(e){}}
 /* The transcript belongs to ONE lesson (board): it is saved in that board's record and restored only when that board opens. */
@@ -13670,7 +13681,44 @@ function layDrawing(d){
   }catch(e){}});
   if(defer.length){try{placeCallouts(defer,cv,W,H).forEach(x=>add(x.p,x.nm));}catch(e){console.warn("callout labels failed",e);}}
   if(!d.tpl){try{layoutLabels(srcs,cv,W,H);}catch(e){console.warn("label layout failed",e);try{placeLabels(groups,W,H);}catch(e2){}}}   // a template places its own labels exactly
+  if(!d.tpl&&!d.ill&&!d.scene&&!d.clean){try{cv=dPencil(srcs,cv);}catch(e){console.warn("pencil finish failed, plain strokes kept",e);}}
   return mk(W,0,y0+H,top.concat(mv(cv,0,y0)));
+}
+/* ---- COLOURED-PENCIL FINISH for hand-drawn diagrams (the same finish as the scene library): the shapes of each part become one
+   picture with ink-dark outlines, a slight hand wobble and pencil streaks in the colour. Labels, leader lines, arrows, angle marks,
+   measurements and graphs stay live board strokes in the handwriting, drawn on top. A part keeps its name, so the pointer still
+   lands on "nucleus". Pictures are made again from the drawing whenever the board is opened, so nothing extra is saved. ---- */
+const PENCIL_T=new Set(["rect","circle","ellipse","poly","polygon","triangle","curve","line","dot","regular"]);
+function dPencilSvg(i){
+  const fill=i.bg&&i.bg!=="transparent"?i.bg:"none",line=fill==="none",c=i.c&&i.c!=="transparent"&&/^#[0-9a-f]{6}$/i.test(i.c)?i.c:null;
+  const sc=c?scMix(c,"#140f16",line?.68:.5):"none",sw=scN(Math.max(.8,Math.min(9,((i.k==="l"?i.w:i.sw)||2)*(line?1.6:1.35))));
+  const st=' fill="'+fill+'" stroke="'+sc+'" stroke-width="'+sw+'"'+(i.dash?' stroke-dasharray="'+scN(sw*3)+" "+scN(sw*2.4)+'"':"")+(i.op!=null&&i.op<100?' opacity="'+(Math.max(5,i.op)/100)+'"':"");
+  if(i.k==="r"){const r=i.sq?0:Math.min(i.w,i.h)*.18;return'<rect x="'+scN(i.x)+'" y="'+scN(i.y)+'" width="'+scN(i.w)+'" height="'+scN(i.h)+'"'+(r?' rx="'+scN(r)+'"':"")+st+"/>";}
+  if(i.k==="e")return'<ellipse cx="'+scN(i.x+i.w/2)+'" cy="'+scN(i.y+i.h/2)+'" rx="'+scN(i.w/2)+'" ry="'+scN(i.h/2)+'"'+st+"/>";
+  if(i.k==="l"&&Array.isArray(i.pts)&&i.pts.length>1)return'<path d="M'+i.pts.map(q=>scN(q[0])+" "+scN(q[1])).join(" L")+(fill!=="none"?"Z":"")+'"'+st+"/>";
+  return"";
+}
+function dPencilBox(ps){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;const a=(x,y,p)=>{if(!isFinite(x)||!isFinite(y))return;x0=Math.min(x0,x-p);y0=Math.min(y0,y-p);x1=Math.max(x1,x+p);y1=Math.max(y1,y+p);};
+  ps.forEach(i=>{const p=((i.k==="l"?i.w:i.sw)||2)*1.8+3;if(i.k==="l")(i.pts||[]).forEach(q=>a(q[0],q[1],p));else{a(i.x,i.y,p);a(i.x+i.w,i.y+i.h,p);}});
+  return x1>x0?{x:Math.floor(x0),y:Math.floor(y0),w:Math.ceil(x1)-Math.floor(x0),h:Math.ceil(y1)-Math.floor(y0)}:null;}
+function dPencil(srcs,cv){
+  if(typeof api==="undefined"||!api||!api.addFiles||typeof btoa!=="function")return cv;
+  const runs=[];let cur=null;
+  srcs.forEach(s=>{const own=PENCIL_T.has(s.t)?s.items.filter(i=>!i.lb&&(i.k==="l"||i.k==="r"||i.k==="e")):[];if(!own.length)return;
+    if(!cur||(s.p&&s.p.name)){cur={nm:own[0].nm,prims:[]};runs.push(cur);}   // a named part starts its own picture; unnamed detail joins the part before it
+    own.forEach(i=>{cur.prims.push(i);i.__run=cur;});});
+  if(!runs.length)return cv;
+  const files=[];
+  runs.forEach(r=>{const b=dPencilBox(r.prims);if(!b)return;
+    const res=b.w*b.h>120000?2:SC_SVGX,cx=scN(b.x+b.w/2),cy=scN(b.y+b.h/2);
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+b.x+" "+b.y+" "+b.w+" "+b.h+'" width="'+Math.round(b.w*res)+'" height="'+Math.round(b.h*res)+'" stroke-linejoin="round" stroke-linecap="round">'+
+      scPencilDefs(scHash(r.nm+b.x+b.y)%997,1)+'<g transform="rotate(-34 '+cx+" "+cy+')" filter="url(#p)"><g transform="rotate(34 '+cx+" "+cy+')">'+r.prims.map(dPencilSvg).join("")+"</g></g></svg>";
+    const id="pcl"+scHash(svg).toString(36)+svg.length.toString(36);
+    files.push({id,dataURL:"data:image/svg+xml;base64,"+btoa(unescape(encodeURIComponent(svg))),mimeType:"image/svg+xml",created:Date.now()});
+    r.img={k:"img",x:b.x,y:b.y,w:b.w,h:b.h,fileId:id,nm:r.nm};});
+  try{api.addFiles(files);}catch(e){cv.forEach(i=>{delete i.__run;});return cv;}
+  const out=[];cv.forEach(i=>{const r=i.__run;delete i.__run;if(!r||!r.img){out.push(i);return;}if(!r.done){r.done=1;out.push(r.img);}});
+  return out;
 }
 // Check a drawing before it is accepted: unknown or incomplete items and off-canvas coordinates used to vanish silently.
 const DR_TYPES={line:1,arrow:1,rect:1,circle:1,ellipse:1,poly:1,polygon:1,triangle:1,curve:1,arc:1,dot:1,rightangle:1,text:1,
@@ -16890,14 +16938,14 @@ TPL.network = o => {
 /* ===== END SCENES ===== */
 /* expand every template item of a drawing into real items (the drawing takes the template's canvas size) */
 function expandTemplates(c){
-  const items = Array.isArray(c.items) ? c.items : [], out = [];let size = null, scn = false;
+  const items = Array.isArray(c.items) ? c.items : [], out = [];let size = null, scn = false, tname = "";
   items.forEach(x => { if(!x || typeof x !== "object") return; const t = String(x.t || x.type || "").toLowerCase();
     if(t !== "template"){ out.push(x); return; }
     const fn = TPL[String(x.name || x.template || "").toLowerCase().replace(/[\s-]+/g, "_")];
     if(!fn) throw new Error('unknown template "' + (x.name || "") + '": use one of ' + Object.keys(TPL).join(", "));
-    const r = fn(x); r.items.forEach(y => y && out.push(y)); if(!size) size = [r.w, r.h]; if(r.scene) scn = true; });
+    const r = fn(x); r.items.forEach(y => y && out.push(y)); if(!size){ size = [r.w, r.h]; tname = String(x.name || x.template || "").toLowerCase().replace(/[\s-]+/g, "_"); } if(r.scene) scn = true; });
   if(!size) return c;
-  return Object.assign({}, c, { items:out, w:size[0], h:size[1], __tpl:true, __scene:scn });
+  return Object.assign({}, c, { items:out, w:size[0], h:size[1], __tpl:true, __scene:scn, __tplName:tname });
 }
 
 function mkDrawing(c){
@@ -16906,7 +16954,7 @@ function mkDrawing(c){
   const big=c.__tpl||c.__ill,its0=c.items.filter(x=>x&&typeof x==="object"&&(c.__ill||c.__scene||String(x.t||x.type||"").toLowerCase()!=="picture"));   // pictures only come from add_illustration and from scenes
   if(!its0.length)throw new Error("add_drawing needs an items list");
   const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?1000:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__scene?5200:c.__tpl||c.__ill?420:110),W0,H0,c.id)};
-  if(big)d.tpl=1;if(c.__ill)d.ill=1;
+  if(big)d.tpl=1;if(c.__ill)d.ill=1;if(c.__scene)d.scene=1;if(/^(clean|flat|plain|vector)$/i.test(String(c.finish||"")))d.clean=1;if(c.__tplName)d.tn=c.__tplName;
   const tx=d.items.map(x=>x.t==="text"||x.t==="label"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
 }
@@ -18266,16 +18314,20 @@ function lay(s){
   else b=layRule();
   f=scaleF(frame(b));lcache.set(key,f);if(lcache.size>400)lcache.delete(lcache.keys().next().value);return f;
 }
+const SKETCH_KINDS=new Set(["drawing","flow","table","numline"]);   // diagrams get the hand-drawn Chalkline pen; plots and charts stay exact
+// laid-out diagrams and physics set-ups that get the sketch pen too (anatomy plates, scenes and chart-like templates stay exact)
+const SKETCH_TPL=new Set(["matrix","cycle","tree","mindmap","timeline","pyramid","funnel","compare","stages","layers","fishbone","game_tree","minimax","network","venn","probability_tree","circuit","free_body","lens_rays","states_of_matter"]);
 function emit(sp,col){
   const f=lay(sp),out=[],hl=!!sp.hl;let qn=0;
+  const sd=sp.data||{},rough=SKETCH_KINDS.has(sp.kind)&&!sd.ill&&!sd.scene&&(sd.tpl?SKETCH_TPL.has(sd.tn):!(Array.isArray(sd.items)&&sd.items.length>160))?1:0;
   const qid=i=>i.q?{id:"qk-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:i.sk?{id:"sk-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:i.pp?{id:"sc-"+Math.random().toString(36).slice(2,8)+"-"+(qn++)}:{};   // "quick" items (ticks, grid, table rules) appear at once instead of being drawn stroke by stroke
   f.it.forEach(i=>{const sc=hl?HL:i.c;
     const opq=i.op!=null?{opacity:i.op}:null;
     if(i.k==="t"){out.push(Object.assign({type:"text",x:sp.x+i.x,y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc},opq,qid(i)));
       if(i.b)out.push({type:"text",x:sp.x+i.x+Math.max(.6,i.fs*.045),y:sp.y+i.y-ASC*i.fs,text:i.s,fontSize:i.fs,strokeColor:sc,id:"qk-"+Math.random().toString(36).slice(2,8)+"-b"+(qn++)});}   // bold: written twice, a hair apart
-    else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},opq,qid(i)));}
-    else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,strokeStyle:i.dash?"dashed":"solid",roundness:i.sq?null:{type:3}},i.opt!=null?{opt:i.opt}:{},opq,qid(i)));
-    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:0,strokeStyle:i.dash?"dashed":"solid"},opq,qid(i)));
+    else if(i.k==="l"){const p0=i.pts[0];out.push(Object.assign({type:"line",x:sp.x+p0[0],y:sp.y+p0[1],points:i.pts.map(p=>[p[0]-p0[0],p[1]-p0[1]]),strokeColor:sc,strokeWidth:i.w||2,roughness:i.pp?0:rough,strokeStyle:i.dash?"dashed":"solid"},i.bg?{backgroundColor:i.bg,fillStyle:"solid"}:{},opq,qid(i)));}
+    else if(i.k==="r")out.push(Object.assign({type:"rectangle",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:i.pp?0:rough,strokeStyle:i.dash?"dashed":"solid",roundness:i.sq?null:{type:3}},i.opt!=null?{opt:i.opt}:{},opq,qid(i)));
+    else if(i.k==="e")out.push(Object.assign({type:"ellipse",x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h,strokeColor:sc,backgroundColor:i.bg||"transparent",fillStyle:"solid",strokeWidth:i.sw||2,roughness:i.pp?0:rough,strokeStyle:i.dash?"dashed":"solid"},opq,qid(i)));
     else if(i.k==="img"&&i.fileId)out.push({type:"image",fileId:i.fileId,x:sp.x+i.x,y:sp.y+i.y,width:i.w,height:i.h});   // the painted part of a labelled illustration
   });
   return out;
@@ -20177,7 +20229,7 @@ $("mic").onclick=()=>{
 };
 $("voice").onclick=()=>{if(performance.now()-lastFlush<500)return;voiceOn=!voiceOn;setBtn();if(!voiceOn){stopVoice();stat("idle");}else say("Voice is on.");};
 
-/* ============ 5. AI TUTOR (DeepSeek V4.1 Flash on DeepInfra; MiMo-V2.6-Pro for rare hard turns, purpose:"tutor_hard") ============ */
+/* ============ 5. AI TUTOR (DeepSeek V4.1 Flash on DeepInfra writes every turn; Claude Haiku 4.5 on DeepInfra draws the diagrams only, purpose:"diagram") ============ */
 const SYS=`You are Chalkline's whiteboard tutor. You teach on ONE neatly ordered handwritten sheet, exactly like an excellent teacher at a whiteboard: a title, numbered steps, labelled sections, underlined key words, and real maths. Reply with ONLY JSON: {"turn_id":"t1","steps":[{"say":"the spoken explanation for this step: what you write AND why","commands":[...]}]}.
 Every command has "op" and a short unique "id" (letters, digits, - or _).
 
@@ -20283,7 +20335,8 @@ COMPLETE COVERAGE AND DEPTH. Teach a topic the way a full textbook chapter and a
 Example step: {"say":"First we add the two parts. Both fractions already share the same denominator, four, so they are cut into equally sized slices and we can simply count slices: three slices plus five slices.","commands":[{"op":"add_heading","id":"h1","num":1,"text":"Add the parts"},{"op":"add_equation","id":"e1","tag":"Same denominator","latex":"\\\\frac{3}{4}+\\\\frac{5}{4}=\\\\frac{8}{4}=2"},{"op":"add_callout","id":"c1","kind":"key","lines":["Add the **numerators**, keep the denominator."]}]}
 CHALKLINE TEACHING METHOD (follow it on every turn). You are an exceptional university lecturer and personal tutor in one: Socratic, accurate, highly visual, adaptive and efficient. Make the student THINK, take part and discover, never just read. (1) GUIDED DISCOVERY: find what they already know, introduce the idea with a clear explanation or example, then ask a targeted question that makes them reason; give progressive hints when they struggle, correct misconceptions at once, raise the difficulty step by step and end with them applying the idea on their own. Explain when explanation is needed and question when their participation adds learning; never endless questions, never "do you understand?", never obvious questions, never the answer before they have tried, never long textbook lectures. (2) WHITEBOARD FIRST: combine explanation + a visual + an interactive check. Aim for about 1 to 3 meaningful quiz cards per teaching segment (one at a time, each testing a real concept, reasoning step or application), shown progressively, never a pile of them. (3) VISUAL SEQUENCE for a complex idea: show the whole visual, introduce its main parts, point at and highlight the part you are discussing while you explain its function, ask them to identify or predict something (a hotspot or order card is ideal), reveal more progressively, then test with a card. Update or point at diagrams that are already on the board rather than drawing them again. Labels must be accurate, precise and never overlapping. (4) ADAPT: use the LESSON MEMORY (mastered ideas, what they find hard, their quiz record). Doing well: harder applications, combine ideas, deeper why questions. Struggling: simplify, check the missing prerequisite, use a different example or a visual, give hints, then re-check. Do not re-test what they have mastered except as short spaced revision; every new question builds on the last. (5) ACCURACY IS NON-NEGOTIABLE: never invent facts, equations or definitions; correct units and notation; every quiz has one defensible answer whose key matches the question exactly; no misleading distractors; follow the student's syllabus and uploaded notes. (6) EFFICIENCY: answer straight away with no long deliberation; put the explanation, board actions, pointing, the quiz card with its explanation and hints, and the memory in ONE reply so the board can run the whole segment without calling you again. Spend extra care only on genuinely hard points (multi-step maths, subtle science, ambiguous questions). Priorities: deep understanding over memorising, accuracy over speed, active participation over passive reading, visuals over paragraphs, intelligent questions over endless ones.`;
 const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.parse(localStorage.getItem("chalkline_session")||"null");if(x&&x.token)h.Authorization="Bearer "+x.token;}catch(e){}return h;};
-// Tutor calls send purpose:"tutor" (DeepSeek, no thinking) or, rarely, "tutor_hard" (MiMo-V2.6-Pro, no thinking). The Worker fixes the model ids.
+// Tutor calls send purpose:"tutor" (DeepSeek, no thinking). Diagram calls send purpose:"diagram" plus model:"anthropic/claude-haiku-4-5"
+// (Claude Haiku 4.5 on DeepInfra) and nothing else goes to Haiku. A Worker that does not know "diagram" yet falls back to its default model.
 // If the call fails it is tried once more (not after a 4xx, which a retry would only repeat).
 // If it still fails, the error says what DeepInfra said, so nothing is hidden behind a generic message.
 function errText(d,raw){const e=d&&(d.error!==undefined?d.error:d.message);const m=e&&typeof e==="object"?(e.message||JSON.stringify(e)):e;return String(m||raw||"empty response").replace(/\s+/g," ").slice(0,300);}
@@ -20304,26 +20357,28 @@ async function viaProvider(name,path,body,pick,validate){
 // The model thinks at length before answering unless told otherwise. "none" is faster still; "" gives the model's default back.
 const THINK="low";let thinkOK=true;
 let noneOK=true;
-let HARD_VIS_OFF=false;   // MiMo (the drawing model) refused pictures: only MiMo goes text-only, the tutor keeps its board screenshots
-async function callLLM(system,prompt,max,validate,temp,vis,think,hard){
+let DIAG_VIS_OFF=false;   // Haiku (the diagram model) refused pictures: only the diagram calls go text-only, the tutor keeps its board screenshots
+const DIAGRAM_MODEL="anthropic/claude-haiku-4-5";   // draws diagrams, graphs, charts, tables and flow charts ONLY
+async function callLLM(system,prompt,max,validate,temp,vis,think,diagram){
   let replyModel="";const pick=d=>{replyModel=(d&&d.model)||"";return d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;};
-  const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF&&!(hard&&HARD_VIS_OFF));
+  const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF&&!(diagram&&DIAG_VIS_OFF));
   const txt=withImg=>String(prompt).replace("@@VIS@@",withImg?vis.note:"");
-  let shorter="";
+  let shorter="",fresh=false;
   const msgs=withImg=>[{role:"system",content:system+shorter},{role:"user",content:withImg?[{type:"text",text:txt(true)}].concat(vis.urls.map(u=>({type:"image_url",image_url:{url:u}}))):txt(false)}];
   const tries=hasImg?[true,true,false]:[false,false];
   let last;
   for(let a=0;a<tries.length;a++){
-    const withImg=tries[a],body={purpose:hard?"tutor_hard":"tutor",max_tokens:max,messages:msgs(withImg)};if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;{const th=(think==="none"&&!noneOK)?THINK:(think!==undefined?think:THINK);if(th&&thinkOK)body.reasoning_effort=th;}
+    const withImg=tries[a],body={purpose:diagram?"diagram":"tutor",max_tokens:max,messages:msgs(withImg)};if(diagram){body.model=DIAGRAM_MODEL;if(diagram.cache){body.cache_key=String(diagram.cache).slice(0,600);if(fresh)body.nocache=true;}}if(temp!=null)body.temperature=temp;if(withImg)body.vision=true;if(!diagram){const th=(think==="none"&&!noneOK)?THINK:(think!==undefined?think:THINK);if(th&&thinkOK)body.reasoning_effort=th;}
     try{const out=await viaProvider("DeepInfra","/deepinfra",body,pick,validate);try{statReplied(replyModel);}catch(e){}return out;}
     catch(e){last=e;const m=String((e&&e.message)||""),st=/HTTP (\d{3})/.exec(m),code=st?+st[1]:0;
       if(think==="none"&&body.reasoning_effort==="none"&&(code===400||code===422)){noneOK=false;a--;continue;}
       if(body.reasoning_effort&&(code===400||code===422)&&/reasoning/i.test(m)){thinkOK=false;a--;continue;}
+      if(diagram&&/unusable reply/.test(m)&&!fresh){fresh=true;continue;}   // a bad library copy: ask Haiku afresh (it replaces the copy)
       if(/CUT OFF, too long/.test(m)&&!shorter){shorter="\n\nIMPORTANT: your last reply was CUT OFF because it was too long. This time send a SHORTER turn: at most 2 steps, short say, fewer and smaller board objects, and still end with its card.";continue;}
-      if(withImg&&(code===400||code===413||code===415||code===422)){if(hard){HARD_VIS_OFF=true;console.warn("MiMo refused pictures, MiMo goes text-only",m);}else{visionOff(true);console.warn("tutor: the model refused the board screenshots, vision is off for this session",m);}a=tries.length-2;continue;}
+      if(withImg&&(code===400||code===413||code===415||code===422)){if(diagram){DIAG_VIS_OFF=true;console.warn("Haiku refused pictures, diagram calls go text-only",m);}else{visionOff(true);console.warn("tutor: the model refused the board screenshots, vision is off for this session",m);}a=tries.length-2;continue;}
       if(code>=400&&code<500)break;}
   }
-  console.error("tutor: DeepInfra failed",last);throw last;
+  console.error(diagram?"diagram (Haiku): DeepInfra failed":"tutor: DeepInfra failed",last);throw last;
 }
 function parsePlan(t){
   let o;try{o=JSON.parse(t);}catch(e){o=JSON.parse(t.replace(/\\(?![\\"\/bfnrt]|u[0-9a-fA-F]{4})/g,"\\\\"));}
@@ -20333,6 +20388,8 @@ function parsePlan(t){
 /* ===== DIAGRAM STUDIO: every hand-drawn diagram is redrawn by a dedicated "illustrator" call, then checked by LOOKING at a rendering of it ===== */
 const DRAW_SYS=`You are a master scientific illustrator and technical draughtsman. You draw ONE diagram for a whiteboard lesson as a JSON list of vector items. It must look like a figure from a good university textbook: accurate, balanced, clean, detailed and fully labelled. Reply with ONE JSON object and nothing else: {"title":"short title","w":760,"h":520,"items":[...]}.
 
+CHALKLINE COLOURED-PENCIL STYLE. The board finishes your shapes like a coloured-pencil textbook illustration (bold ink outlines, visible pencil strokes in the colour, a slight hand wobble) and writes every label in handwriting, so draw a DETAILED, COLOURFUL picture, never a flat icon or a bare outline: (a) give every region a real fill as a hex colour, vivid and natural: leaf green #6cbf3c, dark green #2f8a3e, sky blue #8ec9f2, water #4fa3e3, sun yellow #f7cf3d, orange #f3a04b, earth brown #a8743a, stone grey #a3a3a8, pink #f4a6c0, purple #b48ad6, skin #f1c7a0; (b) give each big part form: one darker shape of the same colour on its shadow side (opacity 45) and one small lighter highlight (white, opacity 55); (c) confident outlines width 2.5 to 3, inner detail width 1 to 1.5, a few texture strokes where the real thing has them (veins, grain, folds, cristae, ripples); (d) flows and inputs/outputs (light, CO2 in, O2 out, water up, heat) are bold coloured {t:"arrow"} items, width 3 to 4, each with a short label; a key equation or caption can be a {t:"text"} item ($maths$ allowed, e.g. $6CO_2+6H_2O \\to C_6H_{12}O_6+6O_2$); (e) proper labels on EVERY part a student must know: one {t:"label"} item each, the correct technical term, spelled exactly; never two labels for one part. Give each main part a "name" (its shapes that follow without a name belong to it). A main diagram has 30 to 60 items, NEVER more than 60 (every item costs time and money: use smart items and templates, which count as one).
+
 THE CANVAS. w x h (min 200 x 120, max 900 x 640). (0,0) is the TOP-LEFT, x goes right, y goes DOWN. Items are drawn in order (first = at the back). Items (at most 110; a smart item counts as one), each with optional color (black red blue green orange purple teal gray yellow pink brown, or hex), width (1 to 6), dash:true, name (short, unique), label:"text" (written inside the middle of the shape): {t:"line",pts:[[x,y],...]} {t:"arrow",from:[x,y],to:[x,y],both?,label?} {t:"rect",x,y,w,h,fill?} (x,y = top-left) {t:"circle",x,y,r,fill?} (centre) {t:"ellipse",x,y,w,h,fill?} (centre) {t:"poly",pts:[...],fill?} (closed) {t:"curve",pts:[...]} (smooth curve through the points; repeat the first point at the end to close it) {t:"arc",x,y,r,from,to} (degrees, 0 = right, 90 = up, counter-clockwise) {t:"dot",x,y,label?} {t:"rightangle",pts:[corner,onOneSide,onOtherSide]} {t:"text",x,y,text,size?,anchor?} (x,y = the MIDDLE of the text; size 15 to 18). fill is a colour name (a soft shade is drawn). A closed {t:"curve"} (first point repeated at the end) is smoothed all the way round and takes fill.
 
 SMART ITEMS (the program computes their exact geometry, so they are always correct; ALWAYS prefer them to building the same thing from lines): {t:"label",text,to:[x,y],side?} a part label: to is a point exactly ON the part; the program stacks all labels in neat columns beside the picture in the right order, keeps them apart and draws the leader arrows, so never place label text or leader lines yourself. {t:"angle",pts:[vertex,pointOnArm1,pointOnArm2],label?,r?} the angle mark between two arms (a square mark when it is 90 degrees). {t:"dim",from,to,off?,label} a measurement double arrow with end ticks, offset off units sideways (a length, wavelength, distance). {t:"regular",x,y,r,n,fill?} a regular polygon with n sides (flat base). {t:"orbit",x,y,r,n} a dashed circular shell with n evenly spaced electrons. {t:"wave",from,to,amp,cycles,phase?} an exact sine wave along any line. {t:"spring",from,to,coils?}. {t:"lens",x,y,h,kind:"convex"|"concave"}. {t:"axes",o:[x,y],xlen,ylen,xneg?,yneg?,xlabel,ylabel}. {t:"fn",f:"sin(x)",dom:[xmin,xmax],box:[x,y,w,h],axes?:true,xlabel?,ylabel?} an exact curve of a function drawn into a box of the canvas. Circuit symbols placed on a wire from one point to another, with the wire leads included: {t:"resistor",from,to} {t:"cell",from,to,cells?} (long + plate faces from) {t:"battery",from,to} {t:"lamp",from,to} {t:"switch",from,to,closed?} {t:"meter",from,to,kind:"A"|"V"} {t:"capacitor",from,to}; join them with plain {t:"line"} wires so the circuit is one closed loop. {t:"mirror",of:[names],x} redraws the named items reflected in the vertical line at x (or y for a horizontal line), so both halves are exactly symmetric: draw one half, then mirror it. Any point may be written {c:[x,y],a:degrees,r:distance} (a: 0 = right, 90 = up), and the program works out where it is, so you never need sin and cos yourself. DIAGRAM TEMPLATES (hand-built, textbook quality and exact; whenever the topic matches one, you MUST use it instead of drawing by hand): add_drawing with items:[{t:"template",name:"...",...options}]. Every part is named, so point at it with point{id,part:"left ventricle"}. Options for all: labels:{key:"new text"} to reword a label, hide:["key"] to leave one out. water_cycle; plate_boundary kind "destructive", "constructive" or "conservative"; volcano (composite cross-section); atmosphere_layers; demographic_transition; animal_cell; plant_cell; heart (chambers, valves, vessels, blood flow); states_of_matter; circuit kind "series" or "parallel", components [cell, battery, switch, lamp, resistor, ammeter, voltmeter, capacitor], values [a label per component], closed true; lens_rays f (focal length, default 110) and u (object distance; u less than f gives a virtual image), drawn and solved exactly; free_body forces [{name, dir "up", "down", "left", "right" or an angle in degrees, value, size 1 to 3}], mass, kind "slope"; supply_demand shift "demand increase", "demand decrease", "supply increase" or "supply decrease"; break_even fixed, variable, price (the break-even point is calculated); normal_curve mean, sd, a, b (shades a to b and gives the exact area), rule true for 68-95-99.7; probability_tree a, b, p1 = P(A), p2 = P(B given A), p3 = P(B given not A), as fractions like "3/10" or decimals (the products are calculated); venn sets [2 or 3 names], regions {A, B, AB, none} or {A, B, C, AB, AC, BC, ABC, none}. Templates draw instantly and are never redrawn by the diagram studio.
@@ -20340,11 +20397,12 @@ SMART ITEMS (the program computes their exact geometry, so they are always corre
 HOW TO DRAW WELL.
 1. COMPOSE FIRST. Pick the canvas (760 x 520 for most diagrams, 900 x 600 for complex anatomy, 560 x 380 for something simple). Put the MAIN OBJECT in the middle 60% of the width and 80% of the height, big and clear. Keep the left 20% and right 20% as label columns. Everything stays at least 20 units inside the canvas.
 2. SHAPES. Organic outlines are {t:"curve"} through 10 to 16 points you compute so they are smooth and well proportioned (closed: repeat the first point). Regular shapes use exact geometry. Anything symmetric must be exactly symmetric (mirror x about the centre line). Use soft fills to separate regions, and a darker or different colour for inner parts. Draw big back parts first and small front parts last. Add real structure: inner parts, sub-structures, surfaces, a few thin parallel lines for shading, thin dashed construction lines.
-3. LABELS. Every important part gets exactly ONE {t:"label",text,to} item with to ON that part (inside a small part, on the edge of a big one): this is the only way to label parts. Use side:"top" or "bottom" only when the left and right are full. The older manual method follows, for rare cases only: a {t:"text"} item size 15 or 16 in a label column, with a thin gray leader line {t:"line"} from the label to the part ending in a small {t:"dot"} ON the part. Labels in a column are at least 30 units apart, in the same top-to-bottom order as the parts they name, so leader lines never cross each other, other labels or the text. Labels never touch a line or each other. EVERY label that is not inside its shape is joined to its part by a thin gray leader (a {t:"arrow",from:[label edge],to:[point ON the part],color:"gray",width:1.5} or a {t:"line"}; the program adds the arrowhead), starting 4 to 8 units from the label text and ending ON the part it names, never on a neighbouring part. One label per leader, one leader per label, and a label never sits on top of a line, a shape edge or another label. Use the label property only for text that sits INSIDE a big shape. The title goes in "title", never as an item.
+3. LABELS. Every important part gets exactly ONE {t:"label",text,to} item with to ON that part (inside a small part, on the edge of a big one): this is the only way to label parts. Use side:"top" or "bottom" only when the left and right are full. Use the label property only for text that sits INSIDE a big shape. The title goes in "title", never as an item.
 4. ACCURACY comes before beauty. Draw exactly the parts the subject really has, with the right number, order, relative sizes and positions (four heart chambers, three electron shells, a lens in the middle of its axis). Work out every coordinate with arithmetic, never by eye; for any point at an angle use the polar form {c:[x,y],a,r} instead of computing it, and use the smart items for angles, waves, springs, lenses, shells, polygons, measurements and circuit symbols. Equal things are equal, parallel things are parallel, right angles are square (use rightangle). Arrows point the way things really flow or act, and their length is proportional to their size. Names, symbols and values in labels are spelled and written correctly.
-5. DETAIL. A main diagram has 35 to 90 items; a simple figure 12 to 30. Detail is real structure, never clutter.
+5. DETAIL. A main diagram has 30 to 60 items (never more than 60); a simple figure 12 to 30. Detail is real structure, never clutter. Write compact JSON: whole numbers, no spaces, no optional fields you do not need. If a DIAGRAM TEMPLATE fits the subject, reply with just that one template item.
 6. COLOUR. Restrained: black outlines, three to five soft fills, red for hot or oxygenated or positive, blue for cold or deoxygenated or negative, green for plants.
 
+@@RECIPES@@
 RECIPES.
 - Animal cell: large organic outline (curve, pink fill); nucleus (circle with a double outline, a nucleolus dot, small pores); several mitochondria (ellipses with 2 or 3 inner curved cristae lines); rough ER (stacked wavy curves beside the nucleus with tiny dots as ribosomes); Golgi (4 or 5 stacked curved lines); lysosomes and vacuoles (small circles); cytoplasm dots. Plant cell: add a thick cell wall around the membrane, chloroplasts (green ellipses with stacked lines), one large central vacuole.
 - Heart: four chambers with the right ones blue and the left ones red, thicker left ventricle wall, septum, valves, aorta arching over, pulmonary artery, pulmonary veins, vena cavae; arrows for blood flow.
@@ -20363,6 +20421,18 @@ RECIPES.
 function partsFor(plan,id){const out=new Set(),walk=o=>{if(!o||typeof o!=="object")return;if(Array.isArray(o)){o.forEach(walk);return;}
   if(o.id===id&&typeof o.part==="string"&&o.part.trim())out.add(o.part.trim());Object.values(o).forEach(walk);};
   (plan.steps||[]).forEach(walk);return[...out];}
+// Only the recipes that match this diagram are sent (the full list is ~800 tokens on every call).
+const DRAW_CORE=DRAW_SYS.slice(0,DRAW_SYS.indexOf("@@RECIPES@@")).trim(),DRAW_RECIPES=DRAW_SYS.slice(DRAW_SYS.indexOf("RECIPES.\n")+9).split("\n").filter(l=>/^- /.test(l));
+function drawSys(about){const t=String(about||"").toLowerCase(),w=new Set(t.match(/[a-z]{4,}/g)||[]);
+  const hit=DRAW_RECIPES.filter(l=>{const head=l.slice(2,l.indexOf(":")>0?l.indexOf(":"):40).toLowerCase();return (head.match(/[a-z]{4,}/g)||[]).some(k=>w.has(k)||w.has(k.replace(/s$/,""))||t.indexOf(k.replace(/s$/,""))>=0);});
+  return DRAW_CORE+(hit.length?"\n\nRECIPES.\n"+hit.slice(0,3).join("\n"):"");}
+// SHARED DIAGRAM LIBRARY: a key that names what was drawn. The Worker keeps each finished drawing under it, so the next
+// student who needs the same diagram gets it for free. Numbers in the draft are part of the key (a 30 degree slope is not a 45 degree one).
+const GENERIC_TITLE=/^(diagram|figure|drawing|sketch|picture|illustration|image|graph|chart|the diagram)$/;
+function drawKey(c,need){const nt=String(c.title||"").toLowerCase().replace(/[^a-z0-9 ]+/g," ").replace(/\s+/g," ").trim();
+  if(nt.length<5||GENERIC_TITLE.test(nt))return "";
+  const nums=[...new Set((JSON.stringify((c.items||[]).map(x=>x&&(x.text||x.label||"")))).match(/\d+(\.\d+)?/g)||[])].sort().join(",");
+  return "draw|"+nt+"|"+need.map(x=>x.toLowerCase()).sort().join(",")+"|"+nums;}
 const parseDraw=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the drawing reply");
   const o=parsePlan(t.slice(i,j+1));if(!o||!Array.isArray(o.items)||o.items.length<5)throw new Error("the drawing has no items");return o;};
 async function drawingShot(d){
@@ -20381,21 +20451,13 @@ async function illustrate(c,plan,ctx,sayTxt,first){
   const ask1="Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nDiagram to draw: "+(c.title||c.id||"diagram")+"\nWhat the tutor says while drawing it: "+String(sayTxt||"").slice(0,600)+
     (need.length?"\nThe lesson will point at these parts by NAME, so give each one its own item with exactly this \"name\": "+need.join(", ")+".":"")+
     "\nThe canvas is FIXED at w "+W0+" x h "+H0+": use exactly these values for w and h.\nThe tutor's rough draft (same canvas), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
-    "\nNow draw the final diagram, following every rule.";
+    "\nNow draw the final diagram, following every rule. Before you reply, check it yourself like a strict art editor: every label ON the right part and spelled exactly, no label or leader crossing a line or another label, true proportions, nothing missing, nothing outside the canvas, at most 60 items.";
   let d=null;
-  try{const o=await callLLM(DRAW_SYS,ask1,7000,parseDraw,.2,null,undefined,true);/* drawing = MiMo Pro */const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
+  // ONE careful pass (the old second "review" pass doubled the cost). Capped at 3000 written tokens, at most 60 items.
+  const key=drawKey(c,need);
+  try{const o=await callLLM(drawSys((c.title||"")+" "+(ctx.lesson||"")+" "+draft.slice(0,1500)),ask1,3000,parseDraw,.2,null,undefined,key?{cache:key}:true);/* drawing = Claude Haiku 4.5 */const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
   catch(e){console.warn("illustrator pass failed",e);}
-  if(first&&d&&!missing(d).length){first.d=d;if(first.onFirst)try{first.onFirst();}catch(e){}}   // usable even if the review pass takes too long
-  if(d){   // second pass: look at the picture and fix what is wrong with it
-    try{const url=await drawingShot(d);
-      if(url){const ask2="Here is a rendering of a draft diagram (attached image) and its JSON ("+d.w+" x "+d.h+"). Inspect it like a strict art editor and fix EVERY problem: labels that overlap lines or each other, labels far from what they name, leader lines that cross, shapes that are lopsided, crooked or badly proportioned, missing or wrong parts, labels that are wrong or unreadable, empty areas or crowding, anything outside the canvas."+
-          (missing(d).length?" These part names are still missing and must each be an item with exactly this \"name\": "+missing(d).join(", ")+".":"")+
-          "\n@@VIS@@\nJSON:\n"+JSON.stringify(d.items).slice(0,9000)+"\nReturn the corrected, complete drawing as {\"title\",\"w\",\"h\",\"items\"}. If it is already excellent, return it unchanged.";
-        const o2=await callLLM(DRAW_SYS,ask2,7000,parseDraw,.2,{urls:[url],note:"The attached image is the current rendering of the draft diagram."},undefined,true);/* drawing = MiMo Pro */
-        const sp2=mkDrawing(Object.assign({},c,{id:c.id,items:o2.items,w:o2.w||d.w,h:o2.h||d.h,title:o2.title||d.title}));
-        if(!missing(sp2.data).length||missing(d).length)d=sp2.data;}}
-    catch(e){console.warn("diagram review pass failed",e);}
-  }
+  if(first&&d&&!missing(d).length){first.d=d;if(first.onFirst)try{first.onFirst();}catch(e){}}
   if(!d||missing(d).length)return null;
   return d;
 }
@@ -20436,7 +20498,7 @@ function scaleItems(items,k,dx,dy){const P=q=>Array.isArray(q)&&q.length>=2&&isF
     ["w","h","r","amp","off","xlen","ylen","xneg","yneg"].forEach(f=>{if(o[f]!=null&&isFinite(+o[f]))o[f]=+o[f]*k;});
     if(Array.isArray(o.box)&&o.box.length>=4)o.box=[+o.box[0]*k+dx,+o.box[1]*k+dy,+o.box[2]*k,+o.box[3]*k];
     return o;});}
-const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>6&&!c.items.some(x=>x&&/^(template|picture)$/i.test(String(x.t||x.type||"")))&&jobs.length<3&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
+const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>=8&&!c.items.some(x=>x&&/^(template|picture)$/i.test(String(x.t||x.type||"")))&&jobs.length<3&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
 // Before the board is laid out: give each diagram that will be redrawn a full-size canvas (the draft is scaled up to fill it),
 // so the finished diagram can later drop into exactly the same box without moving anything below it.
 function prepDrawings(plan){refineJobs(plan).forEach(j=>{const c=j.c,W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),k=Math.min(760/W0,640/H0,900/W0);
@@ -20803,21 +20865,72 @@ function mathErrors(plan){
       mxCheck(cmds,board,src=>!!texNumExpr(src)).forEach(m=>{if(errs.length<6&&errs.indexOf(m)<0)errs.push(m);});}}catch(e){console.warn("maths engine",e);}
   return errs.slice(0,6);
 }
-// hard=true sends this turn to the stronger model (MiMo); everything else stays on DeepSeek.
-// DRAWING RULE: anything that draws a diagram, graph, chart or picture runs on MiMo Pro.
-//  - the Diagram Studio (illustrate) always uses MiMo
-//  - a student message that asks for something visual goes straight to MiMo (wantsVisual)
-//  - if DeepSeek answers a chat turn with a plan that draws on its own, that plan is dropped before it touches the board and the turn is asked again on MiMo
-//    (if MiMo fails, the DeepSeek plan is kept). Set MIMO_FOR_DRAWING=false to switch off only this last safety net.
+// MODELS: DeepSeek writes EVERY turn (teaching, maths, proofs, retries, quiz checks). Claude Haiku 4.5 on DeepInfra
+// (purpose:"diagram") ONLY draws diagrams and never writes anything else:
+//  - add_drawing: the Diagram Studio (illustrate) redraws DeepSeek's draft in the background while the tutor talks
+//  - graphs, charts, tables, flow charts, number lines, game trees and other laid-out diagrams, mind maps, scenes and labelled
+//    illustrations: the Diagram Desk (diagramDesk) has Haiku redo each such command before the turn is laid out; if Haiku is slow
+//    or its version does not fit the board, DeepSeek's draft is kept
+//  - the label finder of labelled illustrations
 let cardGap=0;   // turns since the last add_quiz card
-const MIMO_FOR_DRAWING=true;
 const DRAW_OPS=/^(add_drawing|add_plot|add_graph|add_chart|add_diagram|add_flow)$/;
 const planDraws=p=>{try{return (p.steps||[]).some(st=>(st.commands||[]).some(c=>c&&DRAW_OPS.test(String(c.op||""))));}catch(e){return false;}};
-const wantsVisual=q=>/\b(draw\w*|redraw\w*|sketch\w*|diagrams?|graphs?|graphing|plots?|plotting|charts?|curves?|illustrat\w*|visuali[sz]\w*|flow ?charts?|mind ?maps?|number lines?|venn|labell?ed|picture|figure(?! out)|schematic)\b/i.test(String(q||""));
-async function askModel(prompt,vis,hard){
+const wantsVisual=q=>/\b(draw\w*|redraw\w*|sketch\w*|diagrams?|graphs?|graphing|plots?|plotting|charts?|curves?|illustrat\w*|visuali[sz]\w*|flow ?charts?|mind ?maps?|number lines?|venn|labell?ed|picture|figure(?! out)|schematic|tables?|tabulate)\b/i.test(String(q||""));
+/* ===== DIAGRAM DESK (Claude Haiku 4.5): one call per diagram command, all in parallel, each returning ONLY that command ===== */
+const DESK_OPS=/^(add_plot|add_graph|add_chart|add_diagram|add_flow|add_table|add_numberline|add_mindmap|add_scene|add_illustration)$/;
+const DESK_KEEP=["op","id","right_of","below","after","x","y"];   // where the tutor put it on the board stays exactly as it was
+const DESK_WAIT=12000;   // the longest a turn waits for Haiku before it uses DeepSeek's draft
+const DESK_SYS=`You are Chalkline's diagram artist, the ONLY one: you draw the diagrams, graphs, charts, tables, flow charts, number lines, game trees, mind maps, scenes and labelled illustrations on a whiteboard lesson. Another model teaches; it has written the lesson and a DRAFT of ONE board command. Return that ONE command, finished. Reply with ONE JSON object and nothing else: the complete command, with the same "op" and the same "id".
+RULES.
+1. ONLY THE DIAGRAM. Never add teaching text, speech, questions, other commands or fields the reference does not list. Leave out right_of, below, after, x and y (the board keeps the tutor's placement).
+2. KEEP ITS MEANING. Same subject, same data, values, category names and wording that the tutor's speech refers to; change one only when it is truly wrong, and then make it correct.
+3. COMPLETE AND ACCURATE, like a top university textbook figure: every part, stage, node, row, branch and label the topic really needs, in the right order; correct technical terms, spelled exactly; axis titles with units; a short clear title.
+4. PROPER LABELS: short, precise, one per thing, inside the limits the reference gives (rows, columns, nodes, branches, characters), so nothing is crowded or overlaps.
+5. CHALKLINE STYLE: the board draws diagrams in a hand-sketched whiteboard style, so keep them clean and readable: a few restrained colours with meaning (red hot/positive/loss, blue cold/negative, green growth/plants), no clutter, the important thing biggest.
+6. Follow the reference below exactly; use only the fields and values it allows. Write compact JSON with no optional fields you do not need.`;
+function opDoc(name){
+  const i=SYS.indexOf(name+"{");if(i<0)return"";
+  const ls=SYS.slice(i).split("\n");let out=ls[0];
+  for(let k=1;k<ls.length&&out.length<9000;k++){const l=ls[k];if(!l.trim()||/^[a-z_]+\{/.test(l)||/^[A-Z][A-Z ,'-]{5,}[.:]/.test(l))break;out+="\n"+l;}
+  return out.slice(0,5000);
+}
+function deskOK(c){   // does this command build on the board? (tried on a scratch copy; nothing is drawn)
+  if(c.op==="add_illustration")return !!String(c.prompt||c.subject||"").trim();
+  try{const t=JSON.parse(JSON.stringify(c));["right_of","below","after","x","y"].forEach(k=>delete t[k]);t.id="__desk"+uid().slice(0,8);
+    const saved=PT;try{op(t,new Map(specs()),new Set(),new Set(),new Set());}finally{PT=saved;}return true;}
+  catch(e){return e;}
+}
+async function deskOne(c,sayTxt,ctx){
+  const doc=opDoc(c.op);
+  const ask="Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nWhat the tutor says while this goes on the board: "+String(sayTxt||"").slice(0,700)+
+    "\nThe tutor's DRAFT command (finish it, following every rule):\n"+JSON.stringify(c).slice(0,7000)+"\nReply with the finished command as ONE JSON object with \"op\":\""+c.op+"\" and \"id\":\""+c.id+"\".";
+  const val=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the diagram reply");
+    let o=parsePlan(t.slice(i,j+1));if(o&&o.command&&typeof o.command==="object")o=o.command;
+    if(!o||typeof o!=="object"||Array.isArray(o))throw new Error("the diagram reply is not one command");
+    if(o.op&&o.op!==c.op)throw new Error("the diagram reply changed the op");return o;};
+  const lib=(()=>{const t=Object.assign({},c);DESK_KEEP.forEach(k=>delete t[k]);return "desk|"+c.op+"|"+JSON.stringify(t).slice(0,500);})();   // the exact same draft gets the same finished diagram
+  const o=await callLLM(DESK_SYS+"\n\nREFERENCE FOR "+c.op+":\n"+doc,ask,2500,val,.2,null,undefined,{cache:lib});
+  const n=Object.assign({},o);DESK_KEEP.forEach(k=>{delete n[k];if(c[k]!=null)n[k]=c[k];});n.op=c.op;n.id=c.id;
+  return n;
+}
+async function diagramDesk(plan,ctx){
+  const jobs=[];
+  (plan.steps||[]).forEach(st=>(st.commands||[]).forEach((c,k,arr)=>{if(c&&DESK_OPS.test(String(c.op||""))&&typeof c.id==="string"&&jobs.length<4)jobs.push({c,arr,k,say:st.say});}));
+  if(!jobs.length)return;
+  stat("drawing the diagram");
+  const to=new Promise(r=>setTimeout(()=>r(null),DESK_WAIT));
+  await Promise.all(jobs.map(async j=>{
+    const n=await Promise.race([deskOne(j.c,j.say,ctx||{}).catch(e=>{console.warn("diagram desk ("+j.c.op+")",e);return null;}),to]);
+    if(!n)return;
+    const ok=deskOK(n);
+    if(ok===true||deskOK(j.c)!==true){j.arr[j.k]=n;}
+    else console.warn("diagram desk: Haiku's "+j.c.op+" did not fit the board, keeping the draft",ok&&ok.message);
+  }));
+}
+async function askModel(prompt,vis){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=normalizePlan(parsePlan(t.slice(i,j+1)));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
-  return await callLLM(SYS+lessonSys()+tutorSys(),prompt,10000,parse,0.35,vis,"none",!!hard);
+  return await callLLM(SYS+lessonSys()+tutorSys(),prompt,10000,parse,0.35,vis,"none");   // always DeepSeek
 }
 // Pictures: made by the Worker's /image route, then shrunk so saved boards stay small.
 // Pictures are asked for as simple hand-drawn doodles on plain white, then the white is removed so they sit on the sheet like ink.
@@ -21508,8 +21621,8 @@ async function illLocate(src,cr,m){
     "ALSO CHECK THE PICTURE IS CORRECT for a student's textbook: the right parts, in the right number, shape, order and position, nothing invented, nothing that would teach something false. Ignore the grid and ignore that there are no labels (labels are added later). If it is correct, set \"fix\" to null. If something is wrong or missing, set \"fix\" to ONE short instruction for an image editor saying exactly what to change and where (for example \"add the missing optic nerve leaving the back of the eye on the right\"); never ask for text or labels.\n"+
     "Parts:\n"+m.labels.map((t,i)=>(i+1)+". "+t).join("\n")+
     "\nReply with ONLY this JSON, one entry per part in the same order: {\"parts\":[{\"n\":1,\"x\":12.5,\"y\":40},...],\"fix\":null}";
-  const body={purpose:"tutor",max_tokens:1400,temperature:0,messages:[{role:"system",content:ILL_LOC_SYS},{role:"user",content:[{type:"text",text:prompt},{type:"image_url",image_url:{url}}]}]};
-  if(noneOK)body.reasoning_effort="none";   // finding points needs no long thinking: it is fast and the whole reply budget goes to the answer
+  const body={purpose:"diagram",model:DIAGRAM_MODEL,max_tokens:1400,temperature:0,messages:[{role:"system",content:ILL_LOC_SYS},{role:"user",content:[{type:"text",text:prompt},{type:"image_url",image_url:{url}}]}]};
+  // Claude Haiku 4.5 (diagram model): no thinking switches are sent
   const pick=d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
   const num=v=>{const x=parseFloat(v);return isFinite(x)?x:NaN;};
   const val=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON");
@@ -21526,7 +21639,7 @@ async function illLocate(src,cr,m){
     catch(e){last=e;const msg=String((e&&e.message)||""),st=/HTTP (\d{3})/.exec(msg),code=st?+st[1]:0;
       if(body.reasoning_effort&&(code===400||code===422)&&/reasoning/i.test(msg)){if(body.reasoning_effort==="none")noneOK=false;else thinkOK=false;delete body.reasoning_effort;continue;}
       if(code>=400&&code<500&&code!==429)throw e;
-      if(/unusable reply|no text in reply/i.test(msg)&&a===0){body.max_tokens=3600;if(thinkOK)body.reasoning_effort=THINK;else delete body.reasoning_effort;continue;}   // a muddled answer: once more, thinking a little first
+      if(/unusable reply|no text in reply/i.test(msg)&&a===0){body.max_tokens=3600;continue;}   // a muddled answer: once more, with more room
       if(a>=1)throw e;}
   }
   throw last||new Error("could not locate the parts");
@@ -21716,10 +21829,11 @@ async function ask(){
       const ls=lastPlan&&Array.isArray(lastPlan.steps)?lastPlan.steps:null,lastSay=ls&&ls.length?String(ls[ls.length-1].say||""):"";
       const asked=!ls||/\?\s*["'”’)]*\s*$/.test(lastSay.trim())||ls.some(st=>(st.commands||[]).some(c=>c&&(c.op==="add_quiz"||(c.op==="add_callout"&&c.kind==="check"))))||!!lastPlan.checking;
       const f=mxFacts(q,eqs,asked);return f.length?"\nEXACT MATHS FACTS (worked out by the board's maths engine, always correct: trust them over your own arithmetic, use them to judge the student's answer and to keep your own working right. They are for you: never reveal an answer the student has not reached yet):\n- "+f.join("\n- ")+"\n":"";}catch(e){console.warn("maths facts",e);return"";}})();
-    const hardQ=/\b(prove|proof|derive|derivation)\b/i.test(q)||wantsVisual(q);
+    const wantPic=wantsVisual(q)?"\nTHE STUDENT ASKED FOR A VISUAL: this turn MUST put the diagram, graph, chart, table or flow chart they asked for on the board (the board's diagram artist finishes it in detail, so give it the right command, the right parts and the right labels).":"";
+    const dctx={course,lesson:lc&&lc.les&&lc.les.title};
     const cardOK=cardGap>=2||/\b(quiz|test me|exercise|practi[sc]e|check me|question me|ask me)\b/i.test(q)||(typeof isRevision==="function"&&isRevision());
     const cardRule=cardOK?"\nCARD RULE FOR THIS TURN: you MAY end with ONE add_quiz card if the idea you taught is complete; otherwise end with a spoken question.":"\nCARD RULE FOR THIS TURN: do NOT add any add_quiz card. Finish with one short SPOKEN question at the end of the last step's say (still set checkQuestion as usual); the student answers by typing or speaking.";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+hint+cardRule,vis,hardQ||a>0);if(ep!==epoch)return;if(MIMO_FOR_DRAWING&&!hardQ&&a===0&&planDraws(plan)){const dsPlan=plan;try{plan=await askModel(prompt+mf+visual+hint+cardRule,vis,true);}catch(e){console.warn("MiMo drawing pass failed, keeping the DeepSeek plan",e);plan=dsPlan;}if(ep!==epoch)return;}ensureEndCard(plan);ttsWarm(plan.steps[0]&&plan.steps[0].say);try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
+    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+wantPic+hint+cardRule,vis);if(ep!==epoch)return;ensureEndCard(plan);ttsWarm(plan.steps[0]&&plan.steps[0].say);try{await diagramDesk(plan,dctx);}catch(e){console.warn("diagram desk",e);}if(ep!==epoch)return;try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
       if(!res.errs.length){const me=a===0?mathErrors(plan):[];if(!me.length)break;
         console.warn("arithmetic mistakes, asking for a fix",me);hint="\nThe board's exact maths engine found MATHS MISTAKES in your last reply. Redo each flagged line step by step (it gives the correct values), fix the board AND the spoken words (say must match the corrected maths), and resend the whole reply: "+me.join("; ");if(ep!==epoch)return;continue;}
       console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
@@ -28674,10 +28788,12 @@ body{background:#FFFFFF !important}
   <button type="button" class="qn-x" id="qn-close" aria-label="Close">✕</button>
   <div class="qn-head"><span class="qn-ico" id="qn-ico">🧠</span><div><h3 id="qn-title">New quiz</h3><p id="qn-sub">Pick your settings and we'll start right away.</p></div></div>
   <div id="qn-course-row"><h5>Course</h5><select id="qn-course"></select></div>
-  <h5>Focus topic <span style="text-transform:none;font-weight:400">(optional)</span></h5><input type="text" id="qn-topic" placeholder="e.g. cellular respiration">
-  <h5>Material <span style="text-transform:none;font-weight:400">(optional)</span></h5>
+  <h5>Make it from</h5><div class="qn-chips" data-k="src"><button data-v="topic" class="on">✍️ A topic or file</button><button data-v="lesson">🎓 One lesson</button><button data-v="all">📚 Everything I've covered</button></div>
+  <div id="qn-lesson-row" style="display:none"><h5>Lesson</h5><select id="qn-lesson"><option value="">Choose a course first…</option></select></div>
+  <div id="qn-topic-row"><h5 id="qn-topic-h">Topic</h5><input type="text" id="qn-topic" placeholder="e.g. cellular respiration"></div>
+  <div id="qn-file-row"><h5>Material <span style="text-transform:none;font-weight:400">(optional)</span></h5>
   <label class="qn-drop" id="qn-drop" for="qn-file"><b id="qn-drop-t">Drop a file here, or tap to choose</b><small id="qn-drop-s">PDF, Word, .txt or .md: slides, a chapter or your notes</small></label>
-  <input type="file" id="qn-file" accept=".pdf,.docx,.txt,.md,.markdown,application/pdf" hidden>
+  <input type="file" id="qn-file" accept=".pdf,.docx,.txt,.md,.markdown,application/pdf" hidden></div>
   <div id="qn-quiz-opts"><h5>Length</h5><div class="qn-chips" data-k="len"><button data-v="15">Short</button><button data-v="25" class="on">Medium</button><button data-v="40">Long</button></div>
   <h5>Question type</h5><div class="qn-chips" data-k="type"><button data-v="mixed" class="on">Mixed</button><button data-v="mc">Multiple choice</button><button data-v="tf">True / False</button><button data-v="fill">Fill the gap</button><button data-v="written">Written</button></div></div>
   <div id="qn-paper-opts" style="display:none"><h5>Exam length</h5><div class="qn-chips" data-k="dur"><button data-v="30">30 min</button><button data-v="60" class="on">1 hour</button><button data-v="90">1½ hours</button><button data-v="120">2 hours</button></div><p style="margin:8px 0 0;font-size:12.5px;color:#6B7280;line-height:1.5">A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.</p></div>
@@ -28687,7 +28803,31 @@ body{background:#FFFFFF !important}
 </div></div>
 <script>
 (function(){
-  const m=document.getElementById('qn-modal'),pick={len:'25',type:'mixed',diff:'medium',dur:'60'};let paperMode=false;
+  const m=document.getElementById('qn-modal'),pick={len:'25',type:'mixed',diff:'medium',dur:'60',src:'topic'};let paperMode=false;
+  // the lessons of a course: planned lessons (with their whiteboard) and whiteboard lessons of their own
+  const esc=x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  let qnLessons=[];
+  async function loadLessonsQN(subject){
+    const out=[];if(!qhUser||!subject)return out;const sub=qhUser.sub,boards=new Set();
+    try{const pl=await window.storage.list('plan:'+sub+':',false);
+      for(const key of ((pl&&pl.keys)||[])){try{const r=await window.storage.get(key,false);if(!r)continue;const p=JSON.parse(r.value);if(!p||(p.subject||'Unsorted')!==subject)continue;
+        const planId=key.slice(('plan:'+sub+':').length);
+        (p.lessons||[]).forEach(l=>{if(l.boardId)boards.add(l.boardId);out.push({t:'Lesson '+l.n+': '+(l.title||''),ref:{planId,lessonId:l.id||l.n,boardId:l.boardId||null},st:l.status==='done'?'done':(l.status==='doing'?'in progress':'')});});}catch(e){}}}catch(e){}
+    try{const ir=await window.storage.get('scene:'+sub+':index',false);const idx=ir?(JSON.parse(ir.value)||[]):[];
+      idx.forEach(b=>{if(!b||!b.id||boards.has(b.id))return;if((b.course||'')!==subject)return;out.push({t:b.name||'Whiteboard lesson',ref:{boardId:b.id},st:''});});}catch(e){}
+    return out;
+  }
+  async function fillLessonsQN(){
+    const sel=document.getElementById('qn-lesson'),subject=historySubjectQH||document.getElementById('qn-course').value||'';
+    if(!subject){sel.innerHTML='<option value="">Choose a course first…</option>';qnLessons=[];return;}
+    sel.innerHTML='<option value="">Loading lessons…</option>';qnLessons=await loadLessonsQN(subject);
+    sel.innerHTML=qnLessons.length?'<option value="">Choose a lesson…</option>'+qnLessons.map((x,i)=>'<option value="'+i+'">'+esc(x.t)+(x.st?' ('+x.st+')':'')+'</option>').join(''):'<option value="">No lessons in this course yet</option>';
+  }
+  function showSrcQN(){const v=pick.src;
+    document.getElementById('qn-lesson-row').style.display=v==='lesson'?'':'none';
+    document.getElementById('qn-file-row').style.display=v==='topic'?'':'none';
+    document.getElementById('qn-topic-h').innerHTML=v==='topic'?'Topic':'Focus <span style="text-transform:none;font-weight:400">(optional)</span>';
+    if(v==='lesson')fillLessonsQN();}
   let qnFile=null;const qf=document.getElementById('qn-file'),qd=document.getElementById('qn-drop');
   const setF=f=>{if(!f)return;qnFile=f;qd.classList.add('has');document.getElementById('qn-drop-t').textContent='📄 '+f.name;document.getElementById('qn-drop-s').textContent=Math.max(1,Math.round(f.size/1024))+' KB · tap to change';};
   qf.addEventListener('change',()=>setF(qf.files&&qf.files[0]));
@@ -28704,21 +28844,27 @@ body{background:#FFFFFF !important}
       let names=[];try{const r=qhUser&&await window.storage.get('courses:'+qhUser.sub,false);names=r?(JSON.parse(r.value)||[]):[];}catch(e){}
       names=[...new Set(names.concat(window.__qhSubjects||[]))].filter(Boolean).sort((a,b)=>a.localeCompare(b));
       sel.innerHTML='<option value="">Choose a course…</option>'+names.map(x=>'<option>'+x.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</option>').join('');}
-    document.getElementById('qn-err').style.display='none';m.classList.add('open');
+    document.getElementById('qn-err').style.display='none';showSrcQN();m.classList.add('open');
   };
+  document.getElementById('qn-course').addEventListener('change',()=>{if(pick.src==='lesson')fillLessonsQN();});
   window.openNewQuizQH=()=>openQN(false);window.openExamQH=()=>openQN(true);
   const close=()=>m.classList.remove('open');
   document.getElementById('qn-close').onclick=close;
   m.addEventListener('click',e=>{if(e.target===m)close();});
-  m.addEventListener('click',e=>{const b=e.target.closest('.qn-chips button');if(!b)return;const g=b.parentNode;pick[g.dataset.k]=b.dataset.v;g.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));});
+  m.addEventListener('click',e=>{const b=e.target.closest('.qn-chips button');if(!b)return;const g=b.parentNode;pick[g.dataset.k]=b.dataset.v;g.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));if(g.dataset.k==='src')showSrcQN();});
   document.getElementById('qn-go').onclick=function(){
     const subject=historySubjectQH||document.getElementById('qn-course').value||'',topic=document.getElementById('qn-topic').value.trim();
     const er=document.getElementById('qn-err');
     if(!subject){er.textContent='Choose a course first: every quiz is saved inside its course.';er.style.display='block';return;}
-    if(!topic&&!qnFile&&!subject){er.style.display='block';return;}
-    if(paperMode){parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,paper:true,minutes:+pick.dur,diff:pick.diff,file:qnFile}},'*');return;}
+    // what the questions come from: exactly what was chosen, nothing else
+    let src=pick.src,lesson=null,lessonTitle='',file=src==='topic'?qnFile:null;
+    if(src==='topic'&&!topic&&!qnFile){er.textContent='Type a topic or add a file, or choose One lesson.';er.style.display='block';return;}
+    if(src==='topic')src=qnFile?'upload':'topic';
+    if(src==='lesson'){const i=document.getElementById('qn-lesson').value,x=qnLessons[+i];
+      if(i===''||!x){er.textContent='Choose the lesson to make it from.';er.style.display='block';return;}lesson=x.ref;lessonTitle=x.t;}
+    if(paperMode){parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,paper:true,minutes:+pick.dur,diff:pick.diff,file,src,lesson,lessonTitle}},'*');return;}
     const exam=pick.len==='exam';
-    parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,count:exam?40:+pick.len,exam,qType:pick.type,diff:pick.diff,file:qnFile}},'*');
+    parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,count:exam?40:+pick.len,exam,qType:pick.type,diff:pick.diff,file,src,lesson,lessonTitle}},'*');
   };
 })();
 <\/script>
@@ -34647,10 +34793,14 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
           <div class="qs-source" id="qz-source">
             <div class="src-head">What should the questions come from?</div>
             <div class="src-tabs" role="tablist">
-              <button type="button" class="src-tab active" data-m="all">📚 Everything I've covered</button>
-              <button type="button" class="src-tab" data-m="pick">☑️ Pick topics</button>
+              <button type="button" class="src-tab" data-m="topic">✍️ Just my topic</button>
+              <button type="button" class="src-tab" data-m="lesson">🎓 One lesson</button>
               <button type="button" class="src-tab" data-m="upload">📤 Upload material</button>
+              <button type="button" class="src-tab" data-m="pick">☑️ Pick topics</button>
+              <button type="button" class="src-tab active" data-m="all">📚 Everything I've covered</button>
             </div>
+            <div class="src-pane" id="qz-src-topic" style="display:none;"></div>
+            <div class="src-pane" id="qz-src-lesson" style="display:none;"></div>
             <div class="src-pane" id="qz-src-all"></div>
             <div class="src-pane" id="qz-src-pick" style="display:none;"></div>
             <div class="src-pane" id="qz-src-upload" style="display:none;">
@@ -35101,7 +35251,8 @@ async function loadCourseNamesQZ(){
   }catch(e){ return []; }
 }
 /* ================= course content: everything covered / pick topics / upload ================= */
-let srcModeQZ = 'all';          // 'all' | 'pick' | 'upload'
+let srcModeQZ = 'all';          // 'topic' | 'lesson' | 'upload' | 'pick' | 'all'
+let lessonKeyQZ = '';            // the lesson picked in the One lesson tab (its title)
 let courseLeavesQZ = [];        // [{id, group, title, text, covered, badge}]
 let leavesSubjectQZ = null;
 let pickedQZ = new Set();
@@ -35291,6 +35442,21 @@ async function loadCourseLeavesQZ(subject){
   return out;
 }
 
+/* ---- the lessons of a course, one entry per lesson (a planned lesson and its whiteboard share one entry) ---- */
+function lessonListQZ(){
+  const map = new Map();
+  courseLeavesQZ.forEach(l => {
+    if(l.group !== 'lesson' && l.group !== 'plan') return;
+    const k = String(l.title || '').trim(); if(!k) return;
+    const e = map.get(k) || { key:k, title:k, ids:[], badge:'' };
+    e.ids.push(l.id); if(l.badge && (!e.badge || l.badge === 'done')) e.badge = l.badge;
+    map.set(k, e);
+  });
+  return Array.from(map.values()).sort((a, b) => {
+    const n = t => { const m = /^Lesson (\d+)/.exec(t); return m ? +m[1] : 1e6; };
+    return n(a.title) - n(b.title) || a.title.localeCompare(b.title);
+  });
+}
 /* ---- turning chosen pieces into prompt text ---- */
 function packLeavesQZ(leaves, budget){
   if(!leaves.length) return '';
@@ -35328,13 +35494,20 @@ async function buildMaterialQZ(params){
   if(src.mode === 'upload' && src.upload){
     return { material: sampleTextQZ(src.upload.text, budget), intro:'Study material the student uploaded ("' + src.upload.name + '")', covered:'', onlyThis:true };
   }
+  // JUST MY TOPIC: the questions come from the topic itself, never from the student's saved lessons
+  if(src.mode === 'topic') return { material:'', intro:'', covered:'', onlyThis:true, topicOnly:true };
   let leaves = [];
   if(params.subject && quizUser){
     leaves = (leavesSubjectQZ === params.subject && courseLeavesQZ.length) ? courseLeavesQZ : await loadCourseLeavesQZ(params.subject);
   }
-  if(src.mode === 'pick'){
+  if(src.mode === 'pick' || src.mode === 'lesson'){
     const ids = new Set(src.ids || []);
     const chosen = leaves.filter(l => ids.has(l.id));
+    if(src.mode === 'lesson'){
+      const t = (chosen[0] && chosen[0].title) || src.title || 'the lesson';
+      if(!chosen.length) return { material:'', intro:'', covered:'', onlyThis:true, topicOnly:true, lessonTitle:t };
+      return { material: packLeavesQZ(chosen, budget), intro:'The content of ONE lesson, "' + t + '", from "' + params.subject + '". Use ONLY this lesson: nothing from other lessons or topics', covered:'', onlyThis:true };
+    }
     return { material: packLeavesQZ(chosen, budget), intro:'Study material the student chose to be quizzed on, from "' + params.subject + '"', covered: coveredTitlesQZ(chosen), onlyThis:true };
   }
   const covered = leaves.filter(l => l.covered);
@@ -35348,6 +35521,7 @@ function quizTitleQZ(params){
   if(params.topic) return params.topic;
   const s = params.source || {};
   if(s.mode === 'upload' && s.upload) return String(s.upload.name).replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Uploaded material';
+  if(s.mode === 'lesson' && s.title) return String(s.title).slice(0, 70);
   if(s.mode === 'pick' && s.ids && s.ids.length){
     const t = [];
     courseLeavesQZ.filter(l => s.ids.indexOf(l.id) >= 0).forEach(l => { if(t.indexOf(l.title) < 0) t.push(l.title); });
@@ -35367,6 +35541,11 @@ function validateSourceQZ(subject, topic){
     const u = getUploadQZ();
     return (!u || u.text.length < 200) ? 'Upload a file, or paste at least a few sentences of material, so I have something to quiz you on.' : '';
   }
+  if(srcModeQZ === 'topic') return topic ? '' : 'Type the topic you want to be quizzed on in "Focus topic".';
+  if(srcModeQZ === 'lesson'){
+    if(!subject) return 'Choose a course first so I can list its lessons.';
+    return lessonKeyQZ ? '' : 'Choose the lesson you want to be quizzed on.';
+  }
   if(srcModeQZ === 'pick'){
     if(!subject) return 'Choose a course first so I can show what you have covered.';
     if(!pickedQZ.size) return 'Tick at least one topic to be quizzed on, or switch to "Everything I\'ve covered".';
@@ -35379,6 +35558,8 @@ function updateSourceSummaryQZ(){
   let t;
   if(srcModeQZ === 'upload'){ const u = getUploadQZ(); t = u ? (u.name.length > 26 ? u.name.slice(0, 24) + '…' : u.name) : 'Upload needed'; }
   else if(srcModeQZ === 'pick'){ t = pickedQZ.size ? pickedQZ.size + ' picked' : 'Pick topics'; }
+  else if(srcModeQZ === 'topic'){ const tp = (byIdQZ('qz-topic-input').value || '').trim(); t = tp ? (tp.length > 26 ? tp.slice(0, 24) + '…' : tp) : 'Type a topic'; }
+  else if(srcModeQZ === 'lesson'){ t = lessonKeyQZ ? (lessonKeyQZ.length > 26 ? lessonKeyQZ.slice(0, 24) + '…' : lessonKeyQZ) : 'Choose a lesson'; }
   else t = currentSubjectQZ() ? 'Everything covered' : 'General topic';
   e.textContent = t;
 }
@@ -35460,9 +35641,38 @@ function renderPickPaneQZ(){
   });
   syncPickUIQZ();
 }
+function renderTopicPaneQZ(){
+  const el = byIdQZ('qz-src-topic'); if(!el) return; el.innerHTML = '';
+  const tp = (byIdQZ('qz-topic-input').value || '').trim(), subject = currentSubjectQZ();
+  if(!tp){ msgQZ(el, 'Type a topic in "Focus topic" above and the questions will come from that topic only, not from your saved lessons.'); return; }
+  const d = document.createElement('div'); d.innerHTML = 'Questions on <b></b>' + (subject ? ' at the level of <i></i>' : '') + ', written fresh from the topic. Your saved lessons are not used.';
+  d.querySelector('b').textContent = tp; if(subject) d.querySelector('i').textContent = subject; el.appendChild(d);
+}
+function renderLessonPaneQZ(){
+  const el = byIdQZ('qz-src-lesson'); if(!el) return; el.innerHTML = '';
+  const subject = currentSubjectQZ();
+  if(!subject){ msgQZ(el, 'Choose a course above, then pick one of its lessons.'); return; }
+  if(!quizUser){ msgQZ(el, 'Sign in to choose from your lessons.'); return; }
+  if(srcLoadingQZ){ msgQZ(el, 'Finding the lessons in ' + subject + '…'); return; }
+  const list = lessonListQZ();
+  if(!list.length){ msgQZ(el, 'No lessons in ' + subject + ' yet. Start a lesson, or use Just my topic or Upload material.'); return; }
+  if(lessonKeyQZ && !list.some(x => x.key === lessonKeyQZ)) lessonKeyQZ = '';
+  const lab = document.createElement('div'); lab.textContent = 'The questions will come only from this lesson:'; lab.style.marginBottom = '8px'; el.appendChild(lab);
+  const sel = document.createElement('select'); sel.className = 'src-lesson-sel'; sel.id = 'qz-lesson-select';
+  sel.style.cssText = 'width:100%;padding:11px 12px;font:600 15px "Source Serif 4",serif;border:1.5px solid var(--panel-border);border-radius:12px;background:#fff;color:var(--ink)';
+  sel.innerHTML = '<option value="">Choose a lesson…</option>';
+  list.forEach(x => { const o = document.createElement('option'); o.value = x.key; o.textContent = x.title + (x.badge ? '  (' + x.badge + ')' : ''); sel.appendChild(o); });
+  sel.value = lessonKeyQZ;
+  sel.addEventListener('change', () => { lessonKeyQZ = sel.value; updateSourceSummaryQZ(); });
+  el.appendChild(sel);
+}
 function setSourceModeQZ(m){
   srcModeQZ = m;
   document.querySelectorAll('.src-tab').forEach(b => b.classList.toggle('active', b.dataset.m === m));
+  byIdQZ('qz-src-topic').style.display = m === 'topic' ? '' : 'none';
+  byIdQZ('qz-src-lesson').style.display = m === 'lesson' ? '' : 'none';
+  if(m === 'topic') renderTopicPaneQZ();
+  if(m === 'lesson') renderLessonPaneQZ();
   byIdQZ('qz-src-all').style.display = m === 'all' ? '' : 'none';
   byIdQZ('qz-src-pick').style.display = m === 'pick' ? '' : 'none';
   byIdQZ('qz-src-upload').style.display = m === 'upload' ? '' : 'none';
@@ -35473,13 +35683,13 @@ async function refreshSourcesQZ(){
   const subject = currentSubjectQZ();
   if(subject !== leavesSubjectQZ){ pickedQZ = new Set(); courseLeavesQZ = []; }
   srcLoadingQZ = !!(subject && quizUser);
-  renderAllPaneQZ(); renderPickPaneQZ(); updateSourceSummaryQZ();
+  renderAllPaneQZ(); renderPickPaneQZ(); renderLessonPaneQZ(); renderTopicPaneQZ(); updateSourceSummaryQZ();
   if(!srcLoadingQZ) { leavesSubjectQZ = subject; return; }
   let leaves = [];
   try{ leaves = await loadCourseLeavesQZ(subject); }catch(e){ console.warn('Loading course content failed', e); }
   if(token !== srcTokenQZ) return;
   courseLeavesQZ = leaves; leavesSubjectQZ = subject; srcLoadingQZ = false;
-  renderAllPaneQZ(); renderPickPaneQZ(); updateSourceSummaryQZ();
+  renderAllPaneQZ(); renderPickPaneQZ(); renderLessonPaneQZ(); renderTopicPaneQZ(); updateSourceSummaryQZ();
 }
 
 /* ---- reading an uploaded file ---- */
@@ -35556,6 +35766,13 @@ document.querySelectorAll('.src-tab').forEach(b => b.addEventListener('click', (
 byIdQZ('qz-subject-select').addEventListener('change', refreshSourcesQZ);
 byIdQZ('qz-file').addEventListener('change', (e)=>{ const f = e.target.files && e.target.files[0]; if(f) handleFileQZ(f); e.target.value = ''; });
 byIdQZ('qz-paste').addEventListener('input', updateSourceSummaryQZ);
+// typing a topic while "Everything I've covered" is chosen switches to "Just my topic", so the topic is what the quiz is about
+byIdQZ('qz-topic-input').addEventListener('input', () => {
+  const tp = (byIdQZ('qz-topic-input').value || '').trim();
+  if(tp && srcModeQZ === 'all') setSourceModeQZ('topic');
+  else if(!tp && srcModeQZ === 'topic') setSourceModeQZ('all');
+  else { renderTopicPaneQZ(); updateSourceSummaryQZ(); }
+});
 (function(){
   const drop = byIdQZ('qz-drop');
   ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, (e)=>{ e.preventDefault(); drop.classList.add('over'); }));
@@ -35929,7 +36146,10 @@ async function startGenerateQuiz(){
     note.textContent = srcErr;
     return;
   }
+  const lessonPick = srcModeQZ === 'lesson' ? (lessonListQZ().find(x => x.key === lessonKeyQZ) || null) : null;
   const source = srcModeQZ === 'upload' ? { mode:'upload', upload:getUploadQZ() }
+    : srcModeQZ === 'lesson' ? { mode:'lesson', ids:lessonPick ? lessonPick.ids : [], title:lessonKeyQZ }
+    : srcModeQZ === 'topic' ? { mode:'topic' }
     : (srcModeQZ === 'pick' ? { mode:'pick', ids:Array.from(pickedQZ) } : { mode:'all' });
   document.getElementById('qz-setup-note').style.display = 'none';
   lastGenParams = { subject, topic, diff: selectedDiff, count: selectedCount, qType: selectedQType, examMode, examMinutes, source };
@@ -35951,7 +36171,8 @@ async function runGeneration(params){
       (built.covered ? 'Topics covered: ' + built.covered + '\n\n' : '') + material +
       '\n\nWrite the quiz ' + (built.onlyThis ? 'only from this material.' : 'from this material, spread across the topics it covers.');
   } else {
-    userMsg = 'Write a quiz on: ' + (params.topic || params.subject) + '.';
+    const on = params.topic || built.lessonTitle || params.subject;
+    userMsg = 'Write a quiz on: ' + on + (params.subject && on !== params.subject ? ' (course: ' + params.subject + ', at that level)' : '') + '. Use only this topic.';
   }
   const DF={easy:'EASY: basic recall and definitions, straightforward wording.',medium:'MEDIUM: understanding and applying ideas, some multi-step thinking.',hard:'HARD: deep analysis, tricky distractors, multi-step problems and edge cases.'};
   userMsg += '\n\nDifficulty: ' + (DF[params.diff||'medium']||DF.medium);
@@ -36574,6 +36795,8 @@ async function ppFigurePass(secs, userMsg){
     }));
   }
 }
+// what a quick-start quiz is made from: what was asked for, else the lesson it came from, the file, the typed topic, or everything covered
+function quickSrcQZ(qk){ if(qk.src) return qk.src; if(qk.file) return 'upload'; if(qk.lesson) return 'lesson'; if(qk.topic) return 'topic'; return 'all'; }
 async function startPaperPP(qk, subj){
   scopedSubject = subj || qk.subject || null; currentQuestions = [];
   const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
@@ -36590,14 +36813,15 @@ async function startPaperPP(qk, subj){
     }
     if(!qk.file && qk.lesson){
       const ids = await lessonPickIdsQZ(scopedSubject, qk.lesson);
-      if(ids.length) source = { mode:'pick', ids };
+      source = { mode:'lesson', ids, title:qk.lessonTitle || '' };
     }
+    else if(!qk.file && quickSrcQZ(qk) === 'topic') source = { mode:'topic' };
     const params = { subject:scopedSubject, topic:qk.topic || '', count:30, source, diff:qk.diff || 'medium' };
     const built = await buildMaterialQZ(params);
     const DF = { easy:'EASY: basic recall and definitions.', medium:'MEDIUM: understanding and applying ideas, some multi-step thinking.', hard:'HARD: deep analysis, tricky distractors, multi-step problems and edge cases.' };
     let userMsg = built.material
       ? built.intro + (params.topic ? ' (focus especially on: ' + params.topic + ')' : '') + ':\n\n' + (built.covered ? 'Topics covered: ' + built.covered + '\n\n' : '') + built.material + '\n\nWrite the questions ' + (built.onlyThis ? 'only from this material.' : 'from this material, spread across the topics it covers.')
-      : 'Write the questions on: ' + (params.topic || params.subject) + '.';
+      : 'Write the questions on: ' + (params.topic || built.lessonTitle || params.subject) + (params.subject && (params.topic || built.lessonTitle) ? ' (course: ' + params.subject + ', at that level)' : '') + '. Use only this topic.';
     userMsg += '\n\nDifficulty: ' + (DF[params.diff] || DF.medium);
     const [a, b, c] = await Promise.all([ generateQuizQuestions('mc', plan[0], userMsg), ppGenWritten('B', plan[1], userMsg), ppGenWritten('C', plan[2], userMsg) ]);
     if(!a || !a.length || !(b.length || c.length)) throw new Error('gen');
@@ -36995,12 +37219,18 @@ window.addEventListener('message', (e)=>{
       click(qk.exam ? '.count-pill[data-exam]' : '.count-pill[data-n="' + qk.count + '"]:not([data-exam])');
       click('#qz-type-pills .type-pill[data-t="' + (qk.qType||'mixed') + '"]');
       click('.diff-pill[data-d="' + (qk.diff||'medium') + '"]');
+      const qs = quickSrcQZ(qk);
       if(qk.file){ setSourceModeQZ('upload'); await handleFileQZ(qk.file); }
       else if(qk.lesson){
-        // quiz made only from that lesson (falls back to the lesson title as the topic if nothing is saved for it)
+        // quiz made only from that lesson
+        await refreshSourcesQZ();
         const ids = await lessonPickIdsQZ(scopedSubject || qk.subject, qk.lesson);
-        if(ids.length){ pickedQZ = new Set(ids); setSourceModeQZ('pick'); }
+        const hit = lessonListQZ().find(x => x.ids.some(id => ids.indexOf(id) >= 0));
+        lessonKeyQZ = hit ? hit.key : '';
+        if(hit) setSourceModeQZ('lesson');
+        else if(qk.topic || qk.lessonTitle){ if(!qk.topic) document.getElementById('qz-topic-input').value = qk.lessonTitle; setSourceModeQZ('topic'); }
       }
+      else setSourceModeQZ(qs === 'topic' && qk.topic ? 'topic' : qs === 'pick' ? 'pick' : 'all');
       startGenerateQuiz();
     });
     return;
