@@ -3641,7 +3641,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone|solve):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -7469,6 +7469,54 @@ body{background:#FFFFFF !important}
         </button>
         <button type="button" id="op-open-btn" onclick="opOpen();"><span aria-hidden="true">📊</span> Overall progress</button>
       </div>
+
+      <!-- ---------- Quick start: small one-tap actions that are not tied to a course ---------- -->
+      <div class="qk-bar fade-up" role="group" aria-label="Quick start">
+        <button type="button" class="qk-btn" id="qk-lesson" onclick="qkLesson();" title="A one-off whiteboard lesson with Emma">
+          <span class="qk-ic qk-board" aria-hidden="true"><svg viewBox="0 0 40 30" width="40" height="30"><rect x="1.5" y="2" width="29" height="20" rx="2.5" fill="#fff" stroke="#B27A22" stroke-width="2"/><path d="M6 8h11M6 12.5h16M6 17h8" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/><path d="M19 17.5l2.4-3 2.4 3" stroke="#EF4444" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 22l-2.5 7M24 22l2.5 7" stroke="#B27A22" stroke-width="2" stroke-linecap="round"/></svg><img class="qk-emma" id="qk-emma" alt=""></span>
+          <span class="qk-tx">Quick lesson</span>
+        </button>
+        <button type="button" class="qk-btn" id="qk-quiz" onclick="qkQuiz();" title="A quiz on any topic"><span class="qk-ic" aria-hidden="true">🧠</span><span class="qk-tx">Quick quiz</span></button>
+        <button type="button" class="qk-btn" id="qk-summary" onclick="qkSummary();" title="AI notes from a PDF"><span class="qk-ic" aria-hidden="true">🔖</span><span class="qk-tx">Quick summary</span></button>
+        <button type="button" class="qk-btn" id="qk-solve" onclick="qkSolveOpen();" title="Paste a question and get a worked solution"><span class="qk-ic" aria-hidden="true">✨</span><span class="qk-tx">AI solve</span></button>
+      </div>
+      <section id="qk-space" class="fade-up" hidden>
+        <div class="qk-head"><b>⚡ Quick space</b><i>Quick work lives only here. Add it to a course to keep it with your studies.</i></div>
+        <div id="qk-list"></div>
+        <button type="button" id="qk-more" hidden></button>
+      </section>
+      <style>
+      .qk-bar{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:-26px auto 34px;max-width:640px}
+      .qk-btn{display:inline-flex;align-items:center;gap:7px;padding:7px 13px 7px 8px;border-radius:999px;border:1.5px solid #E2E8F0;background:#fff;color:#1E293B;font-family:inherit;font-weight:700;font-size:13px;line-height:1;cursor:pointer;box-shadow:0 3px 10px rgba(15,23,42,.06);transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+      .qk-btn:hover{transform:translateY(-1px);border-color:#93C5FD;box-shadow:0 8px 18px rgba(37,99,235,.14)}
+      .qk-btn:active{transform:scale(.97)}
+      .qk-ic{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#F1F5F9;font-size:15px;flex:none}
+      .qk-board{position:relative;width:44px;border-radius:9px;background:#FBE9B8;overflow:visible}
+      .qk-board svg{width:30px;height:23px;margin-left:-11px}
+      .qk-emma{display:none;position:absolute;right:-6px;bottom:-3px;width:27px;height:27px;object-fit:contain;filter:drop-shadow(0 2px 2px rgba(29,78,216,.25))}
+      .qk-emma.on{display:block}
+      #qk-space{max-width:780px;margin:-14px auto 34px;background:linear-gradient(135deg,#F8FAFF,#FFFBEB);border:1.5px dashed #CBD5E1;border-radius:18px;padding:14px 14px 10px}
+      .qk-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 2px 10px}.qk-head b{font-size:15px}.qk-head i{font-style:normal;font-size:12px;color:#64748B}
+      .qk-row{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #E2E8F0;border-radius:13px;padding:9px 10px;margin-bottom:7px}
+      .qk-row .qk-k{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:#F1F5F9;font-size:16px}
+      .qk-row .qk-t{flex:1;min-width:0;border:none;background:none;text-align:left;font:inherit;color:inherit;cursor:pointer;padding:0}
+      .qk-row .qk-t b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.qk-row .qk-t small{font-size:11.5px;color:#64748B}
+      .qk-row .qk-add{flex:none;border:1.5px solid #BFDBFE;background:#EFF6FF;color:#1D4ED8;border-radius:999px;padding:7px 11px;font:700 12px/1 inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+      .qk-row .qk-del{flex:none;border:none;background:none;color:#94A3B8;font-size:15px;cursor:pointer;padding:4px}
+      #qk-more[hidden]{display:none}#qk-more{display:block;margin:4px auto 2px;border:none;background:none;color:#1D4ED8;font:700 12.5px inherit;font-family:inherit;cursor:pointer}
+      #qk-solve-modal .sm-card,#qk-move-modal .sm-card{max-width:620px;width:calc(100% - 28px);max-height:88vh;overflow:auto}
+      #qk-solve-q{width:100%;min-height:110px;resize:vertical;box-sizing:border-box;border:1.5px solid #E2E8F0;border-radius:12px;padding:11px 12px;font:inherit;font-size:14.5px;line-height:1.45;outline:none}
+      #qk-solve-q:focus{border-color:#93C5FD}
+      #qk-solve-out{margin-top:12px;font-size:14.5px;line-height:1.55;color:#1E293B}
+      #qk-solve-out .qk-sol{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;padding:12px 14px}
+      #qk-solve-out h4{margin:10px 0 4px;font-size:15px}#qk-solve-out ol,#qk-solve-out ul{margin:4px 0 8px;padding-left:22px}#qk-solve-out p{margin:4px 0;color:#1E293B;font-size:14.5px}
+      #qk-solve-out .qk-final{margin-top:10px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:9px 11px;font-weight:700}
+      #qk-solve-out .qk-saved{font-size:12px;color:#059669;margin-top:8px}
+      #qk-move-list{display:grid;gap:7px;margin:4px 0 12px}
+      #qk-move-list button{text-align:left;border:1.5px solid #E2E8F0;background:#fff;border-radius:12px;padding:11px 12px;font:600 14px inherit;font-family:inherit;cursor:pointer;color:#1E293B}
+      #qk-move-list button:hover{border-color:#93C5FD;background:#F8FBFF}
+      @media (max-width:420px){.qk-btn{font-size:12px;padding:6px 10px 6px 6px}.qk-bar{gap:6px}}
+      </style>
       <style>
       #op-open-btn{font:700 14px/1 inherit;font-family:inherit;padding:13px 20px;border-radius:999px;border:2px solid #BFDBFE;background:#fff;color:#1D4ED8;cursor:pointer;box-shadow:0 6px 16px rgba(37,99,235,.12);transition:transform .15s ease,box-shadow .15s ease}
       #op-open-btn:hover{transform:translateY(-1px);box-shadow:0 10px 22px rgba(37,99,235,.18)}
@@ -7644,6 +7692,39 @@ body{background:#FFFFFF !important}
   </div>
 </div>
 
+<!-- ---------- AI solve (Quick space) ---------- -->
+<div class="subject-modal" id="qk-solve-modal" role="dialog" aria-modal="true" aria-labelledby="qk-solve-title">
+  <div class="sm-scrim" onclick="qkSolveClose();"></div>
+  <div class="sm-card">
+    <div class="sm-eyebrow">Quick space</div>
+    <h2 id="qk-solve-title">✨ AI solve</h2>
+    <p>Type or paste a question. You get a full worked solution, saved in your Quick space.</p>
+    <textarea id="qk-solve-q" placeholder="e.g. Solve 2x² − 3x − 5 = 0, or: A tax of R5 is placed on sellers. What happens to the equilibrium?"></textarea>
+    <div id="qk-solve-out" aria-live="polite"></div>
+    <div class="sm-actions">
+      <button class="sm-skip" type="button" onclick="qkSolveClose();">Close</button>
+      <button class="sm-outline-danger" type="button" id="qk-solve-add" hidden style="color:#1D4ED8;border-color:#BFDBFE;">＋ Add to course</button>
+      <button class="sm-go" type="button" id="qk-solve-go">Solve it</button>
+    </div>
+  </div>
+</div>
+
+<!-- ---------- Add a Quick space item to a course ---------- -->
+<div class="subject-modal" id="qk-move-modal" role="dialog" aria-modal="true" aria-labelledby="qk-move-title">
+  <div class="sm-scrim" onclick="qkMoveClose();"></div>
+  <div class="sm-card">
+    <div class="sm-eyebrow">Add to course</div>
+    <h2 id="qk-move-title">Which course?</h2>
+    <p id="qk-move-sub">It moves out of your Quick space and into the course (a solved question becomes one of the course’s AI Notes).</p>
+    <div id="qk-move-list"></div>
+    <input type="text" id="qk-move-new" placeholder="…or type a new course name" autocomplete="off">
+    <div class="sm-actions">
+      <button class="sm-skip" type="button" onclick="qkMoveClose();">Cancel</button>
+      <button class="sm-go" type="button" id="qk-move-go">Add to new course</button>
+    </div>
+  </div>
+</div>
+
 <!-- ---------- Course info / delete modal ---------- -->
 <div class="subject-modal" id="course-info-modal" role="dialog" aria-modal="true" aria-labelledby="ci-title">
   <div class="sm-scrim" onclick="closeCourseInfo();"></div>
@@ -7779,6 +7860,7 @@ body{background:#FFFFFF !important}
   // chalklineAuth broadcast) instead of always saying "tap to sign in" —
   // this is now the only place the signed-in name/avatar shows, since
   // the top-right chip in the shell was removed.
+  const QUICK_SUBJ = 'Quick space';   // the subject every Quick start item is saved under (never shown as a course)
   let homeShellUser = null;
   function renderHomeSidebarAccount(){
     const avatarEl = document.getElementById('home-sidebar-avatar');
@@ -8210,6 +8292,8 @@ body{background:#FFFFFF !important}
       }
     } catch(e){ console.error('Loading notes for dashboard failed:', e); }
 
+    delete courses[QUICK_SUBJ];
+    try{ qkRender(); }catch(e){ console.warn('Quick space', e); }
     currentCourseStats = courses;
     try{ dcRender(); }catch(e){}
     window.__courseStats = courses;   // read by the shell's guided tour (let-scoped vars aren't on window)
@@ -11385,6 +11469,213 @@ dcRender();
       if(openCourseName && currentCourseStats[openCourseName]) openCourseDetail(openCourseName);
     });
   });
+
+  /* ---------------- Quick start + Quick space ----------------
+     Quick lesson / quiz / summary / AI solve are saved under the subject QUICK_SUBJ, which is never a course:
+     they show only in the Quick space list below the buttons, until "Add to course" moves them (it re-tags the
+     item's subject, or a whiteboard's course) into a real course. */
+  (function(){
+    const Q = QUICK_SUBJ, esc = escapeHtmlHome;
+    // Emma on the Quick lesson board: her cut-out portrait lives in the whiteboard page's source; borrow it once
+    try{
+      const el = parent.document.getElementById('src-whiteboard');
+      const m = el && el.textContent.match(/const TUT_GIRL="(data:image\/webp;base64,[A-Za-z0-9+\/=]+)"/);
+      const img = document.getElementById('qk-emma');
+      if(m && img){ img.src = m[1]; img.classList.add('on'); }
+    }catch(e){}
+    const signedIn = () => { if(homeShellUser) return true; parent.postMessage({ navLoginClick:true }, '*'); return false; };
+    window.qkLesson = () => { parent.postMessage({ nav:'whiteboard', presetSubject:Q, newLesson:true }, '*'); };
+    window.qkQuiz = () => { parent.postMessage({ nav:'quiz', presetSubject:Q }, '*'); };
+    window.qkSummary = () => { parent.postMessage({ nav:'summary', presetSubject:Q }, '*'); };
+
+    /* --- what is in the Quick space --- */
+    const KINDS = { board:['🧑‍🏫','Whiteboard lesson'], lesson:['🧑‍🏫','Lesson'], quiz:['🧠','Quiz'], summary:['🔖','AI notes'], note:['🗒️','Note'], solve:['✨','AI solve'] };
+    let items = [], showAll = false;
+    const when = t => { if(!t) return ''; const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? 'today ' + d.toLocaleTimeString(undefined, { hour:'2-digit', minute:'2-digit' }) : d.toLocaleDateString(undefined, { day:'numeric', month:'short' }); };
+    async function scan(){
+      const sub = homeShellUser && homeShellUser.sub, out = [];
+      if(!sub) return out;
+      for(const [pre, k] of [['session:','lesson'],['quiz:','quiz'],['summary:','summary'],['notes:','note'],['solve:','solve']]){
+        try{
+          const lr = await window.storage.list(pre + sub + ':', false);
+          for(const key of ((lr && lr.keys) || [])){
+            try{ const rec = await window.storage.get(key, false); if(!rec) continue; const o = JSON.parse(rec.value);
+              if(!o || (o.subject || '') !== Q) continue;
+              let title = o.title || o.question || o.topic || '';
+              if(k === 'quiz' && !title) title = (o.questions && o.questions[0] && (o.questions[0].question || o.questions[0].q)) || 'Quiz';
+              out.push({ k, key, id:String(o.id || key.split(':').pop()), title:String(title || KINDS[k][1]).slice(0, 90), at:o.savedAt || o.updatedAt || o.createdAt || 0 });
+            }catch(e){}
+          }
+        }catch(e){}
+      }
+      // whiteboard lessons: the board index (and each board's own record) carry the course
+      try{
+        const ir = await window.storage.get('scene:' + sub + ':index', false), idx = ir ? (JSON.parse(ir.value) || []) : [];
+        for(const b of idx){
+          if(!b || !b.id) continue;
+          try{
+            const rec = await window.storage.get('scene:' + sub + ':' + b.id, false); if(!rec) continue;
+            const tail = String(rec.value).slice(-4000), cm = tail.match(/"course":"((?:[^"\\]|\\.)*)"/);
+            let course = b.course || ''; if(cm){ try{ course = JSON.parse('"' + cm[1] + '"'); }catch(e){} }
+            if(course !== Q) continue;
+            const r = JSON.parse(rec.value), seen = new Set(); let title = '';
+            (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); if(!title && c.kind === 'heading' && c.id !== 'welcome' && c.text) title = c.text; } });
+            const turns = r.turns || [];
+            if(!title && !turns.length) continue;   // an empty board is not worth keeping
+            const om = tail.match(/"opened":(\d+)/);
+            out.push({ k:'board', key:'scene:' + sub + ':' + b.id, id:b.id, title:String(title || (turns[0] && turns[0].q) || b.name || 'Whiteboard lesson').slice(0, 90), at:om ? +om[1] : 0 });
+          }catch(e){}
+        }
+      }catch(e){}
+      return out.sort((a, b) => (b.at || 0) - (a.at || 0));
+    }
+    async function qkRender(){
+      const box = document.getElementById('qk-space'), list = document.getElementById('qk-list'), more = document.getElementById('qk-more');
+      if(!box) return;
+      items = await scan();
+      box.hidden = !items.length;
+      const shown = showAll ? items : items.slice(0, 5);
+      list.innerHTML = shown.map((it, i) => '<div class="qk-row"><span class="qk-k" aria-hidden="true">' + KINDS[it.k][0] + '</span>' +
+        '<button type="button" class="qk-t" data-i="' + i + '" data-a="open"><b>' + esc(it.title) + '</b><small>' + KINDS[it.k][1] + (it.at ? ' · ' + when(it.at) : '') + '</small></button>' +
+        '<button type="button" class="qk-add" data-i="' + i + '" data-a="move">＋ Add to course</button>' +
+        '<button type="button" class="qk-del" data-i="' + i + '" data-a="del" title="Delete" aria-label="Delete">🗑</button></div>').join('');
+      more.hidden = items.length <= 5;
+      more.textContent = showAll ? 'Show less' : 'Show all ' + items.length;
+    }
+    window.qkRender = qkRender;
+    document.getElementById('qk-more').addEventListener('click', () => { showAll = !showAll; qkRender(); });
+    document.getElementById('qk-list').addEventListener('click', async e => {
+      const b = e.target.closest('[data-a]'); if(!b) return;
+      const it = (showAll ? items : items.slice(0, 5))[+b.dataset.i]; if(!it) return;
+      if(b.dataset.a === 'move') return qkMoveOpen(it);
+      if(b.dataset.a === 'del'){
+        if(!confirm('Delete “' + it.title + '” from your Quick space? This can\u2019t be undone.')) return;
+        try{
+          if(it.k === 'board'){ const sub = homeShellUser.sub, ir = await window.storage.get('scene:' + sub + ':index', false), idx = ir ? (JSON.parse(ir.value) || []) : [];
+            await window.storage.set('scene:' + sub + ':index', JSON.stringify(idx.filter(x => x && x.id !== it.id)), false); }
+          await window.storage.delete(it.key, false);
+        }catch(err){ console.warn('Quick space delete', err); }
+        parent.postMessage({ syncSoon:true }, '*'); qkRender(); return;
+      }
+      if(it.k === 'board') parent.postMessage({ nav:'whiteboard', presetSubject:Q, openBoard:it.id }, '*');
+      else if(it.k === 'lesson') parent.postMessage({ nav:'tutor', loadSessionId:it.id }, '*');
+      else if(it.k === 'quiz') parent.postMessage({ nav:'quiz', loadQuizId:it.id }, '*');
+      else if(it.k === 'summary') parent.postMessage({ nav:'summary', loadSummaryId:it.id }, '*');
+      else if(it.k === 'note') parent.postMessage({ nav:'notes', loadNoteId:it.id }, '*');
+      else if(it.k === 'solve') qkSolveShow(it);
+    });
+
+    /* --- Add to course: re-tag the item (or the whiteboard) with a real course --- */
+    let moving = null;
+    async function moveTo(it, course){
+      const sub = homeShellUser.sub;
+      if(it.k === 'board'){
+        const ir = await window.storage.get('scene:' + sub + ':index', false), idx = ir ? (JSON.parse(ir.value) || []) : [];
+        idx.forEach(x => { if(x && x.id === it.id) x.course = course; });
+        await window.storage.set('scene:' + sub + ':index', JSON.stringify(idx), false);
+        const rec = await window.storage.get(it.key, false);
+        if(rec){ const r = JSON.parse(rec.value); r.course = course; await window.storage.set(it.key, JSON.stringify(r), false); }
+      } else if(it.k === 'solve'){
+        // a solved question becomes one of the course's AI Notes, so it shows up inside the course
+        const rec = await window.storage.get(it.key, false); if(!rec) return;
+        const o = JSON.parse(rec.value), id = 'summary_solve_' + String(o.id || Date.now()).replace(/^solve_/, '');
+        const html = '<h2>✨ ' + esc(o.title || 'Worked solution') + '</h2><p><b>Question:</b> ' + esc(o.question || '').replace(/\n/g, '<br>') + '</p>' + md(o.answer);
+        await window.storage.set('summary:' + sub + ':' + id, JSON.stringify({ id, title:'Worked solution: ' + (o.title || 'question'), subject:course, html, savedAt:Date.now(), pdfFileName:'' }), false);
+        await window.storage.delete(it.key, false);
+      } else {
+        const rec = await window.storage.get(it.key, false); if(!rec) return;
+        const o = JSON.parse(rec.value); o.subject = course; await window.storage.set(it.key, JSON.stringify(o), false);
+      }
+      const names = await loadCourseNames();
+      if(names.indexOf(course) < 0){ names.push(course); await saveCourseNames(names); }
+      parent.postMessage({ syncSoon:true }, '*');
+    }
+    async function qkMoveOpen(it){
+      if(!signedIn()) return;
+      moving = it;
+      const names = [...new Set((await loadCourseNames()).concat(Object.keys(currentCourseStats || {})))].filter(n => n && n !== Q && n !== 'Unsorted').sort((a, b) => a.localeCompare(b));
+      document.getElementById('qk-move-title').textContent = 'Add “' + it.title.slice(0, 50) + '” to…';
+      document.getElementById('qk-move-list').innerHTML = names.length ? names.map(n => '<button type="button" data-c="' + esc(n) + '">📘 ' + esc(n) + '</button>').join('') : '<p style="margin:0">You have no courses yet: type a name below to make one.</p>';
+      document.getElementById('qk-move-new').value = '';
+      document.getElementById('qk-move-modal').classList.add('open');
+    }
+    window.qkMoveClose = () => { document.getElementById('qk-move-modal').classList.remove('open'); moving = null; };
+    async function doMove(course){
+      course = String(course || '').trim(); if(!course || !moving) return;
+      if(course === Q || course === 'Unsorted'){ alert('Pick another name for the course.'); return; }
+      const it = moving; window.qkMoveClose();
+      try{ await moveTo(it, course); }catch(e){ console.error('Add to course failed', e); alert('Could not add it to the course. Please try again.'); }
+      if(solveCur && solveCur.key === it.key) window.qkSolveClose();
+      await loadCourses();
+    }
+    document.getElementById('qk-move-list').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if(b) doMove(b.getAttribute('data-c')); });
+    document.getElementById('qk-move-go').addEventListener('click', () => doMove(document.getElementById('qk-move-new').value));
+    document.getElementById('qk-move-new').addEventListener('keydown', e => { if(e.key === 'Enter') doMove(e.target.value); });
+
+    /* --- AI solve --- */
+    let solveCur = null;
+    const SOLVE_PROMPT = "You are an expert university tutor. Solve the student's question completely and correctly, step by step. Format: start with one line '## Answer plan' only if the question has several parts; then the working as a numbered list (1. 2. 3.), one step per line, saying briefly WHY each step is done; use plain text and real Unicode symbols (², √, ≤, π, ×, ÷), never LaTeX and never $ signs; put **bold** on key terms and numbers; finish with one line that starts 'Final answer:'. If the question is unclear or missing data, say what you assumed. Keep it phone-screen readable.\n\nQuestion:\n";
+    function md(t){
+      const lines = String(t || '').replace(/\r/g, '').split('\n'); let html = '', list = null;
+      const inl = x => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+      const close = () => { if(list){ html += '</' + list + '>'; list = null; } };
+      let final = '';
+      lines.forEach(l => {
+        const s = l.trim();
+        if(!s){ close(); return; }
+        if(/^final answer\s*:/i.test(s.replace(/\*\*/g, ''))){ close(); final = s.replace(/\*\*/g, ''); return; }
+        let m;
+        if((m = s.match(/^#{1,4}\s+(.*)/))){ close(); html += '<h4>' + inl(m[1]) + '</h4>'; return; }
+        if((m = s.match(/^\d+[.)]\s+(.*)/))){ if(list !== 'ol'){ close(); html += '<ol>'; list = 'ol'; } html += '<li>' + inl(m[1]) + '</li>'; return; }
+        if((m = s.match(/^[-•*]\s+(.*)/))){ if(list !== 'ul'){ close(); html += '<ul>'; list = 'ul'; } html += '<li>' + inl(m[1]) + '</li>'; return; }
+        close(); html += '<p>' + inl(s) + '</p>';
+      });
+      close();
+      if(final) html += '<div class="qk-final">✅ ' + inl(final) + '</div>';
+      return html;
+    }
+    function showSolution(rec, saved){
+      document.getElementById('qk-solve-out').innerHTML = '<div class="qk-sol">' + md(rec.answer) + '</div>' + (saved ? '<div class="qk-saved">Saved in your Quick space ⚡</div>' : '');
+      document.getElementById('qk-solve-add').hidden = !saved;
+      document.getElementById('qk-solve-go').textContent = 'Solve again';
+    }
+    window.qkSolveOpen = () => {
+      solveCur = null;
+      document.getElementById('qk-solve-q').value = '';
+      document.getElementById('qk-solve-out').innerHTML = '';
+      document.getElementById('qk-solve-add').hidden = true;
+      document.getElementById('qk-solve-go').textContent = 'Solve it';
+      document.getElementById('qk-solve-modal').classList.add('open');
+      setTimeout(() => { try{ document.getElementById('qk-solve-q').focus(); }catch(e){} }, 60);
+    };
+    window.qkSolveClose = () => { document.getElementById('qk-solve-modal').classList.remove('open'); };
+    async function qkSolveShow(it){
+      const rec = await window.storage.get(it.key, false); if(!rec) return;
+      const o = JSON.parse(rec.value);
+      window.qkSolveOpen();
+      solveCur = { key:it.key, id:o.id, title:it.title, k:'solve' };
+      document.getElementById('qk-solve-q').value = o.question || '';
+      showSolution(o, true);
+    }
+    document.getElementById('qk-solve-add').addEventListener('click', () => { if(solveCur) qkMoveOpen(solveCur); });
+    document.getElementById('qk-solve-go').addEventListener('click', async () => {
+      const q = document.getElementById('qk-solve-q').value.trim(), out = document.getElementById('qk-solve-out'), go = document.getElementById('qk-solve-go');
+      if(!q){ document.getElementById('qk-solve-q').focus(); return; }
+      if(!signedIn()) return;
+      go.disabled = true; out.innerHTML = '<p>✨ Working it out…</p>';
+      const answer = await shAsk(SOLVE_PROMPT + q.slice(0, 6000));
+      go.disabled = false;
+      if(!answer){ out.innerHTML = '<p>Could not reach the AI just now. Check your connection and try again.</p>'; return; }
+      const id = solveCur && solveCur.id ? solveCur.id : 'solve_' + Date.now();
+      const rec = { id, title:q.replace(/\s+/g, ' ').slice(0, 80), subject:Q, question:q, answer, savedAt:Date.now() };
+      const key = 'solve:' + homeShellUser.sub + ':' + id;
+      let saved = false;
+      try{ await window.storage.set(key, JSON.stringify(rec), false); saved = true; parent.postMessage({ syncSoon:true }, '*'); }catch(e){ console.warn('Saving the solution failed', e); }
+      solveCur = { key, id, title:rec.title, k:'solve' };
+      showSolution(rec, saved);
+      qkRender();
+    });
+  })();
 <\/script>
 
 </body>
@@ -12305,7 +12596,7 @@ function inPrompt(src,note,depth){
     quick:"The student wants a QUICK overview (about 20 to 30 minutes): 2 to 3 objectives, 2 to 4 parts each, the essentials only.",
     standard:"The student wants STANDARD depth (about 40 to 60 minutes): 3 to 5 objectives, 3 to 6 parts each.",
     deep:"The student wants a DEEP dive (about 70 to 120 minutes): 4 to 7 objectives, 4 to 8 parts each, with the reasons, derivations, worked examples and edge cases."}[depth]||"";
-  let p=(course?"Course: "+course+"\n":"")+(who.length?"Student: "+who.join(", ")+"\n":"");
+  let p=(course&&course!==QUICK_SUBJ_WB?"Course: "+course+"\n":"")+(who.length?"Student: "+who.join(", ")+"\n":"");
   if(src.kind==="topic")p+="The student described what they want to learn:\n\"\"\"\n"+note.slice(0,3000)+"\n\"\"\"\n";
   else{
     const t=src.text.slice(0,IN_PROMPTC);
@@ -16953,7 +17244,7 @@ function mkDrawing(c){
   c=expandTemplates(c);   // {t:"template",...} becomes the full hand-built diagram
   const big=c.__tpl||c.__ill,its0=c.items.filter(x=>x&&typeof x==="object"&&(c.__ill||c.__scene||String(x.t||x.type||"").toLowerCase()!=="picture"));   // pictures only come from add_illustration and from scenes
   if(!its0.length)throw new Error("add_drawing needs an items list");
-  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?1000:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__scene?5200:c.__tpl||c.__ill?420:110),W0,H0,c.id)};
+  const W0=nz(c.w,560,200,big?1080:900),H0=nz(c.h,380,120,big?1000:640),d={title:c.title?deTeX(String(c.title)).slice(0,70):"",w:W0,h:H0,items:checkDrawing(its0.slice(0,c.__scene?5200:c.__tpl||c.__ill?420:c.__ext?170:110),W0,H0,c.id)};
   if(big)d.tpl=1;if(c.__ill)d.ill=1;if(c.__scene)d.scene=1;if(/^(clean|flat|plain|vector)$/i.test(String(c.finish||"")))d.clean=1;if(c.__tplName)d.tn=c.__tplName;
   const tx=d.items.map(x=>x.t==="text"||x.t==="label"?x.text:x.label).filter(x=>x!=null&&x!=="").map(x=>deTeX(String(x))).join(", ");
   return{kind:"drawing",data:d,label:("drawing: "+(d.title?d.title+" - ":"")+tx).slice(0,140)};
@@ -18460,6 +18751,15 @@ function ptrRegion(sp){
   try{const bb=shapesBox(ptrShapes(sp,sp.ptr===true?"":String(sp.ptr||"")));if(bb)return bb;}catch(e){}
   return{x1:sp.x,y1:sp.y,x2:sp.x+sp.w,y2:sp.y+sp.h};
 }
+// Compares two drawings of the same object (before and after an edit) stroke by stroke, measured from the object's own corner so a
+// move alone changes nothing: kept = strokes that are still the same (shown at once), fresh = new strokes (written live), gone = rubbed out.
+function elSig(e,ox,oy){const r=v=>Math.round(v||0);return JSON.stringify([e.type,r(e.x-ox),r(e.y-oy),r(e.width),r(e.height),e.text||"",e.fontSize||0,e.strokeColor||"",e.backgroundColor||"",e.strokeStyle||"",e.strokeWidth||0,e.fileId||"",e.opacity==null?100:e.opacity,(e.points||[]).map(q=>[r(q[0]),r(q[1])])]);}
+function elDiff(old,els,prev,cur){
+  const bag=new Map();old.forEach(e=>{if(isRingEl(e))return;const k=elSig(e,prev.x||0,prev.y||0);if(!bag.has(k))bag.set(k,[]);bag.get(k).push(e);});
+  const kept=[],fresh=[];
+  els.forEach(e=>{const k=isRingEl(e)?null:elSig(e,cur.x||0,cur.y||0),l=k&&bag.get(k);if(l&&l.length){l.pop();kept.push(e);}else fresh.push(e);});
+  const gone=[];bag.forEach(l=>l.forEach(e=>gone.push(e)));
+  return{kept,fresh,gone};}
 function build(sp,S){
   const hl=sp.hl,col=hl?HL:INK;let sk=[];
   if(sp.kind==="node")sk=[{type:"rectangle",x:sp.x,y:sp.y,width:sp.w,height:sp.h,roundness:{type:3},strokeColor:col,backgroundColor:"#ffffff",label:{text:deTeX(sp.label),fontSize:18}}];
@@ -18582,6 +18882,14 @@ function addPts(c,s,id,S){
       at:q.at!=null?String(q.at).slice(0,80):(k?"":(c.at!=null?String(c.at).slice(0,80):"")),
       note:ptxt(q.note!=null?q.note:(many?"":c.note),110),mark:MARKS[mk]?mk:"",n:many?k+1:0,hl,read,spot:!!(q.spot!=null?q.spot:c.spot),pk,nthSet:q.nth!=null||(!many&&c.nth!=null),emph:Math.max(0,Math.min(3,Math.round(+(q.emph!=null?q.emph:c.emph)||0)))});});
 }
+// EDITING what is already on the board: the command an object was made from, rebuilt from what it stores, so update/add_to can change
+// one field (a shifted supply curve, one more row, one more curve) and the object is made again from the merged command.
+const cleanCmd=c=>{const o=Object.assign({},c);["op","id","after","remove"].forEach(k=>delete o[k]);return o;};
+function mkIn(s){const d=s.data||{};
+  if(s.kind==="plot"&&d.chart){const t=d.chart.type==="sd"?"supply_demand":d.chart.type;return Object.assign({},d.chart,{type:t,chart:t,w:d.w,h:d.h,title:d.title||undefined});}   // a chart keeps its own command in data.chart
+  if(s.kind==="plot")return s.src?Object.assign({},s.src):Object.assign({},d);
+  if(s.kind==="drawing"){const o=Object.assign({},d);["tpl","ill","scene","tn","clean"].forEach(k=>delete o[k]);if(d.tpl){o.__tpl=true;o.__tplName=d.tn||"";}if(d.ill)o.__ill=1;if(d.scene)o.__scene=1;if(d.clean)o.finish="clean";return o;}
+  return Object.assign({},d);}
 function op(c,S,ch,del,tc){
   if(!c||typeof c.op!=="string")throw new Error("missing op");
   if(c.op==="connect"&&c.id==null&&c.from&&c.from.id!=null)c.id=String(c.from.id);
@@ -18608,7 +18916,7 @@ function op(c,S,ch,del,tc){
       const tp=Object.assign({},c,{t:"template",name:kind});delete tp.op;delete tp.id;delete tp.title;if(c.xAxis!=null)tp.x=c.xAxis;if(c.yAxis!=null)tp.y=c.yAxis;delete tp.xAxis;delete tp.yAxis;
       add(mkDrawing({id:c.id,title:c.title,items:[tp]}));break;}
     case"add_scene":add(mkScene(c));break;
-    case"add_chart":case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_chart:mkChart,add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op];add(mk0(c));break;}
+    case"add_chart":case"add_drawing":case"add_plot":case"add_table":case"add_numberline":case"add_flow":{const mk0={add_chart:mkChart,add_drawing:mkDrawing,add_plot:mkPlot,add_table:mkTable,add_numberline:mkNumline,add_flow:mkFlow}[c.op],r=mk0(c);if(c.op==="add_plot"&&r.kind==="plot"&&!(r.data&&r.data.chart))r.src=cleanCmd(c);add(r);break;}
     case"add_illustration":{if(!String(c.prompt||c.subject||"").trim())throw new Error("prompt required: what to illustrate");add(illSpec(c,S));break;}
     case"add_image":{const pr=String(c.prompt||"").trim().slice(0,800);if(!pr)throw new Error("prompt required");
       if(c.diagram||c.of){   // the detailed picture of a drawn diagram is a LABELLED ILLUSTRATION: painted without words, labelled by the board
@@ -18661,6 +18969,20 @@ function op(c,S,ch,del,tc){
         PT.push(Object.assign(en(A,ra),{kind:"connect",to:en(B,rb),label:ptxt(c.label,40),note:ptxt(c.note,110),at:c.at!=null?String(c.at).slice(0,80):"",mark:"",n:0}));
         if(tc){tc.add(A.id);tc.add(B.id);}break;}
       need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
+    case"add_to":{   // ADD MORE to an object already on the board (only the new parts are sent; the board keeps the rest and draws only what is new)
+      const s=need(id),k=s.kind,nc=cleanCmd(c),cc={},rm=new Set((Array.isArray(c.remove)?c.remove:c.remove!=null?[c.remove]:[]).map(String)),cat=(a,b)=>Array.isArray(a)&&Array.isArray(b)?a.concat(b):b;
+      if(k==="drawing"&&s.data&&s.data.scn){const sc=s.data.scn;Object.keys(nc).forEach(q=>{cc[q]=cat(sc[q],nc[q]);});}
+      else if(MK[k]&&s.data){const base=mkIn(s);Object.keys(nc).forEach(q=>{cc[q]=cat(base[q],nc[q]);});
+        if(k==="drawing"){const its=(base.items||[]).filter(it=>!(it&&it.name!=null&&rm.has(String(it.name))));
+          (Array.isArray(nc.items)?nc.items:[]).forEach(it=>{const j=it&&it.name!=null?its.findIndex(o=>o&&o.name!=null&&String(o.name)===String(it.name)):-1;if(j>=0)its[j]=it;else its.push(it);});   // an item with a name that is already used replaces that item
+          cc.items=its;cc.__ext=1;}
+        if(k==="flow"&&rm.size){cc.nodes=(cc.nodes||base.nodes||[]).filter(n=>!rm.has(String(n)));}}
+      else if(k==="rich"||k==="callout"){const add=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200).filter(x=>x!=null);if(!add.join("").trim())throw new Error("add_to needs lines to add");cc.lines=(s.lines||[]).filter(l=>!rm.has(String(l))).concat(add);}
+      else if(k==="text"){if(c.text==null)throw new Error("add_to needs text to add");cc.text=String(s.text||"")+"\n"+String(c.text);}
+      else if(k==="equation")throw new Error("add_to cannot extend an equation: send update with its whole new latex, or add_equation with after:"+id);
+      else throw new Error("add_to does not work on a "+k+": use update or a new object with after:"+id);
+      if(!Object.keys(cc).length&&!rm.size)throw new Error("add_to needs something to add");
+      op(Object.assign(cc,{op:"update",id}),S,ch,del,tc);break;}
     case"update":{const s=Object.assign({},need(id)),oh=s.h,str=(k,n)=>String(c[k]).slice(0,n||300);
       if(s.kind==="edge"){if(c.label!=null)s.label=deTeX(str("label",80));}
       else{
@@ -18672,7 +18994,7 @@ function op(c,S,ch,del,tc){
         if(s.kind==="equation"){if(c.latex!=null)s.latex=cleanTeX(c.latex);if(c.tag!=null)s.tag=deTeX(str("tag",30));if(c.note!=null)s.note=deTeX(str("note",50));if(c.why!=null){const w=whyOf(c.why);if(w)s.why=w;else delete s.why;}const fs=eqFit(s);if(!fs)throw new Error("equation too wide for the page: split it over several lines");s.size=fs;}
         if(c.props&&s.props)s.props=Object.assign({},s.props,c.props,{shift:Object.assign({},s.props.shift,c.props.shift)});
         if(s.kind==="drawing"&&s.data&&s.data.scn){const sc=Object.assign({},s.data.scn,c);["op","id"].forEach(k=>delete sc[k]);const n=mkScene(Object.assign(sc,{id:id,title:c.title!=null?c.title:s.data.title}));s.data=n.data;s.label=n.label;}   // a scene is composed again from its description
-        else if(MK[s.kind]&&s.data){const n=MK[s.kind](Object.assign({},s.data,c));s.data=n.data;s.label=n.label;}
+        else if(MK[s.kind]&&s.data){const inp=Object.assign(mkIn(s),cleanCmd(c)),n=MK[s.kind](inp);s.data=n.data;s.label=n.label;if(s.src){delete inp.__ext;s.src=inp;}}
         const d=sz(s);s.w=d[0];s.h=d[1];if(s.x+s.w>SW-M)place(S,s,{x:s.x,y:s.y},false);
         const dh=s.h-oh;   // keep the order: everything written below moves down (or up) with it
         if(Math.abs(dh)>1)S.forEach((o,k)=>{if(k!==id&&o.kind!=="edge"&&o.y>=s.y+oh-1){S.set(k,Object.assign({},o,{y:o.y+dh}));ch.add(k);}});
@@ -18750,7 +19072,7 @@ function dropRepeats(plan,S){
   plan.steps.forEach(st=>{const out=[];
     (st.commands||[]).forEach(c=>{if(!c)return;
       if(c.op==="delete"&&alias.has(c.id))return;   // never delete the original because its repeat was withdrawn
-      if(alias.size)["id","below","right_of","from","to","span","of"].forEach(k=>{if(c[k]!=null&&!(k==="id"&&/^add_/.test(c.op)))c[k]=to(c[k]);});
+      if(alias.size)["id","below","right_of","from","to","span","of"].forEach(k=>{if(c[k]!=null&&!(k==="id"&&/^add_/.test(c.op)&&c.op!=="add_to"))c[k]=to(c[k]);});
       if(WRITES.test(c.op)){const L=writtenLines(c);
         if(L.length&&L.join("").length>=(c.op==="add_equation"?8:14)&&L.every(l=>have.has(l))){const old=have.get(L[L.length-1]);
           if(typeof c.id==="string"&&c.id!==old)alias.set(c.id,old);out.push({op:"point",id:old});return;}
@@ -19440,6 +19762,7 @@ async function playTurn0(plan,res){
     api.updateScene({elements:keep().concat(els),commitToHistory:true});}catch(e){console.warn("finish turn",e);}};
   curFinish=fin;
   const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;delete o.ptrRows;delete o.ptrWords;return JSON.stringify(o);};
+  aff.forEach(x=>{if(before.has(x))shown.add(x);});   // what was already on the board stays visible until the step that edits, moves or rubs it out
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];let lastSpec=new Map(before);
   let camSaved=null;   // the view before the camera zoomed in on something being pointed at, so it can zoom back out afterwards
@@ -19519,12 +19842,13 @@ async function playTurn0(plan,res){
       if(!fast&&(important(o.sp)||(o.t.emph|0)>=2)&&budget(o)>500)await sleep(260);   // a short rest on a definition, formula or answer (only when there is time before the next point)
       if(o.sp.kind==="quiz"&&!o.auto){await sleep(200);ptr.tap();await sleep(450);ptr.tap();await sleep(350);}};
     if(pts.length)focus(pts.slice(0,2).flatMap(o=>own(o.sp.id)));else{ptr.hide();const fe=[...p.touched].filter(x=>res.S.has(x)).flatMap(own);if(fe.length)focus(fe);}
+    const rubEls=[...p.deleted].filter(x=>shown.has(x)&&lastSpec.get(x)).flatMap(x=>build(lastSpec.get(x),res.S)).filter(e=>!isRingEl(e)),keptEls=[],movedOnly=new Set();   // rubbed out at the start of this step
     p.deleted.forEach(x=>{shown.delete(x);lastSpec.delete(x);});
     // An object that was already drawn (earlier in this turn or before it) and only got a pointer, highlight or circle in this step
     // is NOT written again: compare it with how it was last shown, ignoring hl/ring/ptr.
     const isQ=x=>{const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !!(cur&&prev)&&strip(prev)===strip(cur);};
     const qSet=new Set([...p.changed].filter(isQ)),ownS=(x,sp)=>sp?build(sp,res.S):own(x);
-    const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nwG=[...p.changed].filter(x=>!qSet.has(x)).map(x=>({x,els:ownS(x,p.snap&&p.snap.get(x))})),nw0=nwG.flatMap(g=>g.els),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),prior=priorAll.filter(e=>!isRingEl(e)),nw=nw0.concat(priorAll.filter(isRingEl));
+    const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nwG=[...p.changed].filter(x=>!qSet.has(x)).map(x=>{const cur=p.snap&&p.snap.get(x),prev=shown.has(x)?lastSpec.get(x):null;if(!prev||!cur)return{x,els:ownS(x,cur)};const old=build(prev,res.S),els=ownS(x,cur),d=elDiff(old,els,prev,cur);keptEls.push(...d.kept);rubEls.push(...d.gone);if(!d.fresh.length)movedOnly.add(x);return{x,els:d.fresh};}).filter(g=>g.els.length),nw0=nwG.flatMap(g=>g.els),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),prior=priorAll.filter(e=>!isRingEl(e)).concat(keptEls),nw=nw0.concat(priorAll.filter(isRingEl));
     const shownBefore=new Set(shown);
     p.changed.forEach(x=>{if(res.S.has(x)){shown.add(x);if(p.snap&&p.snap.has(x))lastSpec.set(x,p.snap.get(x));}});
     const SY2=mathSync(sayTxt,nwG.filter(g=>{const sp=res.S.get(g.x);return sp&&sp.kind==="equation";}).map(g=>g.els));SY2.forEach((v,k)=>SY.set(k,v));SY.ends=SY2.ends;   // symbol -> point in the speech
@@ -19552,6 +19876,14 @@ async function playTurn0(plan,res){
     const reveal=(async()=>{ if(lead){await sleep(200);await pointAt(lead,false);
         if(nw.length){camSaved=null;try{focus(nw.filter(e=>!isRingEl(e)));}catch(e){}}}   // new writing is never left off screen (the board moves only if it is not already in view; no swing back)
       leadRes();   // the other pointers may start now, in parallel with the writing
+      if(rubEls.length&&!(startAt>0)){   // RUB OUT: the strokes an edit removes fade away under the pen, like a board rubber, before the new ones are written
+        if(!lead)try{focus(rubEls.concat(nw.filter(e=>!isRingEl(e))));}catch(e){}
+        const b=rubEls.reduce((a,e)=>({x1:Math.min(a.x1,e.x),y1:Math.min(a.y1,e.y),x2:Math.max(a.x2,e.x+(e.width||0)),y2:Math.max(a.y2,e.y+(e.height||0))}),{x1:1e9,y1:1e9,x2:-1e9,y2:-1e9});
+        const fd=Math.min(900,380+rubEls.length*25),t0=TL.aNow();
+        while(!dead()){const f=(TL.aNow()-t0)/fd;if(f>=1)break;
+          us({elements:keep().concat(prior,rubEls.map(e=>Object.assign({},e,{opacity:Math.max(0,Math.round((e.opacity==null?100:e.opacity)*(1-f)))}))),commitToHistory:false});
+          const zz=Math.abs(((f*6)%2)-1);pen.at(b.x1+(b.x2-b.x1)*zz,b.y1+(b.y2-b.y1)*f,"write");await sleep(30);}
+        if(dead())return;}
       us({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
       // shapes pop in; free text is handwritten character by character, paced to the speech
       const quizId=e=>{const c=e.customData&&e.customData.chalk;return c&&c.kind==="quiz"?c.id:null;};
@@ -19620,7 +19952,7 @@ async function playTurn0(plan,res){
         const gap=(behind?100:260)-(TL.aNow()-last);if(gap>0)await sleep(gap);
         await pointAt(o,behind);last=TL.aNow();}})();
     const AUTOSKIP=new Set(["title","heading","rule","divider","edge","text"]);
-    const newIds=[...p.changed].filter(x=>!qSet.has(x)&&res.S.has(x)),mkA=(x,label)=>({t:{label,at:""},sp:Object.assign({},res.S.get(x),{ptr:true,ring:null,ptrXY:null})});
+    const newIds=[...p.changed].filter(x=>!qSet.has(x)&&!movedOnly.has(x)&&res.S.has(x)),mkA=(x,label)=>({t:{label,at:""},sp:Object.assign({},res.S.get(x),{ptr:true,ring:null,ptrXY:null})});
     // a new quiz card always gets the pointer: it lands on the answers and taps twice so the student sees they can tap one
     const autoPts=(pts.length||!sayTxt||startAt>0?[]:newIds.filter(x=>{const k=res.S.get(x).kind;return !AUTOSKIP.has(k)&&k!=="quiz";}).slice(0,3).map(x=>mkA(x,""))).concat(newIds.filter(x=>res.S.get(x).kind==="quiz").slice(-1).map(x=>mkA(x,res.S.get(x).data&&res.S.get(x).data.reply?"Tap one":"Tap your answer")));
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
@@ -20261,7 +20593,7 @@ QUIZ QUALITY. A quiz must be a GOOD question. (1) It checks understanding of wha
 add_image{id,prompt,label,size,at}: an AI-generated picture for things that are better SEEN (an animal, a place, a historical scene, an organ, an everyday object or analogy). size = "small" (a little spot picture beside one point), "medium" or "large" (the main scene). at = "right" or "left" (the picture floats on that side and the writing you send NEXT wraps beside it, so send the picture just BEFORE the lines it illustrates), "center" (on its own line), or "row" (send 2 small ones in a row to show examples side by side). Mix sizes and places like a hand-made study page, never the same one every time. Every picture comes out as a clean colour sketch (ink lines, coloured-pencil shading) and the board removes its whole background (paper, shadow and frame), so it blends into the white sheet like a teacher's sketch: never ask for photographic or 3D images, but DO ask for a detailed, accurate illustration. label = REQUIRED: a 2 to 7 word caption (under 48 characters, plain words, no LaTeX) that the board writes in handwriting under the picture. It says what the picture shows in terms of the point you are explaining right now, for example Mitochondria: the cell's powerhouse, or Water turning to vapour, or The heart pumps blood in a loop; it must match what you say about the picture in say. prompt = a SHORT plain description (at most 20 words, no style words, the picture style is added for you), worded the plain common way (for example "a human heart, front view" or "three friends sharing a pizza") so the same picture can be reused for free from the shared library, of ONE clear subject. DRAWING LIBRARY: the board has over 5,000 professional drawings (animals, plants, food, everyday objects, tools, transport, buildings, money, weather, lab apparatus, cells and cell parts, organs, tissues, microbes, molecules) and draws from it instantly and for free whenever the prompt names one of them; so when the picture is ONE thing, make the prompt just its plain everyday name, for example "a microscope", "a red blood cell", "a camel", "a Bunsen burner", "a factory", and describe a whole scene only when you need a scene. The same goes for add_illustration: start its prompt with the plain name of the thing (for example "a Bunsen burner, showing ...") that names its main parts, up to 8 (for example \"a simple heart seen from the front with its four chambers\"), asking for no words or labels in it. At most 2 per turn, and usually 0 or 1, but ALWAYS one for every scene you ask the student to imagine (see WHEN TO GENERATE IMAGES). Never use it for maths, graphs or tables (use add_drawing, add_plot or add_table), and never for a labelled picture of a real thing: use add_illustration for that, or the DIAGRAM PICTURE (add_image with diagram:true, of:the drawing id and labels, sent right after each add_drawing diagram; see DIAGRAM PICTURE RULE). Also use it when the student asks for a picture. You cannot see the result, so only say what you asked for.
 add_illustration{id,prompt,labels:[...],title}: a LABELLED ILLUSTRATION, the best way to show a complex REAL thing. The board paints a detailed coloured-pencil textbook illustration of it onto the board (from its own library of anatomical and biological drawings when it has one: heart, heart outside, lungs, bronchi, eye, ear, brain, neuron, kidney, nephron, digestive system, stomach, liver, skin, bacterium, mitochondrion, DNA, virus, sperm, egg cell, red blood cell, artery, knee joint, muscle, small intestine; otherwise it draws a fresh one), then finds every part you list and writes each label itself, spelled exactly, in neat columns with a leader line and a dot ON the part. prompt = the subject as it really looks, with its view and its main parts (for example "a human eye cut in half from the side, showing the cornea, iris, pupil, lens, retina and optic nerve"); never ask for labels or text in it. labels = the exact part names to label (3 to 12, short, correctly spelled, each one really visible in that view). title = a short caption (under 48 characters). Every label is a named part: point{id,part:"retina"} points at it, and saying its name points at it too. USE IT INSTEAD OF add_drawing (no hand-drawn sketch, and then no DIAGRAM PICTURE either) whenever the subject is a complex real object, organism or landscape that no diagram template covers and that lines and curves cannot draw well: anatomy (eye, ear, brain, skin, kidney, nephron, lungs, alveoli, tooth, skeleton, joint, digestive system, neuron, sperm and egg), plants (flower, leaf cross-section, root, seed), organisms, landforms and geography (meander, waterfall, glacier, coastline, river valley, soil profile, rock cycle scene), apparatus and machines (microscope, Bunsen burner, distillation, electrolysis cell, electric motor, generator, transformer, engine, pulley system), buildings and historical objects. Keep add_drawing for templates, geometry, graphs, schematics, circuits, forces, rays and simple shapes. It takes a few seconds like any picture and counts as a picture (at most 3 per turn).
 add_scene{id,show:[...],setting?,weather?,time?,caption?,counts?,share?,groups?,array?,compare?,queue?,race?,panels?,style?,title?}: a SCENE that the board draws INSTANTLY from its own library (no image model, no waiting, exact numbers), by default in a DETAILED textbook-illustration style (real body proportions, faces with eyes, noses and lips, shaded skin, clothes, fur and food, skies with gradients); style:"cartoon" gives simple shapes for very young learners. Scenes and library illustrations are finished like coloured-pencil drawings (bold ink outlines, pencil hatching); finish:"clean" gives flat colour instead. It has people of every age, role, skin tone, hair style, mood and pose, animals, food, toys and everyday objects, furniture, plants and weather, vehicles, buildings, space, science equipment, and whole settings. Use it for EVERY everyday situation, story, analogy or word problem (friends sharing sweets, a queue at a shop, a farmer with cows, a family picnic, paying with coins, a race, a pizza in slices, objects in equal groups). show = a list of plain phrases, one per kind of thing, for example ["3 children each with 4 sweets","a teacher pointing","a table"], ["a girl holding a balloon","a dog next to the girl"], ["6 apples in a basket","a cake with 5 candles on the table"], ["4 students at desks","a teacher"], ["a boy saying \"I have 5 coins!\"","5 R2 coins"], ["a pizza cut into 8 slices with 3 eaten"], ["12 apples in 3 groups"], ["4 children playing with a ball"], ["the planets"]. A phrase is: a number (digits or words), optional colour, size (big, small), mood (happy, sad, surprised, thinking, worried, excited, angry) and pose (waving, pointing, cheering, holding, giving, walking, running, sitting) words, the thing, then optionally: each with N X, holding X, with X, on/in/under/next to X, at desks, in N groups, in groups of N, in rows of N, in a row/circle/pile, saying "...", named A, B and C. People words: child, boy, girl, baby, teen, man, woman, mum, dad, grandma, grandpa, friend, student, teacher, doctor, nurse, chef, baker, farmer, scientist, police officer, firefighter, builder, shopkeeper, customer, worker, manager, athlete, runner, pilot, mechanic, waiter, king, queen, family. Things: everyday words (apple, sweet, cookie, cake, pizza, coin, banknote, book, pencil, ball, teddy, balloon, cup, plate, table, chair, desk, bench, sofa, bed, laptop, phone, dog, cat, bird, fish, cow, sheep, lion, elephant, tree, flower, sun, cloud, car, bus, bicycle, train, plane, house, school, shop, hospital, factory, beaker, microscope, magnet, battery, planet, rocket, alien...) and kind words (fruit, vegetables, toys, farm animals, sea animals, vehicles, planets, stationery, tools). setting = blank (default), park, playground, garden, farm, beach, city, road, classroom, kitchen, living room, bedroom, shop, market, lab, office, hospital room, space, underwater, forest, desert, mountains, river, snow, sky, sports field, and the painted landscapes: landscape (mountains, forest, river, big tree), waterfall, lake, valley, countryside, savanna (also veld, safari), and for geography and biology: volcano, glacier, canyon (gorge), cliffs (coastline with a sea arch and a stack), island, polar (icebergs, penguins), marsh (wetland, swamp), pond, mangrove, rainforest, tundra, taiga (boreal forest), grassland (prairie, highveld), fynbos, karoo (semi-desert, mesa), oasis, delta (estuary), meander (floodplain, oxbow lake), cave, geyser (hot springs), alpine meadow, coral reef. time = sunset or night. A setting alone, with nothing to show, paints a full landscape picture; with people or animals the foreground is kept clear for them. weather = sunny, rain, snow, storm, cloudy or windy; time = "night"; board = the words on a classroom blackboard. caption = one short line written at the top (a sum or a question). counts:true writes the number under every group. Ready-made situations (the board does the arithmetic and draws exactly the right number of things): share:{what:"14 sweets",among:"4 friends",show:"after"|"before"|"both",names?:[...]} (equal sharing: each person gets the same number in front of them and any remainder is drawn as left over; "both" draws Before and After panels); groups:{what:"12 apples",groups:3} or {what,of:4} (equal groups in rings); array:{what:"oranges",rows:3,cols:4}; compare:["5 red apples","3 green apples"]; queue:{what:"5 people",to:"shop"} (ordinal labels 1st, 2nd...); race:"4 runners"; panels:[{title:"Before",show:[...]},{title:"After",show:[...]}] for a story in 2 to 4 pictures (before and after, a sequence, a life cycle). Up to 12 people and 60 of any small thing. Every person and group is a named part you can point at: "child 1", "child 2" (or the names you gave), "child 1 sweets" (what child 1 has), "sweets" (a whole group), "sweets/3" (the third sweet), "left over", "table", "dog"; point{id,parts:["sweets/1","sweets/2","sweets/3"]} counts them one by one. update{id,show|share|...} draws the scene again with the change (for example after sharing). The scene builds on the board object by object while you speak. A word the library does not know is drawn as a word card, so use common words. Never use add_image for anything add_scene can draw.\nadd_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
-update{id,text|lines|latex|title|tag|note|label|props} move{id,below} delete{id} (delete rubs a piece out) highlight{id,part?,nth?,color?,at?,label?,note?,parts?} (a real highlighter pen over exactly those words, default color yellow, the same as point with hl). On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it. Any add_* command may also carry after:<id of an earlier object> to INSERT the new piece directly under that earlier object, with everything already written below it moving down to make room (see mode E).
+update{id,text|lines|latex|title|tag|note|label|props} add_to{id,...only the NEW parts,remove?:[names]} move{id,below} delete{id} (delete rubs a piece out) highlight{id,part?,nth?,color?,at?,label?,note?,parts?} (a real highlighter pen over exactly those words, default color yellow, the same as point with hl). On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it. Any add_* command may also carry after:<id of an earlier object> to INSERT the new piece directly under that earlier object, with everything already written below it moving down to make room (see mode E).
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
 focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,nth?,fx?,fy?,label?,at?,note?,mark?,hl?,read?,spot?,span?,parts?,emph?}: your TEACHING POINTER, used like a real tutor's finger, pen and highlighter together. It can EXPLAIN, not just point: note = a short explanation bubble (6 to 16 words) that pops up beside the piece while you talk, saying WHY it matters or what it means ("this minus sign flips when we divide by a negative"); mark = a pen mark drawn on it: "circle" (look here), "underline" (the key word), "double" (double underline: the final answer), "wavy" (wavy underline: careful, a common trap), "box" (the result or rule), "arrow" (start here), "cancel" (one stroke through: these cancel out), "cross" (a mistake, in red), "tick" (correct, in green), "star" (important), "question" (a ? beside it: what is this?), "brace" (a curly bracket down its right side: these lines belong together, use it with span) or "cover" (a sticky note hides it so the student has to work it out; the student can tap it to peek and it stays until they reply: use it when you ask them for the next step or the answer); hl = a HIGHLIGHTER pen colour, "yellow", "green", "pink", "blue", "orange" or "purple": the pointer sweeps a real marker stroke over exactly those words as you speak and it stays until the student replies; colour-code with it like a tutor does (one colour per idea: the given values blue, the unknown pink, every x term yellow and every constant green, a key term yellow); read:true = the finger reads along under the words, word by word, in time with your voice, while you read them aloud (say the same words in say; add hl and the highlighter follows the finger): use it RARELY: only for one short definition or rule (under about 15 words) that the student must copy exactly, at most once in a turn, and never for notes, steps, questions, explanations or ordinary sentences; spot:true = a spotlight dims everything else for this point (a busy board); nth = which one when the same word or number appears more than once (1 = the first, 2 = the second); with no nth, pointing at the same part again in the same step moves on to its next appearance, so walking along an equation just works; span = another object's id: the point and its mark cover everything from this object down to that one (a group of lines of working, with "brace" or "box"); part is matched EXACTLY, so give the exact words or number as written ("subtract 7", "3x", "19") and only those light up, never the whole sentence; parts = a list of pieces walked IN ORDER with numbered badges 1, 2, 3 (each item {part,at,label?,note?,mark?}), perfect for the steps of a process, the order of operations, a cycle or a sequence of lines. Marks, badges and notes stay up for the rest of the step and clear on the next one.
 connect{from:{id,part?,fx?,fy?},to:{id,part?,fx?,fy?},label,at,note?}: a curved arrow drawn live from one piece to another, anywhere on the board, with the pointer riding along it and a 1 to 4 word label on the arrow ("divide both sides", "comes from", "causes", "same value"). Use it to show WHERE SOMETHING CAME FROM (a number in the answer back to the line it came from, a term to the rule that produced it), cause and effect, a symbol to its meaning, a label to the part of a diagram, or before and after. It writes nothing on the board and does not count towards the command limit. You are given screenshots of the real board, so look at them and point at exactly what you see. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. The Scene lists the pieces of every drawing, flow and table under parts: copy a name from there as part (a drawing item by its name such as p3, flow boxes n0, n1..., table cells r1c2, rows r1, columns c2); for a word or number inside text or an equation give that exact word or number. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. fx and fy (numbers from 0 to 1) are optional: when the thing has no name (a spot inside a picture, a point on a curve, a region), leave part out and give fx (across: 0 = left edge of the object, 1 = right edge) and fy (down: 0 = top edge, 1 = bottom edge) measured from the screenshot, and the pointer lands exactly there. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.
@@ -20303,7 +20635,7 @@ A) TALK ONLY: a yes/no, thanks, a reaction or chat, or a request to just repeat 
 B) POINT: the student asks about something already on the board ("what was the percentage?", "where did the 4 come from?", "which one is the formula?"). Find it in Scene (and the recent conversation), then POINT at it with point{id,part,label,at} (use several point commands when the answer touches several pieces: point at each one as you name it; when the answer is about a whole sentence, line or idea, set part to the FIRST WORDS of that sentence so the pointer sweeps the whole sentence, never just one word of it) and answer in 1 to 3 sentences in "say". Write nothing new. Example: {"turn_id":"t3","steps":[{"say":"It was 24 percent, right here.","commands":[{"op":"point","id":"c2","part":"24%","label":"the percentage","at":"right here"}]}]}.
 C) SMALL ADD: one short new fact, step or example that belongs with the existing work, including any "why", "what do you mean" or "make it simpler": explain it a new way, with a picture (add_image) only if the idea is something concrete that is better seen. Add 1 to 3 objects below it and never redraw or repeat what is already there.
 D) TEACH: a NEW topic or problem, the NEXT piece of a lesson in progress, or a request to explain, work through or solve something. Follow HOW TO TEACH below, and for anything the student can solve follow THE STUDENT DOES THE THINKING: set it up and get them working instead of solving it for them. A short "yes", "ok", "go on" or "next" is NOT talk only: if your last turn asked them to show understanding and they have not, ask one tiny, friendly check (see CHECK BEFORE MOVING ON); once they have shown it, teach the next piece.
-E) EDIT: go BACK to what is already on the board and change or extend it, exactly like a teacher who rubs a line out and writes the corrected one, or squeezes another step into the working. Use it (a) when the student asks you to change, fix, add to, remove or redo something on the board, (b) when you notice a mistake or a missing step in your own earlier writing, (c) when a method or example grows and the new line belongs INSIDE the old work (the next row of a table, one more step in a solution, a new branch on a diagram, a label you forgot) and (d) when the student's answer shows a line should be reworked. How: find the piece in the Scene by its id and (1) CHANGE WORDS OR MATHS with update{id,text|lines|latex|label|title|tag|note|why}: an equation is changed by sending its whole new latex (and the full why list if it had one), so to add a row to aligned working send all the old rows plus the new one; (2) EDIT A PICTURE with update{id,...} giving that object's own fields again with the change made: for add_drawing send the full items list copied from your earlier reply with ONLY the needed items changed, added or removed (keep every other coordinate exactly as it was); the same for add_plot (fns, points, shade...), add_table (rows), add_flow (nodes), add_numberline and add_chart; (3) RUB OUT with delete{id} for a piece that is wrong and not worth correcting, then write its replacement with after set to the id of the piece just above it (or update the piece in place, which is usually neater); (4) INSERT with any add_* command carrying after:<id>, so the new piece lands directly under that earlier piece and the rest of the board moves down. After editing, point at the changed part with a mark and say what changed and why, in the same step, in the order you speak. Keep each edit small and exact: change only what must change, never redo a whole object that is mostly right, and never reuse an id for a new object. Editing an old piece is not writing it twice.
+E) EDIT: go BACK to what is already on the board and change or extend it, exactly like a teacher who rubs a line out and writes the corrected one, or squeezes another step into the working. Use it (a) when the student asks you to change, fix, add to, remove or redo something on the board, (b) when you notice a mistake or a missing step in your own earlier writing, (c) when a method or example grows and the new line belongs INSIDE the old work (the next row of a table, one more step in a solution, a new branch on a diagram, a label you forgot) and (d) when the student's answer shows a line should be reworked. How: find the piece in the Scene by its id and (1) CHANGE WORDS OR MATHS with update{id,text|lines|latex|label|title|tag|note|why}: an equation is changed by sending its whole new latex (and the full why list if it had one), so to add a row to aligned working send all the old rows plus the new one; (2) EDIT A PICTURE with update{id,...} giving that object's own fields again with the change made: for add_drawing send the full items list (each recent picture shows its canvas and items under "made" in the Scene) with ONLY the needed items changed, added or removed (keep every other coordinate exactly as it was); the same for add_plot (fns, points, shade...), add_table (rows), add_flow (nodes), add_numberline and add_chart; (2b) ADD TO A PICTURE OR LIST with add_to{id,...}: send ONLY the new parts and the board keeps everything already there and draws just the new strokes live on the SAME picture: add_drawing items (same canvas coordinates as the original, shown under "made"; an item with the name of an existing item replaces it, remove:["name"] rubs items out), add_plot fns/points/mark/shade, add_chart fields (supply2 or demand2 for a shift, tax, ceiling, more series or points), add_table rows, add_flow nodes, add_numberline points, add_note or add_callout lines. ALWAYS BUILD ON THE SAME DIAGRAM: when the next idea changes something already drawn (a curve shifts, a force is added, a new branch, a new equilibrium, the next row), go back to that diagram with add_to and draw the change ON it (the new curve dashed or in another colour, labelled S2, an arrow showing the direction of the shift), then point at old and new to compare them. Never draw a second copy of a diagram just to show a change. Example: market chart d1 is on the board and supply rises: {"op":"add_to","id":"d1","supply2":"10+3q"}; a drawn sketch: {"op":"add_to","id":"g1","items":[{"t":"line","name":"S2","pts":[[160,330],[460,60]],"color":"blue","dash":true},{"t":"text","x":475,"y":55,"text":"S2"},{"t":"arrow","from":[330,220],"to":[390,220],"label":"shift"}]}. To change a written equation (rub it out and write it again) send update with its whole new latex; (3) RUB OUT with delete{id} for a piece that is wrong and not worth correcting, then write its replacement with after set to the id of the piece just above it (or update the piece in place, which is usually neater); (4) INSERT with any add_* command carrying after:<id>, so the new piece lands directly under that earlier piece and the rest of the board moves down. After editing, point at the changed part with a mark and say what changed and why, in the same step, in the order you speak. Keep each edit small and exact: change only what must change, never redo a whole object that is mostly right, and never reuse an id for a new object. Editing an old piece is not writing it twice.
 If the answer fits in one or two spoken sentences, use A or B. Prefer B over rewriting, but when the student asks for a change, or something on the board is wrong or incomplete, use E. When unsure whether to write words, do not write, but when you are teaching something that can be drawn, always draw it. A small new idea in mode C gets a picture only when one would clearly help (see WHEN TO GENERATE IMAGES).
 
 HOW TO TEACH (mode D only). Teach like a real person sitting beside the student: a conversation, never a finished worksheet. Do NOT cover a whole topic in one turn. Each turn teaches ONE small idea (one piece of a part, never a whole part at once), then you CHECK that the student understood it and WAIT (see SHORT TURNS and CHECK BEFORE MOVING ON). The lesson carries on over as many short turns as the WHOLE topic needs, so depth comes from many small turns, never from one long one. What they say decides what comes next.
@@ -21740,8 +22072,18 @@ const boxOf=s=>isFinite(s.x)&&isFinite(s.w)?[Math.round(s.x),Math.round(s.y),Mat
 // What the tutor is told is on the board. It must see its own writing to avoid writing it twice: the newest items are never cut
 // off, a box note shows its lines as well as its title, and recent writing is shown in full.
 const wordsOf=s=>[s.label||s.text||s.latex||s.title||(s.props&&s.props.title)||""].concat(s.kind==="callout"?[s.title?"":s.tag].concat(s.lines||[]):s.label||s.text||s.latex||s.title?[]:[(s.lines||[]).join(" / ")]).filter(Boolean).join(" / ");
+// What an object was made from, so the tutor can go back and change or extend it (add_to / update) without redrawing it:
+// a drawing's canvas and items (the newest pictures only), a chart's fields, a plot's curves, a table's size.
+function editOf(s,full){try{const d=s.data||{},cut=(o,n)=>{const t=JSON.stringify(o);return t.length>n?t.slice(0,n)+"…":t;};
+  if(s.kind==="drawing"&&d.scn)return"scene: "+cut(d.scn.show||[],200);
+  if(s.kind==="drawing"){const o={canvas:[d.w,d.h]};if(full)o.items=(d.items||[]).slice(0,70).map(it=>cut(it,110));return o;}
+  if(s.kind==="plot"&&d.chart){const c=Object.assign({},d.chart);return cut(c,full?500:160);}
+  if(s.kind==="plot")return cut(s.src?{fns:s.src.fns||s.src.f,xmin:s.src.xmin,xmax:s.src.xmax}:{fns:(d.fns||[]).map(f=>f&&(f.src||f.f||f.label))},full?400:140);
+  if(s.kind==="table")return"rows: "+(d.rows||[]).length;
+}catch(e){}return undefined;}
 const summary=()=>{const all=[...specs()].sort((a,b)=>(a[1].y||0)-(b[1].y||0)).slice(-150);
-  return all.map(([id,s],i)=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,box:boxOf(s),parts:partsOf(s),label:wordsOf(s).slice(0,i>=all.length-40?600:140)});};
+  const pics=all.filter(([,s])=>s.kind==="drawing"||s.kind==="plot").slice(-3).map(([id])=>id);   // the newest pictures carry their full description
+  return all.map(([id,s],i)=>s.kind==="edge"?{id,kind:"edge",from:s.from,to:s.to}:{id,kind:s.kind,ck:s.ck,box:boxOf(s),parts:partsOf(s),label:wordsOf(s).slice(0,i>=all.length-40?600:140),made:editOf(s,pics.indexOf(id)>=0)});};
 function selectionContext(){const ids=api.getAppState().selectedElementIds,o={};live().forEach(e=>{if(!ids[e.id])return;const c=chalk(e);o[c?c.id:e.id]=c?{id:c.id,kind:c.kind,label:c.label||c.text||c.latex||c.title||(c.lines&&c.lines.join(" / "))||""}:{native:e.type,text:e.text||""};});return Object.values(o);}
 /* ============ VISION: the tutor looks at real screenshots of the board ============ */
 var VIS_OFF=false;try{VIS_OFF=sessionStorage.getItem("chalkline_vision_off")==="1";}catch(e){}
@@ -21820,7 +22162,7 @@ async function ask(){
     const shotP=needVis?boardShots().catch(e=>{console.warn("board screenshot failed",e);return null;}):null;   // taken while the lesson context loads
     const lc=await lessonCtx();if(ep!==epoch)return;
     if(shotP){stat("looking at the board");vis=await shotP;}if(ep!==epoch)return;stat("thinking");
-    const prompt=(course?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q+intrNote(q);
+    const prompt=(course&&course!==QUICK_SUBJ_WB?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q+intrNote(q);
     let plan,res,hint="";
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, use a friendly handful of emojis (one at the start of each heading, a few on key bullets, status markers like ✅ ⚠️ 💡 🎯 on the lines they mark, none inside diagram boxes, labels, equations or the spoken text), and teach ONE small idea like a person would: usually open it with a visual (a scene, illustration, diagram, plot or drawing), explain it in short spoken sentences while pointing into the visual, explain fully and never rush, with turns that are not all the same size or shape (typically 3 or 4 steps and about 300 spoken words; anywhere from 2 to 6 steps and 160 to 480 words as the idea needs; write only what is NEW, as short note lines, and NEVER write or draw again anything already on the board: point at it and explain it instead), and end with ONE quick check (except in a NOTES turn) that makes the student show they understood before you move on: the check is usually ONE SPOKEN question that ends the last step's say (never written as plain text on the board); use an interactive add_quiz card ONLY when the CARD RULE at the end of the turn prompt allows it, and then choose the type that fits: \"calculation\" for any number answer (give answer, unit and tolerance), \"mcq\" or \"true_false\" for an idea, \"blank\" for a key word or formula, \"ordering\" for the steps of a method, \"matching\" for terms and meanings, \"hotspot\" for a part of a drawing already on the board, \"draw\" (a WRITING BOX on the board) for maths and any multi-step working: the board reserves a ruled box, the student writes their working in it by hand with a stylus or finger and taps Done, and you then SEE a close-up of their handwriting; say in that step something like \"write your working in the box with your stylus, then tap Done\"; set space to the height the working needs (300 for two or three lines, up to 600 for a long method); if they never use the box the board rubs it out by itself and you simply carry on writing there; \"written\" when the student should explain or describe something in their own words (they type a sentence or two and you mark it when it arrives: say what is right and what is missing; give the model answer only once they have it right or after their second real attempt); vary the type from turn to turn (true/false, multiple choice, written, calculation, fill in the blank, ordering, matching, hotspot), and give each card its explanation and 1 to 2 hints. Every quiz card automatically shows three buttons under it (Let's continue, Explain like I'm 5, I didn't understand), so never add a separate add_replies card after a quiz card; use add_replies on its own, with options like these, only to end a turn that has nothing to test (a notes turn, a recap or an overview). Go DEEP on the one small idea (see MICRO DEPTH): every symbol and unit explained, every arithmetic step written out, the key part emphasised on the board. Use add_image only when the topic is a concrete thing that is better seen than told and add_scene cannot draw it (never as decoration), but ALWAYS show the scene (an add_image colour sketch, or add_scene for a counting word problem) when you say imagine or tell a little story, and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, apparatus, machine, map, structure); when no diagram template fits a complex real thing, show it with ONE add_illustration (a labelled illustration) instead of a hand-drawn sketch, but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
     // EXACT MATHS FACTS: the maths in the question, and the student's answer checked against the newest equation on the board, worked
@@ -21931,7 +22273,7 @@ function normalizePlan(pl){
   if(!pl||typeof pl!=="object")return pl;
   const cards=new Map();(Array.isArray(pl.quiz_cards)?pl.quiz_cards:[]).forEach(c=>{if(c&&typeof c==="object"&&c.id!=null)cards.set(String(c.id),c);});
   if(!Array.isArray(pl.steps)&&Array.isArray(pl.board_actions))pl.steps=[{say:String(pl.voice_script||pl.message||""),commands:pl.board_actions}];
-  const AL={move_pointer:"point",remove_element:"delete"};
+  const AL={move_pointer:"point",remove_element:"delete",extend:"add_to",append:"add_to",add_more:"add_to",edit:"update",modify:"update",replace:"update",rewrite:"update",erase:"delete",rub_out:"delete"};
   (Array.isArray(pl.steps)?pl.steps:[]).forEach(st=>{if(!st||!Array.isArray(st.commands))return;const out=[];
     st.commands.forEach(c=>{if(!c||typeof c!=="object")return;
       if(c.op==="show_quiz_card"){const k=cards.get(String(c.id!=null?c.id:c.card));if(k){out.push(Object.assign({},k,{op:"add_quiz"}));cards.delete(String(k.id));}return;}
@@ -22259,7 +22601,8 @@ function cleanNotes(t){
     if(T==="BR")return"<br>";return"<"+tg+at+">"+walk(c)+"</"+tg+">";}).join("");
   return walk(doc.body);
 }
-function leaveLesson(msg){hushTutor();visitSec=0;saveNow();cloudSoon(true);parent.postMessage(msg||{nav:"home",openCourse:course||undefined},"*");}
+const QUICK_SUBJ_WB="Quick space";   // a Quick lesson from the Dashboard: not a course, so leaving it goes back to the Dashboard
+function leaveLesson(msg){if(course===QUICK_SUBJ_WB&&(!msg||msg.nav==="tutor"||msg.openCourse))msg={nav:"home"};hushTutor();visitSec=0;saveNow();cloudSoon(true);parent.postMessage(msg||{nav:"home",openCourse:course||undefined},"*");}
 function showWrapUp(){
   if($("wrapup"))return;
   hushTutor();   // Exit Lesson: the tutor stops talking straight away
@@ -35241,6 +35584,9 @@ function showScreen(name){
 }
 
 /* ---------------- course list / setup screen ---------------- */
+// Quick quiz from the Dashboard: saved under the Quick space (not a course), so it goes back to the Dashboard and asks for a topic
+const QUICK_SUBJ_QZ = 'Quick space';
+function backLabelQZ(s){ return s === QUICK_SUBJ_QZ ? 'Back to Dashboard' : 'Back to ' + s + ' tests & quizzes'; }
 async function loadCourseNamesQZ(){
   if(!quizUser) return [];
   try{
@@ -35787,8 +36133,8 @@ async function populateSetupCoreQZ(){
   const sel = document.getElementById('qz-subject-select');
   if(scopedSubject){
     document.getElementById('qz-subject-row').style.display = 'none';
-    document.getElementById('qz-setup-title').textContent = 'New quiz for ' + scopedSubject;
-    document.getElementById('qz-setup-sub').textContent = "I'll pull questions from what you've studied for " + scopedSubject + ' — or add a focus topic below to narrow it down.';
+    document.getElementById('qz-setup-title').textContent = scopedSubject === QUICK_SUBJ_QZ ? '🧠 Quick quiz' : 'New quiz for ' + scopedSubject;
+    document.getElementById('qz-setup-sub').textContent = scopedSubject === QUICK_SUBJ_QZ ? 'Type any topic, paste some text or upload a file. It is saved in your Quick space on the Dashboard.' : "I'll pull questions from what you've studied for " + scopedSubject + ' — or add a focus topic below to narrow it down.';
   } else {
     document.getElementById('qz-subject-row').style.display = '';
     document.getElementById('qz-setup-title').textContent = "Let's quiz you";
@@ -36688,7 +37034,7 @@ async function loadSavedQuiz(id){
     try{ parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId: item.id } }, '*'); }catch(e){}
     currentQuizTitle = item.title || 'Quiz';
     currentSubject = item.subject && item.subject !== 'Unsorted' ? item.subject : null;
-    if(currentSubject){ scopedSubject = currentSubject; const _bl = document.getElementById('qz-back-label'); if(_bl) _bl.textContent = 'Back to ' + currentSubject + ' tests & quizzes'; }
+    if(currentSubject){ scopedSubject = currentSubject; const _bl = document.getElementById('qz-back-label'); if(_bl) _bl.textContent = backLabelQZ(currentSubject); }
     currentQuestions = (item.questions||[]).map(q=>{
       if(q.type === 'written') return { type:'written', question:q.question, answer:q.answer||'', explanation:q.explanation||'' };
       if(q.type === 'fill') return { type:'fill', question:q.question, blanks:q.blanks||[], explanation:q.explanation||'' };
@@ -36730,7 +37076,7 @@ async function loadSavedQuiz(id){
 /* ---------------- navigation ---------------- */
 function goToQuizzes(){
   const subj = scopedSubject || currentSubject || null;
-  parent.postMessage(subj ? { nav:'quiz-history', presetSubject: subj } : { nav:'home' }, '*');
+  parent.postMessage(subj && subj !== QUICK_SUBJ_QZ ? { nav:'quiz-history', presetSubject: subj } : { nav:'home' }, '*');
 }
 
 /* ================= EXAM PAPER MODE (Section A tap-to-answer, Sections B and C type / upload / stylus) ================= */
@@ -36799,7 +37145,7 @@ async function ppFigurePass(secs, userMsg){
 function quickSrcQZ(qk){ if(qk.src) return qk.src; if(qk.file) return 'upload'; if(qk.lesson) return 'lesson'; if(qk.topic) return 'topic'; return 'all'; }
 async function startPaperPP(qk, subj){
   scopedSubject = subj || qk.subject || null; currentQuestions = [];
-  const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
+  const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = backLabelQZ(scopedSubject);
   showScreen('qz-loading');
   const ln = document.getElementById('qz-loading-line'), lines = ['Setting Section A…','Writing the structured questions…','Setting the extended response…','Drawing the diagrams, graphs and tables…','Preparing the mark scheme…'];
   let li = 0; ln.textContent = lines[0]; const lt = setInterval(()=>{ ln.textContent = lines[++li % lines.length]; }, 2200);
@@ -36935,7 +37281,7 @@ function openSavedPaperPP(item){
   PP = Object.assign({ ans:{}, res:null, got:0, name:'' }, p, { id:item.id, subject:p.subject || null });
   PP.got = Object.keys(PP.res || {}).reduce((t, k) => t + (PP.res[k].got || 0), 0);
   scopedSubject = PP.subject; ppTabs = {};
-  const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
+  const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = backLabelQZ(scopedSubject);
   try{ parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId:item.id } }, '*'); }catch(e){}
   showScreen('qz-paper'); ppRender();
   if(PP.state === 'sit'){ if(Date.now() >= PP.endsAt) ppSubmit(true); else ppStart(); }
@@ -37209,7 +37555,7 @@ window.addEventListener('message', (e)=>{
   if(d.presetQuick){
     const qk = d.presetQuick; scopedSubject = d.presetSubject || null;
     if(qk.paper){ startPaperPP(qk, d.presetSubject); return; }
-    if(scopedSubject) document.getElementById('qz-back-label').textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
+    if(scopedSubject) document.getElementById('qz-back-label').textContent = backLabelQZ(scopedSubject);
     currentQuestions = []; fileQZ = null;
     showScreen('qz-setup');
     populateSetupScreen().then(async ()=>{
@@ -37237,7 +37583,7 @@ window.addEventListener('message', (e)=>{
   }
   if(d.presetPaste){
     scopedSubject = d.presetSubject || null;
-    if(scopedSubject) document.getElementById('qz-back-label').textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
+    if(scopedSubject) document.getElementById('qz-back-label').textContent = backLabelQZ(scopedSubject);
     currentQuestions = []; fileQZ = null;
     showScreen('qz-setup');
     byIdQZ('qz-paste').value = d.presetPaste;
@@ -37250,8 +37596,9 @@ window.addEventListener('message', (e)=>{
   }
   if(d.presetSubject){
     scopedSubject = d.presetSubject;
-    document.getElementById('qz-back-label').textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
-    populateSetupScreen();
+    document.getElementById('qz-back-label').textContent = backLabelQZ(scopedSubject);
+    if(scopedSubject === QUICK_SUBJ_QZ){ currentQuestions = []; fileQZ = null; showScreen('qz-setup'); }
+    populateSetupScreen().then(() => { if(scopedSubject === QUICK_SUBJ_QZ){ try{ setSourceModeQZ('topic'); }catch(e){} try{ document.getElementById('qz-topic-input').focus(); }catch(e){} } });
     return;
   }
 });
