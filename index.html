@@ -27934,6 +27934,70 @@ function ndSource(box){
 }
 
 
+/* ---------------------------------------------------------------
+   window.storage shim: the real window.storage API only exists
+   inside the Claude.ai artifact preview sandbox — on a real
+   deployed site (like this one, on GitHub Pages) it doesn't exist
+   at all, so every call used to throw and autosave failed silently.
+   This shim gives the same get/set/list/delete interface, backed
+   by localStorage, so saving actually works once deployed. Swap
+   this out for real fetch() calls to your own backend later if you
+   want saves to sync across devices instead of staying per-browser.
+   ------------------------------------------------------------- */
+if(!window.storage || !window.storage.__isRealBackend){
+  const STORAGE_NS = 'chalkline:';
+  const clOv = (function(){
+    // Overflow store: notes too big for localStorage (~5 MB) live here (IndexedDB has far more room) and still sync to the cloud.
+    let dbp = null;
+    function db(){ if(!dbp) dbp = new Promise((res, rej) => { try{ const r = indexedDB.open('chalkline_overflow', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }catch(e){ rej(e); } }); return dbp; }
+    function tx(mode, fn){ return db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); })); }
+    return {
+      get: k => tx('readonly', s => s.get(k)).then(v => v === undefined ? null : v).catch(() => null),
+      set: (k, v) => tx('readwrite', s => s.put(v, k)).then(() => true).catch(() => false),
+      del: k => tx('readwrite', s => s.delete(k)).then(() => true).catch(() => false),
+      keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
+    };
+  })();
+  window.storage = {
+    __isRealBackend: false,
+    async get(key){
+      const raw = localStorage.getItem(STORAGE_NS + key);
+      if(raw !== null) return { key, value: raw, shared: false };
+      const big = await clOv.get(STORAGE_NS + key);
+      return big === null ? null : { key, value: big, shared: false };
+    },
+    async set(key, value){
+      // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
+      if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+      }
+      try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
+      catch(e){
+        // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
+        console.warn('localStorage full, saving big note to overflow store:', e);
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        return null;
+      }
+    },
+    async delete(key){
+      const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
+      localStorage.removeItem(STORAGE_NS + key);
+      await clOv.del(STORAGE_NS + key);
+      return { key, deleted: existed, shared: false };
+    },
+    async list(prefix){
+      const keys = [];
+      const full = STORAGE_NS + (prefix || '');
+      for(let i=0;i<localStorage.length;i++){
+        const k = localStorage.key(i);
+        if(k && k.startsWith(full)) keys.push(k.slice(STORAGE_NS.length));
+      }
+      for(const k of await clOv.keys()){ if(k.startsWith(full) && keys.indexOf(k.slice(STORAGE_NS.length)) < 0) keys.push(k.slice(STORAGE_NS.length)); }
+      return { keys, prefix, shared: false };
+    }
+  };
+}
+
 let currentUser = null, wantedId = null, shownId = null, shownSubject = '';
 const $ = id => document.getElementById(id);
 function state(title, text, btn, fn){
