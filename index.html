@@ -2777,6 +2777,7 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
 <iframe id="frame-notes" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
 <iframe id="frame-whiteboard" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
 <iframe id="frame-plan" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
+<iframe id="frame-progress" class="shell-page" allow="autoplay; clipboard-write"></iframe>
 
 <div id="start-modal-overlay">
   <div id="start-modal-card">
@@ -3640,7 +3641,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone):|progress:(?:xp|stats|mistakes|concept-meta|prestige):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -3686,6 +3687,23 @@ function mergeProgress(key, a, b){
       return String(Math.max(parseInt(a,10) || 0, parseInt(b,10) || 0));
     }
     const A = JSON.parse(a), B = JSON.parse(b);
+    if(key.indexOf('chalkline:progress:daily:') === 0){
+      const out = {};
+      new Set(Object.keys(A || {}).concat(Object.keys(B || {}))).forEach(dk => {
+        const x = (A && A[dk]) || {}, y = (B && B[dk]) || {}, s = {};
+        new Set(Object.keys(x.s || {}).concat(Object.keys(y.s || {}))).forEach(n => { const p = (x.s && x.s[n]) || [0,0], q = (y.s && y.s[n]) || [0,0]; s[n] = [Math.max(p[0],q[0]), Math.max(p[1],q[1])]; });
+        out[dk] = { q: Math.max(x.q||0, y.q||0), c: Math.max(x.c||0, y.c||0), r: Math.max(x.r||0, y.r||0), s: s };
+      });
+      return JSON.stringify(out);
+    }
+    if(key.indexOf('chalkline:progress:review:') === 0){
+      const byId = {};
+      [].concat((A && A.cards) || [], (B && B.cards) || []).forEach(c => {
+        const o = byId[c.id];
+        if(!o || (c.at||0) > (o.at||0) || ((c.at||0) === (o.at||0) && (c.n||0) > (o.n||0))) byId[c.id] = c;
+      });
+      return JSON.stringify({ v:1, cards: Object.keys(byId).map(k => byId[k]) });
+    }
     if(key.indexOf('chalkline:progress:prestige:') === 0){
       // prestige only ever goes up: keep the record with the most prestiges (ties: the later cycle start)
       const ca = (A && A.count) || 0, cb = (B && B.count) || 0;
@@ -7416,6 +7434,7 @@ body{background:#FFFFFF !important}
     <nav class="sidebar-nav">
       <a href="#" class="active" onclick="parent.postMessage({nav:'home'},'*');closeSidebar();return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" id="op-side-btn" onclick="closeSidebar();opOpen();return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="closeSidebar();parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress<span id="rv-side-badge" style="display:none;margin-left:auto;background:#2563EB;color:#fff;border-radius:99px;font:600 11px 'JetBrains Mono',monospace;padding:2px 8px"></span></a>
     </nav>
 
     <!-- empty spacer: keeps Settings pinned to the bottom of the sidebar (Assistant sits under Dashboard) -->
@@ -8323,7 +8342,15 @@ body{background:#FFFFFF !important}
         <span class="card-illo" aria-hidden="true"><svg class="cxs" viewBox="0 0 220 170" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="fcG1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A78BFA"/><stop offset="1" stop-color="#6D45E0"/></linearGradient></defs><ellipse cx="110" cy="162" rx="80" ry="5" fill="#3B2A80" opacity=".14"/><g transform="rotate(-14 90 90)"><rect x="34" y="34" width="120" height="86" rx="12" fill="#DDD3FB" stroke="#B9A6F5" stroke-width="1.5"/></g><g transform="rotate(-5 100 92)"><rect x="40" y="30" width="122" height="88" rx="12" fill="#EFE9FE" stroke="#C9B9F7" stroke-width="1.5"/></g><g transform="rotate(7 110 92)"><rect x="52" y="26" width="124" height="92" rx="13" fill="#fff" stroke="#D8CCF8" stroke-width="1.6"/><rect x="52" y="26" width="124" height="22" rx="13" fill="url(#fcG1)"/><rect x="52" y="38" width="124" height="10" fill="url(#fcG1)"/><text x="64" y="42" font-family="Fraunces,Georgia,serif" font-size="11" font-weight="700" fill="#fff">Q</text><path d="M66 66h72M66 80h54M66 94h62" stroke="#CFC4F3" stroke-width="3.2" stroke-linecap="round"/><circle cx="156" cy="100" r="11" fill="#8B5CF6"/><path d="M151 100h10m-4-4 4 4-4 4" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g></svg></span>
         <h2>Flashcards</h2>
         <p>Review and make flashcards for ${encName}.</p>
+      </div>
+      <div class="dash-card course-action-card fade-up" id="rv-course-card" style="animation-delay:.3s;--card-a:#F59E0B;--card-b:#D97706;" onclick="parent.postMessage({ nav:'progress', presetSubject: openCourseName }, '*');">
+        <span class="card-top-bar"></span>
+        <span class="icon-badge">🔁</span>
+        <h2>Revise &amp; progress</h2>
+        <p id="rv-course-sub" style="max-width:none!important">Spaced revision, history and progress for ${encName}.</p>
+        <span class="card-go">→</span>
       </div>`;
+    try{ rvPaintDue(name); }catch(e){}
 
     dashListView.style.display = 'none';
     dashCourseView.style.display = 'block';
@@ -9774,6 +9801,17 @@ body{background:#FFFFFF !important}
     g.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && pick(e)) e.preventDefault(); });
   })();
 
+  async function rvPaintDue(name){
+    if(!homeShellUser) return;
+    let doc = null; try{ const r = await window.storage.get('progress:review:' + homeShellUser.sub, false); doc = r && JSON.parse(r.value); }catch(e){}
+    const cs = (doc && doc.cards) || [], end = new Date().setHours(24,0,0,0);
+    const due = cs.filter(c => c.d < end), mine = due.filter(c => c.s === name).length;
+    const sub = document.getElementById('rv-course-sub');
+    if(sub && openCourseName === name) sub.textContent = mine ? mine + ' card' + (mine === 1 ? '' : 's') + ' due for revision today.' : 'Spaced revision, history and progress for ' + name + '.';
+    const b = document.getElementById('rv-side-badge'); if(b){ b.textContent = due.length; b.style.display = due.length ? 'inline-block' : 'none'; }
+  }
+  window.rvPaintDue = rvPaintDue;
+  window.addEventListener('message', e => { if(e.data && e.data.chalklineAuth) setTimeout(() => { try{ rvPaintDue(openCourseName || ''); }catch(_){} }, 700); });
   function startCourseAction(page){
     const name = openCourseName, go = () => parent.postMessage({ nav: page, presetSubject: name }, '*');
     if(page !== 'summary-history' || !homeShellUser) return go();
@@ -22999,6 +23037,7 @@ body{background:#FFFFFF !important}
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -24143,6 +24182,7 @@ html.pp .pl-note{font-size:12.5px!important}
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -25721,6 +25761,7 @@ body{background:#FFFFFF !important}
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -27000,6 +27041,7 @@ body{background:#FFFFFF !important}
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -28437,6 +28479,7 @@ body{background:#FFFFFF !important}
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -28762,6 +28805,573 @@ async function refreshQuizHistory(){
 refreshQuizHistory();
 <\/script>
 
+</body>
+</html>
+</script>
+
+<script type="text/plain" id="src-progress"><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Chalkline — Revision & progress</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap');
+:root{--ink:#1D2330;--ochre:#2E7DBE;--gold:#3B82F6;--gold-deep:#2563EB;--sage:#3E8FA6;--emerald:#2FA88A;--brick:#3D6B93;--muted:#6B7280;--line:#E5E7EB;--warn:#E08A2B;--bad:#D9534F;--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:'Source Serif 4',Georgia,serif;color:var(--ink);min-height:100vh;min-height:100dvh;-webkit-tap-highlight-color:transparent;
+ background:radial-gradient(ellipse 900px 500px at 15% -10%,rgba(59,130,246,.20),transparent 60%),radial-gradient(ellipse 900px 600px at 100% 0%,rgba(46,168,138,.10),transparent 60%),linear-gradient(165deg,#fff 0%,#F5F6F8 55%,#EFF0F3 130%)}
+.wrap{max-width:860px;margin:0 auto;padding:calc(10px + var(--safe-top)) 16px calc(70px + var(--safe-bottom))}
+.top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.back{width:40px;height:40px;border:0;background:transparent;border-radius:50%;cursor:pointer;font-size:26px;line-height:1;color:var(--ink)}
+.back:hover{background:rgba(29,35,48,.08)}
+.brand{font-family:'Caveat',cursive;font-weight:700;font-size:24px;display:flex;align-items:center;gap:8px}
+.card{background:#fff;border:1px solid rgba(0,0,0,.05);border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 14px 28px -18px rgba(29,35,48,.28)}
+.card h3{margin:0 0 4px;font-size:17px;font-weight:600}
+.card .sub{margin:0 0 12px;font-size:13.5px;color:var(--muted);line-height:1.45}
+.hero{background:linear-gradient(160deg,#fff,#F3F7FD);position:relative;overflow:hidden}
+.hero h1{margin:0 0 6px;font-size:27px;font-weight:600}
+.hero p{margin:0 0 12px;color:#494f5a;font-size:15px;line-height:1.5}
+select.sel{font:inherit;font-size:14px;padding:9px 12px;border:1.5px solid #DCE3F2;border-radius:12px;background:#fff;max-width:100%}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}
+@media(min-width:640px){.stats{grid-template-columns:repeat(4,1fr)}}
+.tile{background:#fff;border-radius:16px;padding:12px 14px;border:1px solid rgba(0,0,0,.05);box-shadow:0 10px 20px -16px rgba(29,35,48,.35)}
+.tile .n{font-size:26px;font-weight:600;line-height:1.1}
+.tile .l{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:3px}
+.tile .d{font-size:12px;color:var(--muted);margin-top:2px}
+.up{color:var(--emerald)}.down{color:var(--bad)}
+.tabs{display:flex;gap:4px;background:#E9EDF5;border-radius:999px;padding:4px;margin-bottom:14px}
+.tabs button{flex:1;border:0;background:transparent;border-radius:999px;padding:9px 6px;font:600 14px 'Source Serif 4',serif;color:#475066;cursor:pointer}
+.tabs button.on{background:#fff;color:var(--ink);box-shadow:0 3px 8px -3px rgba(29,35,48,.3)}
+.btn{font:600 15px 'Source Serif 4',serif;color:#fff;border:0;border-radius:999px;padding:12px 24px;cursor:pointer;background:linear-gradient(140deg,var(--sage),var(--emerald));box-shadow:0 8px 16px -8px rgba(29,35,48,.4)}
+.btn:active{transform:translateY(1px)}
+.btn.ghost{background:#fff;color:var(--ink);border:1.5px solid var(--line);box-shadow:none}
+.btn.sm{padding:7px 14px;font-size:13px}
+.big{font-size:34px;font-weight:600;line-height:1.1}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row .grow{flex:1;min-width:0}
+.row .t{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.row .m{font-size:12.5px;color:var(--muted)}
+.pill{display:inline-block;font:600 11px 'JetBrains Mono',monospace;padding:3px 8px;border-radius:999px;background:#EEF3FB;color:#33507a}
+.pill.hi{background:#DDF3E6;color:#1E7A48}.pill.mid{background:#E3EEFB;color:#2563EB}.pill.lo{background:#FBE6E3;color:#B03A2E}
+.bar{height:8px;border-radius:99px;background:#EDF0F5;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--sage),var(--emerald))}
+.stack{display:flex;height:12px;border-radius:99px;overflow:hidden;background:#EDF0F5}
+.stack i{display:block;height:100%}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
+.legend b{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.fc{display:flex;align-items:flex-end;gap:8px;height:110px;margin-top:6px}
+.fc div{flex:1;text-align:center;font-size:11.5px;color:var(--muted)}
+.fc div i{display:block;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,var(--gold),var(--ochre));min-height:3px;margin:0 auto 4px;width:70%}
+.fc div b{display:block;color:var(--ink);font-size:12px}
+.heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:3px;overflow-x:auto;padding-bottom:4px}
+.heat i{width:14px;height:14px;border-radius:4px;background:#E9EDF5;display:block}
+.heat i.l1{background:#BBD7F6}.heat i.l2{background:#7FB2EE}.heat i.l3{background:#3B82F6}.heat i.l4{background:#1D4ED8}
+.empty{text-align:center;color:var(--muted);font-size:14.5px;padding:22px 10px;line-height:1.55}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.chips button{border:1px solid #D9DEE7;background:#fff;border-radius:999px;padding:6px 12px;font:600 12.5px 'Source Serif 4',serif;cursor:pointer;color:var(--ink)}
+.chips button.on{background:#DDEBFD;border-color:var(--gold-deep);color:var(--gold-deep)}
+input.srch{width:100%;font:inherit;font-size:14px;padding:10px 12px;border:1.5px solid #DCE3F2;border-radius:12px;margin-bottom:10px}
+.day{font:600 11.5px 'JetBrains Mono',monospace;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:14px 0 2px}
+.hrow{display:flex;align-items:center;gap:10px;padding:10px 6px;border-radius:12px;cursor:pointer}
+.hrow:hover{background:#F3F6FB}
+.ico{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;background:#EEF3FB;flex-shrink:0}
+.ov{position:fixed;inset:0;z-index:50;display:none;background:linear-gradient(165deg,#F7FAFF,#EEF3FB);overflow-y:auto;padding:calc(14px + var(--safe-top)) 16px calc(24px + var(--safe-bottom))}
+.ov.open{display:block}
+.sess{max-width:640px;margin:0 auto}
+.sess .hd{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.sess .hd .bar{flex:1}
+.x{border:0;background:#E4E8F1;border-radius:50%;width:36px;height:36px;font-size:15px;cursor:pointer}
+.qcard{background:#fff;border-radius:22px;padding:24px 20px;box-shadow:0 20px 40px -24px rgba(29,35,48,.4);min-height:180px}
+.qcard .tag{font:600 11px 'JetBrains Mono',monospace;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
+.qcard .q{font-size:20px;line-height:1.45;font-weight:500;white-space:pre-wrap}
+.qcard .ans{margin-top:16px;padding:14px;border-radius:14px;background:#EAF6F1;border:1px solid #BFE5D6;font-size:16.5px;line-height:1.5;white-space:pre-wrap}
+.qcard .mine{margin-top:12px;padding:10px 14px;border-radius:12px;background:#F4F6FA;font-size:14px;color:#475066;white-space:pre-wrap}
+textarea.rt{width:100%;font:inherit;font-size:15px;border:1.5px solid #DCE3F2;border-radius:12px;padding:10px 12px;min-height:70px;margin-top:14px;resize:vertical}
+.rate{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.rate button{border:0;border-radius:14px;padding:11px 4px;font:600 14px 'Source Serif 4',serif;color:#fff;cursor:pointer}
+.rate button small{display:block;font:500 10.5px 'JetBrains Mono',monospace;opacity:.9;margin-top:2px}
+.r0{background:#D9534F}.r1{background:#E08A2B}.r2{background:#2E7DBE}.r3{background:#2FA88A}
+.center{text-align:center}
+@media (prefers-reduced-motion:no-preference){.card,.tile{animation:rise .35s ease both}@keyframes rise{from{opacity:0;transform:translateY(8px)}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><button class="back" id="back" aria-label="Back">‹</button><span class="brand"><img src="%%CL_ICON_SM%%" alt="" style="width:28px;height:28px;border-radius:8px"> Chalkline</span></div>
+  <section class="card hero">
+    <h1>🔁 Revision &amp; progress</h1>
+    <p id="hero-sub">Your learning history, what to revise today, and how you are improving.</p>
+    <select class="sel" id="course-sel" aria-label="Course"></select>
+  </section>
+  <section class="stats" id="stats"></section>
+  <nav class="tabs" role="tablist"><button data-tab="revise" class="on">Revise</button><button data-tab="progress">Progress</button><button data-tab="history">History</button></nav>
+  <main id="view"><div class="empty">Loading…</div></main>
+</div>
+<div class="ov" id="ov"><div class="sess" id="sess"></div></div>
+<script>
+if(!window.storage || !window.storage.__isRealBackend){
+  const STORAGE_NS = 'chalkline:';
+  const clOv = (function(){
+    // Overflow store: notes too big for localStorage (~5 MB) live here (IndexedDB has far more room) and still sync to the cloud.
+    let dbp = null;
+    function db(){ if(!dbp) dbp = new Promise((res, rej) => { try{ const r = indexedDB.open('chalkline_overflow', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }catch(e){ rej(e); } }); return dbp; }
+    function tx(mode, fn){ return db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); })); }
+    return {
+      get: k => tx('readonly', s => s.get(k)).then(v => v === undefined ? null : v).catch(() => null),
+      set: (k, v) => tx('readwrite', s => s.put(v, k)).then(() => true).catch(() => false),
+      del: k => tx('readwrite', s => s.delete(k)).then(() => true).catch(() => false),
+      keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
+    };
+  })();
+  window.storage = {
+    __isRealBackend: false,
+    async get(key){
+      const raw = localStorage.getItem(STORAGE_NS + key);
+      if(raw !== null) return { key, value: raw, shared: false };
+      const big = await clOv.get(STORAGE_NS + key);
+      return big === null ? null : { key, value: big, shared: false };
+    },
+    async set(key, value){
+      // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
+      if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+      }
+      try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
+      catch(e){
+        // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
+        console.warn('localStorage full, saving big note to overflow store:', e);
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        return null;
+      }
+    },
+    async delete(key){
+      const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
+      localStorage.removeItem(STORAGE_NS + key);
+      await clOv.del(STORAGE_NS + key);
+      return { key, deleted: existed, shared: false };
+    },
+    async list(prefix){
+      const keys = [];
+      const full = STORAGE_NS + (prefix || '');
+      for(let i=0;i<localStorage.length;i++){
+        const k = localStorage.key(i);
+        if(k && k.startsWith(full)) keys.push(k.slice(STORAGE_NS.length));
+      }
+      for(const k of await clOv.keys()){ if(k.startsWith(full) && keys.indexOf(k.slice(STORAGE_NS.length)) < 0) keys.push(k.slice(STORAGE_NS.length)); }
+      return { keys, prefix, shared: false };
+    }
+  };
+}
+
+
+/* ===== Revision engine: spaced repetition + daily log. Shared by the quiz page and the Revision & progress page. ===== */
+const RV_DAY = 86400000;
+function rvDayStart(t){ const d = new Date(t); d.setHours(0,0,0,0); return d.getTime(); }
+function rvDayKey(t){ const d = new Date(t || Date.now()); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function rvNorm(s){ return String(s||'').toLowerCase().replace(/\s+/g,' ').replace(/[^\p{L}\p{N} ]/gu,'').trim(); }
+function rvId(subject, question){
+  const str = rvNorm(subject) + '|' + rvNorm(question); let h = 2166136261;
+  for(let i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h>>>0).toString(36) + str.length.toString(36);
+}
+function rvNewCard(subject, topic, question, answer, when){
+  return { id:rvId(subject,question), s:subject, t:String(topic||'').slice(0,80), q:String(question).slice(0,600), a:String(answer).slice(0,400), c:when, at:0, d:when, i:0, e:2.5, n:0, l:0 };
+}
+function rvNextInterval(card, grade){
+  const n = card.n||0, i = card.i||0, e = card.e||2.5;
+  if(grade===0) return 0;
+  if(grade===1) return Math.max(1, Math.round((i||1)*1.2));
+  if(grade===2) return n===0 ? 1 : n===1 ? 3 : Math.max(i+1, Math.round(i*e));
+  return n===0 ? 3 : n===1 ? 6 : Math.max(i+2, Math.round(i*e*1.3));
+}
+function rvRate(card, grade, now){
+  const c = Object.assign({}, card), e = card.e||2.5, days = rvNextInterval(card, grade);
+  if(grade===0){ c.l=(c.l||0)+1; c.n=0; c.i=0; c.e=Math.max(1.3,e-0.2); c.d=now+10*60000; }
+  else{ c.n=(c.n||0)+1; c.i=days; c.e = grade===1 ? Math.max(1.3,e-0.15) : grade===3 ? Math.min(3,e+0.15) : e; c.d = rvDayStart(now)+days*RV_DAY; }
+  c.at = now; return c;
+}
+async function rvLoadDoc(sub){
+  try{ const r = await window.storage.get('progress:review:'+sub, false); const o = r && JSON.parse(r.value); if(o && Array.isArray(o.cards)) return o; }catch(e){}
+  return { v:1, cards:[] };
+}
+async function rvSaveDoc(sub, doc){
+  if(doc.cards.length > 400){
+    doc.cards.sort((a,b)=> ((b.i>=60?1:0)-(a.i>=60?1:0)) || ((a.at||0)-(b.at||0)));
+    doc.cards = doc.cards.slice(doc.cards.length-400);
+  }
+  return window.storage.set('progress:review:'+sub, JSON.stringify(doc), false);
+}
+async function rvTrackAnswer(sub, subj, question, correct, meta){
+  const now = Date.now();
+  let daily = {};
+  try{ const r = await window.storage.get('progress:daily:'+sub, false); if(r) daily = JSON.parse(r.value) || {}; }catch(e){}
+  const k = rvDayKey(now), d = daily[k] || (daily[k] = { q:0, c:0, r:0, s:{} });
+  d.q++; if(correct) d.c++;
+  const ss = d.s[subj] || (d.s[subj] = [0,0]); ss[0]++; if(correct) ss[1]++;
+  const ks = Object.keys(daily).sort(); if(ks.length > 400) ks.slice(0, ks.length-400).forEach(x => { delete daily[x]; });
+  await window.storage.set('progress:daily:'+sub, JSON.stringify(daily), false);
+  const ans = meta && meta.correctAnswer;
+  if(!question || !ans) return;
+  const doc = await rvLoadDoc(sub), id = rvId(subj, question);
+  let card = doc.cards.find(c => c.id === id);
+  if(!correct){
+    if(!card){ card = rvNewCard(subj, meta.topic, question, ans, now); card.d = rvDayStart(now)+RV_DAY; doc.cards.push(card); }
+    else{ Object.assign(card, rvRate(card, 0, now)); card.d = rvDayStart(now)+RV_DAY; card.a = String(ans).slice(0,400); }
+  } else if(card && card.d <= now){ Object.assign(card, rvRate(card, 2, now)); }
+  else return;
+  await rvSaveDoc(sub, doc);
+}
+
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const S = { user:null, tab:'revise', course:'', courses:[], doc:{v:1,cards:[]}, daily:{}, stats:{}, mistakes:[], xp:0, log:{days:{}}, quizzes:[], scanned:[], kind:'all', query:'', shown:40, ready:false, want:null };
+let reqId = 0;
+const R = { active:false, queue:[], idx:0, revealed:false, res:[0,0,0,0], retries:{}, startedAt:0, typed:'' };
+const GRADES = ['Again','Hard','Good','Easy'];
+const KINDS = { lesson:{i:'🎓',l:'Lesson'}, quiz:{i:'🧠',l:'Quiz'}, summary:{i:'📄',l:'AI note'}, note:{i:'🗒️',l:'Note'} };
+
+async function getJSON(key, fb){ try{ const r = await window.storage.get(key, false); if(r && r.value != null) return JSON.parse(r.value); }catch(e){} return fb; }
+const inCourse = s => !S.course || (s || 'Unsorted') === S.course;
+const validSubj = s => !S.courses.length || S.courses.indexOf(s) >= 0 || s === 'Unsorted';
+const cards = () => S.doc.cards.filter(c => validSubj(c.s) && inCourse(c.s));
+const endToday = () => rvDayStart(Date.now()) + RV_DAY;
+function dueCards(){ return cards().filter(c => c.d < endToday()).sort((a,b) => (a.d - b.d) || ((b.l||0) - (a.l||0))); }
+function ago(ts){ const d = Math.round((rvDayStart(Date.now()) - rvDayStart(ts)) / RV_DAY); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; }
+function span(days){ if(days < 1) return '10 min'; if(days === 1) return '1 day'; if(days < 14) return days + ' days'; if(days < 60) return Math.round(days/7) + ' weeks'; return Math.round(days/30) + ' months'; }
+
+/* ---------- loading ---------- */
+async function loadAll(){
+  if(!S.user) return;
+  const my = ++reqId, sub = S.user.sub;
+  const [courses, doc, daily, stats, mistakes, act] = await Promise.all([
+    getJSON('courses:'+sub, []), rvLoadDoc(sub), getJSON('progress:daily:'+sub, {}), getJSON('progress:stats:'+sub, {}), getJSON('progress:mistakes:'+sub, []), getJSON('activity:'+sub, { days:{} })
+  ]);
+  if(my !== reqId) return;
+  S.courses = Array.isArray(courses) ? courses : []; S.doc = doc; S.daily = daily || {}; S.stats = stats || {};
+  S.mistakes = Array.isArray(mistakes) ? mistakes : []; S.log = (act && act.days) ? act : { days:{} };
+  try{ const r = await window.storage.get('progress:xp:'+sub, false); S.xp = r ? parseInt(r.value,10) || 0 : 0; }catch(e){}
+  await seedFromMistakes(sub);
+  S.quizzes = await loadQuizzes(sub);
+  if(my !== reqId) return;
+  S.ready = true; fillCourses(); renderAll();
+  if(S.want && S.want.start){ S.want = null; startSession(); }
+  scanRecords(my, sub);
+}
+// Old missed questions become review cards once, spread over several days so the first queue is not overwhelming.
+async function seedFromMistakes(sub){
+  const have = new Set(S.doc.cards.map(c => c.id)), fresh = [], seen = new Set();
+  S.mistakes.slice().sort((a,b) => (b.ts||0) - (a.ts||0)).forEach(m => {
+    if(!m || !m.question || !m.correctAnswer) return;
+    const subj = m.subject || 'Unsorted', id = rvId(subj, m.question);
+    if(have.has(id) || seen.has(id)) return; seen.add(id); fresh.push({ m, subj });
+  });
+  if(!fresh.length) return;
+  const base = rvDayStart(Date.now());
+  fresh.forEach((f, i) => { const c = rvNewCard(f.subj, f.m.topic, f.m.question, f.m.correctAnswer, f.m.ts || Date.now()); c.d = base + Math.floor(i/12) * RV_DAY; c.l = 1; S.doc.cards.push(c); });
+  try{ await rvSaveDoc(sub, S.doc); parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
+}
+async function loadQuizzes(sub){
+  const out = [];
+  try{
+    const lr = await window.storage.list('quiz:'+sub+':', false);
+    for(const key of ((lr && lr.keys) || [])){
+      try{ const r = await window.storage.get(key, false); const q = r && JSON.parse(r.value); if(q && q.id) out.push({ id:q.id, title:q.title, subject:q.subject || 'Unsorted', savedAt:q.savedAt, score:q.score, total:q.total, done:q.done, answered:q.answered }); }catch(e){}
+    }
+  }catch(e){}
+  return out;
+}
+function headMeta(raw){
+  if(typeof raw !== 'string') return null;
+  const head = raw.slice(0, 150000);
+  const str = n => { const m = head.match(new RegExp('"' + n + '":"((?:[^"\\\\]|\\\\.)*)"')); if(!m) return undefined; try{ return JSON.parse('"' + m[1] + '"'); }catch(e){ return undefined; } };
+  const num = n => { const m = head.match(new RegExp('"' + n + '":(\\d+)')); return m ? +m[1] : undefined; };
+  const m = { id:str('id'), title:str('title'), subject:str('subject'), at:num('savedAt') || num('updatedAt') || num('createdAt') };
+  return (m.id && m.at) ? m : null;
+}
+async function scanRecords(my, sub){
+  const src = [['session:','lesson'],['summary:','summary'],['notes:','note']], out = [];
+  for(const [p,k] of src){
+    try{
+      const lr = await window.storage.list(p+sub+':', false);
+      for(const key of ((lr && lr.keys) || [])){
+        try{ const r = await window.storage.get(key, false); const m = r && headMeta(r.value); if(m) out.push({ k, id:String(m.id), title:m.title||'', subject:m.subject||'Unsorted', at:m.at }); }catch(e){}
+        if(my !== reqId) return;
+      }
+    }catch(e){}
+  }
+  if(my !== reqId) return;
+  S.scanned = out; renderAll();
+}
+function items(){
+  const map = new Map();
+  const add = (k, id, title, subject, at, extra) => {
+    if(!at) return; const key = k + '|' + id + '|' + rvDayKey(at), ex = map.get(key);
+    if(ex){ if(at > ex.at) ex.at = at; if(title) ex.title = title; if(extra) Object.assign(ex, extra); }
+    else map.set(key, Object.assign({ k, id:String(id), title:title||'', subject:subject||'Unsorted', at }, extra || {}));
+  };
+  Object.keys(S.log.days || {}).forEach(dk => (S.log.days[dk] || []).forEach(e => add(e.k, e.id, e.title, e.subject, e.at)));
+  S.scanned.forEach(e => add(e.k, e.id, e.title, e.subject, e.at));
+  S.quizzes.forEach(q => add('quiz', q.id, q.title, q.subject, q.savedAt, { score:q.score, total:q.total, done:q.done, answered:q.answered }));
+  return Array.from(map.values()).filter(e => KINDS[e.k] && validSubj(e.subject)).sort((a,b) => b.at - a.at);
+}
+/* ---------- derived numbers ---------- */
+function dayScores(){
+  const m = {};
+  items().forEach(e => { const k = rvDayKey(e.at); m[k] = (m[k]||0) + 1; });
+  Object.keys(S.daily).forEach(k => { const d = S.daily[k]; m[k] = (m[k]||0) + (d.q ? 1 + Math.floor(d.q/10) : 0) + (d.r ? 1 + Math.floor(d.r/8) : 0); });
+  return m;
+}
+function streakInfo(){
+  const m = dayScores(); let cur = 0, best = 0, run = 0;
+  const keys = Object.keys(m).filter(k => m[k] > 0).sort();
+  let prev = null;
+  keys.forEach(k => { const t = new Date(k + 'T00:00:00').getTime(); run = (prev !== null && Math.round((t - prev)/RV_DAY) === 1) ? run + 1 : 1; best = Math.max(best, run); prev = t; });
+  let t = rvDayStart(Date.now()); if(!m[rvDayKey(t)]) t -= RV_DAY;
+  while(m[rvDayKey(t)] > 0){ cur++; t -= RV_DAY; }
+  return { cur, best, m };
+}
+function accWindow(fromDaysAgo, toDaysAgo){
+  let q = 0, c = 0; const now = rvDayStart(Date.now());
+  Object.keys(S.daily).forEach(k => {
+    const age = Math.round((now - new Date(k + 'T00:00:00').getTime()) / RV_DAY);
+    if(age < toDaysAgo || age >= fromDaysAgo) return;
+    const d = S.daily[k];
+    if(!S.course) { q += d.q || 0; c += d.c || 0; }
+    else if(d.s && d.s[S.course]){ q += d.s[S.course][0]; c += d.s[S.course][1]; }
+  });
+  return { q, c, pct: q ? Math.round(c/q*100) : null };
+}
+function weakTopics(){
+  const g = {}, now = Date.now();
+  S.mistakes.forEach(m => {
+    const s = m.subject || 'Unsorted'; if(!validSubj(s) || !inCourse(s)) return;
+    const t = (m.topic || '').trim(), key = s + '||' + t;
+    const o = g[key] || (g[key] = { s, t, n:0, last:0, w:0 });
+    o.n++; o.last = Math.max(o.last, m.ts || 0); o.w += Math.pow(0.5, (now - (m.ts||now)) / (14*RV_DAY));
+  });
+  return Object.values(g).sort((a,b) => b.w - a.w).slice(0, 6);
+}
+/* ---------- rendering ---------- */
+function fillCourses(){
+  const sel = $('course-sel'), names = S.courses.slice().sort((a,b) => a.localeCompare(b));
+  sel.innerHTML = '<option value="">All courses</option>' + names.map(n => '<option value="' + esc(n) + '"' + (n === S.course ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+  sel.style.display = names.length ? '' : 'none';
+}
+function renderStats(){
+  const st = streakInfo(), cs = cards(), mastered = cs.filter(c => c.i >= 21).length, due = dueCards().length;
+  const a = accWindow(14, 0), b = accWindow(28, 14);
+  const delta = (a.pct !== null && b.pct !== null) ? a.pct - b.pct : null;
+  $('stats').innerHTML =
+    '<div class="tile"><div class="n">🔥 ' + st.cur + '</div><div class="l">Day streak</div><div class="d">Best: ' + st.best + '</div></div>' +
+    '<div class="tile"><div class="n">' + due + '</div><div class="l">Due today</div><div class="d">' + cs.length + ' cards in total</div></div>' +
+    '<div class="tile"><div class="n">' + (a.pct === null ? '—' : a.pct + '%') + '</div><div class="l">Accuracy, 14 days</div><div class="d ' + (delta > 0 ? 'up' : delta < 0 ? 'down' : '') + '">' + (delta === null ? (a.q ? a.q + ' answers' : 'Take a quiz') : (delta > 0 ? '▲ +' : delta < 0 ? '▼ ' : '● ') + delta + ' vs before') + '</div></div>' +
+    '<div class="tile"><div class="n">' + mastered + '</div><div class="l">Mastered</div><div class="d">Level ' + (Math.floor(Math.sqrt(S.xp/25)) + 1) + ' · ' + S.xp + ' XP</div></div>';
+  $('hero-sub').textContent = S.course ? 'Showing ' + S.course + '. Everything below is for this course.' : 'Your learning history, what to revise today, and how you are improving.';
+}
+function renderRevise(){
+  const cs = cards(), due = dueCards(), tomorrow = endToday();
+  let h = '';
+  if(!cs.length){
+    h += '<div class="card"><div class="empty">🌱 <b>Nothing to revise yet.</b><br>Revision cards are made automatically from questions you miss in quizzes. Each one comes back just before you would forget it.<br><br><button class="btn" data-act="quiz">Take a quiz</button></div></div>';
+  } else if(due.length){
+    const mins = Math.max(1, Math.round(due.length * 0.5)), cnt = {}; due.forEach(c => cnt[c.s] = (cnt[c.s]||0) + 1);
+    h += '<div class="card hero"><div class="big">' + due.length + ' to revise today</div><p>About ' + mins + ' min · ' + Object.keys(cnt).slice(0,3).map(k => esc(k) + ' (' + cnt[k] + ')').join(', ') + (Object.keys(cnt).length > 3 ? '…' : '') + '</p><button class="btn" data-act="start">Start revision' + (due.length > 20 ? ' (20 of ' + due.length + ')' : '') + '</button></div>';
+  } else {
+    const nxt = cs.slice().sort((a,b) => a.d - b.d)[0], days = Math.max(1, Math.round((rvDayStart(nxt.d) - rvDayStart(Date.now())) / RV_DAY));
+    h += '<div class="card hero"><div class="big">All caught up 🎉</div><p>Your next review is ' + (days === 1 ? 'tomorrow' : 'in ' + days + ' days') + '.</p><button class="btn ghost" data-act="early">Practise 5 early</button></div>';
+  }
+  const wt = weakTopics();
+  if(wt.length){
+    h += '<div class="card"><h3>🎯 Weak spots</h3><p class="sub">Topics you miss most, weighted towards recent mistakes.</p>' + wt.map(w =>
+      '<div class="row"><div class="grow"><div class="t">' + esc(w.t || 'General questions') + '</div><div class="m">' + esc(w.s) + ' · missed ' + w.n + '× · last ' + ago(w.last) + '</div></div><button class="btn sm" data-act="quizme" data-s="' + esc(w.s) + '" data-t="' + esc(w.t) + '">Quiz me</button></div>').join('') + '</div>';
+  }
+  if(cs.length){
+    const f = [0,0,0,0,0,0,0], base = rvDayStart(Date.now());
+    cs.forEach(c => { const d = Math.max(0, Math.round((rvDayStart(c.d) - base) / RV_DAY)); if(d < 7) f[d]++; });
+    const mx = Math.max(1, ...f), lab = f.map((_, i) => i === 0 ? 'Today' : new Date(base + i*RV_DAY).toLocaleDateString(undefined, { weekday:'short' }));
+    h += '<div class="card"><h3>📅 Coming up</h3><p class="sub">Cards due over the next week.</p><div class="fc">' + f.map((n,i) => '<div><b>' + n + '</b><i style="height:' + Math.round(n/mx*70) + 'px"></i>' + lab[i] + '</div>').join('') + '</div></div>';
+    const nw = cs.filter(c => c.i < 3).length, yg = cs.filter(c => c.i >= 3 && c.i < 21).length, ms = cs.length - nw - yg;
+    h += '<div class="card"><h3>🧠 Memory strength</h3><p class="sub">Cards move right each time you recall them. At 3 weeks apart they count as mastered.</p><div class="stack"><i style="width:' + nw/cs.length*100 + '%;background:#E08A2B"></i><i style="width:' + yg/cs.length*100 + '%;background:#3B82F6"></i><i style="width:' + ms/cs.length*100 + '%;background:#2FA88A"></i></div><div class="legend"><span><b style="background:#E08A2B"></b>Learning ' + nw + '</span><span><b style="background:#3B82F6"></b>Growing ' + yg + '</span><span><b style="background:#2FA88A"></b>Mastered ' + ms + '</span></div></div>';
+  }
+  return h;
+}
+function lineChart(pts){
+  const W = 320, H = 130, px = 26, py = 14, v = pts.filter(p => p.v !== null);
+  if(v.length < 2) return '<div class="empty">Answer questions across at least two weeks and your accuracy trend appears here.</div>';
+  const x = i => px + i * (W - px*2) / (pts.length - 1), y = val => H - py - val/100 * (H - py*2);
+  let d = '', seg = false;
+  pts.forEach((p,i) => { if(p.v === null){ seg = false; return; } d += (seg ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.v).toFixed(1) + ' '; seg = true; });
+  return '<svg viewBox="0 0 ' + W + ' ' + (H+16) + '" width="100%" role="img" aria-label="Weekly accuracy">' +
+    [0,50,100].map(g => '<line x1="' + px + '" x2="' + (W-px) + '" y1="' + y(g) + '" y2="' + y(g) + '" stroke="#E5E7EB"/><text x="2" y="' + (y(g)+4) + '" font-size="9" fill="#6B7280">' + g + '</text>').join('') +
+    '<path d="' + d + '" fill="none" stroke="#2563EB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+    pts.map((p,i) => p.v === null ? '' : '<circle cx="' + x(i) + '" cy="' + y(p.v) + '" r="4" fill="#fff" stroke="#2563EB" stroke-width="2"/><text x="' + x(i) + '" y="' + (y(p.v)-8) + '" font-size="9.5" text-anchor="middle" fill="#1D2330">' + p.v + '</text>').join('') +
+    pts.map((p,i) => '<text x="' + x(i) + '" y="' + (H+10) + '" font-size="9" text-anchor="middle" fill="#6B7280">' + p.l + '</text>').join('') + '</svg>';
+}
+function renderProgress(){
+  const st = streakInfo(), now = rvDayStart(Date.now());
+  // heatmap: 15 weeks ending this week (Sunday first)
+  const dow = new Date(now).getDay(), start = now - (dow + 14*7) * RV_DAY, cells = [];
+  let active = 0;
+  for(let t = start; t <= now; t += RV_DAY){ const n = st.m[rvDayKey(t)] || 0; if(n) active++; cells.push('<i class="' + (n >= 6 ? 'l4' : n >= 3 ? 'l3' : n >= 2 ? 'l2' : n ? 'l1' : '') + '" title="' + new Date(t).toLocaleDateString() + ': ' + n + '"></i>'); }
+  let h = '<div class="card"><h3>🗓️ Consistency</h3><p class="sub">' + active + ' active days in the last 15 weeks. Lessons, quizzes, notes and revision all count.</p><div class="heat">' + cells.join('') + '</div></div>';
+  // weekly accuracy
+  const pts = [];
+  for(let w = 7; w >= 0; w--){ const r = accWindow((w+1)*7, w*7); pts.push({ v: r.q >= 5 ? r.pct : null, l: w === 0 ? 'now' : '-' + w + 'w' }); }
+  h += '<div class="card"><h3>📈 Accuracy trend</h3><p class="sub">Share of quiz answers you got right, per week (weeks with at least 5 answers).</p>' + lineChart(pts) + '</div>';
+  // this week vs last
+  const w1 = wk(0), w2 = wk(7), dl = (a,b) => a === b ? '' : (a > b ? ' <span class="up">▲ ' + (a-b) + '</span>' : ' <span class="down">▼ ' + (b-a) + '</span>');
+  h += '<div class="card"><h3>⚡ This week</h3><div class="stats" style="margin:8px 0 0;grid-template-columns:repeat(3,1fr)"><div class="tile"><div class="n">' + w1.q + dl(w1.q,w2.q) + '</div><div class="l">Answers</div></div><div class="tile"><div class="n">' + w1.r + dl(w1.r,w2.r) + '</div><div class="l">Revised</div></div><div class="tile"><div class="n">' + w1.days + dl(w1.days,w2.days) + '</div><div class="l">Active days</div></div></div></div>';
+  // courses
+  const names = (S.course ? [S.course] : S.courses.slice().sort((a,b) => a.localeCompare(b)));
+  if(names.length){
+    h += '<div class="card"><h3>📚 Mastery by course</h3><p class="sub">Overall accuracy, with the last 14 days compared to the 14 before.</p>' + names.map(n => {
+      const s = S.stats[n] || { correct:0, total:0 }, pct = s.total ? Math.round(s.correct/s.total*100) : null, cs = S.doc.cards.filter(c => c.s === n), due = cs.filter(c => c.d < endToday()).length;
+      const tr = trend(n);
+      return '<div class="row" style="flex-wrap:wrap"><div class="grow"><div class="t">' + esc(n) + '</div><div class="m">' + (s.total ? s.total + ' answers' : 'No quiz answers yet') + ' · ' + cs.filter(c => c.i >= 21).length + '/' + cs.length + ' cards mastered' + (due ? ' · ' + due + ' due' : '') + '</div></div><span class="pill ' + (pct === null ? '' : pct >= 80 ? 'hi' : pct >= 50 ? 'mid' : 'lo') + '">' + (pct === null ? '—' : pct + '%') + tr + '</span><div class="bar" style="flex-basis:100%"><i style="width:' + (pct||0) + '%"></i></div></div>';
+    }).join('') + '</div>';
+  }
+  // quiz scores
+  const qs = S.quizzes.filter(q => q.done !== false && q.total > 0 && inCourse(q.subject) && validSubj(q.subject)).sort((a,b) => a.savedAt - b.savedAt).slice(-12);
+  if(qs.length){
+    const pc = qs.map(q => Math.round((q.score||0)/q.total*100)), avg = Math.round(pc.reduce((a,b) => a+b, 0)/pc.length);
+    h += '<div class="card"><h3>🧪 Recent quiz scores</h3><p class="sub">Average ' + avg + '% · best ' + Math.max.apply(null, pc) + '%</p><div class="fc">' + pc.map(p => '<div><b>' + p + '</b><i style="height:' + Math.max(3, Math.round(p*0.7)) + 'px;background:' + (p >= 80 ? 'linear-gradient(180deg,#5BC9A5,#2FA88A)' : p >= 50 ? '' : 'linear-gradient(180deg,#E58A83,#D9534F)') + '"></i></div>').join('') + '</div></div>';
+  }
+  return h;
+}
+function wk(off){
+  const now = rvDayStart(Date.now()); let q = 0, r = 0, days = 0;
+  for(let i = off; i < off + 7; i++){ const k = rvDayKey(now - i*RV_DAY), d = S.daily[k]; if(d){ q += d.q||0; r += d.r||0; } if(dayScores()[k]) days++; }
+  return { q, r, days };
+}
+function trend(name){
+  const now = rvDayStart(Date.now()), a = [0,0], b = [0,0];
+  Object.keys(S.daily).forEach(k => { const s = S.daily[k].s && S.daily[k].s[name]; if(!s) return; const age = Math.round((now - new Date(k + 'T00:00:00').getTime())/RV_DAY), t = age < 14 ? a : age < 28 ? b : null; if(t){ t[0] += s[0]; t[1] += s[1]; } });
+  if(a[0] < 5 || b[0] < 5) return '';
+  const d = Math.round(a[1]/a[0]*100) - Math.round(b[1]/b[0]*100);
+  return d >= 5 ? ' ▲' : d <= -5 ? ' ▼' : ' ●';
+}
+function renderHistory(){
+  const q = S.query.trim().toLowerCase();
+  const all = items().filter(e => inCourse(e.subject) && (S.kind === 'all' || e.k === S.kind) && (!q || (e.title + ' ' + e.subject).toLowerCase().indexOf(q) >= 0));
+  let h = '<div class="card"><input class="srch" id="hq" placeholder="Search your history…" value="' + esc(S.query) + '"><div class="chips">' +
+    [['all','All'],['lesson','Lessons'],['quiz','Quizzes'],['summary','AI notes'],['note','Notes']].map(k => '<button data-kind="' + k[0] + '" class="' + (S.kind === k[0] ? 'on' : '') + '">' + k[1] + '</button>').join('') + '</div>';
+  if(!all.length) return h + '<div class="empty">Nothing here yet. Lessons, quizzes and notes you make are listed here by day.</div></div>';
+  let last = '';
+  all.slice(0, S.shown).forEach(e => {
+    const dk = rvDayKey(e.at), td = rvDayKey(Date.now()), yd = rvDayKey(Date.now() - RV_DAY);
+    if(dk !== last){ last = dk; h += '<div class="day">' + (dk === td ? 'Today' : dk === yd ? 'Yesterday' : new Date(e.at).toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short', year: new Date(e.at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })) + '</div>'; }
+    let badge = '';
+    if(e.k === 'quiz' && e.total){ if(e.done === false) badge = '<span class="pill">' + (e.answered||0) + '/' + e.total + '</span>'; else { const p = Math.round((e.score||0)/e.total*100); badge = '<span class="pill ' + (p >= 80 ? 'hi' : p >= 50 ? 'mid' : 'lo') + '">' + (e.score||0) + '/' + e.total + '</span>'; } }
+    h += '<div class="hrow" data-open="' + esc(e.k) + '" data-id="' + esc(e.id) + '"><span class="ico">' + KINDS[e.k].i + '</span><div class="grow" style="flex:1;min-width:0"><div class="t" style="font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(e.title || KINDS[e.k].l) + '</div><div class="m" style="font-size:12.5px;color:var(--muted)">' + KINDS[e.k].l + ' · ' + esc(e.subject) + ' · ' + new Date(e.at).toLocaleTimeString(undefined, { hour:'numeric', minute:'2-digit' }) + '</div></div>' + badge + '</div>';
+  });
+  if(all.length > S.shown) h += '<div class="center" style="margin-top:12px"><button class="btn ghost sm" data-act="more">Show more</button></div>';
+  return h + '</div>';
+}
+function renderAll(){
+  if(!S.user && !S.authKnown) return;
+  if(!S.user){ $('stats').innerHTML = ''; $('view').innerHTML = '<div class="card"><div class="empty">Sign in to build your learning history, get personalised revision and track your progress.</div></div>'; return; }
+  if(!S.ready) return;
+  renderStats();
+  const keepFocus = document.activeElement && document.activeElement.id === 'hq';
+  $('view').innerHTML = S.tab === 'revise' ? renderRevise() : S.tab === 'progress' ? renderProgress() : renderHistory();
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  if(keepFocus){ const i = $('hq'); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+}
+/* ---------- revision session ---------- */
+function startSession(early){
+  let q = early ? cards().slice().sort((a,b) => a.d - b.d).slice(0,5) : dueCards().slice(0,20);
+  if(!q.length) return;
+  Object.assign(R, { active:true, queue:q.map(c => c.id), idx:0, revealed:false, res:[0,0,0,0], retries:{}, startedAt:Date.now(), typed:'' });
+  $('ov').classList.add('open'); renderSession();
+}
+function curCard(){ return S.doc.cards.find(c => c.id === R.queue[R.idx]); }
+function renderSession(){
+  const el = $('sess');
+  if(R.idx >= R.queue.length){
+    const n = R.res.reduce((a,b) => a+b, 0), rec = R.res[2] + R.res[3], xp = R.res[2]*3 + R.res[3]*3 + R.res[1] + R.res[0];
+    const nxt = S.doc.cards.filter(c => c.d > Date.now()).sort((a,b) => a.d - b.d)[0];
+    el.innerHTML = '<div class="qcard center"><div style="font-size:42px">🎉</div><div class="big" style="font-size:26px">Session complete</div><p style="color:var(--muted)">You revised ' + n + ' card' + (n===1?'':'s') + ' and recalled ' + rec + ' (' + (n ? Math.round(rec/n*100) : 0) + '%). +' + xp + ' XP' + (nxt ? '<br>Next review: ' + (Math.round((rvDayStart(nxt.d) - rvDayStart(Date.now()))/RV_DAY) <= 0 ? 'later today' : 'in ' + span(Math.round((rvDayStart(nxt.d) - rvDayStart(Date.now()))/RV_DAY))) : '') + '</p><button class="btn" data-act="done">Done</button> ' + (dueCards().length ? '<button class="btn ghost" data-act="more-session">Keep going (' + dueCards().length + ' left)</button>' : '') + '</div>';
+    return;
+  }
+  const c = curCard(); if(!c){ R.idx++; return renderSession(); }
+  const pct = Math.round(R.idx / R.queue.length * 100);
+  let h = '<div class="hd"><button class="x" data-act="close" aria-label="Close">✕</button><div class="bar"><i style="width:' + pct + '%"></i></div><span class="m" style="font:600 12px \'JetBrains Mono\',monospace">' + (R.idx+1) + '/' + R.queue.length + '</span></div>';
+  h += '<div class="qcard"><div class="tag">' + esc(c.s) + (c.t ? ' · ' + esc(c.t) : '') + '</div><div class="q">' + esc(c.q) + '</div>';
+  if(!R.revealed){
+    h += '<textarea class="rt" id="rt" placeholder="Type what you remember (optional). Recalling it first makes it stick.">' + esc(R.typed) + '</textarea></div><div class="center" style="margin-top:16px"><button class="btn" data-act="reveal">Show answer</button></div>';
+  } else {
+    h += (R.typed.trim() ? '<div class="mine"><b>Your answer:</b> ' + esc(R.typed) + '</div>' : '') + '<div class="ans"><b>Answer:</b> ' + esc(c.a) + '</div></div><div class="rate">' +
+      GRADES.map((g,i) => '<button class="r' + i + '" data-grade="' + i + '">' + g + '<small>' + (i === 0 ? '10 min' : span(rvNextInterval(c, i))) + '</small></button>').join('') + '</div>';
+  }
+  el.innerHTML = h;
+  if(!R.revealed){ const t = $('rt'); if(t) t.addEventListener('input', () => { R.typed = t.value; }); }
+}
+async function rateCard(g){
+  const c = curCard(); if(!c || !S.user) return;
+  const now = Date.now(), upd = rvRate(c, g, now); Object.assign(c, upd);
+  R.res[g]++;
+  if(g === 0){ R.retries[c.id] = (R.retries[c.id]||0) + 1; if(R.retries[c.id] <= 2) R.queue.push(c.id); }
+  R.idx++; R.revealed = false; R.typed = '';
+  renderSession();
+  const sub = S.user.sub, k = rvDayKey(now);
+  try{
+    await rvSaveDoc(sub, S.doc);
+    const daily = await getJSON('progress:daily:'+sub, {}), d = daily[k] || (daily[k] = { q:0, c:0, r:0, s:{} });
+    d.r = (d.r||0) + 1; S.daily = daily;
+    await window.storage.set('progress:daily:'+sub, JSON.stringify(daily), false);
+    let xp = 0; try{ const r = await window.storage.get('progress:xp:'+sub, false); if(r) xp = parseInt(r.value,10) || 0; }catch(e){}
+    xp += g >= 2 ? 3 : 1; S.xp = xp; await window.storage.set('progress:xp:'+sub, String(xp), false);
+    parent.postMessage({ syncSoon:true }, '*');
+  }catch(e){ console.error('revision save failed', e); }
+}
+function endSession(){ R.active = false; $('ov').classList.remove('open'); renderAll(); }
+/* ---------- events ---------- */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab],[data-act],[data-grade],[data-kind],[data-open]'); if(!t) return;
+  if(t.dataset.tab){ S.tab = t.dataset.tab; renderAll(); return; }
+  if(t.dataset.grade !== undefined){ rateCard(+t.dataset.grade); return; }
+  if(t.dataset.kind){ S.kind = t.dataset.kind; S.shown = 40; renderAll(); return; }
+  if(t.dataset.open){
+    const k = t.dataset.open, id = t.dataset.id;
+    const msg = k === 'quiz' ? { nav:'quiz', loadQuizId:id } : k === 'summary' ? { nav:'summary', loadSummaryId:id } : k === 'note' ? { nav:'notes', loadNoteId:id } : { nav:'tutor', loadSessionId:id };
+    parent.postMessage(msg, '*'); return;
+  }
+  const a = t.dataset.act;
+  if(a === 'start') startSession();
+  else if(a === 'early') startSession(true);
+  else if(a === 'reveal'){ R.revealed = true; renderSession(); }
+  else if(a === 'close' || a === 'done') endSession();
+  else if(a === 'more-session'){ startSession(); }
+  else if(a === 'more'){ S.shown += 40; renderAll(); }
+  else if(a === 'quiz') parent.postMessage(S.course ? { nav:'quiz-history', presetSubject:S.course } : { nav:'quiz-history' }, '*');
+  else if(a === 'quizme') parent.postMessage({ nav:'quiz', presetSubject:t.dataset.s, presetQuick:{ subject:t.dataset.s, topic:t.dataset.t || '', count:10, exam:false, qType:'mixed', diff:'medium', file:null } }, '*');
+});
+document.addEventListener('input', e => { if(e.target.id === 'hq'){ S.query = e.target.value; S.shown = 40; renderAll(); } });
+document.addEventListener('keydown', e => {
+  if(!R.active || R.idx >= R.queue.length) return;
+  if(e.target.tagName === 'TEXTAREA'){ if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ R.revealed = true; renderSession(); } return; }
+  if(!R.revealed && (e.key === ' ' || e.key === 'Enter')){ e.preventDefault(); R.revealed = true; renderSession(); }
+  else if(R.revealed && /^[1-4]$/.test(e.key)) rateCard(+e.key - 1);
+  else if(e.key === 'Escape') endSession();
+});
+$('course-sel').addEventListener('change', e => { S.course = e.target.value; S.shown = 40; renderAll(); });
+$('back').addEventListener('click', () => parent.postMessage(S.course ? { nav:'home', openCourse:S.course } : { nav:'home' }, '*'));
+window.addEventListener('message', e => {
+  const d = e.data; if(!d) return;
+  if(d.chalklineAuth){ S.authKnown = true; const was = S.user && S.user.sub; S.user = d.signedIn ? d.user : null; if(!S.user){ S.ready = false; renderAll(); } else if(was !== S.user.sub || !S.ready) loadAll(); return; }
+  if(d.presetSubject !== undefined || d.startRevision || d.chalklineClearSubject){
+    if(d.presetSubject) S.course = d.presetSubject; else if(d.chalklineClearSubject) S.course = '';
+    if(d.startRevision){ S.tab = 'revise'; S.want = { start:true }; }
+    if(S.ready){ fillCourses(); renderAll(); if(S.want){ S.want = null; startSession(); } }
+  }
+});
+document.addEventListener('visibilitychange', () => { if(!document.hidden && S.user && S.ready && !R.active) loadAll(); });
+renderAll();
+
+<\/script>
 </body>
 </html>
 </script>
@@ -33631,6 +34241,7 @@ body{background:#FFFFFF !important}
     <nav class="sidebar-nav">
       <a href="#" onclick="parent.postMessage({nav:'home'},'*');return false;"><span class="ic">🏠</span>Dashboard</a>
       <a href="#" onclick="parent.postMessage({progressPopup:true},'*');return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" onclick="parent.postMessage({nav:'progress'},'*');return false;"><span class="ic">🔁</span>Revision &amp; progress</a>
     </nav>
 
     <div class="sidebar-recent" aria-hidden="true"></div>
@@ -34133,6 +34744,64 @@ if(!window.storage || !window.storage.__isRealBackend){
    to the same window.storage keys so the Dashboard's progress
    panel reflects lesson quizzes and standalone quizzes alike.
    ------------------------------------------------------------- */
+/* ===== Revision engine: spaced repetition + daily log. Shared by the quiz page and the Revision & progress page. ===== */
+const RV_DAY = 86400000;
+function rvDayStart(t){ const d = new Date(t); d.setHours(0,0,0,0); return d.getTime(); }
+function rvDayKey(t){ const d = new Date(t || Date.now()); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function rvNorm(s){ return String(s||'').toLowerCase().replace(/\s+/g,' ').replace(/[^\p{L}\p{N} ]/gu,'').trim(); }
+function rvId(subject, question){
+  const str = rvNorm(subject) + '|' + rvNorm(question); let h = 2166136261;
+  for(let i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h>>>0).toString(36) + str.length.toString(36);
+}
+function rvNewCard(subject, topic, question, answer, when){
+  return { id:rvId(subject,question), s:subject, t:String(topic||'').slice(0,80), q:String(question).slice(0,600), a:String(answer).slice(0,400), c:when, at:0, d:when, i:0, e:2.5, n:0, l:0 };
+}
+function rvNextInterval(card, grade){
+  const n = card.n||0, i = card.i||0, e = card.e||2.5;
+  if(grade===0) return 0;
+  if(grade===1) return Math.max(1, Math.round((i||1)*1.2));
+  if(grade===2) return n===0 ? 1 : n===1 ? 3 : Math.max(i+1, Math.round(i*e));
+  return n===0 ? 3 : n===1 ? 6 : Math.max(i+2, Math.round(i*e*1.3));
+}
+function rvRate(card, grade, now){
+  const c = Object.assign({}, card), e = card.e||2.5, days = rvNextInterval(card, grade);
+  if(grade===0){ c.l=(c.l||0)+1; c.n=0; c.i=0; c.e=Math.max(1.3,e-0.2); c.d=now+10*60000; }
+  else{ c.n=(c.n||0)+1; c.i=days; c.e = grade===1 ? Math.max(1.3,e-0.15) : grade===3 ? Math.min(3,e+0.15) : e; c.d = rvDayStart(now)+days*RV_DAY; }
+  c.at = now; return c;
+}
+async function rvLoadDoc(sub){
+  try{ const r = await window.storage.get('progress:review:'+sub, false); const o = r && JSON.parse(r.value); if(o && Array.isArray(o.cards)) return o; }catch(e){}
+  return { v:1, cards:[] };
+}
+async function rvSaveDoc(sub, doc){
+  if(doc.cards.length > 400){
+    doc.cards.sort((a,b)=> ((b.i>=60?1:0)-(a.i>=60?1:0)) || ((a.at||0)-(b.at||0)));
+    doc.cards = doc.cards.slice(doc.cards.length-400);
+  }
+  return window.storage.set('progress:review:'+sub, JSON.stringify(doc), false);
+}
+async function rvTrackAnswer(sub, subj, question, correct, meta){
+  const now = Date.now();
+  let daily = {};
+  try{ const r = await window.storage.get('progress:daily:'+sub, false); if(r) daily = JSON.parse(r.value) || {}; }catch(e){}
+  const k = rvDayKey(now), d = daily[k] || (daily[k] = { q:0, c:0, r:0, s:{} });
+  d.q++; if(correct) d.c++;
+  const ss = d.s[subj] || (d.s[subj] = [0,0]); ss[0]++; if(correct) ss[1]++;
+  const ks = Object.keys(daily).sort(); if(ks.length > 400) ks.slice(0, ks.length-400).forEach(x => { delete daily[x]; });
+  await window.storage.set('progress:daily:'+sub, JSON.stringify(daily), false);
+  const ans = meta && meta.correctAnswer;
+  if(!question || !ans) return;
+  const doc = await rvLoadDoc(sub), id = rvId(subj, question);
+  let card = doc.cards.find(c => c.id === id);
+  if(!correct){
+    if(!card){ card = rvNewCard(subj, meta.topic, question, ans, now); card.d = rvDayStart(now)+RV_DAY; doc.cards.push(card); }
+    else{ Object.assign(card, rvRate(card, 0, now)); card.d = rvDayStart(now)+RV_DAY; card.a = String(ans).slice(0,400); }
+  } else if(card && card.d <= now){ Object.assign(card, rvRate(card, 2, now)); }
+  else return;
+  await rvSaveDoc(sub, doc);
+}
+
 async function pgRecordAnswer(subject, question, correct, meta){
   if(!quizUser) return; // guests aren't tracked — nothing durable to write to
   const sub = quizUser.sub;
@@ -34158,6 +34827,9 @@ async function pgRecordAnswer(subject, question, correct, meta){
       await window.storage.set('progress:mistakes:' + sub, JSON.stringify(list), false);
     }catch(e){ console.error('mistake log failed:', e); }
   }
+  // Retention: daily log + spaced-repetition card (serialised so quick answers never overwrite each other)
+  window.__rvChain = (window.__rvChain || Promise.resolve()).then(() => rvTrackAnswer(sub, subj, question, correct, meta || {})).catch(e => console.error('revision tracking failed:', e));
+  try{ await window.__rvChain; }catch(e){}
   try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
 }
 
@@ -35750,9 +36422,10 @@ const frames = {
   'quiz-history': document.getElementById('frame-quiz-history'),
   notes: document.getElementById('frame-notes'),
   whiteboard: document.getElementById('frame-whiteboard'),
-  plan: document.getElementById('frame-plan')
+  plan: document.getElementById('frame-plan'),
+  progress: document.getElementById('frame-progress')
 };
-const loaded = { home:false, tutor:false, summary:false, quiz:false, 'summary-history':false, 'summary-view':false, 'quiz-history':false, notes:false, whiteboard:false, plan:false };
+const loaded = { home:false, tutor:false, summary:false, quiz:false, 'summary-history':false, 'summary-view':false, 'quiz-history':false, notes:false, whiteboard:false, plan:false, progress:false };
 let current = 'home';
 
 // A page frame can only hear messages once its own script has run. The shell used to guess how long
@@ -35818,7 +36491,7 @@ function ensureLoaded(page){
 // scratch. Arriving WITH a loadSessionId/loadSummaryId means the user
 // picked a specific saved item from history, so that one is left alone —
 // its own message handler (d.loadSessionId) resets its state anyway.
-const FRESH_ON_ENTRY = { tutor:true, summary:true, quiz:true, notes:true };
+const FRESH_ON_ENTRY = { tutor:true, summary:true, quiz:true, notes:true, progress:true };
 
 // The three "previous ..." list pages are course-scoped when opened from a
 // course card (the shell sends presetSubject). Reaching one WITHOUT a
@@ -36441,6 +37114,7 @@ window.addEventListener('message', (e)=>{
     else if(d.openBoard || d.newLesson) payload = { presetSubject: d.presetSubject || '', openBoard: d.openBoard || null, newLesson: !!d.newLesson, orNew: !!d.orNew, planId: d.planId || null, lessonId: d.lessonId || null };
     else if(d.openPlan) payload = { presetSubject: d.presetSubject || '', openPlan: d.openPlan };
     else if(d.addCourse) payload = { addCourse: true };
+    else if(d.startRevision) payload = { presetSubject: d.presetSubject || '', startRevision: true };
     else if(d.presetQuick) payload = { presetSubject: d.presetSubject || '', presetQuick: d.presetQuick };
     else if(d.presetPaste) payload = { presetSubject: d.presetSubject || '', presetPaste: d.presetPaste, presetDiff: d.presetDiff || '', presetType: d.presetType || '', presetAuto: !!d.presetAuto };
     else if(d.loadNoteId) payload = { loadNoteId: d.loadNoteId };
