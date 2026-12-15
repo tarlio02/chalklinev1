@@ -38219,6 +38219,14 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     return 'ok';
   }
   function perm(){ return ('Notification' in window)?Notification.permission:'denied'; }
+  var IS_ANDROID=/Android/i.test(UA), IS_MAC=/Macintosh/.test(UA)&&!IS_IOS, IS_WIN=/Windows/.test(UA);
+  function unblockHelp(){
+    if(IS_IOS) return 'Allow Chalkline in Settings → Notifications → Chalkline, then reopen this screen.';
+    if(IS_ANDROID) return 'Tap the lock icon next to the address (or press and hold the app icon → App info → Notifications), allow notifications, then reopen this screen.';
+    if(IS_MAC) return 'Click the lock icon in the address bar and allow notifications for this site. If it still fails, check System Settings → Notifications for your browser.';
+    if(IS_WIN) return 'Click the lock icon in the address bar and allow notifications for this site. If it still fails, check Settings → System → Notifications for your browser.';
+    return 'Click the lock icon in the address bar and allow notifications for this site, then reopen this screen.';
+  }
 
   /* ---------- Home Screen push (study reminders) ---------- */
   function keyBytes(b64u){ b64u=b64u.replace(/-/g,'+').replace(/_/g,'/'); while(b64u.length%4) b64u+='='; var bin=atob(b64u),o=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) o[i]=bin.charCodeAt(i); return o; }
@@ -38448,11 +38456,17 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     }catch(e){}
   }
   async function sysNotify(m){
-    try{
-      if(!('serviceWorker' in navigator)||perm()!=='granted') return false;
-      var reg=await navigator.serviceWorker.getRegistration(); if(!reg) return false;
-      await reg.showNotification(m.title,{ body:m.body, tag:'chalkline-smart', data:{ clSmart:true, kind:m.kind } });
+    if(perm()!=='granted') return false;
+    var opts={ body:m.body, tag:'chalkline-smart', data:{ clSmart:true, kind:m.kind } };
+    try{   // laptops and desktops: a clickable notification that brings Chalkline to the front
+      var n=new Notification(m.title,opts);
+      n.onclick=function(){ try{ window.focus(); }catch(e){} try{ n.close(); }catch(e){} runGo(m.go); };
       return true;
+    }catch(e){}
+    try{   // Android and others only allow notifications through the service worker
+      if(!('serviceWorker' in navigator)) return false;
+      var reg=await navigator.serviceWorker.getRegistration(); if(!reg) return false;
+      await reg.showNotification(m.title,opts); return true;
     }catch(e){ return false; }
   }
 
@@ -38627,9 +38641,9 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     var ban=el('div',{'class':'cn-banner'+((env==='ok'&&p==='granted')?'':' warn')}); ban.appendChild(el('i'));
     var txt=env==='ok'&&p==='granted'?'Notifications are on for this device.'
       : env==='ok'?'Notifications are not turned on yet.'
-      : env==='denied'?'Blocked in your device settings. Allow Chalkline there to get messages outside the app (on iPhone: Settings → Notifications → Chalkline).'
+      : env==='denied'?'Notifications are blocked. '+unblockHelp()
       : env==='needs-install'?'To get notifications on iPhone or iPad, add Chalkline to your Home Screen (Share → Add to Home Screen), then open it from there.'
-      : 'This browser cannot show notifications. Smart messages will still appear inside Chalkline.';
+      : 'This browser cannot show system notifications. Try Chrome, Edge, Firefox or Safari. Smart messages will still appear inside Chalkline.';
     ban.appendChild(el('div',null,txt)); m.appendChild(ban);
 
     var box=el('div',{'class':'cn-box'});
@@ -38681,8 +38695,8 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     var note=el('div',{'class':'cn-note'+(isErr?' err':''),'aria-live':'polite'},msg||'');
     function warn(text){ card.appendChild(el('p',{'class':'cn-p'},text)); card.appendChild(btn('cn-pri','Close',close)); focusFirst(card); }
     if(st.env==='needs-install') return warn('To get reminders on iPhone or iPad, add Chalkline to your Home Screen first: tap Share, choose “Add to Home Screen”, then open Chalkline from there and come back to this screen.');
-    if(st.env==='unsupported') return warn('This browser can’t show reminders for Chalkline. Try the installed app or a recent version of Chrome, Edge, Firefox or Safari.');
-    if(st.env==='denied') return warn('Notifications are blocked for Chalkline. Allow them in your device settings (on iPhone: Settings → Notifications → Chalkline), then reopen this screen.');
+    if(st.env==='unsupported') return warn('This browser can’t show daily reminders. Try a recent Chrome, Edge, Firefox or Safari (Mac, Windows, Android or Linux), or the installed app.');
+    if(st.env==='denied') return warn('Notifications are blocked for Chalkline. '+unblockHelp());
     if(!st.signedIn) return warn('Sign in first, then you can set a daily study reminder.');
 
     card.appendChild(el('p',{'class':'cn-p'},st.enabled?'Your daily reminder is on for this device. You can change the time or turn it off.':'Choose a time and Chalkline will remind you to study every day. Smart messages are separate and need no setup.'));
