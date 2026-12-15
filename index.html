@@ -28756,12 +28756,7 @@ async function refreshQuizHistory(){
     items.sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
     window.__qhSubjects = [...new Set(items.map(i=>i.subject).filter(x=>x&&x!=='Unsorted'))];
 
-    if(!historySubjectQH){
-      await clCoursePick(content, clCountBy(items, i => i.subject), 'quizzes', n => { historySubjectQH = n; applyScopeQH(); refreshQuizHistory();
-        try{ parent.postMessage({ chalklineHistoryFilter:true, page:'quiz-history', subject:n }, '*'); }catch(e){} },
-        async () => { const r = await window.storage.get('courses:' + qhUser.sub, false); return r ? JSON.parse(r.value) : []; });
-      return;
-    }
+    if(!historySubjectQH){ parent.postMessage({ nav:'home' }, '*'); return; }
     const visibleItems = items.filter(i => (i.subject || 'Unsorted') === historySubjectQH);
     if(visibleItems.length === 0){
       content.innerHTML = '<div class="empty-state">No quizzes for ' + escapeHtmlQH(historySubjectQH) + ' yet — start a new quiz and it will show up here.</div>';
@@ -36262,6 +36257,7 @@ async function loadSavedQuiz(id){
     currentQuizId = item.id;
     currentQuizTitle = item.title || 'Quiz';
     currentSubject = item.subject && item.subject !== 'Unsorted' ? item.subject : null;
+    if(currentSubject){ scopedSubject = currentSubject; const _bl = document.getElementById('qz-back-label'); if(_bl) _bl.textContent = 'Back to ' + currentSubject + ' tests & quizzes'; }
     currentQuestions = (item.questions||[]).map(q=>{
       if(q.type === 'written') return { type:'written', question:q.question, answer:q.answer||'', explanation:q.explanation||'' };
       if(q.type === 'fill') return { type:'fill', question:q.question, blanks:q.blanks||[], explanation:q.explanation||'' };
@@ -36302,7 +36298,8 @@ async function loadSavedQuiz(id){
 
 /* ---------------- navigation ---------------- */
 function goToQuizzes(){
-  parent.postMessage(scopedSubject ? { nav:'quiz-history', presetSubject: scopedSubject } : { nav:'quiz-history' }, '*');
+  const subj = scopedSubject || currentSubject || null;
+  parent.postMessage(subj ? { nav:'quiz-history', presetSubject: subj } : { nav:'home' }, '*');
 }
 
 /* ---------------- messages from the shell ---------------- */
@@ -36543,6 +36540,8 @@ function pageFxEnter(el, dir, hold){
 let pageFxTok = 0;
 function navTo(page, pushHistory, navPayload, isInitialLoad){
   if(page !== ASSISTANT_PAGE_KEY && !frames[page]) page = 'home';
+  // Tests & Quizzes only exists inside a course; with no course chosen, go to the Dashboard instead of a course picker.
+  if(page === 'quiz-history' && !(navPayload && navPayload.presetSubject)){ page = 'home'; navPayload = null; }
   // Coming back to the Dashboard (sidebar/brand click, or "home" with no
   // specific payload) should reset it to the course list, not leave the
   // frame sitting on whatever course detail view it was last showing —
