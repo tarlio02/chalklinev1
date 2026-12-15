@@ -7507,6 +7507,14 @@ body{background:#FFFFFF !important}
       #qk-solve-modal .sm-card,#qk-move-modal .sm-card{max-width:620px;width:calc(100% - 28px);max-height:88vh;overflow:auto}
       #qk-solve-q{width:100%;min-height:110px;resize:vertical;box-sizing:border-box;border:1.5px solid #E2E8F0;border-radius:12px;padding:11px 12px;font:inherit;font-size:14.5px;line-height:1.45;outline:none}
       #qk-solve-q:focus{border-color:#93C5FD}
+      .qk-att-row{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:8px}
+      .qk-att-btn{border:1.5px solid #E2E8F0;background:#fff;border-radius:999px;padding:7px 12px;font:700 12.5px/1 inherit;font-family:inherit;cursor:pointer;color:#334155}
+      .qk-att-btn:hover{border-color:#93C5FD;background:#F8FBFF}
+      #qk-att-list{display:flex;flex-wrap:wrap;gap:6px}
+      .qk-chip{display:inline-flex;align-items:center;gap:6px;background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A;border-radius:999px;padding:3px 4px 3px 4px;font-size:12px;max-width:220px}
+      .qk-chip img{width:26px;height:26px;border-radius:50%;object-fit:cover;flex:none}
+      .qk-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
+      .qk-chip button{border:none;background:#DBEAFE;color:#1E3A8A;width:20px;height:20px;border-radius:50%;cursor:pointer;font-size:11px;flex:none}
       #qk-solve-out{margin-top:12px;font-size:14.5px;line-height:1.55;color:#1E293B}
       #qk-solve-out .qk-sol{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;padding:12px 14px}
       #qk-solve-out h4{margin:10px 0 4px;font-size:15px}#qk-solve-out ol,#qk-solve-out ul{margin:4px 0 8px;padding-left:22px}#qk-solve-out p{margin:4px 0;color:#1E293B;font-size:14.5px}
@@ -7698,8 +7706,15 @@ body{background:#FFFFFF !important}
   <div class="sm-card">
     <div class="sm-eyebrow">Quick space</div>
     <h2 id="qk-solve-title">✨ AI solve</h2>
-    <p>Type or paste a question. You get a full worked solution, saved in your Quick space.</p>
-    <textarea id="qk-solve-q" placeholder="e.g. Solve 2x² − 3x − 5 = 0, or: A tax of R5 is placed on sellers. What happens to the equilibrium?"></textarea>
+    <p>Type a question, or add a photo or PDF of it. You get a full worked solution, saved in your Quick space.</p>
+    <textarea id="qk-solve-q" placeholder="e.g. Solve 2x² − 3x − 5 = 0, or: Answer question 3 in the photo"></textarea>
+    <div class="qk-att-row">
+      <button type="button" class="qk-att-btn" id="qk-photo-btn">📷 Photo</button>
+      <button type="button" class="qk-att-btn" id="qk-pdf-btn">📄 PDF</button>
+      <input type="file" id="qk-photo-in" accept="image/*" multiple hidden>
+      <input type="file" id="qk-pdf-in" accept="application/pdf,.pdf" hidden>
+      <div id="qk-att-list"></div>
+    </div>
     <div id="qk-solve-out" aria-live="polite"></div>
     <div class="sm-actions">
       <button class="sm-skip" type="button" onclick="qkSolveClose();">Close</button>
@@ -11614,6 +11629,77 @@ dcRender();
 
     /* --- AI solve --- */
     let solveCur = null;
+    // Attachments: photos (sent to the AI as pictures) and PDFs (their text; a scanned PDF's first pages as pictures)
+    let atts = [];   // {kind:'photo'|'pdf', name, imgs:[dataURL], text}
+    const QK_PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+    function loadPdfJs(){
+      if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+      return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = QK_PDFJS + 'pdf.min.js';
+        sc.onload = () => { try{ window.pdfjsLib.GlobalWorkerOptions.workerSrc = QK_PDFJS + 'pdf.worker.min.js'; res(window.pdfjsLib); }catch(e){ rej(e); } };
+        sc.onerror = () => rej(new Error('Could not load the PDF reader. Check your connection.')); document.head.appendChild(sc); });
+    }
+    const toJpeg = (src, max) => new Promise((res, rej) => { const im = new Image();
+      im.onload = () => { try{ const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', .85)); }catch(e){ rej(e); } };
+      im.onerror = () => rej(new Error('That picture format isn\u2019t supported. Try a JPG or PNG.')); im.src = src; });
+    async function readPhoto(file){
+      const u = URL.createObjectURL(file);
+      try{ return { kind:'photo', name:file.name || 'Photo', imgs:[await toJpeg(u, 1600)], text:'' }; } finally{ URL.revokeObjectURL(u); }
+    }
+    async function readPdf(file){
+      const lib = await loadPdfJs(), pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+      const n = Math.min(pdf.numPages, 30); let text = '', thin = 0;
+      for(let i = 1; i <= n && text.length < 24000; i++){
+        const pg = await pdf.getPage(i); let t = '';
+        try{ (await pg.getTextContent()).items.forEach(it => { t += it.str + (it.hasEOL ? '\n' : ' '); }); }catch(e){}
+        t = t.replace(/[ \t]+/g, ' ').trim(); if(t.length < 40) thin++;
+        if(t) text += (text ? '\n\n' : '') + '[Page ' + i + ']\n' + t;
+      }
+      const imgs = [];
+      if(thin >= Math.max(1, Math.ceil(n * .6))){   // no text layer: a scan, so the AI looks at the first pages as pictures
+        for(let i = 1; i <= Math.min(4, pdf.numPages); i++){
+          const pg = await pdf.getPage(i), vp0 = pg.getViewport({ scale:1 }), k = Math.min(2, 1500 / Math.max(vp0.width, vp0.height)), vp = pg.getViewport({ scale:k });
+          const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+          await pg.render({ canvasContext:c.getContext('2d'), viewport:vp }).promise; imgs.push(c.toDataURL('image/jpeg', .82));
+        }
+        text = '';
+      }
+      try{ pdf.destroy(); }catch(e){}
+      return { kind:'pdf', name:file.name || 'Document.pdf', imgs, text:text.slice(0, 24000), pages:pdf.numPages };
+    }
+    function renderAtts(){
+      document.getElementById('qk-att-list').innerHTML = atts.map((a, i) => '<span class="qk-chip">' + (a.kind === 'photo' ? '<img src="' + a.imgs[0] + '" alt="">' : '📄') + '<span>' + esc(a.name) + '</span><button type="button" data-x="' + i + '" aria-label="Remove">✕</button></span>').join('');
+    }
+    async function addFiles(files, reader){
+      const out = document.getElementById('qk-solve-out');
+      for(const f of files){
+        if(atts.reduce((n, a) => n + a.imgs.length, 0) >= 6){ out.innerHTML = '<p>That is enough pictures for one question (up to 6).</p>'; break; }
+        out.innerHTML = '<p>Reading ' + esc(f.name || 'your file') + '…</p>';
+        try{ atts.push(await reader(f)); out.innerHTML = ''; }catch(e){ out.innerHTML = '<p>' + esc(e.message || 'Could not read that file.') + '</p>'; }
+      }
+      renderAtts();
+    }
+    document.getElementById('qk-photo-btn').addEventListener('click', () => document.getElementById('qk-photo-in').click());
+    document.getElementById('qk-pdf-btn').addEventListener('click', () => document.getElementById('qk-pdf-in').click());
+    document.getElementById('qk-photo-in').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addFiles(f, readPhoto); });
+    document.getElementById('qk-pdf-in').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addFiles(f, readPdf); });
+    document.getElementById('qk-att-list').addEventListener('click', e => { const b = e.target.closest('[data-x]'); if(b){ atts.splice(+b.dataset.x, 1); renderAtts(); } });
+    // pasting a screenshot into the question box attaches it as a photo
+    document.getElementById('qk-solve-q').addEventListener('paste', e => { const f = [...((e.clipboardData && e.clipboardData.files) || [])].filter(x => /^image\//.test(x.type)); if(f.length){ e.preventDefault(); addFiles(f, readPhoto); } });
+    async function askSolve(q){
+      const pdfTxt = atts.filter(a => a.text).map(a => '\n\nText of the attached PDF "' + a.name + '":\n' + a.text).join('').slice(0, 30000);
+      const imgs = atts.flatMap(a => a.imgs).slice(0, 6);
+      const ask = SOLVE_PROMPT + (q || 'Solve the question(s) in the attachment.') + pdfTxt +
+        (imgs.length ? '\n\nThe question is (also) in the attached picture' + (imgs.length > 1 ? 's' : '') + ': read it carefully, solve exactly what is asked there, and start by restating the question in one line.' : '');
+      if(!imgs.length) return shAsk(ask);
+      const headers = Object.assign({ 'Content-Type':'application/json' }, shAuth());
+      try{
+        const r = await fetch(SH_WORKER + '/deepinfra', { method:'POST', headers, body: JSON.stringify({ max_tokens:3500, messages:[{ role:'user', content:[{ type:'text', text:ask }].concat(imgs.map(u => ({ type:'image_url', image_url:{ url:u } }))) }] }) });
+        const d = await r.json(); const t = r.ok && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+        if(t && !/\b(can't|cannot|unable to)\b[^.]{0,40}\b(see|view|read|process)\b[^.]{0,30}\b(image|picture|photo)/i.test(String(t).slice(0, 400))) return String(t).trim();
+      }catch(e){}
+      return null;
+    }
     const SOLVE_PROMPT = "You are an expert university tutor. Solve the student's question completely and correctly, step by step. Format: start with one line '## Answer plan' only if the question has several parts; then the working as a numbered list (1. 2. 3.), one step per line, saying briefly WHY each step is done; use plain text and real Unicode symbols (², √, ≤, π, ×, ÷), never LaTeX and never $ signs; put **bold** on key terms and numbers; finish with one line that starts 'Final answer:'. If the question is unclear or missing data, say what you assumed. Keep it phone-screen readable.\n\nQuestion:\n";
     function md(t){
       const lines = String(t || '').replace(/\r/g, '').split('\n'); let html = '', list = null;
@@ -11642,6 +11728,7 @@ dcRender();
     window.qkSolveOpen = () => {
       solveCur = null;
       document.getElementById('qk-solve-q').value = '';
+      atts = []; renderAtts();
       document.getElementById('qk-solve-out').innerHTML = '';
       document.getElementById('qk-solve-add').hidden = true;
       document.getElementById('qk-solve-go').textContent = 'Solve it';
@@ -11660,14 +11747,17 @@ dcRender();
     document.getElementById('qk-solve-add').addEventListener('click', () => { if(solveCur) qkMoveOpen(solveCur); });
     document.getElementById('qk-solve-go').addEventListener('click', async () => {
       const q = document.getElementById('qk-solve-q').value.trim(), out = document.getElementById('qk-solve-out'), go = document.getElementById('qk-solve-go');
-      if(!q){ document.getElementById('qk-solve-q').focus(); return; }
+      if(!q && !atts.length){ document.getElementById('qk-solve-q').focus(); return; }
       if(!signedIn()) return;
-      go.disabled = true; out.innerHTML = '<p>✨ Working it out…</p>';
-      const answer = await shAsk(SOLVE_PROMPT + q.slice(0, 6000));
+      go.disabled = true; out.innerHTML = '<p>✨ ' + (atts.some(a => a.imgs.length) ? 'Reading your picture and working it out…' : 'Working it out…') + '</p>';
+      const answer = await askSolve(q.slice(0, 6000));
       go.disabled = false;
-      if(!answer){ out.innerHTML = '<p>Could not reach the AI just now. Check your connection and try again.</p>'; return; }
+      if(!answer){ out.innerHTML = '<p>Could not ' + (atts.some(a => a.imgs.length) ? 'read the picture or reach the AI' : 'reach the AI') + ' just now. Try again, or type the question in.</p>'; return; }
+      const attNote = atts.map(a => (a.kind === 'photo' ? '📷 ' : '📄 ') + a.name).join(', ');
+      // with no typed question, the title comes from the first line of the solution (where the model restates the question)
+      const firstLine = String(answer).split('\n').map(l => l.replace(/^[#>*\-\d.\s]+|\*\*/g, '').trim()).find(l => l.length > 8) || '';
       const id = solveCur && solveCur.id ? solveCur.id : 'solve_' + Date.now();
-      const rec = { id, title:q.replace(/\s+/g, ' ').slice(0, 80), subject:Q, question:q, answer, savedAt:Date.now() };
+      const rec = { id, title:(q || firstLine || attNote || 'Worked solution').replace(/\s+/g, ' ').slice(0, 80), subject:Q, question:(q || '') + (attNote ? (q ? '\n' : '') + 'Attached: ' + attNote : ''), answer, savedAt:Date.now() };
       const key = 'solve:' + homeShellUser.sub + ':' + id;
       let saved = false;
       try{ await window.storage.set(key, JSON.stringify(rec), false); saved = true; parent.postMessage({ syncSoon:true }, '*'); }catch(e){ console.warn('Saving the solution failed', e); }
