@@ -1,3 +1,5 @@
+// Home Screen push notifications (daily study reminders). If push-sw.js is ever missing, the offline app still works.
+try { importScripts('./push-sw.js'); } catch (e) { /* push disabled */ }
 // Chalkline service worker: lets the app open without internet.
 const CACHE = 'chalkline-v1';
 const C = 'https://cdnjs.cloudflare.com/ajax/libs/';

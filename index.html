@@ -38155,6 +38155,218 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
   window.clUpdateInstall();
 })();
 </script>
+<script id="cl-push">
+/* Chalkline — Home Screen push notifications (daily study reminders).
+   Public API:  clPush.open()  opens the "Study reminders" sheet (wire this to a Settings button)
+                clPush.enable(hour) / clPush.disable() / clPush.test() / clPush.status()          */
+(function(){
+  if(window.clPush) return;
+  var DEF_WORKER='https://api.takundamambudzi02.workers.dev';
+  var K_HOUR='chalkline_push_hour', K_NUDGE='chalkline_push_nudged', K_SYNC='chalkline_push_synced';
+  var DEFAULT_HOUR=18;
+
+  function worker(){ try{ return (typeof WORKER_URL==='string'&&WORKER_URL)||DEF_WORKER; }catch(e){ return DEF_WORKER; } }
+  function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+  function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+  function token(){ try{ var s=JSON.parse(lsGet('chalkline_session')||'null'); return (s&&s.token)||null; }catch(e){ return null; } }
+  async function freshToken(){ try{ if(typeof ensureFreshToken==='function') await ensureFreshToken(); }catch(e){} return token(); }
+  async function call(path,body){
+    var t=await freshToken(); if(!t) throw coded('signin','Sign in to turn on reminders.');
+    var ctrl=new AbortController(), k=setTimeout(function(){ ctrl.abort(); },30000);
+    try{
+      var r=await fetch(worker()+path,{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({idToken:t},body||{}))});
+      var j=null; try{ j=await r.json(); }catch(e){}
+      if(!r.ok) throw new Error((j&&j.error&&j.error.message)||('Request failed ('+r.status+')'));
+      return j;
+    } finally { clearTimeout(k); }
+  }
+  function coded(code,msg){ var e=new Error(msg||code); e.code=code; return e; }
+
+  var UA=navigator.userAgent||'';
+  var IS_IOS=/iPad|iPhone|iPod/.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  function standalone(){ return (window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true; }
+  function envState(){
+    if(IS_IOS&&!standalone()) return 'needs-install';   // iOS only allows push for apps added to the Home Screen
+    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)) return 'unsupported';
+    if(Notification.permission==='denied') return 'denied';
+    return 'ok';
+  }
+  function keyBytes(b64u){ b64u=b64u.replace(/-/g,'+').replace(/_/g,'/'); while(b64u.length%4) b64u+='='; var bin=atob(b64u),o=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) o[i]=bin.charCodeAt(i); return o; }
+  function sameKey(a,b){ if(a.length!==b.length) return false; for(var i=0;i<a.length;i++) if(a[i]!==b[i]) return false; return true; }
+  function tz(){ try{ return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'; }catch(e){ return 'UTC'; } }
+  function savedHour(){ var h=parseInt(lsGet(K_HOUR),10); return (h>=0&&h<=23)?h:DEFAULT_HOUR; }
+
+  async function register(sub,hour){
+    var j=sub.toJSON();
+    await call('/push/subscribe',{subscription:{endpoint:j.endpoint,keys:j.keys},tz:tz(),hour:hour});
+    lsSet(K_HOUR,String(hour)); lsSet(K_SYNC,String(Date.now()));
+  }
+  async function currentSub(){
+    if(!('serviceWorker' in navigator)) return null;
+    var reg=await navigator.serviceWorker.getRegistration(); if(!reg||!reg.pushManager) return null;
+    return await reg.pushManager.getSubscription();
+  }
+
+  // MUST be called straight from a tap: iOS only shows the permission prompt for a user gesture,
+  // so the permission request is the very first thing that happens.
+  async function enable(hour){
+    var st=envState(); if(st!=='ok') throw coded(st);
+    if(hour==null) hour=savedHour();
+    var perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(perm!=='granted') throw coded('denied');
+    var reg=await navigator.serviceWorker.ready;
+    var key=keyBytes((await call('/push/key')).key);
+    var sub=await reg.pushManager.getSubscription();
+    if(sub&&sub.options&&sub.options.applicationServerKey&&!sameKey(new Uint8Array(sub.options.applicationServerKey),key)){ await sub.unsubscribe(); sub=null; }
+    if(!sub){
+      try{ sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key}); }
+      catch(e){
+        if(e&&e.name==='InvalidStateError'){ var old=await reg.pushManager.getSubscription(); if(old) await old.unsubscribe(); sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key}); }
+        else throw e;
+      }
+    }
+    await register(sub,hour);
+    return { hour:hour };
+  }
+  async function disable(){
+    var sub=await currentSub(); if(!sub) return;
+    try{ await call('/push/unsubscribe',{endpoint:sub.endpoint}); }catch(e){}
+    await sub.unsubscribe();
+  }
+  async function test(){
+    var sub=await currentSub(); if(!sub) throw coded('nosub','Turn reminders on first.');
+    return call('/push/test',{endpoint:sub.endpoint});
+  }
+  async function status(){
+    var env=envState(), sub=null;
+    if(env==='ok'||env==='denied'){ try{ sub=await currentSub(); }catch(e){} }
+    return { env:env, enabled:!!sub&&('Notification' in window)&&Notification.permission==='granted', hour:savedHour(), signedIn:!!token() };
+  }
+
+  // Quietly refresh the saved device record (timezone changes, rotated subscriptions) at most once a day.
+  async function sync(force){
+    try{
+      if(envState()!=='ok'||Notification.permission!=='granted'||!token()) return;
+      if(!force&&Date.now()-(parseInt(lsGet(K_SYNC),10)||0)<20*3600*1000) return;
+      var sub=await currentSub(); if(sub) await register(sub,savedHour());
+    }catch(e){}
+  }
+
+  /* ---------- UI ---------- */
+  var sheet=null;
+  function css(){
+    if(document.getElementById('cl-push-css')) return;
+    var s=document.createElement('style'); s.id='cl-push-css';
+    s.textContent=
+'#cl-push-sheet{position:fixed;inset:0;z-index:2147483000;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.4);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}'+
+'#cl-push-sheet.on{display:flex}'+
+'#cl-push-sheet .cp-card{width:100%;max-width:440px;box-sizing:border-box;background:#fff;color:#1a1a1a;border-radius:18px 18px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.2)}'+
+'#cl-push-sheet h3{margin:0 0 6px;font-size:18px}'+
+'#cl-push-sheet p{margin:0 0 14px;font-size:14px;line-height:1.45;color:#555}'+
+'#cl-push-sheet label{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;margin-bottom:14px}'+
+'#cl-push-sheet select{font:inherit;padding:8px 10px;border-radius:10px;border:1px solid #ccc;background:#fff;color:inherit}'+
+'#cl-push-sheet .cp-row{display:flex;gap:8px;flex-wrap:wrap}'+
+'#cl-push-sheet button{font:inherit;font-size:14px;font-weight:600;padding:10px 14px;border-radius:10px;border:1px solid #ccc;background:transparent;color:inherit;cursor:pointer}'+
+'#cl-push-sheet button.cp-pri{background:#1a1a1a;border-color:#1a1a1a;color:#fff;flex:1}'+
+'#cl-push-sheet button:disabled{opacity:.5}'+
+'#cl-push-sheet .cp-msg{min-height:18px;margin:10px 0 0;font-size:13px;color:#555}'+
+'#cl-push-sheet .cp-msg.err{color:#c0392b}'+
+'@media (prefers-color-scheme:dark){#cl-push-sheet .cp-card{background:#1e1e1e;color:#f2f2f2}#cl-push-sheet p,#cl-push-sheet .cp-msg{color:#b5b5b5}#cl-push-sheet select{background:#2a2a2a;border-color:#444}#cl-push-sheet button{border-color:#555}#cl-push-sheet button.cp-pri{background:#f2f2f2;border-color:#f2f2f2;color:#111}}'+
+'#cl-push-nudge{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:2147482900;max-width:440px;margin:0 auto;box-sizing:border-box;display:none;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:#1a1a1a;color:#fff;font:14px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.3)}'+
+'#cl-push-nudge.on{display:flex}#cl-push-nudge span{flex:1}'+
+'#cl-push-nudge button{font:inherit;font-weight:600;padding:7px 12px;border-radius:9px;border:0;cursor:pointer;background:#fff;color:#111}'+
+'#cl-push-nudge button.cp-x{background:transparent;color:#bbb;font-weight:500}';
+    document.head.appendChild(s);
+  }
+  function el(tag,attrs,text){ var e=document.createElement(tag); if(attrs) for(var k in attrs) e.setAttribute(k,attrs[k]); if(text!=null) e.textContent=text; return e; }
+  function hourLabel(h){ var ap=h<12?'AM':'PM', x=h%12; if(x===0) x=12; return x+':00 '+ap; }
+
+  async function open(){
+    css(); hideNudge();
+    if(!sheet){ sheet=el('div',{id:'cl-push-sheet'}); sheet.addEventListener('click',function(e){ if(e.target===sheet) close(); }); document.body.appendChild(sheet); }
+    sheet.classList.add('on');
+    await render();
+  }
+  function close(){ if(sheet) sheet.classList.remove('on'); }
+  async function render(msg,isErr){
+    var st=await status(); sheet.textContent='';
+    var card=el('div',{'class':'cp-card',role:'dialog','aria-label':'Study reminders'}); sheet.appendChild(card);
+    card.appendChild(el('h3',null,'Study reminders'));
+    var note=el('div',{'class':'cp-msg'+(isErr?' err':'')},msg||'');
+    var closeBtn=el('button',{type:'button'},'Close'); closeBtn.onclick=close;
+    function finish(row){ card.appendChild(note); card.appendChild(el('div',{style:'height:10px'})); if(row) card.appendChild(row); }
+
+    if(st.env==='needs-install'){
+      card.appendChild(el('p',null,'To get reminders on iPhone or iPad, add Chalkline to your Home Screen first: tap the Share button, choose “Add to Home Screen”, then open Chalkline from there and come back to this screen.'));
+      var r1=el('div',{'class':'cp-row'}); r1.appendChild(closeBtn); return finish(r1);
+    }
+    if(st.env==='unsupported'){
+      card.appendChild(el('p',null,'This browser can’t show notifications for Chalkline. Try the installed app or a recent version of Chrome, Edge, Firefox or Safari.'));
+      var r2=el('div',{'class':'cp-row'}); r2.appendChild(closeBtn); return finish(r2);
+    }
+    if(st.env==='denied'){
+      card.appendChild(el('p',null,'Notifications are blocked for Chalkline. Allow them in your device settings (on iPhone: Settings → Notifications → Chalkline), then reopen this screen.'));
+      var r3=el('div',{'class':'cp-row'}); r3.appendChild(closeBtn); return finish(r3);
+    }
+    if(!st.signedIn){
+      card.appendChild(el('p',null,'Sign in first, then you can turn on a daily study reminder.'));
+      var r4=el('div',{'class':'cp-row'}); r4.appendChild(closeBtn); return finish(r4);
+    }
+
+    card.appendChild(el('p',null,st.enabled?'Reminders are on for this device.':'Get one gentle nudge a day to keep your study streak going.'));
+    var lab=el('label'); lab.appendChild(el('span',null,'Remind me around')); var sel=el('select',{'aria-label':'Reminder time'});
+    for(var h=5;h<=23;h++){ var o=el('option',{value:String(h)},hourLabel(h)); if(h===st.hour) o.selected=true; sel.appendChild(o); }
+    lab.appendChild(sel); card.appendChild(lab);
+
+    var row=el('div',{'class':'cp-row'});
+    var main=el('button',{type:'button','class':'cp-pri'},st.enabled?'Save time':'Turn on reminders');
+    main.onclick=async function(){
+      main.disabled=true; note.className='cp-msg'; note.textContent='Working…';
+      try{ await enable(parseInt(sel.value,10)); await render('Saved. You’ll be reminded around '+hourLabel(parseInt(sel.value,10))+'.'); }
+      catch(e){ await render(explain(e),true); }
+    };
+    row.appendChild(main);
+    if(st.enabled){
+      var tb=el('button',{type:'button'},'Send test'); tb.onclick=async function(){ tb.disabled=true; note.className='cp-msg'; note.textContent='Sending…'; try{ await test(); note.textContent='Test sent — it should arrive in a moment.'; }catch(e){ note.className='cp-msg err'; note.textContent=explain(e); } tb.disabled=false; };
+      var ob=el('button',{type:'button'},'Turn off'); ob.onclick=async function(){ ob.disabled=true; try{ await disable(); await render('Reminders are off.'); }catch(e){ await render(explain(e),true); } };
+      row.appendChild(tb); row.appendChild(ob);
+    }
+    row.appendChild(closeBtn);
+    finish(row);
+  }
+  function explain(e){
+    var c=e&&e.code;
+    if(c==='denied') return 'Notifications were blocked. You can allow them in your device settings and try again.';
+    if(c==='needs-install') return 'Add Chalkline to your Home Screen first, then open it from there.';
+    if(c==='unsupported') return 'This browser can’t show notifications.';
+    if(c==='signin') return 'Sign in first, then try again.';
+    return (e&&e.message)||'Something went wrong. Please try again.';
+  }
+
+  /* One-time, dismissible offer: only inside the installed app, signed in, never asked before. */
+  var nudge=null;
+  function hideNudge(){ if(nudge) nudge.classList.remove('on'); }
+  function maybeNudge(){
+    try{
+      if(envState()!=='ok'||Notification.permission!=='default'||!token()||!standalone()) return;
+      if(/landing-active/.test(document.body.className)) return;
+      var last=parseInt(lsGet(K_NUDGE),10)||0; if(Date.now()-last<14*86400000) return;
+      css(); nudge=el('div',{id:'cl-push-nudge',role:'status'});
+      nudge.appendChild(el('span',null,'Want a daily study reminder?'));
+      var yes=el('button',{type:'button'},'Set up'); yes.onclick=function(){ lsSet(K_NUDGE,String(Date.now())); open(); };
+      var no=el('button',{type:'button','class':'cp-x'},'Not now'); no.onclick=function(){ lsSet(K_NUDGE,String(Date.now())); hideNudge(); };
+      nudge.appendChild(yes); nudge.appendChild(no); document.body.appendChild(nudge); nudge.classList.add('on');
+    }catch(e){}
+  }
+
+  window.clPush={open:open,close:close,enable:enable,disable:disable,test:test,status:status,sync:sync};
+
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.addEventListener('message',function(e){ if(e.data&&e.data.type==='chalkline-push-resubscribe') sync(true); });
+  }
+  window.addEventListener('load',function(){ setTimeout(function(){ sync(false); },4000); setTimeout(maybeNudge,20000); });
+})();
+</script>
 <script>
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
   window.addEventListener('load',function(){ navigator.serviceWorker.register('./sw.js').catch(function(e){ console.warn('Offline setup failed',e); }); });
