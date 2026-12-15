@@ -5312,7 +5312,11 @@ function renderSettingsModal(){
     prof.card.appendChild(mkSettingsRow({ icon:'🎓', label:'Field of study', sub: shellUser.major || 'Not set', chevron:true, onClick: goProfile }));
   }
   prof.card.appendChild(mkSettingsRow({ icon:'🌐', label:'Language', trail:'English' }));
-  prof.card.appendChild(mkSettingsRow({ icon:'🔔', label:'Notifications' }));
+  const pushInfo = (()=>{ try{ return window.clPush.summary(); }catch(e){ return { notifications:'', study:'' }; } })();
+  prof.card.appendChild(mkSettingsRow({ icon:'🔔', label:'Notifications', trail: pushInfo.notifications, chevron:true,
+    onClick: ()=>{ try{ window.clPush.openNotifications(); }catch(e){ console.error(e); } } }));
+  prof.card.appendChild(mkSettingsRow({ icon:'⏰', label:'Study reminders', trail: pushInfo.study, chevron:true,
+    onClick: ()=>{ try{ window.clPush.open(); }catch(e){ console.error(e); } } }));
   stack.appendChild(prof.col);
 
   // Plan & usage
@@ -38156,20 +38160,36 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
 })();
 </script>
 <script id="cl-push">
-/* Chalkline — Home Screen push notifications (daily study reminders).
-   Public API:  clPush.open()  opens the "Study reminders" sheet (wire this to a Settings button)
-                clPush.enable(hour) / clPush.disable() / clPush.test() / clPush.status()          */
+/* Chalkline — notifications.
+   • Notifications dialog (centred): asks permission once, with a "Smart study messages" switch. No setup, no dates.
+   • Smart study messages: worked out on this device from the learner's own data (next lesson, exam date, quizzes,
+     flashcards, streak, time away). At most one a day, never at night, each one with a cool-down.
+   • Study reminders: a separate dialog for a daily reminder at a time the learner picks (Home Screen push via the worker).
+   Public API: clPush.openNotifications()  clPush.open() = study reminders  clPush.summary()
+               clPush.enable(hour) / disable() / test() / status() / sync() / preview()                              */
 (function(){
   if(window.clPush) return;
   var DEF_WORKER='https://api.takundamambudzi02.workers.dev';
-  var K_HOUR='chalkline_push_hour', K_NUDGE='chalkline_push_nudged', K_SYNC='chalkline_push_synced';
-  var DEFAULT_HOUR=18;
+  var K_HOUR='chalkline_push_hour', K_SYNC='chalkline_push_synced', K_ON='chalkline_push_on',
+      K_NUDGE='chalkline_push_nudged', K_ASKS='chalkline_push_asks',
+      K_SMART='chalkline_notif_smart', K_SEEN='chalkline_notif_seen', K_LOG='chalkline_notif_log';
+  var DEFAULT_HOUR=18, DAY=86400000, NS='chalkline:';
 
+  /* ---------- small helpers ---------- */
   function worker(){ try{ return (typeof WORKER_URL==='string'&&WORKER_URL)||DEF_WORKER; }catch(e){ return DEF_WORKER; } }
   function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
   function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
   function token(){ try{ var s=JSON.parse(lsGet('chalkline_session')||'null'); return (s&&s.token)||null; }catch(e){ return null; } }
   async function freshToken(){ try{ if(typeof ensureFreshToken==='function') await ensureFreshToken(); }catch(e){} return token(); }
+  function coded(code,msg){ var e=new Error(msg||code); e.code=code; return e; }
+  function userSub(){
+    try{ if(typeof shellUser!=='undefined'&&shellUser&&shellUser.sub) return shellUser.sub; }catch(e){}
+    try{ var u=JSON.parse(lsGet('chalkline_shell_user')||'null'); return (u&&u.sub)||null; }catch(e){ return null; }
+  }
+  function dayKey(d){ d=d||new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }   // same format as the app's activity log
+  function plural(n,one,many){ return n+' '+(n===1?one:(many||one+'s')); }
+  function hourLabel(h){ var ap=h<12?'AM':'PM', x=h%12; if(x===0) x=12; return x+':00 '+ap; }
+
   async function call(path,body){
     var t=await freshToken(); if(!t) throw coded('signin','Sign in to turn on reminders.');
     var ctrl=new AbortController(), k=setTimeout(function(){ ctrl.abort(); },30000);
@@ -38180,40 +38200,48 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
       return j;
     } finally { clearTimeout(k); }
   }
-  function coded(code,msg){ var e=new Error(msg||code); e.code=code; return e; }
 
+  /* ---------- environment ---------- */
   var UA=navigator.userAgent||'';
   var IS_IOS=/iPad|iPhone|iPod/.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   function standalone(){ return (window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true; }
-  function envState(){
-    if(IS_IOS&&!standalone()) return 'needs-install';   // iOS only allows push for apps added to the Home Screen
-    if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)) return 'unsupported';
+  // Can this device show notifications at all? (no push needed: smart messages are shown by the app itself)
+  function notifEnv(){
+    if(IS_IOS&&!standalone()) return 'needs-install';   // iOS only allows notifications for apps added to the Home Screen
+    if(!('Notification' in window)) return 'unsupported';
     if(Notification.permission==='denied') return 'denied';
     return 'ok';
   }
+  // Daily study reminders arrive through push, which needs a bit more.
+  function envState(){
+    var n=notifEnv(); if(n!=='ok') return n;
+    if(!('serviceWorker' in navigator)||!('PushManager' in window)) return 'unsupported';
+    return 'ok';
+  }
+  function perm(){ return ('Notification' in window)?Notification.permission:'denied'; }
+
+  /* ---------- Home Screen push (study reminders) ---------- */
   function keyBytes(b64u){ b64u=b64u.replace(/-/g,'+').replace(/_/g,'/'); while(b64u.length%4) b64u+='='; var bin=atob(b64u),o=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) o[i]=bin.charCodeAt(i); return o; }
   function sameKey(a,b){ if(a.length!==b.length) return false; for(var i=0;i<a.length;i++) if(a[i]!==b[i]) return false; return true; }
   function tz(){ try{ return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'; }catch(e){ return 'UTC'; } }
   function savedHour(){ var h=parseInt(lsGet(K_HOUR),10); return (h>=0&&h<=23)?h:DEFAULT_HOUR; }
-
   async function register(sub,hour){
     var j=sub.toJSON();
     await call('/push/subscribe',{subscription:{endpoint:j.endpoint,keys:j.keys},tz:tz(),hour:hour});
-    lsSet(K_HOUR,String(hour)); lsSet(K_SYNC,String(Date.now()));
+    lsSet(K_HOUR,String(hour)); lsSet(K_SYNC,String(Date.now())); lsSet(K_ON,'1');
   }
   async function currentSub(){
     if(!('serviceWorker' in navigator)) return null;
     var reg=await navigator.serviceWorker.getRegistration(); if(!reg||!reg.pushManager) return null;
     return await reg.pushManager.getSubscription();
   }
-
   // MUST be called straight from a tap: iOS only shows the permission prompt for a user gesture,
   // so the permission request is the very first thing that happens.
   async function enable(hour){
     var st=envState(); if(st!=='ok') throw coded(st);
     if(hour==null) hour=savedHour();
-    var perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
-    if(perm!=='granted') throw coded('denied');
+    var p=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(p!=='granted') throw coded('denied');
     var reg=await navigator.serviceWorker.ready;
     var key=keyBytes((await call('/push/key')).key);
     var sub=await reg.pushManager.getSubscription();
@@ -38229,20 +38257,22 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     return { hour:hour };
   }
   async function disable(){
+    lsSet(K_ON,'0');
     var sub=await currentSub(); if(!sub) return;
     try{ await call('/push/unsubscribe',{endpoint:sub.endpoint}); }catch(e){}
     await sub.unsubscribe();
   }
   async function test(){
-    var sub=await currentSub(); if(!sub) throw coded('nosub','Turn reminders on first.');
+    var sub=await currentSub(); if(!sub) throw coded('nosub','Turn the reminder on first.');
     return call('/push/test',{endpoint:sub.endpoint});
   }
   async function status(){
     var env=envState(), sub=null;
     if(env==='ok'||env==='denied'){ try{ sub=await currentSub(); }catch(e){} }
-    return { env:env, enabled:!!sub&&('Notification' in window)&&Notification.permission==='granted', hour:savedHour(), signedIn:!!token() };
+    var on=!!sub&&('Notification' in window)&&Notification.permission==='granted';
+    lsSet(K_ON,on?'1':'0');
+    return { env:env, enabled:on, hour:savedHour(), signedIn:!!token() };
   }
-
   // Quietly refresh the saved device record (timezone changes, rotated subscriptions) at most once a day.
   async function sync(force){
     try{
@@ -38252,87 +38282,435 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     }catch(e){}
   }
 
-  /* ---------- UI ---------- */
-  var sheet=null;
+  /* ---------- smart messages: preference + log ---------- */
+  function smartOn(){ return lsGet(K_SMART)!=='0'; }
+  function setSmart(v){ lsSet(K_SMART,v?'1':'0'); if(v) nextEval=0; }
+  function readLog(){ try{ var o=JSON.parse(lsGet(K_LOG)||'null'); if(o&&o.ids) return o; }catch(e){} return { day:'', n:0, ids:{} }; }
+  function markShown(id){
+    var l=readLog(), today=dayKey(), now=Date.now();
+    if(l.day!==today){ l.day=today; l.n=0; }
+    l.n++; if(id) l.ids[id]=now;
+    Object.keys(l.ids).forEach(function(k){ if(now-l.ids[k]>45*DAY) delete l.ids[k]; });
+    lsSet(K_LOG,JSON.stringify(l));
+  }
+  function shownToday(){ var l=readLog(); return l.day===dayKey()&&l.n>=1; }
+  function coolOk(l,id,days){ var t=l.ids[id]; return !t||Date.now()-t>=days*DAY; }
+
+  /* ---------- reading the learner's data (same keys the app saves under) ---------- */
+  function idb(op,arg){
+    return new Promise(function(res){
+      try{
+        var r=indexedDB.open('chalkline_overflow',1);
+        r.onupgradeneeded=function(){ r.result.createObjectStore('kv'); };
+        r.onerror=function(){ res(null); };
+        r.onsuccess=function(){
+          try{
+            var s=r.result.transaction('kv','readonly').objectStore('kv'), q=op==='get'?s.get(arg):s.getAllKeys();
+            q.onsuccess=function(){ res(q.result===undefined?null:q.result); }; q.onerror=function(){ res(null); };
+          }catch(e){ res(null); }
+        };
+      }catch(e){ res(null); }
+    });
+  }
+  async function kvGet(key){
+    var v=lsGet(NS+key); if(v!==null) return v;
+    return await idb('get',NS+key);
+  }
+  async function kvJSON(key){ try{ var v=await kvGet(key); return v?JSON.parse(v):null; }catch(e){ return null; } }
+  async function kvKeys(prefix){
+    var out=[], full=NS+prefix;
+    try{ for(var i=0;i<localStorage.length;i++){ var k=localStorage.key(i); if(k&&k.indexOf(full)===0) out.push(k.slice(NS.length)); } }catch(e){}
+    var more=await idb('keys'); if(more&&more.length) more.forEach(function(k){ if(typeof k==='string'&&k.indexOf(full)===0&&out.indexOf(k.slice(NS.length))<0) out.push(k.slice(NS.length)); });
+    return out;
+  }
+  async function snapshot(sub){
+    var S={ exams:{}, plans:[], cards:[], cardLog:{}, days:{} };
+    var ex=await kvJSON('exam:'+sub); if(ex&&typeof ex==='object') S.exams=ex;
+    var cd=await kvJSON('cards:'+sub); if(cd){ S.cards=cd.cards||[]; S.cardLog=cd.log||{}; }
+    var ac=await kvJSON('activity:'+sub); if(ac&&ac.days) S.days=ac.days;
+    var keys=await kvKeys('plan:'+sub+':');
+    for(var i=0;i<keys.length;i++){
+      var p=await kvJSON(keys[i]); if(!p||!Array.isArray(p.lessons)) continue;
+      S.plans.push({ id:p.id, title:p.title||'', subject:p.subject||'Unsorted', lessons:p.lessons.map(function(l){ return { id:l.id, n:l.n, title:l.title||'', date:l.date||'', status:l.status||'todo', boardId:l.boardId||null }; }) });
+    }
+    return S;
+  }
+
+  /* ---------- smart messages: choosing what to say ---------- */
+  var ICON={
+    bell:'<path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9z"/><path d="M10 19a2 2 0 0 0 4 0"/>',
+    book:'<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z"/>',
+    calendar:'<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/>',
+    quiz:'<rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8.2 9.3l1.5 1.5 2.6-3M8.5 15.5h7"/>',
+    cards:'<rect x="3.5" y="7.5" width="13" height="12.5" rx="2.5"/><path d="M7.5 7.5V6A2.5 2.5 0 0 1 10 3.5h8A2.5 2.5 0 0 1 20.5 6v8a2.5 2.5 0 0 1-2.5 2.5h-1.5"/>',
+    flame:'<path d="M12 3s5.5 4.2 5.5 10a5.5 5.5 0 0 1-11 0c0-2.2 1-3.8 2-4.8.2 1.4.9 2.2 1.7 2.6C10 7.5 10.6 5 12 3z"/>',
+    heart:'<path d="M12 20s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.6 4.3 4.3 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10z"/>',
+    clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    x:'<path d="M6 6l12 12M18 6L6 18"/>'
+  };
+  var TONE={ blue:['#2E7DBE','#2563EB'], amber:['#F59E0B','#D97706'], violet:['#8B5CF6','#6D4BD8'], teal:['#10B981','#0E9F6E'], rose:['#EC4899','#DB2777'], orange:['#FB923C','#EA580C'] };
+
+  function startOfDay(ms){ var d=new Date(ms); d.setHours(0,0,0,0); return d.getTime(); }
+  function daysUntil(iso,t0){ if(!/^\d{4}-\d{2}-\d{2}$/.test(iso||'')) return null; return Math.round((new Date(iso+'T00:00:00').getTime()-t0)/DAY); }
+
+  function build(S,now,awayMs){
+    var out=[], t0=startOfDay(now), hour=new Date(now).getHours(), today=dayKey(new Date(now));
+
+    // 1. Exam getting close (from the exam date the learner already set on a course)
+    Object.keys(S.exams).forEach(function(course){
+      var left=daysUntil(S.exams[course],t0); if(left===null||left<0||left>14) return;
+      var m={ id:'exam:'+course, cool:left<=3?0.9:(left<=7?1.9:3.9), score:left<=3?100-left:(left<=7?80-left:64-left), kind:'exam', tone:'amber', icon:'calendar', go:{type:'course',course:course}, cta:'Open course' };
+      if(left===0){ m.eyebrow='Exam day'; m.title='Your '+course+' exam is today'; m.body='Do a calm last skim of your notes and flashcards, then go in with confidence. You have prepared for this.'; m.cta='Quick review'; }
+      else if(left===1){ m.eyebrow='Exam tomorrow'; m.title='Your '+course+' exam is tomorrow'; m.body='Keep tonight light: go through your flashcards and the questions you missed, then get a good night’s sleep.'; m.cta='Final review'; }
+      else if(left<=3){ m.eyebrow='Exam in '+left+' days'; m.title='The exam date for '+course+' is getting close'; m.body='Time for a final review. A practice quiz and your flashcards are the best use of these last days.'; m.cta='Start reviewing'; }
+      else if(left<=7){ m.eyebrow='Exam in '+left+' days'; m.title=left+' days until your '+course+' exam'; m.body='A practice quiz now shows you exactly what to focus on in the days that remain.'; m.cta='Open course'; }
+      else { m.eyebrow='Exam in '+left+' days'; m.title='Your '+course+' exam is '+left+' days away'; m.body='You still have time. One short study session today keeps you comfortably on track.'; m.cta='Open course'; }
+      out.push(m);
+    });
+
+    // 2. Next lesson on the plan (due today or tomorrow, or waiting)
+    var best=null, doing=null;
+    S.plans.forEach(function(p){ p.lessons.forEach(function(l){
+      if(l.status==='done') return;
+      var d=daysUntil(l.date,t0);
+      if(d!==null&&d<=1&&d>=-14&&(!best||d<best.d||(d===best.d&&l.n<best.l.n))) best={ p:p, l:l, d:d };
+      if(l.status==='doing'&&(!doing||l.n<doing.l.n)) doing={ p:p, l:l };
+    }); });
+    if(best){
+      var when=best.d<0?'is waiting for you':(best.d===0?'is on your plan for today':'is coming up tomorrow');
+      out.push({ id:'lesson:'+best.p.id+':'+best.l.id, cool:1, score:best.d<=0?70:55, kind:'lesson', tone:'blue', icon:'book',
+        eyebrow:best.p.subject, title:'Review your next lesson', body:'Lesson '+best.l.n+', “'+best.l.title+'”, '+when+'. A quick look at your notes first helps it stick.',
+        cta:'Open lesson', go:{type:'lesson',course:best.p.subject,planId:best.p.id,lessonId:best.l.id,boardId:best.l.boardId} });
+    } else if(doing){
+      out.push({ id:'resume:'+doing.p.id+':'+doing.l.id, cool:2, score:52, kind:'lesson', tone:'blue', icon:'book',
+        eyebrow:doing.p.subject, title:'Pick up where you left off', body:'Lesson '+doing.l.n+', “'+doing.l.title+'”, is still in progress. Ten focused minutes will move it forward.',
+        cta:'Continue lesson', go:{type:'lesson',course:doing.p.subject,planId:doing.p.id,lessonId:doing.l.id,boardId:doing.l.boardId} });
+    }
+
+    // 3. Review the latest quiz (taken between 1 and 14 days ago)
+    var q=null;
+    Object.keys(S.days).forEach(function(dk){ (S.days[dk]||[]).forEach(function(e){ if(e&&e.k==='quiz'&&e.at&&(!q||e.at>q.at)) q=e; }); });
+    if(q&&dayKey(new Date(q.at))!==today&&now-q.at<=14*DAY){
+      var what=q.title?'“'+q.title+'”':'your latest '+(q.subject||'')+' quiz';
+      out.push({ id:'quiz:'+q.id, cool:6, score:50, kind:'quiz', tone:'violet', icon:'quiz',
+        eyebrow:q.subject||'Quiz', title:'Let’s review your quiz', body:'Go back over '+what+' while it is still fresh. The questions you missed are the best place to start.',
+        cta:'Review quiz', go:{type:'quiz',course:q.subject||''} });
+    }
+
+    // 4. Flashcards waiting
+    var end=new Date(now); end.setHours(23,59,59,999);
+    var due=S.cards.filter(function(c){ return c&&c.due<=end.getTime(); });
+    if(due.length){
+      var by={}, top=null; due.forEach(function(c){ by[c.course]=(by[c.course]||0)+1; if(!top||by[c.course]>by[top]) top=c.course; });
+      out.push({ id:'cards', cool:1, score:due.length>=10?58:44, kind:'cards', tone:'teal', icon:'cards',
+        eyebrow:'Flashcards', title:plural(due.length,'flashcard')+' due today', body:'A few minutes of review now keeps them in long-term memory. Spaced repetition only works if you show up.',
+        cta:'Review cards', go:{type:'course',course:top} });
+    }
+
+    // 5. Streak at risk (afternoon or evening, nothing done yet today)
+    var act={}; Object.keys(S.days).forEach(function(k){ if((S.days[k]||[]).length) act[k]=1; }); Object.keys(S.cardLog).forEach(function(k){ if(S.cardLog[k]>0) act[k]=1; });
+    if(!act[today]&&hour>=15){
+      var n=0, c=new Date(now); c.setDate(c.getDate()-1);
+      while(act[dayKey(c)]){ n++; c.setDate(c.getDate()-1); }
+      if(n>=2) out.push({ id:'streak', cool:1, score:66, kind:'streak', tone:'orange', icon:'flame',
+        eyebrow:'Study streak', title:'Keep your '+n+'-day streak going', body:'One lesson, quiz or card review today is all it takes. Don’t let a good run slip.',
+        cta:'Study now', go:{type:'home'} });
+    }
+
+    // 6. Been away a few days
+    if(awayMs>=3*DAY){
+      var dd=Math.floor(awayMs/DAY);
+      out.push({ id:'away', cool:3, score:90, kind:'away', tone:'rose', icon:'heart',
+        eyebrow:'Welcome back', title:'We’ve missed you', body:'It has been '+dd+' days since your last visit. Pick up where you left off. Even ten minutes helps.',
+        cta:'Continue studying', go:doing?{type:'lesson',course:doing.p.subject,planId:doing.p.id,lessonId:doing.l.id,boardId:doing.l.boardId}:{type:'home'} });
+    }
+    return out;
+  }
+
+  async function chooseMessage(ignoreLimits,awayMs){
+    var sub=userSub(); if(!sub) return null;
+    var S=await snapshot(sub), l=readLog();
+    var list=build(S,Date.now(),awayMs||0).filter(function(m){ return ignoreLimits||coolOk(l,m.id,m.cool); });
+    list.sort(function(a,b){ return b.score-a.score; });
+    return list[0]||null;
+  }
+  var SAMPLE={ id:'sample', kind:'sample', tone:'blue', icon:'bell', eyebrow:'Sample message', title:'This is how your study messages look',
+    body:'When there is something worth knowing, like a lesson to review, an exam date getting close or a quiz to revisit, it will show up here.', cta:'Got it', go:null };
+
+  function runGo(g){
+    try{
+      if(!g||typeof navTo!=='function') return;
+      if(g.type==='course'&&g.course) navTo('home',true,{openCourse:g.course});
+      else if(g.type==='lesson') navTo('whiteboard',true,{presetSubject:g.course,openBoard:g.boardId||null,newLesson:!g.boardId,orNew:true,planId:g.planId,lessonId:g.lessonId});
+      else if(g.type==='quiz'&&g.course) navTo('quiz-history',true,{presetSubject:g.course});
+      else navTo('home',true,null);
+    }catch(e){}
+  }
+  async function sysNotify(m){
+    try{
+      if(!('serviceWorker' in navigator)||perm()!=='granted') return false;
+      var reg=await navigator.serviceWorker.getRegistration(); if(!reg) return false;
+      await reg.showNotification(m.title,{ body:m.body, tag:'chalkline-smart', data:{ clSmart:true, kind:m.kind } });
+      return true;
+    }catch(e){ return false; }
+  }
+
+  /* ---------- UI: shared pieces ---------- */
   function css(){
-    if(document.getElementById('cl-push-css')) return;
-    var s=document.createElement('style'); s.id='cl-push-css';
-    s.textContent=
-'#cl-push-sheet{position:fixed;inset:0;z-index:2147483000;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.4);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}'+
-'#cl-push-sheet.on{display:flex}'+
-'#cl-push-sheet .cp-card{width:100%;max-width:440px;box-sizing:border-box;background:#fff;color:#1a1a1a;border-radius:18px 18px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.2)}'+
-'#cl-push-sheet h3{margin:0 0 6px;font-size:18px}'+
-'#cl-push-sheet p{margin:0 0 14px;font-size:14px;line-height:1.45;color:#555}'+
-'#cl-push-sheet label{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;margin-bottom:14px}'+
-'#cl-push-sheet select{font:inherit;padding:8px 10px;border-radius:10px;border:1px solid #ccc;background:#fff;color:inherit}'+
-'#cl-push-sheet .cp-row{display:flex;gap:8px;flex-wrap:wrap}'+
-'#cl-push-sheet button{font:inherit;font-size:14px;font-weight:600;padding:10px 14px;border-radius:10px;border:1px solid #ccc;background:transparent;color:inherit;cursor:pointer}'+
-'#cl-push-sheet button.cp-pri{background:#1a1a1a;border-color:#1a1a1a;color:#fff;flex:1}'+
-'#cl-push-sheet button:disabled{opacity:.5}'+
-'#cl-push-sheet .cp-msg{min-height:18px;margin:10px 0 0;font-size:13px;color:#555}'+
-'#cl-push-sheet .cp-msg.err{color:#c0392b}'+
-'@media (prefers-color-scheme:dark){#cl-push-sheet .cp-card{background:#1e1e1e;color:#f2f2f2}#cl-push-sheet p,#cl-push-sheet .cp-msg{color:#b5b5b5}#cl-push-sheet select{background:#2a2a2a;border-color:#444}#cl-push-sheet button{border-color:#555}#cl-push-sheet button.cp-pri{background:#f2f2f2;border-color:#f2f2f2;color:#111}}'+
-'#cl-push-nudge{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:2147482900;max-width:440px;margin:0 auto;box-sizing:border-box;display:none;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:#1a1a1a;color:#fff;font:14px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.3)}'+
-'#cl-push-nudge.on{display:flex}#cl-push-nudge span{flex:1}'+
-'#cl-push-nudge button{font:inherit;font-weight:600;padding:7px 12px;border-radius:9px;border:0;cursor:pointer;background:#fff;color:#111}'+
-'#cl-push-nudge button.cp-x{background:transparent;color:#bbb;font-weight:500}';
+    if(document.getElementById('cl-n-css')) return;
+    var s=document.createElement('style'); s.id='cl-n-css';
+    s.textContent=`
+#cl-n{position:fixed;left:0;right:0;top:0;bottom:auto;height:var(--shell-h,100%);z-index:2147483000;display:none;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;background:rgba(29,35,48,.46);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);font-family:-apple-system,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+#cl-n.on{display:flex;animation:cln-fade .18s ease-out}
+#cl-n *{box-sizing:border-box}
+#cl-n .cn-card{position:relative;width:100%;max-width:400px;max-height:100%;overflow-y:auto;background:#fff;color:#1D2330;border-radius:24px;padding:30px 24px 20px;text-align:center;box-shadow:0 24px 60px rgba(29,35,48,.32),0 0 0 1px rgba(29,35,48,.05);animation:cln-pop .24s cubic-bezier(.2,.9,.3,1.15)}
+#cl-n .cn-x{position:absolute;top:12px;right:12px;width:32px;height:32px;border:0;border-radius:50%;background:#F2F3F5;color:#6B7280;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+#cl-n .cn-x:hover{background:#E8EAEE;color:#1D2330}
+#cl-n .cn-x svg{width:16px;height:16px}
+#cl-n .cn-back{position:absolute;top:14px;left:14px;border:0;background:none;color:#2E7DBE;font-family:inherit;font-weight:600;font-size:14px;line-height:1;cursor:pointer;padding:6px 8px;border-radius:8px}
+#cl-n .cn-back:hover{background:#EEF4FB}
+#cl-n .cn-tile{width:64px;height:64px;margin:0 auto 16px;border-radius:20px;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(140deg,var(--c1,#2E7DBE),var(--c2,#2563EB));box-shadow:0 12px 24px -10px var(--c2,#2563EB),inset 0 1px 0 rgba(255,255,255,.28)}
+#cl-n .cn-tile svg{width:30px;height:30px}
+#cl-n svg.ic{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#cl-n .cn-eyebrow{margin:0 0 6px;font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--c2,#2563EB)}
+#cl-n h2{margin:0 0 8px;font:600 22px/1.25 'Source Serif 4',Georgia,serif;color:#1D2330;letter-spacing:-.01em}
+#cl-n .cn-p{margin:0 0 18px;font-size:14.5px;line-height:1.55;color:#525864}
+#cl-n .cn-list{margin:0 0 20px;padding:0;list-style:none;text-align:left;display:flex;flex-direction:column;gap:12px}
+#cl-n .cn-list li{display:flex;gap:12px;align-items:flex-start}
+#cl-n .cn-li-ic{width:36px;height:36px;border-radius:11px;background:#EEF4FB;color:#2E7DBE;display:flex;align-items:center;justify-content:center;flex:none}
+#cl-n .cn-li-ic svg{width:19px;height:19px}
+#cl-n .cn-list b{display:block;font-size:14px;font-weight:600;color:#1D2330;margin-bottom:1px}
+#cl-n .cn-list span{display:block;font-size:13px;line-height:1.4;color:#6B7280}
+#cl-n button.cn-pri{display:block;width:100%;min-height:48px;padding:12px 18px;border:0;border-radius:14px;font-family:inherit;font-weight:600;font-size:15px;line-height:1.2;color:#fff;cursor:pointer;background:linear-gradient(140deg,var(--c1,#2E7DBE),var(--c2,#2563EB));box-shadow:0 10px 20px -10px var(--c2,#2563EB);transition:transform .1s,filter .15s}
+#cl-n button.cn-pri:hover{filter:brightness(1.06)}
+#cl-n button.cn-pri:active{transform:scale(.985)}
+#cl-n button.cn-pri:disabled{opacity:.6;cursor:default}
+#cl-n button.cn-sec{display:block;width:100%;margin-top:6px;padding:11px;border:0;background:none;border-radius:12px;font-family:inherit;font-weight:600;font-size:14px;line-height:1.2;color:#6B7280;cursor:pointer}
+#cl-n button.cn-sec:hover{background:#F5F6F8;color:#1D2330}
+#cl-n .cn-ghosts{display:flex;gap:8px;margin-top:10px}
+#cl-n button.cn-ghost{flex:1;min-height:42px;padding:9px 12px;border:1px solid #DDE1E7;background:#fff;border-radius:12px;font-family:inherit;font-weight:600;font-size:13.5px;line-height:1.2;color:#1D2330;cursor:pointer}
+#cl-n button.cn-ghost:hover{background:#F8F9FA}
+#cl-n button.cn-ghost:disabled{opacity:.55}
+#cl-n .cn-foot{margin:12px 0 0;font-size:12px;line-height:1.45;color:#8A909B}
+#cl-n .cn-foot button{border:0;background:none;padding:0;font:inherit;color:#6B7280;text-decoration:underline;cursor:pointer}
+#cl-n .cn-note{min-height:18px;margin:12px 0 0;font-size:13px;color:#3B8A4B;line-height:1.4}
+#cl-n .cn-note.err{color:#B8392B}
+#cl-n .cn-note:empty{min-height:0;margin:0}
+#cl-n .cn-banner{display:flex;gap:10px;align-items:flex-start;text-align:left;margin:0 0 14px;padding:11px 13px;border-radius:12px;font-size:13px;line-height:1.45;background:#E9F6EC;color:#2F6B3C}
+#cl-n .cn-banner.warn{background:#FFF4DF;color:#8A5A0B}
+#cl-n .cn-banner i{flex:none;width:8px;height:8px;margin-top:5px;border-radius:50%;background:currentColor}
+#cl-n .cn-box{margin:0 0 4px;border:1px solid #E5E7EB;border-radius:16px;overflow:hidden;text-align:left;background:#fff}
+#cl-n .cn-row{display:flex;align-items:center;gap:12px;width:100%;padding:13px 14px;border:0;border-top:1px solid #EDEEF1;background:none;font:inherit;color:inherit;text-align:left}
+#cl-n .cn-row:first-child{border-top:0}
+#cl-n button.cn-row{cursor:pointer}
+#cl-n button.cn-row:hover{background:#F8F9FA}
+#cl-n .cn-row .cn-li-ic{width:34px;height:34px}
+#cl-n .cn-row-b{flex:1;min-width:0}
+#cl-n .cn-row-b b{display:block;font-size:14.5px;font-weight:600;color:#1D2330}
+#cl-n .cn-row-b span{display:block;margin-top:2px;font-size:12.5px;line-height:1.4;color:#6B7280}
+#cl-n .cn-trail{flex:none;font-size:13px;color:#6B7280;white-space:nowrap}
+#cl-n .cn-chev{flex:none;color:#93C5FD;font-size:20px;line-height:1}
+#cl-n .cn-sw{flex:none;position:relative;width:46px;height:28px;border:0;border-radius:999px;background:#CBD2DB;cursor:pointer;transition:background .18s;padding:0}
+#cl-n .cn-sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .18s}
+#cl-n .cn-sw[aria-checked="true"]{background:#2563EB}
+#cl-n .cn-sw[aria-checked="true"]::after{transform:translateX(18px)}
+#cl-n .cn-field{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:12px 14px;border:1px solid #E5E7EB;border-radius:14px;font-size:14.5px;font-weight:600;text-align:left}
+#cl-n .cn-field select{font-family:inherit;font-weight:600;font-size:14.5px;line-height:1.2;padding:9px 30px 9px 12px;border-radius:10px;border:1px solid #DDE1E7;background:#F7F8FA;color:#1D2330}
+#cl-n button:focus-visible,#cl-n select:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(46,125,190,.45)}
+@keyframes cln-fade{from{opacity:0}to{opacity:1}}
+@keyframes cln-pop{from{opacity:0;transform:translateY(10px) scale(.96)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#cl-n.on,#cl-n .cn-card{animation:none}}
+@media (max-height:560px){#cl-n .cn-card{padding-top:24px}#cl-n .cn-tile{width:52px;height:52px;margin-bottom:12px}}
+`;
     document.head.appendChild(s);
   }
   function el(tag,attrs,text){ var e=document.createElement(tag); if(attrs) for(var k in attrs) e.setAttribute(k,attrs[k]); if(text!=null) e.textContent=text; return e; }
-  function hourLabel(h){ var ap=h<12?'AM':'PM', x=h%12; if(x===0) x=12; return x+':00 '+ap; }
+  function svg(name){ var s=document.createElementNS('http://www.w3.org/2000/svg','svg'); s.setAttribute('viewBox','0 0 24 24'); s.setAttribute('class','ic'); s.setAttribute('aria-hidden','true'); s.innerHTML=ICON[name]||''; return s; }
+  function tile(icon,tone){ var t=el('div',{'class':'cn-tile'}); var c=TONE[tone||'blue']; t.style.setProperty('--c1',c[0]); t.style.setProperty('--c2',c[1]); t.appendChild(svg(icon)); return t; }
+  function liIc(icon){ var d=el('div',{'class':'cn-li-ic'}); d.appendChild(svg(icon)); return d; }
+  function btn(cls,text,fn){ var b=el('button',{type:'button','class':cls},text); if(fn) b.onclick=fn; return b; }
 
-  async function open(){
-    css(); hideNudge();
-    if(!sheet){ sheet=el('div',{id:'cl-push-sheet'}); sheet.addEventListener('click',function(e){ if(e.target===sheet) close(); }); document.body.appendChild(sheet); }
-    sheet.classList.add('on');
-    await render();
+  var host=null, titleId='cl-n-title', onClose=null, keyBound=false;
+  function isOpen(){ return !!(host&&host.classList.contains('on')); }
+  function frame(tone){
+    css();
+    if(!host){
+      host=el('div',{id:'cl-n'});
+      host.addEventListener('click',function(e){ if(e.target===host) close(); });
+      document.body.appendChild(host);
+    }
+    if(!keyBound){
+      keyBound=true;
+      document.addEventListener('keydown',function(e){
+        if(!isOpen()) return;
+        if(e.key==='Escape'){ e.stopPropagation(); e.preventDefault(); close(); return; }
+        if(e.key==='Tab'){   // keep focus inside the dialog
+          var f=[].slice.call(host.querySelectorAll('button:not(:disabled),select')); if(!f.length) return;
+          var first=f[0], last=f[f.length-1], a=document.activeElement;
+          if(!host.contains(a)){ first.focus(); e.preventDefault(); }
+          else if(e.shiftKey&&a===first){ last.focus(); e.preventDefault(); }
+          else if(!e.shiftKey&&a===last){ first.focus(); e.preventDefault(); }
+        }
+      },true);
+    }
+    host.textContent='';
+    var card=el('div',{'class':'cn-card',role:'dialog','aria-modal':'true','aria-labelledby':titleId});
+    if(tone){ var c=TONE[tone]; card.style.setProperty('--c1',c[0]); card.style.setProperty('--c2',c[1]); }
+    host.appendChild(card); host.classList.add('on');
+    return card;
   }
-  function close(){ if(sheet) sheet.classList.remove('on'); }
-  async function render(msg,isErr){
-    var st=await status(); sheet.textContent='';
-    var card=el('div',{'class':'cp-card',role:'dialog','aria-label':'Study reminders'}); sheet.appendChild(card);
-    card.appendChild(el('h3',null,'Study reminders'));
-    var note=el('div',{'class':'cp-msg'+(isErr?' err':'')},msg||'');
-    var closeBtn=el('button',{type:'button'},'Close'); closeBtn.onclick=close;
-    function finish(row){ card.appendChild(note); card.appendChild(el('div',{style:'height:10px'})); if(row) card.appendChild(row); }
+  function closeX(card){ var x=el('button',{type:'button','class':'cn-x','aria-label':'Close'}); x.appendChild(svg('x')); x.onclick=function(){ close(); }; card.appendChild(x); }
+  function focusFirst(card){ setTimeout(function(){ var b=card.querySelector('.cn-pri')||card.querySelector('button:not(.cn-x)'); if(b) b.focus(); },30); }
+  function close(){
+    if(host) host.classList.remove('on');
+    var f=onClose; onClose=null; if(f){ try{ f(); }catch(e){} }
+  }
 
-    if(st.env==='needs-install'){
-      card.appendChild(el('p',null,'To get reminders on iPhone or iPad, add Chalkline to your Home Screen first: tap the Share button, choose “Add to Home Screen”, then open Chalkline from there and come back to this screen.'));
-      var r1=el('div',{'class':'cp-row'}); r1.appendChild(closeBtn); return finish(r1);
+  /* ---------- UI: notifications dialog ---------- */
+  var BENEFITS=[
+    ['book','Lesson reviews','A nudge to revisit your next lesson while it is fresh.'],
+    ['calendar','Exam countdowns','A reminder as your exam date gets closer.'],
+    ['quiz','Quiz and flashcard reviews','Go back over what you missed, right on time.'],
+    ['heart','Friendly check-ins','A hello if you have been away for a few days.']
+  ];
+  function benefitList(){
+    var ul=el('ul',{'class':'cn-list'});
+    BENEFITS.forEach(function(b){ var li=el('li'); li.appendChild(liIc(b[0])); var d=el('div'); d.appendChild(el('b',null,b[1])); d.appendChild(el('span',null,b[2])); li.appendChild(d); ul.appendChild(li); });
+    return ul;
+  }
+
+  // mode: 'prompt' (first-time permission ask) · 'manage' · undefined = decide from state
+  async function openNotifications(mode){
+    if(!userSub()) mode='nosign';
+    if(mode==='prompt') bumpAsk();
+    renderNotif(mode);
+  }
+  function bumpAsk(){ lsSet(K_NUDGE,String(Date.now())); lsSet(K_ASKS,String((parseInt(lsGet(K_ASKS),10)||0)+1)); }
+
+  function renderNotif(mode,msg,isErr){
+    var env=notifEnv(), p=perm();
+    if(mode==='nosign'){
+      var c0=frame('blue'); closeX(c0); c0.appendChild(tile('bell')); c0.appendChild(el('h2',{id:titleId},'Notifications'));
+      c0.appendChild(el('p',{'class':'cn-p'},'Sign in first, then you can turn on smart study messages.'));
+      c0.appendChild(btn('cn-pri','Close',close)); focusFirst(c0); return;
     }
-    if(st.env==='unsupported'){
-      card.appendChild(el('p',null,'This browser can’t show notifications for Chalkline. Try the installed app or a recent version of Chrome, Edge, Firefox or Safari.'));
-      var r2=el('div',{'class':'cp-row'}); r2.appendChild(closeBtn); return finish(r2);
-    }
-    if(st.env==='denied'){
-      card.appendChild(el('p',null,'Notifications are blocked for Chalkline. Allow them in your device settings (on iPhone: Settings → Notifications → Chalkline), then reopen this screen.'));
-      var r3=el('div',{'class':'cp-row'}); r3.appendChild(closeBtn); return finish(r3);
-    }
-    if(!st.signedIn){
-      card.appendChild(el('p',null,'Sign in first, then you can turn on a daily study reminder.'));
-      var r4=el('div',{'class':'cp-row'}); r4.appendChild(closeBtn); return finish(r4);
+    if(!mode) mode=(env==='ok'&&p==='default')?'prompt':'manage';
+    if(mode==='prompt'&&!(env==='ok'&&p==='default')) mode='manage';
+
+    if(mode==='prompt'){
+      var card=frame('blue'); closeX(card);
+      card.appendChild(tile('bell'));
+      card.appendChild(el('h2',{id:titleId},'Stay on track with Chalkline'));
+      card.appendChild(el('p',{'class':'cn-p'},'Turn on notifications and we will send helpful study messages at the right moment. There is nothing to set up.'));
+      card.appendChild(benefitList());
+      var go=btn('cn-pri','Turn on notifications');
+      go.onclick=async function(){
+        go.disabled=true; go.textContent='Waiting for your permission…';
+        try{
+          // the permission request is the first thing that happens, straight from this tap (iOS needs that)
+          var r=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+          if(r!=='granted'){ setSmart(true); renderNotif('manage'); return; }
+          setSmart(true); nextEval=0; renderDone();
+        }catch(e){ renderNotif('manage',explain(e),true); }
+      };
+      card.appendChild(go);
+      card.appendChild(btn('cn-sec','Not now',close));
+      card.appendChild(el('p',{'class':'cn-foot'},'You can change this any time in Settings → Notifications.'));
+      focusFirst(card); return;
     }
 
-    card.appendChild(el('p',null,st.enabled?'Reminders are on for this device.':'Get one gentle nudge a day to keep your study streak going.'));
-    var lab=el('label'); lab.appendChild(el('span',null,'Remind me around')); var sel=el('select',{'aria-label':'Reminder time'});
+    // manage
+    var m=frame('blue'); closeX(m);
+    m.appendChild(tile('bell'));
+    m.appendChild(el('h2',{id:titleId},'Notifications'));
+    var ban=el('div',{'class':'cn-banner'+((env==='ok'&&p==='granted')?'':' warn')}); ban.appendChild(el('i'));
+    var txt=env==='ok'&&p==='granted'?'Notifications are on for this device.'
+      : env==='ok'?'Notifications are not turned on yet.'
+      : env==='denied'?'Blocked in your device settings. Allow Chalkline there to get messages outside the app (on iPhone: Settings → Notifications → Chalkline).'
+      : env==='needs-install'?'To get notifications on iPhone or iPad, add Chalkline to your Home Screen (Share → Add to Home Screen), then open it from there.'
+      : 'This browser cannot show notifications. Smart messages will still appear inside Chalkline.';
+    ban.appendChild(el('div',null,txt)); m.appendChild(ban);
+
+    var box=el('div',{'class':'cn-box'});
+    var r1=el('div',{'class':'cn-row'}); r1.appendChild(liIc('bell'));
+    var b1=el('div',{'class':'cn-row-b'}); b1.appendChild(el('b',null,'Smart study messages')); b1.appendChild(el('span',null,'Lesson, exam, quiz and flashcard nudges, plus a hello when you are away. Fully automatic.'));
+    r1.appendChild(b1);
+    var sw=el('button',{type:'button','class':'cn-sw',role:'switch','aria-checked':smartOn()?'true':'false','aria-label':'Smart study messages'});
+    sw.onclick=function(){ var v=!smartOn(); setSmart(v); sw.setAttribute('aria-checked',v?'true':'false'); };
+    r1.appendChild(sw); box.appendChild(r1);
+    var r2=el('button',{type:'button','class':'cn-row'}); r2.appendChild(liIc('clock'));
+    var b2=el('div',{'class':'cn-row-b'}); b2.appendChild(el('b',null,'Study reminders')); b2.appendChild(el('span',null,'A daily reminder at a time you choose.'));
+    r2.appendChild(b2); r2.appendChild(el('div',{'class':'cn-trail'},lsGet(K_ON)==='1'?hourLabel(savedHour()):'Off')); r2.appendChild(el('div',{'class':'cn-chev'},'›'));
+    r2.onclick=function(){ openStudy('notif'); }; box.appendChild(r2);
+    m.appendChild(box);
+
+    var note=el('div',{'class':'cn-note'+(isErr?' err':''),'aria-live':'polite'},msg||''); m.appendChild(note);
+    var gh=el('div',{'class':'cn-ghosts'});
+    var pv=btn('cn-ghost','Preview a message'); pv.onclick=async function(){ pv.disabled=true; try{ await preview(); }finally{ pv.disabled=false; } };
+    gh.appendChild(pv);
+    if(env==='ok'&&p==='granted'){
+      var ts=btn('cn-ghost','Send a test'); ts.onclick=async function(){
+        ts.disabled=true; var ok=await sysNotify({ title:'Chalkline', body:'Notifications are working. Study messages will appear like this.', kind:'test' });
+        note.className='cn-note'+(ok?'':' err'); note.textContent=ok?'Test sent. It should appear in a moment.':'Could not show a test notification on this device.'; ts.disabled=false;
+      };
+      gh.appendChild(ts);
+    } else if(env==='ok'){
+      var en=btn('cn-ghost','Turn on notifications'); en.onclick=async function(){
+        try{ var r=await Notification.requestPermission(); if(r==='granted'){ setSmart(true); renderDone(); } else renderNotif('manage'); }catch(e){ renderNotif('manage',explain(e),true); }
+      };
+      gh.appendChild(en);
+    }
+    m.appendChild(gh);
+    m.appendChild(btn('cn-sec','Done',close));
+    focusFirst(m);
+  }
+  function renderDone(){
+    var c=frame('teal'); closeX(c);
+    c.appendChild(tile('check','teal'));
+    c.appendChild(el('h2',{id:titleId},'You’re all set'));
+    c.appendChild(el('p',{'class':'cn-p'},'Chalkline will now send smart study messages for your lessons, exams and quizzes. Nothing to set up.'));
+    c.appendChild(btn('cn-pri','Done',close));
+    var s=btn('cn-sec','Choose a daily study reminder time'); s.onclick=function(){ openStudy('notif'); }; c.appendChild(s);
+    focusFirst(c);
+  }
+
+  /* ---------- UI: study reminders dialog (strictly the daily reminder the learner sets) ---------- */
+  async function openStudy(from){ await renderStudy(from); }
+  async function renderStudy(from,msg,isErr){
+    var st=await status();
+    var card=frame('blue'); closeX(card);
+    if(from==='notif'){ var bk=btn('cn-back','‹ Back',function(){ renderNotif('manage'); }); card.appendChild(bk); }
+    card.appendChild(tile('clock'));
+    card.appendChild(el('h2',{id:titleId},'Study reminders'));
+    var note=el('div',{'class':'cn-note'+(isErr?' err':''),'aria-live':'polite'},msg||'');
+    function warn(text){ card.appendChild(el('p',{'class':'cn-p'},text)); card.appendChild(btn('cn-pri','Close',close)); focusFirst(card); }
+    if(st.env==='needs-install') return warn('To get reminders on iPhone or iPad, add Chalkline to your Home Screen first: tap Share, choose “Add to Home Screen”, then open Chalkline from there and come back to this screen.');
+    if(st.env==='unsupported') return warn('This browser can’t show reminders for Chalkline. Try the installed app or a recent version of Chrome, Edge, Firefox or Safari.');
+    if(st.env==='denied') return warn('Notifications are blocked for Chalkline. Allow them in your device settings (on iPhone: Settings → Notifications → Chalkline), then reopen this screen.');
+    if(!st.signedIn) return warn('Sign in first, then you can set a daily study reminder.');
+
+    card.appendChild(el('p',{'class':'cn-p'},st.enabled?'Your daily reminder is on for this device. You can change the time or turn it off.':'Choose a time and Chalkline will remind you to study every day. Smart messages are separate and need no setup.'));
+    var lab=el('label',{'class':'cn-field'}); lab.appendChild(el('span',null,'Remind me at'));
+    var sel=el('select',{'aria-label':'Reminder time'});
     for(var h=5;h<=23;h++){ var o=el('option',{value:String(h)},hourLabel(h)); if(h===st.hour) o.selected=true; sel.appendChild(o); }
     lab.appendChild(sel); card.appendChild(lab);
-
-    var row=el('div',{'class':'cp-row'});
-    var main=el('button',{type:'button','class':'cp-pri'},st.enabled?'Save time':'Turn on reminders');
+    var main=btn('cn-pri',st.enabled?'Save time':'Turn on study reminder');
     main.onclick=async function(){
-      main.disabled=true; note.className='cp-msg'; note.textContent='Working…';
-      try{ await enable(parseInt(sel.value,10)); await render('Saved. You’ll be reminded around '+hourLabel(parseInt(sel.value,10))+'.'); }
-      catch(e){ await render(explain(e),true); }
+      main.disabled=true; note.className='cn-note'; note.textContent='Working…';
+      try{ var hr=parseInt(sel.value,10); await enable(hr); await renderStudy(from,'Saved. You’ll be reminded around '+hourLabel(hr)+' every day.'); }
+      catch(e){ await renderStudy(from,explain(e),true); }
     };
-    row.appendChild(main);
+    card.appendChild(main);
     if(st.enabled){
-      var tb=el('button',{type:'button'},'Send test'); tb.onclick=async function(){ tb.disabled=true; note.className='cp-msg'; note.textContent='Sending…'; try{ await test(); note.textContent='Test sent — it should arrive in a moment.'; }catch(e){ note.className='cp-msg err'; note.textContent=explain(e); } tb.disabled=false; };
-      var ob=el('button',{type:'button'},'Turn off'); ob.onclick=async function(){ ob.disabled=true; try{ await disable(); await render('Reminders are off.'); }catch(e){ await render(explain(e),true); } };
-      row.appendChild(tb); row.appendChild(ob);
+      var gh=el('div',{'class':'cn-ghosts'});
+      var tb=btn('cn-ghost','Send a test'); tb.onclick=async function(){ tb.disabled=true; note.className='cn-note'; note.textContent='Sending…'; try{ await test(); note.textContent='Test sent. It should arrive in a moment.'; }catch(e){ note.className='cn-note err'; note.textContent=explain(e); } tb.disabled=false; };
+      var ob=btn('cn-ghost','Turn off'); ob.onclick=async function(){ ob.disabled=true; try{ await disable(); await renderStudy(from,'The study reminder is off.'); }catch(e){ await renderStudy(from,explain(e),true); } };
+      gh.appendChild(tb); gh.appendChild(ob); card.appendChild(gh);
     }
-    row.appendChild(closeBtn);
-    finish(row);
+    card.appendChild(note);
+    card.appendChild(btn('cn-sec','Close',close));
+    focusFirst(card);
   }
   function explain(e){
     var c=e&&e.code;
@@ -38343,28 +38721,77 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     return (e&&e.message)||'Something went wrong. Please try again.';
   }
 
-  /* One-time, dismissible offer: only inside the installed app, signed in, never asked before. */
-  var nudge=null;
-  function hideNudge(){ if(nudge) nudge.classList.remove('on'); }
-  function maybeNudge(){
-    try{
-      if(envState()!=='ok'||Notification.permission!=='default'||!token()||!standalone()) return;
-      if(/landing-active/.test(document.body.className)) return;
-      var last=parseInt(lsGet(K_NUDGE),10)||0; if(Date.now()-last<14*86400000) return;
-      css(); nudge=el('div',{id:'cl-push-nudge',role:'status'});
-      nudge.appendChild(el('span',null,'Want a daily study reminder?'));
-      var yes=el('button',{type:'button'},'Set up'); yes.onclick=function(){ lsSet(K_NUDGE,String(Date.now())); open(); };
-      var no=el('button',{type:'button','class':'cp-x'},'Not now'); no.onclick=function(){ lsSet(K_NUDGE,String(Date.now())); hideNudge(); };
-      nudge.appendChild(yes); nudge.appendChild(no); document.body.appendChild(nudge); nudge.classList.add('on');
-    }catch(e){}
+  /* ---------- UI: one smart message, centred ---------- */
+  function showSmart(m,isPreview){
+    var card=frame(m.tone); closeX(card);
+    card.appendChild(tile(m.icon,m.tone));
+    if(m.eyebrow) card.appendChild(el('div',{'class':'cn-eyebrow'},m.eyebrow));
+    card.appendChild(el('h2',{id:titleId},m.title));
+    card.appendChild(el('p',{'class':'cn-p'},m.body));
+    var act=btn('cn-pri',m.cta||'Open',function(){ close(); if(!isPreview) runGo(m.go); });
+    card.appendChild(act);
+    card.appendChild(btn('cn-sec','Later',close));
+    var f=el('p',{'class':'cn-foot'}); var off=el('button',{type:'button'},'Turn off these messages');
+    off.onclick=function(){ setSmart(false); close(); }; f.appendChild(off); card.appendChild(f);
+    focusFirst(card);
+  }
+  async function preview(){
+    var m=await chooseMessage(true,0); showSmart(m||SAMPLE,true);
   }
 
-  window.clPush={open:open,close:close,enable:enable,disable:disable,test:test,status:status,sync:sync};
+  /* ---------- the scheduler ---------- */
+  var busy=false, nextEval=0, loadedAt=Date.now(), lastTouch=parseInt(lsGet(K_SEEN),10)||0, awayMs=0;
+  function onHome(){ try{ return typeof accountChipPage==='undefined'||accountChipPage==='home'; }catch(e){ return true; } }
+  function overlayOpen(){
+    try{ return !!document.querySelector('#settings-modal-overlay.open,#paywall-overlay.open,#start-modal-overlay.open,#profile-modal-overlay.open,#signout-modal-overlay.open,#tour-root.on'); }catch(e){ return false; }
+  }
+  function touch(){ lastTouch=Date.now(); lsSet(K_SEEN,String(lastTouch)); }
+  function arrive(){   // the app has just been opened or come back to the front
+    var gap=lastTouch?Date.now()-lastTouch:0; awayMs=gap>=3*DAY?gap:0; touch();
+    nextEval=0;
+  }
+  function primerDue(){
+    if(notifEnv()!=='ok'||perm()!=='default') return false;
+    if((parseInt(lsGet(K_ASKS),10)||0)>=3) return false;
+    return Date.now()-(parseInt(lsGet(K_NUDGE),10)||0)>=14*DAY;
+  }
+  async function tick(){
+    if(busy) return; busy=true;
+    try{
+      if(!userSub()||/landing-active/.test(document.body.className)) return;
+      var now=Date.now(), hr=new Date(now).getHours();
+      if(!document.hidden) touch();
+      if(now<nextEval||now-loadedAt<8000) return;
+      if(hr<7||hr>=22) return;                           // no messages at night
+      if(isOpen()||overlayOpen()) return;
+      // first ever: ask for permission, in the middle of the screen. Smart messages wait for the next day.
+      if(primerDue()){
+        if(document.hidden||!onHome()) return;
+        markShown('primer'); openNotifications('prompt'); return;
+      }
+      if(!smartOn()||shownToday()) return;
+      if(document.hidden){ if(perm()!=='granted') return; }
+      else if(!onHome()) return;
+      var m=await chooseMessage(false,awayMs);
+      if(!m){ nextEval=now+15*60*1000; return; }
+      if(document.hidden){ if(await sysNotify(m)) markShown(m.id); else nextEval=now+15*60*1000; return; }
+      markShown(m.id); awayMs=0; showSmart(m,false);
+    }catch(e){ nextEval=Date.now()+15*60*1000; }
+    finally{ busy=false; }
+  }
+
+  function summary(){ return { notifications:smartOn()?'On':'Off', study:lsGet(K_ON)==='1'?hourLabel(savedHour()):'Off' }; }
+
+  window.clPush={ openNotifications:openNotifications, open:function(){ return openStudy(); }, close:close, summary:summary,
+                  enable:enable, disable:disable, test:test, status:status, sync:sync, preview:preview };
 
   if('serviceWorker' in navigator){
     navigator.serviceWorker.addEventListener('message',function(e){ if(e.data&&e.data.type==='chalkline-push-resubscribe') sync(true); });
   }
-  window.addEventListener('load',function(){ setTimeout(function(){ sync(false); },4000); setTimeout(maybeNudge,20000); });
+  arrive();
+  document.addEventListener('visibilitychange',function(){ if(document.hidden) touch(); else{ arrive(); setTimeout(tick,1500); } });
+  window.addEventListener('load',function(){ setTimeout(function(){ sync(false); status().catch(function(){}); },4000); setTimeout(tick,10000); });
+  setInterval(tick,60*1000);
 })();
 </script>
 <script>
