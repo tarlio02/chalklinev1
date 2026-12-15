@@ -11303,7 +11303,8 @@ function progressRoadHTML(name, chs){
       '<span class="rd-mini"><i style="width:' + c.cov + '%;background:' + c.lvl.color + '"></i></span><span class="rd-lvl" style="--l:' + c.lvl.color + '">' + c.lvl.name + '</span></div>' +
       '<div class="rd-more">' + (bits ? '<div>' + bits + '</div>' : '') + objs +
       (c.missed ? '<p class="rd-note">' + c.missed + ' related quiz ' + (c.missed === 1 ? 'question' : 'questions') + ' missed, worth another look.</p>' : '') +
-      '<button type="button" class="rd-go" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '">' + (c.status === 'done' ? 'Review' : c.started ? 'Continue' : 'Start') + ' →</button></div></div>';
+      '<button type="button" class="rd-go" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '">' + (c.status === 'done' ? 'Review' : c.started ? 'Continue' : 'Start') + ' →</button>' +
+      (c.status === 'done' ? ' <button type="button" class="rd-go rd-q" data-t="quiz" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '" data-title="' + catEsc(c.title) + '">🧠 Quiz me</button> <button type="button" class="rd-go rd-q" data-t="exam" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '" data-title="' + catEsc(c.title) + '">⏱️ Exam</button>' : '') + '</div></div>';
   }).join('');
   return '<div class="cm-box rd-box"><div class="rd-head"><h4>📖 ' + chs.length + ' chapters</h4><span class="rd-sum">' + done + ' done · understanding ' + avg + '%</span></div>' +
     '<div class="rd-bar" title="Overall understanding"><i style="width:' + Math.max(avg, 2) + '%"></i></div>' + rows +
@@ -11312,6 +11313,13 @@ function progressRoadHTML(name, chs){
 function rdBind(){
   const box = catEl('course-map'); if(!box || box._rdBound) return; box._rdBound = true;
   box.addEventListener('click', e => {
+    const rq = e.target.closest('.rd-q');
+    if(rq){
+      const lesson = { planId:rq.getAttribute('data-plan'), lessonId:rq.getAttribute('data-lesson'), boardId:rq.getAttribute('data-board') || null };
+      const q = { subject:openCourseName, topic:rq.getAttribute('data-title') || '', diff:'medium', lesson };
+      if(rq.getAttribute('data-t') === 'exam'){ q.paper = true; q.minutes = 30; } else { q.count = 10; q.exam = false; q.qType = 'mixed'; }
+      parent.postMessage({ nav:'quiz', presetSubject:openCourseName, presetQuick:q }, '*'); return;
+    }
     const go = e.target.closest('.rd-go');
     if(go){
       const bid = go.getAttribute('data-board');
@@ -12558,6 +12566,8 @@ function showLessonDone(kind){
     '<div class="ld-grid">'+
       '<button type="button" data-a="recap"><span>🔁 Recap</span><small>A quick summary of what we covered</small></button>'+
       '<button type="button" data-a="exercise"><span>📝 '+(kind==="exercise"?'Another exercise':'Exercise')+'</span><small>10 practice questions on this lesson</small></button>'+
+      '<button type="button" data-a="quiz"><span>🧠 Quiz me</span><small>A 10-question quiz from this lesson</small></button>'+
+      '<button type="button" data-a="exam"><span>⏱️ Exam</span><small>A 30-minute exam paper on this lesson</small></button>'+
       (nx?'<button type="button" class="go" data-a="next"><span>▶ Next lesson</span><small>Lesson '+nx.n+' · '+hx(shortT(nx.title,42))+'</small></button>':'<button type="button" class="go" data-a="pause"><span>🏁 Finish</span><small>'+(isSolo(o.plan.id)?'End the lesson and go back to the classroom':'That was the last lesson in this plan')+'</small></button>')+
       (nx?'<button type="button" data-a="pause"><span>⏸ Pause here</span><small>End the lesson and go back to the classroom</small></button>':'<button type="button" data-a="close"><span>✋ Stay on the board</span><small>Keep looking at the lesson</small></button>')+
     '</div>'+(nx||isSolo(o.plan.id)?'':'<p class="ld-end">🎓 You have finished every lesson in this plan.</p>');
@@ -12570,6 +12580,12 @@ function showLessonDone(kind){
     if(a==="next"){const n2=nextPlanLesson();hideLessonDone();if(!n2)return leaveLesson({nav:"tutor",presetSubject:course||""});
       const ok=!!n2.boardId&&idx().some(x=>x.id===n2.boardId);
       return leaveLesson(ok?{nav:"whiteboard",presetSubject:course||"",openBoard:n2.boardId,planId:lessonLink.planId,lessonId:n2.id}:{nav:"whiteboard",presetSubject:course||"",newLesson:true,planId:lessonLink.planId,lessonId:n2.id});}
+    if(a==="quiz"||a==="exam"){
+      hideLessonDone();
+      const ref={planId:lessonLink.planId,lessonId:lessonLink.lessonId,boardId:(typeof boardId!=="undefined"&&boardId)||null};
+      const q=a==="exam"?{subject:course||"",topic:l.title||"",paper:true,minutes:30,diff:"medium",lesson:ref}
+                        :{subject:course||"",topic:l.title||"",count:10,exam:false,qType:"mixed",diff:"medium",lesson:ref};
+      return leaveLesson({nav:"quiz",presetSubject:course||"",presetQuick:q});}
     if(busy)return;
     if(a==="recap"){hideLessonDone();recapBack=true;exState="";$("q").value="Give me a short recap of this whole lesson: one line per objective, plus the one or two things most worth remembering. Do not start new material.";return ask();}
     if(a==="exercise"){hideLessonDone();recapBack=false;exState=EXERCISE_STATE;$("q").value="Give me an exercise on this lesson: put a worksheet of 10 questions on the board.";return ask();}
@@ -23322,7 +23338,7 @@ async function refreshLessons(){
             ${l.summary ? `<p class="cd-sum">${esc(l.summary)}</p>` : ''}
             ${objs.length ? `<h4>Objectives</h4><ul class="cd-objs">${objs.map(o => `<li class="${cov.has(o.id) ? 'cov' : ''}"><b>${cov.has(o.id) ? '✓' : ''}</b><span>${esc(o.text)}</span></li>`).join('')}</ul>` : ''}
             <div class="cl-facts">${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div>
-            <div class="cd-act"><button type="button" class="btn-primary cd-go">${st === 'done' ? '↻ Review lesson' : st === 'doing' ? '▶ Continue lesson' : '▶ Start lesson'}</button></div>
+            <div class="cd-act" style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn-primary cd-go">${st === 'done' ? '↻ Review lesson' : st === 'doing' ? '▶ Continue lesson' : '▶ Start lesson'}</button>${st === 'done' ? '<button type="button" class="btn-secondary cd-quiz">🧠 Quiz me</button><button type="button" class="btn-secondary cd-exam">⏱️ Exam</button>' : ''}</div>
           </div>
         `;
         const row = item.querySelector('.summary-row');
@@ -23335,6 +23351,15 @@ async function refreshLessons(){
         row.addEventListener('keydown', (ev) => { if(ev.key === 'Enter' || ev.key === ' '){ ev.preventDefault(); toggle(); } });
         row.querySelector('.r-go').addEventListener('click', (ev) => { ev.stopPropagation(); startPlanned(p, l); });
         item.querySelector('.cd-go').addEventListener('click', () => startPlanned(p, l));
+        const lessonTest = (exam) => {
+          const sj = p.subject || subject || '';
+          const q = { subject:sj, topic:l.title || '', diff:'medium', lesson:{ planId:p.id, lessonId:l.id, boardId:l.boardId || null } };
+          if(exam){ q.paper = true; q.minutes = 30; } else { q.count = 10; q.exam = false; q.qType = 'mixed'; }
+          parent.postMessage({ nav:'quiz', presetSubject:sj, presetQuick:q }, '*');
+        };
+        const bq = item.querySelector('.cd-quiz'), be = item.querySelector('.cd-exam');
+        if(bq) bq.addEventListener('click', () => lessonTest(false));
+        if(be) be.addEventListener('click', () => lessonTest(true));
         list.appendChild(item);
       });
       wrap.appendChild(list);
@@ -35598,6 +35623,15 @@ async function gatherPlanMaterialForQuiz(subject){
   }
   return [planParts.join('\n').slice(0, 3500), matText].filter(Boolean).join('\n\n');
 }
+// A done lesson -> the ids of its pickable source pieces (the board's taught text and the plan lesson's context).
+async function lessonPickIdsQZ(subject, lesson){
+  if(!lesson || !subject || !quizUser) return [];
+  let leaves = [];
+  try{ leaves = await loadCourseLeavesQZ(subject); }catch(e){ return []; }
+  const board = lesson.boardId ? 'board:' + lesson.boardId : '';
+  const planTail = (lesson.planId && lesson.lessonId) ? ':' + lesson.planId + ':' + lesson.lessonId : '';
+  return leaves.filter(l => (board && l.id === board) || (planTail && l.id.indexOf('plan:') === 0 && l.id.endsWith(planTail))).map(l => l.id);
+}
 async function gatherMaterialForSubject(subject){
   if(!quizUser || !subject) return '';
   const parts = [];
@@ -36488,6 +36522,10 @@ async function startPaperPP(qk, subj){
       if((r.text || '').length < 200) throw new Error('short');
       source = { mode:'upload', upload:{ name:qk.file.name, text:r.text, pages:r.pages, chars:r.text.length } };
     }
+    if(!qk.file && qk.lesson){
+      const ids = await lessonPickIdsQZ(scopedSubject, qk.lesson);
+      if(ids.length) source = { mode:'pick', ids };
+    }
     const params = { subject:scopedSubject, topic:qk.topic || '', count:30, source, diff:qk.diff || 'medium' };
     const built = await buildMaterialQZ(params);
     const DF = { easy:'EASY: basic recall and definitions.', medium:'MEDIUM: understanding and applying ideas, some multi-step thinking.', hard:'HARD: deep analysis, tricky distractors, multi-step problems and edge cases.' };
@@ -36891,6 +36929,11 @@ window.addEventListener('message', (e)=>{
       click('#qz-type-pills .type-pill[data-t="' + (qk.qType||'mixed') + '"]');
       click('.diff-pill[data-d="' + (qk.diff||'medium') + '"]');
       if(qk.file){ setSourceModeQZ('upload'); await handleFileQZ(qk.file); }
+      else if(qk.lesson){
+        // quiz made only from that lesson (falls back to the lesson title as the topic if nothing is saved for it)
+        const ids = await lessonPickIdsQZ(scopedSubject || qk.subject, qk.lesson);
+        if(ids.length){ pickedQZ = new Set(ids); setSourceModeQZ('pick'); }
+      }
       startGenerateQuiz();
     });
     return;
