@@ -8275,6 +8275,7 @@ body{background:#FFFFFF !important}
   }
   function openCourseDetail(name, noFx){
     openCourseName = name;
+    try{ parent.postMessage({ chalklineView:true, page:'home', payload:{ openCourse:name } }, '*'); }catch(_){}
     document.getElementById('course-detail-title').textContent = name;
     // Match the color this course already has on its dashboard card, so the hero
     // reads as "the same course" rather than picking an arbitrary new color.
@@ -9832,6 +9833,7 @@ body{background:#FFFFFF !important}
     dashCourseView.style.display = 'none';
     dashListView.style.display = 'block';
     openCourseName = null;
+    try{ parent.postMessage({ chalklineView:true, page:'home', payload:null }, '*'); }catch(_){}
     if(wasCourse && !noFx) viewFx(dashListView, 'back');
   }
   document.getElementById('course-back-btn').addEventListener('click', () => backToCourseList());
@@ -23232,7 +23234,7 @@ async function refreshLessons(){
     if(seq !== refreshSeq) return;
     const cnt = clCountBy(all, l => l.course); pl.forEach(p => { const n = p.subject || 'Unsorted'; cnt[n] = (cnt[n] || 0) + (p.lessons || []).length; });
     await clCoursePick(document.getElementById('cl-content'), cnt, 'lessons', n => { subject = n; applyScope(); refreshLessons();
-      try{ parent.postMessage({ chalklineHistoryFilter:true, page:'plan', subject:n }, '*'); }catch(e){} },
+      try{ parent.postMessage({ chalklineHistoryFilter:true, page:'tutor', subject:n }, '*'); }catch(e){} },
       async () => jget('chalkline:courses:' + sub) || []);
     return;
   }
@@ -23405,6 +23407,7 @@ window.addEventListener('message', (e) => {
   if(Object.prototype.hasOwnProperty.call(d, 'presetSubject')) subject = d.presetSubject || null;
   else if(d.chalklineClearSubject) subject = null;
   else if(!d.chalklineAuth) return;
+  if(!d.chalklineAuth){ try{ parent.postMessage({ chalklineHistoryFilter:true, page:'tutor', subject: subject || null }, '*'); }catch(e){} }
   applyScope();
   refreshLessons();
 });
@@ -35903,7 +35906,7 @@ async function saveQuizRecord(done){
   try{
     const saved = await window.storage.set('quiz:' + quizUser.sub + ':' + currentQuizId, JSON.stringify(record), false);
     if(saved && done){ clLogActivity(quizUser.sub, 'quiz', record.id, record.title, record.subject, record.savedAt); }
-    if(saved){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
+    if(saved){ try{ parent.postMessage({ syncSoon:true }, '*'); parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId: currentQuizId } }, '*'); }catch(e){} }
     return !!saved;
   }catch(e){ console.error('Saving quiz failed:', e); return false; }
 }
@@ -36255,6 +36258,7 @@ async function loadSavedQuiz(id){
     if(!rec) throw new Error('not found');
     const item = JSON.parse(rec.value);
     currentQuizId = item.id;
+    try{ parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId: item.id } }, '*'); }catch(e){}
     currentQuizTitle = item.title || 'Quiz';
     currentSubject = item.subject && item.subject !== 'Unsorted' ? item.subject : null;
     if(currentSubject){ scopedSubject = currentSubject; const _bl = document.getElementById('qz-back-label'); if(_bl) _bl.textContent = 'Back to ' + currentSubject + ' tests & quizzes'; }
@@ -36494,7 +36498,20 @@ const FRESH_ON_ENTRY = { tutor:true, summary:true, quiz:true, notes:true, progre
 // course card (the shell sends presetSubject). Reaching one WITHOUT a
 // payload (sidebar link, browser back) means "show everything", so tell an
 // already-loaded frame to drop whichever course it was last scoped to.
-const HISTORY_PAGES = { 'summary-history':true, 'quiz-history':true, plan:true };
+const HISTORY_PAGES = { 'summary-history':true, 'quiz-history':true, plan:true, tutor:true };
+
+// Exact-view restore: the page + the item/course open inside it survive a refresh (sessionStorage = this tab only).
+function restorableView(p){
+  if(!p) return null;
+  if(p.loadQuizId) return { loadQuizId:p.loadQuizId };
+  if(p.loadSummaryId) return { loadSummaryId:p.loadSummaryId };
+  if(p.loadNoteId) return { loadNoteId:p.loadNoteId };
+  if(p.openCourse) return { openCourse:p.openCourse };
+  if(p.presetSubject && !p.presetQuick && !p.presetPaste && !p.newLesson && !p.openBoard && !p.openPlan && !p.startRevision) return { presetSubject:p.presetSubject };
+  return null;
+}
+function saveViewState(page, payload){ try{ sessionStorage.setItem('chalkline_view_state', JSON.stringify({ page, payload: payload || null })); }catch(e){} }
+function readViewState(page){ try{ const v = JSON.parse(sessionStorage.getItem('chalkline_view_state') || 'null'); return v && v.page === page ? v.payload : null; }catch(e){ return null; } }
 
 // The assistant lives in the shell itself (not an iframe — see the
 // #page-assistant markup) so it can use localStorage directly, but it still
@@ -36596,6 +36613,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   if(pushHistory !== false){
     navPos = ++navSeq; history.pushState({page, i:navPos}, '', '#' + page);
   }
+  if(!isInitialLoad){ if(pushHistory !== false || !readViewState(page)) saveViewState(page, restorableView(navPayload)); }
   // Forward any extra nav payload (e.g. which saved session to open)
   // into the target frame. A just-created srcdoc iframe needs a beat
   // to parse and attach its own message listener before it can hear
@@ -37131,6 +37149,7 @@ window.addEventListener('message', (e)=>{
     if(d.cleared) forgetActiveShell(page);
     else rememberActiveShell(page, d.sub, d.id);
   }
+  if(d && d.chalklineView && d.page === current){ saveViewState(d.page, d.payload); return; }
   if(d && d.chalklineHistoryFilter && shellUser){
     rememberHistoryFilter(d.page, shellUser.sub, d.subject || null);
   }
@@ -37164,6 +37183,7 @@ if(initial === 'summary' && shellUser){
   const rememberedSubject = readHistoryFilter(initial, shellUser.sub);
   if(rememberedSubject) initialPayload = { presetSubject: rememberedSubject };
 }
+{ const vs = readViewState(initial); if(vs && (!initialPayload || vs.loadNoteId)) initialPayload = vs; }
 navTo(initial, false, initialPayload, true);
 setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }catch(e){} }, 900);
 
