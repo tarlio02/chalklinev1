@@ -36493,16 +36493,17 @@ function ppHas(q){
 function ppToast(t){ const d = document.createElement('div'); d.className = 'pp-toast'; d.textContent = t; document.body.appendChild(d); setTimeout(()=>d.remove(), 3200); }
 
 /* ---------- generating the paper ---------- */
-function ppWrittenPrompt(kind, n){
+const PP_FIG_RULES = 'Choose one: (1) a table {"type":"table","caption":"...","headers":["..",".."],"rows":[["..",".."]]}; (2) a graph {"type":"chart","kind":"line"|"scatter","title":"...","xLabel":"... (units)","yLabel":"... (units)","series":[{"name":"...","points":[[0,1],[1,3]]}]} or a bar chart {"type":"chart","kind":"bar","title":"...","xLabel":"...","yLabel":"...","categories":["A","B"],"series":[{"name":"...","values":[3,5]}]} with real, plausible numbers; (3) a labelled diagram {"type":"svg","caption":"...","svg":"<svg viewBox=\'0 0 400 300\'>...</svg>"} using only simple shapes, lines, arrows and text labels, black strokes on a white background, SINGLE quotes for every SVG attribute, no scripts, no images, text at least 12 px, nothing overlapping.';
+function ppWrittenPrompt(kind, n, noFig){
   const what = kind === 'B'
     ? 'structured short-answer questions worth 3 to 6 marks each (where natural, use parts (a) and (b) on separate lines)'
     : 'extended-response questions worth 8 to 15 marks each (analyse, evaluate, derive, solve a multi-step problem or discuss)';
-  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. Test real understanding at genuine university level. Plain text only, using real Unicode symbols (², √, ≤), never LaTeX. Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":4,"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks. FIGURES: where the subject suits it (data-response, experiments, graphs, circuits, anatomy, processes, geometry, financial tables), give about a third to half of the questions a figure by adding a "figure" field, and refer to it in the question as Figure 1. Never put the answer in the figure. Choose one: (1) a table {"type":"table","caption":"...","headers":["..",".."],"rows":[["..",".."]]}; (2) a graph {"type":"chart","kind":"line"|"scatter","title":"...","xLabel":"... (units)","yLabel":"... (units)","series":[{"name":"...","points":[[0,1],[1,3]]}]} or a bar chart {"type":"chart","kind":"bar","title":"...","xLabel":"...","yLabel":"...","categories":["A","B"],"series":[{"name":"...","values":[3,5]}]} with real, plausible numbers; (3) a labelled diagram {"type":"svg","caption":"...","svg":"<svg viewBox=\'0 0 400 300\'>...</svg>"} using only simple shapes, lines, arrows and text labels, black strokes on a white background, SINGLE quotes for every SVG attribute, no scripts, no images, text at least 12 px, nothing overlapping. Omit the figure when none helps.';
+  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. Test real understanding at genuine university level. Plain text only, using real Unicode symbols (², √, ≤), never LaTeX. Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":4,"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks.' + (noFig ? ' Do not include a figure field.' : ' FIGURES (mandatory): EVERY question must have a figure, so add a "figure" field to ALL of them and refer to it in the question as Figure 1. Pick the kind that suits the subject (data tables, graphs, experiments, circuits, anatomy, geometry, financial tables); where the subject has no natural data, use a labelled concept map, flowchart, timeline, process diagram or a comparison or case-data table. Never put the answer in the figure. Keep each SVG compact (under about 2000 characters). ' + PP_FIG_RULES);
 }
 async function ppGenWritten(kind, n, userMsg){
   if(!n) return [];
   for(let t = 0; t < 2; t++){
-    const o = parseObjQZ(await callQuizAI(ppWrittenPrompt(kind, n), userMsg, 7000));
+    const o = parseObjQZ(await callQuizAI(ppWrittenPrompt(kind, n, t > 0), userMsg, 7000)   /* 2nd try drops figures; the figure pass adds them */);
     const qs = (o && Array.isArray(o.questions) ? o.questions : []).map(q => {
       if(!q || typeof q.question !== 'string' || !q.question.trim()) return null;
       const m = Math.max(1, Math.min(20, Math.round(+q.marks) || (kind === 'B' ? 4 : 10)));
@@ -36512,11 +36513,36 @@ async function ppGenWritten(kind, n, userMsg){
   }
   return [];
 }
+function ppFigPassPrompt(){
+  return 'You are an exam-board figure designer. For each question below, design ONE figure that the question can refer to as Figure 1: a data table, a graph or a labelled diagram (flowchart, process, structure, circuit, timeline, concept map, geometry, whatever suits the subject; if the subject has no natural data, use a labelled concept or process diagram or a comparison or case-data table). The figure supplies the context or data a student works from. It must NEVER contain or hint at the answer. Rewrite each question only enough to refer to the figure (for example "Refer to Figure 1.") and keep its meaning, its parts and its marks exactly the same. Reply with ONLY JSON, no markdown: {"items":[{"id":"B1","question":"the question text, now referring to Figure 1","figure":{...}}]}. ' + PP_FIG_RULES;
+}
+async function ppFigurePass(secs, userMsg){
+  // every written question needs a figure; in Section A (multiple choice) about every other question gets one
+  const jobs = [];
+  secs.forEach(sc => sc.questions.forEach((q, i) => { if(!q.figure && !(sc.kind === 'mc' && i % 2)) jobs.push(q); }));
+  for(let round = 0; round < 2; round++){
+    const todo = jobs.filter(q => !q.figure); if(!todo.length) return;
+    const chunks = []; for(let i = 0; i < todo.length; i += 4) chunks.push(todo.slice(i, i + 4));
+    await Promise.all(chunks.map(async ch => {
+      try{
+        const body = 'Subject material:\n' + String(userMsg || '').slice(0, 6000) + '\n\nQuestions:\n' + JSON.stringify(ch.map(q => ({ id:q.id, question:q.q, options:q.options || undefined })));
+        const o = parseObjQZ(await callQuizAI(ppFigPassPrompt(), body, 6000));
+        (o && Array.isArray(o.items) ? o.items : []).forEach(it => {
+          const q = it && ch.find(x => x.id === it.id), f = q && ppCleanFig(it.figure); if(!q || !f) return;
+          q.figure = f;
+          const t = typeof it.question === 'string' ? it.question.trim() : '';
+          if(t && /figure/i.test(t) && t.length < q.q.length * 2 + 200) q.q = t;
+          else if(!/figure/i.test(q.q)) q.q = q.q + '\n\nRefer to Figure 1.';
+        });
+      }catch(e){ console.warn('Figure pass failed', e); }
+    }));
+  }
+}
 async function startPaperPP(qk, subj){
   scopedSubject = subj || qk.subject || null; currentQuestions = [];
   const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = 'Back to ' + scopedSubject + ' tests & quizzes';
   showScreen('qz-loading');
-  const ln = document.getElementById('qz-loading-line'), lines = ['Setting Section A…','Writing the structured questions…','Setting the extended response…','Preparing the mark scheme…'];
+  const ln = document.getElementById('qz-loading-line'), lines = ['Setting Section A…','Writing the structured questions…','Setting the extended response…','Drawing the diagrams, graphs and tables…','Preparing the mark scheme…'];
   let li = 0; ln.textContent = lines[0]; const lt = setInterval(()=>{ ln.textContent = lines[++li % lines.length]; }, 2200);
   try{
     const plan = PP_PLAN[qk.minutes] || PP_PLAN[60];
@@ -36545,6 +36571,7 @@ async function startPaperPP(qk, subj){
       a.map(shuffleOptionsQZ).map(q => ({ q:q.question, options:q.options, correctIndex:q.correctIndex, model:q.explanation || '', marks:1 }))) ];
     if(b.length) secs.push(mk('B', 'w', 'Section B', 'Short answer. Answer ALL questions. Type your answer, upload a photo or file of your work, or write it by hand with your stylus.', b));
     if(c.length) secs.push(mk('C', 'w', 'Section C', 'Extended response. Answer ALL questions in full and show your reasoning. Type, upload or write by hand.', c));
+    await ppFigurePass(secs, userMsg);
     PP = { id:uid(), title:(params.topic || scopedSubject || 'Exam') + ' · Exam paper', subject:scopedSubject, topic:params.topic, diff:params.diff, minutes:plan === PP_PLAN[qk.minutes] ? qk.minutes : 60, sections:secs, ans:{}, res:null, got:0, name:'', state:'cover', endsAt:null };
   }catch(e){ clearInterval(lt); console.warn('Exam paper failed', e); showScreen('qz-error'); return; }
   clearInterval(lt);
