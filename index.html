@@ -20796,7 +20796,7 @@ async function playTurn0(plan,res){
     const visList=visIds.map((x,ix)=>({sp:res.S.get(x),order:ix,hot:p.changed.has(x)}));
     const pts=smartPts(pts0,plan.steps[i].say,res,visList,wasNew);
     [...p.changed].forEach(x=>{const h=res.S.get(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
-    if(hlAcc.length&&!pts.length)glow.set(hlAcc);
+
     const atOf=o=>{if(o.t.posf!=null)return Math.max(0,o.t.posf);const a=String(o.t.at||"").toLowerCase().replace(/\*\*|__|\$/g,"").trim(),k=a?sayLow.indexOf(a):-1;return k>=0?k/Math.max(1,sayLow.length):-1;};
     // talkDone: the voice has finished this step; frac(): how far the speech has got (0..1), from the master clock
     let talkDone=false;
@@ -20833,17 +20833,17 @@ async function playTurn0(plan,res){
       ann.dropNote();
       if(o.t.spot&&bb&&!o.sp2)ann.spot(bb);else ann.unspot();
       const gp=sp=>({sp,part:sp.ptr===true?"":(sp.ptr?String(sp.ptr):"")}),hc=o.t.hl&&HLC[o.t.hl]?HLC[o.t.hl]:null;
-      if(jump){ptr.place(ptrTarget(o.sp),o.sp2?"":o.t.label);glow.set(hlAcc.concat(hc||o.t.read?[]:[gp(o.sp)]));if(o.t.mark)ann.mark(o.sp,o.t.mark);
+      if(jump){ptr.place(ptrTarget(o.sp),o.sp2?"":o.t.label);glow.set(hlNow().concat(hc||o.t.read?[]:[gp(o.sp)]));if(o.t.mark)ann.mark(o.sp,o.t.mark);
         if(hc){const rows=hlRowsOf(o.sp);if(rows.length)ann.hl(rows,hc,1);else{const hls=hlLinesOf(o.sp);if(hls)ann.hlPath(hls,hc,1);}}if(o.t.note)ann.note(o.sp,o.t.note);return;}
       const tw=o._f!=null?TL.tAtFrac(o._f):null,t0=TL.now();
       await ptr.go(ptrTarget(o.sp),o.sp2?"":o.t.label,fast,true);if(dead())return;
       if(tw!=null){const late=TL.now()-tw;{const pt=ptrTarget(o.sp);TL.stats.late.push({id:o.t.id,at:o.t.at||"",want:+tw.toFixed(3),got:+TL.now().toFixed(3),late:+late.toFixed(3),t0:+t0.toFixed(3),x:Math.round(pt.x),y:Math.round(pt.y),step:TL.turn?TL.turn.i:-1});}if(TL.stats.late.length>400)TL.stats.late.shift();}
       await Promise.race([zoomed,sleep(fast?250:420)]);if(dead())return;
-      glow.set(hlAcc.concat(hc||o.t.read?[]:[gp(o.sp)]));   // a highlighter stroke or a reading finger IS the emphasis: no outline on top of it
+      glow.set(hlNow().concat(hc||o.t.read?[]:[gp(o.sp)]));   // a highlighter stroke or a reading finger IS the emphasis: no outline on top of it
       if(o.t.n)ann.badge(o.sp,o.t.n);if(o.t.mark)ann.mark(o.sp,o.t.mark);
       if(o.sp2){   // "this comes from / leads to that": a curved arrow is drawn from A to B while the pointer rides along it
         const path=ann.connect(ptrTarget(o.sp),ptrTarget(o.sp2),o.t.label);if(path){if(fast)path.dur=600;await ptr.trace(path);}
-        glow.set(hlAcc.concat([gp(o.sp),gp(o.sp2)]));if(o.t.note)ann.note(o.sp2,o.t.note,true);}
+        glow.set(hlNow().concat([gp(o.sp),gp(o.sp2)]));if(o.t.note)ann.note(o.sp2,o.t.note,true);}
       else{if(o.t.note)ann.note(o.sp,o.t.note);
         if(o.t.read)await readAlong(o,hc,fast);
         else if(hc)await sweepHL(o,hc,fast);
@@ -20864,11 +20864,19 @@ async function playTurn0(plan,res){
     const SY2=mathSync(sayTxt,nwG.filter(g=>{const sp=res.S.get(g.x);return sp&&sp.kind==="equation";}).map(g=>g.els));SY2.forEach((v,k)=>SY.set(k,v));SY.ends=SY2.ends;   // symbol -> point in the speech
     let lead=(pts.length&&!pts[0].late&&!(startAt>0))?pts[0]:null;   // a point on something being written in this very step waits until it has been written
     // POINTER SYNC: a pointer to something new waits only until THAT object is written
+    const hlNow=()=>hlAcc.filter(o=>{const n=needN.get(o.sp.id);return !n||wroteN>=n;});   // a highlighted object glows only once it is written
     let wroteN=0,revealing=true,leadRes=null;const leadP=new Promise(r=>{leadRes=r;});
     const needN=new Map();{let c=0;nwG.forEach(g=>{c+=g.els.length;needN.set(g.x,c);});}
     const needS0=new Map();{let c=0;nwG.forEach(g=>{needS0.set(g.x,c);c+=g.els.length;});}
     const ndOne=id=>!needN.has(id)?0:(res.S.get(id)&&res.S.get(id).kind==="equation")?needS0.get(id)+1:needN.get(id);
-    const ndOf=o=>Math.max(ndOne(o.sp.id),o.sp2?ndOne(o.sp2.id):0);
+    const elBox=e=>{const w=e.width||(e.type==="text"?tw(String(e.text||""),e.fontSize||20):0),h=e.height||(e.type==="text"?(e.fontSize||20)*LH:0);
+      if(e.points&&e.points.length){const xs=e.points.map(p=>e.x+p[0]),ys=e.points.map(p=>e.y+p[1]);return{x1:Math.min(...xs),y1:Math.min(...ys),x2:Math.max(...xs),y2:Math.max(...ys)};}
+      return{x1:e.x,y1:e.y,x2:e.x+w,y2:e.y+h};};
+    const ndPart=sp=>{const id=sp.id,base=ndOne(id);if(!base||!(res.S.get(id)&&res.S.get(id).kind==="equation"))return base;
+      try{const g=nwG.find(q=>q.x===id);if(!g)return base;const rb=ptrRegion(sp),pd=2;let last=-1;
+        g.els.forEach((e,k)=>{const b=elBox(e);if(b.x1<rb.x2+pd&&rb.x1-pd<b.x2&&b.y1<rb.y2+pd&&rb.y1-pd<b.y2)last=k;});
+        return last<0?needN.get(id):needS0.get(id)+last+1;}catch(e){return needN.get(id);}};
+    const ndOf=o=>Math.max(ndPart(o.sp),o.sp2?ndPart(o.sp2):0);
     if(lead&&ndOf(lead)>0)lead=null;   // the first pointer aims at something being written in THIS step: it waits until that is on the board, like the others
     const inView=bb=>{try{const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value,x1=-a.scrollX,y1=-a.scrollY;
       return bb.x1>=x1-10&&bb.y1>=y1-10&&bb.x2<=x1+r.width/z+10&&bb.y2<=y1+r.height/z+10;}catch(e){return false;}};
@@ -20880,7 +20888,7 @@ async function playTurn0(plan,res){
       const needS=new Map();{let c=0;nwG.forEach(g=>{needS.set(g.x,c);c+=g.els.length;});}
       const segs0=illumSegs(sayLow,visList,[]),hit=(a,b)=>a.x1<b.x2&&b.x1<a.x2&&a.y1<b.y2&&b.y1<a.y2;
       const extra2=extra.filter(x=>!segs0.some(sg=>sg.id===x.id&&Math.abs(sg.s-x.s)<60&&sg.atoms.some(q=>x.atoms.some(r=>hit(q,r)))));
-      illum.set(extra2.concat(segs0.filter(()=>false)),id=>!needN.has(id)?true:(res.S.get(id)&&res.S.get(id).kind==="equation")?wroteN>needS.get(id):wroteN>=needN.get(id));}
+      illum.set(extra2.concat(segs0.filter(()=>false)),id=>!needN.has(id)?true:wroteN>=needN.get(id));}
     // the writing's own clock: where the next piece is due (animation ms). Seeking starts it as far in as the speech already is.
     const W0=TL.aNow()-(startAt>0?startAt*1000/VOICE_SPEED:0);
     const reveal=(async()=>{ if(lead){await sleep(200);await pointAt(lead,false);
@@ -20938,7 +20946,7 @@ async function playTurn0(plan,res){
         show(k+1);wroteN=k+1;
         const gap=(isPop(e)?popMs:SY.has(e.id)||String(e.id).indexOf("sk-")===0?0:(did?40:60))*hf;due+=gap;
         if(TL.aNow()<due)await sleep(due-TL.aNow());else await sleep(0);}
-      wroteN=nw.length;revealing=false;
+      wroteN=nw.length;revealing=false;if(hlAcc.length&&!pts.length&&!dead())glow.set(hlNow());
     })();
     // POINTER TIMELINE: every point is given the moment it must ARRIVE (when its word is spoken); it sets off early by the time the flight takes
     const PLEAD=.44*VOICE_SPEED;   // seconds of speech the pointer needs to fly over, so it arrives just as the word is said
