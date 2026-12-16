@@ -14603,7 +14603,7 @@ function layRich(lines,fs,c,maxW,uAll,bc){
 // other sit side by side (three across on a wide board, two on a narrow one), so an overview uses the width of the board.
 const CARD_RE=/^\s*(-|•|\*(?!\*))\s+/;
 const isCardLines=ls=>{const a=(ls||[]).map(x=>String(x)).filter(x=>x.trim());if(a.length<3||a.length>7)return false;
-  if(CARD_RE.test(a[0])||a[0].replace(/\*\*/g,"").trim().length>48)return false;return a.slice(1).every(x=>CARD_RE.test(x));};
+  if(CARD_RE.test(a[0])||a[0].replace(/\*\*/g,"").trim().length>64)return false;return a.slice(1).every(x=>CARD_RE.test(x));};
 const cardCols=()=>TW>=1000?3:TW>=640?2:1;
 function layCard(s){
   const fs=s.size||26,a=(s.lines||[]).map(x=>String(x)).filter(x=>x.trim()),m=/^\s*(\d{1,2})[.)]\s+(.*)$/.exec(a[0]);
@@ -20151,10 +20151,19 @@ function dropRepeats(plan,S){
 // turn draws at most two labelled boxes; any further callout is written plainly (its coloured label, then the lines).
 var TURN_BOX=0;const BOX_MAX=1;
 const QUIET_OPS=/^(point|highlight|circle|focus|connect|underline|mark)$/;
-function markCardRows(plan){const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
+// ROADMAPS: one note holding several numbered groups ("1. Title" then "- " bullets, "2. Title" ...) is split into one card per
+// group, and a numbered titled note is always a card (a roadmap item), so roadmaps are written in boxes whichever way they arrive.
+function splitRoadmaps(plan){(plan.steps||[]).forEach(st=>{if(!Array.isArray(st.commands))return;const out=[];
+  st.commands.forEach(c=>{const ls=c&&c.op==="add_note"?toLines(Array.isArray(c.lines)?c.lines:c.text,40,200).filter(x=>String(x).trim()):null;
+    if(!ls||ls.length<4){out.push(c);return;}
+    const g=[];ls.forEach(l=>{if(/^\s*\d{1,2}[.)]\s+/.test(l))g.push([l]);else if(g.length&&CARD_RE.test(l))g[g.length-1].push(l);else g.push(null);});
+    if(g.length<2||g.some(x=>!x||x.length<2)){out.push(c);return;}
+    g.forEach((x,i)=>out.push(Object.assign({},c,{id:i?c.id+"_"+(i+1):c.id,lines:x.slice(0,7),text:undefined})));});
+  st.commands=out;});}
+function markCardRows(plan){splitRoadmaps(plan);const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
   for(let i=0;i<seq.length;i++){const c=seq[i];if(!c||c.op!=="add_note")continue;
     const ok=x=>x&&x.op==="add_note"&&isCardLines(toLines(Array.isArray(x.lines)?x.lines:x.text,12,200));
-    if(ok(c)&&(ok(seq[i-1])||ok(seq[i+1])))c.__row=1;}}
+    if(ok(c)&&(ok(seq[i-1])||ok(seq[i+1])||/^\s*\d{1,2}[.)]\s+/.test(String(toLines(Array.isArray(c.lines)?c.lines:c.text,1,200)[0]||""))))c.__row=1;}}
 function runTurn(plan){
   if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
   numFixDeep(plan);
@@ -22065,7 +22074,7 @@ add_heading{id,text}: a SECTION heading under 6 words, for a new main part of th
 add_subheading{id,text}: a smaller heading under 6 words for ONE idea, case or method step inside the current section; the board numbers it 1.1, 1.2... by itself. Use sub-headings for the steps of a method and for each small idea, and keep add_heading for the big parts, so the board reads like a textbook: Title, 1 Section, 1.1 Sub-heading, 1.2 Sub-heading, 2 Section...
 FIGURES. The board numbers every drawing, diagram, plot, chart and illustration within its section (Figure 2.1, Figure 2.2) and writes "Figure 2.1:" in front of its title. So give each one a short title of 2 to 6 words, never write the word Figure or a number yourself, and put each figure straight after the heading or sub-heading it belongs to. When you talk about a figure you may call it by its number.
 add_text{id,text,size?}: one or two short sentences.
-add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line. NOTE CARDS: a note whose FIRST line is a short title (2 to 6 words, may start "1. ") followed by 2 to 5 lines that all start "- " is drawn as a coloured card ONLY when two or more such notes come one after another, and then they sit SIDE BY SIDE across the board (three in a row). Use the whole width of the board, never a long thin column of lines: write any overview, roadmap, set of parts, types, causes, stages, pros and cons or "three things to know" as SEVERAL card notes in a row (one card per item: its title, then 2 to 4 short bullets), never as one long list; and prefer add_table for comparisons and add_flow for sequences.
+add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line. NOTE CARDS: a note whose FIRST line is a short title (2 to 6 words, may start "1. ") followed by 2 to 5 lines that all start "- " is drawn as a coloured card when two or more such notes come one after another, or when its title is numbered ("1. Title"), and cards sit SIDE BY SIDE across the board (three in a row). Use the whole width of the board, never a long thin column of lines: write any overview, roadmap, set of parts, types, causes, stages, pros and cons or "three things to know" as SEVERAL card notes in a row (one card per item: its title, then 2 to 4 short bullets), never as one long list (a ROADMAP or lesson plan is ALWAYS a row of numbered card notes, one per part: "1. Part title" then 2 to 4 "- " bullets); and prefer add_table for comparisons and add_flow for sequences.
 add_callout{id,kind,title?,tag?,lines:[...]}: USE SPARINGLY, at most two in a whole turn (most turns need none or one; ordinary explanation goes in add_note or add_text, never in a callout). A labelled section (drawn as a soft coloured card with its label). kind is one of: given (the problem data), definition, formula, example, key (the ONE thing to remember from this turn: at most one key callout per turn, often none, one or two short lines that sum the idea up in new words and never repeat a note, card or earlier key idea already on the board; the board drops repeated lines and turns a second key callout into a plain note), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
 add_equation{id,latex,tag?,note?,why?}: one displayed maths expression. tag = a tiny label above it ("Formula", "Substitute", "Simplify"). note = a short remark beside it ("common denominator"). why = for a worked solution in aligned rows, the reason for each row in order, 2 to 6 words each ("given", "expand the bracket", "subtract 3x from both sides", "divide both sides by 2"): they are written in a neat column to the right of the working, like a textbook. Each row is then a named part l1, l2, l3... and each reason why1, why2..., so you can point at a whole line (part "l3") or at its reason.
 add_divider{id}: a thin rule. Rarely needed: the board already draws one above every section heading.
