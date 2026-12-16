@@ -21796,13 +21796,23 @@ let vRec=null,recBusy=false;
 // LIVE CAPTIONS of the student's own voice: shown in the caption bar while they talk (even with captions off), until the tutor speaks
 let youHold=0;
 function youCap(t,keep){const e=$("youtxt"),s=$("say");if(!e||!s)return;t=String(t||"").replace(/\s+/g," ").trim();clearTimeout(youHold);
-  if(!t&&!keep){s.classList.remove("me");e.textContent="";if(!ccOn)s.style.display="none";return;}
-  e.textContent=t||"…";s.classList.add("me");s.style.display="flex";}
+  if(!t&&!keep){s.classList.remove("me");e.textContent="";youShown="";youTarget="";clearTimeout(youTick);youTick=0;if(!ccOn)s.style.display="none";return;}
+  youTarget=t;s.classList.add("me");s.style.display="flex";if(!youTick)youRender();}
+// the caption follows the words one at a time: words already shown that still match stay, a word the recogniser changed its
+// mind about is replaced, and new words are added one by one (faster when it has fallen behind)
+let youShown="",youTarget="",youTick=0;
+const youNorm=w=>w.toLowerCase().replace(/[^\p{L}\p{N}']/gu,"");
+function youRender(){youTick=0;const e=$("youtxt");if(!e)return;
+  const tw=youTarget.split(" ").filter(Boolean),sw=youShown.split(" ").filter(Boolean);let n=0;
+  while(n<sw.length&&n<tw.length&&youNorm(sw[n])===youNorm(tw[n]))n++;
+  const show=Math.min(tw.length,n+1),behind=tw.length-show;
+  youShown=tw.slice(0,show).join(" ");e.textContent=youShown||"…";
+  if(behind>0)youTick=setTimeout(youRender,behind>4?45:behind>1?80:120);}
 let youAt=0;   // when the student's finished words went up: they stay at least 2 s, even if the tutor starts talking
 function youCapDone(ms){youAt=performance.now();clearTimeout(youHold);youHold=setTimeout(()=>youCap(""),ms||6000);}
 try{new MutationObserver(()=>{if(!vRec&&!micRec&&$("say").classList.contains("me")&&$("saytxt").textContent.trim()){const w=2000-(performance.now()-youAt);if(w>0){clearTimeout(youHold);youHold=setTimeout(()=>youCap(""),w);}else youCap("");}}).observe($("saytxt"),{childList:true,characterData:true,subtree:true});}catch(e){}
 // while recording, what has been said so far is written down about once a second
-function recPartial(r){if(r.done||r.stopping||r.pbusy||r.pn>=60)return;const n=r.chunks.length;if(n<2||n===r.plast)return;
+function recPartial(r){if(r.done||r.stopping||r.pbusy||r.pn>=90||r.srLive)return;const n=r.chunks.length;if(n<2||n===r.plast)return;
   const blob=new Blob(r.chunks,{type:r.mime});if(blob.size<3000)return;r.pbusy=true;r.plast=n;r.pn=(r.pn||0)+1;
   (async()=>{try{const b64=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(",")[1]||"");f.onerror=()=>no(f.error);f.readAsDataURL(blob);});
     const res=await fetch(WORKER_URL+"/stt",{method:"POST",headers:authH(),body:JSON.stringify({audio:b64,mime:r.mime,lang:(navigator.language||"en").slice(0,2),partial:true})});
@@ -21810,7 +21820,7 @@ function recPartial(r){if(r.done||r.stopping||r.pbusy||r.pn>=60)return;const n=r
     if(t&&!r.done&&vRec===r&&!/^[\s.,!?]*$/.test(t))youCap(t);}catch(e){}finally{r.pbusy=false;}})();}
 function recStop(send,msg){const r=vRec;if(!r||r.stopping)return;r.stopping=true;r.send=send;r.msg=msg||"";try{if(r.mr.state!=="inactive")r.mr.stop();else recDone(r);}catch(e){recDone(r);}}
 function recClean(r){if(r.keep){try{r.src&&r.src.disconnect();}catch(e){}return;}try{r.stream.getTracks().forEach(t=>t.stop());}catch(e){}try{r.ctx&&r.ctx.close();}catch(e){}}
-async function recDone(r){if(r.done)return;r.done=true;vRec=null;recClean(r);clearInterval(r.pt);
+async function recDone(r){if(r.done)return;r.done=true;vRec=null;recClean(r);clearInterval(r.pt);try{if(r.sr){r.sr.onend=null;r.sr.abort();}}catch(e){}
   if(!r.send){youCap("");micState("idle");stat("idle");if(r.msg&&!r.barge)say(r.msg);return;}
   const blob=new Blob(r.chunks,{type:r.mime});
   if(blob.size<1200){micState("idle");stat("idle");if(!r.barge)say("I didn't hear anything. Tap to talk and try again.");return;}
@@ -21839,7 +21849,15 @@ async function recStart(pre){
   const r={mr,stream,ctx,chunks:[],mime:(mr.mimeType||mt||"audio/webm").split(";")[0],base:$("q").value.trim(),keep:!!pre,barge:!!pre};vRec=r;
   mr.ondataavailable=e=>{if(e.data&&e.data.size)r.chunks.push(e.data);};
   mr.onstop=()=>recDone(r);
-  if(!pre)youCap("",true);r.pt=setInterval(()=>{if(vRec!==r||r.done){clearInterval(r.pt);return;}recPartial(r);},1100);
+  if(!pre)youCap("",true);r.pt=setInterval(()=>{if(vRec!==r||r.done){clearInterval(r.pt);return;}recPartial(r);},650);
+  // computers: the browser's own recogniser gives the caption word by word as you speak (phones skip it: there it can take the
+  // microphone away from the recording); the question itself is still written down from the recording
+  try{if(!pre&&SR&&matchMedia("(pointer:fine)").matches&&!/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)){const sr=new SR();r.sr=sr;
+    sr.lang=navigator.language||"en-US";sr.continuous=true;sr.interimResults=true;sr.maxAlternatives=1;let fin="";
+    sr.onresult=ev=>{let im="";for(let q=ev.resultIndex;q<ev.results.length;q++){const t=ev.results[q][0].transcript;if(ev.results[q].isFinal)fin+=" "+t;else im+=" "+t;}
+      const all=(fin+" "+im).replace(/\s+/g," ").trim();if(all&&vRec===r&&!r.done){r.srLive=true;youCap(all,true);}};
+    sr.onerror=()=>{r.srLive=false;};sr.onend=()=>{if(vRec===r&&!r.done&&!r.stopping)try{sr.start();}catch(e){}};
+    sr.start();}}catch(e){r.sr=null;}
   let an=null,buf=null;try{if(ctx){const src=ctx.createMediaStreamSource(stream);r.src=src;an=ctx.createAnalyser();an.fftSize=1024;src.connect(an);buf=new Uint8Array(an.fftSize);}}catch(e){an=null;}
   const t0=performance.now();let heard=!an||!!pre,lastLoud=t0;   // with no level meter, only a tap (or the 60 s limit) stops it
   const tick=()=>{if(vRec!==r||r.stopping)return;const now=performance.now();
