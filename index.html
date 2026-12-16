@@ -23029,6 +23029,7 @@ function memFallback(plan){
   if(!mem.topic)mem.topic=mclip(heads[0]||course||"",120);
 }
 /* What is written on this board right now (titles and headings, top to bottom), read from the board itself. */
+window.__wbOrg={specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api};   // read by the Contents panel
 function boardRecap(){
   try{const a=[...specs().values()].filter(c=>(c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y)).sort((x,y)=>x.y-y.y);
     const seen=new Set(),out=[];a.forEach(c=>{const t=mclip(c.text,80);if(t&&!seen.has(t)){seen.add(t);out.push(t);}});
@@ -23630,6 +23631,95 @@ window.chalkWB={localTurn,specs};
 
 })();
 <\/script>
+<style id="wb-org">
+/* status: only shown while the tutor is busy, in plain words */
+#stat.st-idle,#stat.replied{display:none!important}
+#stat{display:inline-block;text-transform:none}
+#stat::first-letter{text-transform:uppercase}
+#stat:not(.st-idle){background:#EFF6FF!important;color:#1D4ED8!important;box-shadow:none!important;opacity:1!important;font-weight:600}
+#stat:not(.st-idle)::after{content:"…"}
+/* top right: contents · full screen · exit */
+#sbar{right:238px!important}
+#tocb{height:24px;box-sizing:border-box;padding:0 9px;border-radius:999px;border:1.5px solid var(--ring);background:#fff;color:var(--ink);font:600 11px var(--mono);display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
+#tocb.on{border-color:#2563EB;background:#EFF6FF;color:#1D4ED8}
+#tocb .tn{min-width:16px;height:16px;border-radius:8px;background:#2563EB;color:#fff;font-size:10px;display:grid;place-items:center;padding:0 4px;box-sizing:border-box}
+#tocb .tn:empty{display:none}
+/* contents panel */
+#toc{top:calc(var(--tb,30px) + 4px + env(safe-area-inset-top));right:8px;width:min(340px,calc(100vw - 20px));max-height:calc(var(--ah,100vh) - 120px - env(safe-area-inset-top));overflow-y:auto;overscroll-behavior:contain;flex-direction:column;gap:2px;padding:10px;font-family:inherit}
+#toc .th{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 8px;border-bottom:1px solid #E8EDF5;margin-bottom:4px}
+#toc .th b{font:700 14px "DM Sans",system-ui,sans-serif;color:#0F172A}
+#toc .th small{font:12px "DM Sans",system-ui,sans-serif;color:#64748B;margin-left:6px}
+#toc .tx{border:0;background:none;font-size:16px;color:#64748B;cursor:pointer;padding:2px 6px}
+#toc .ti{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;border:0;background:none;padding:8px 8px;border-radius:10px;cursor:pointer;font:14px/1.3 "DM Sans",system-ui,sans-serif;color:#1E293B}
+#toc .ti:hover{background:#F1F5F9}
+#toc .ti.cur{background:#EFF6FF;color:#1D4ED8}
+#toc .ti .tk{flex:none;min-width:22px;height:22px;border-radius:7px;background:#EEF2FF;color:#3730A3;font:700 11px "DM Sans",system-ui,sans-serif;display:grid;place-items:center;margin-top:-1px}
+#toc .ti.t-title{font-weight:700;color:#0F172A;margin-top:6px}
+#toc .ti.t-title .tk{background:#2563EB;color:#fff}
+#toc .ti.cur.t-title{color:#1D4ED8}
+#toc .te{padding:14px 8px;color:#64748B;font:13px/1.45 "DM Sans",system-ui,sans-serif}
+/* menu in labelled groups */
+#menu>.mgl:not(#z1):not(#z2):not(#z3):not(#z4):not(#z5){display:block!important;flex:1 1 100%;font:700 11px "DM Sans",system-ui,sans-serif;color:#64748B;text-transform:uppercase;letter-spacing:.06em;margin:6px 2px -2px}
+#menu>.mgl:first-child{margin-top:0}
+#menu>#tocm:not(#z1):not(#z2):not(#z3):not(#z4):not(#z5){display:block!important;flex:1 1 140px}
+#menu #wopts .wt{display:none}
+#menu>.mgl.g-draw:not(#z1):not(#z2):not(#z3):not(#z4):not(#z5):not(#z6){display:none!important}
+@media (max-width:760px){#menu>.mgl.g-draw:not(#z1):not(#z2):not(#z3):not(#z4):not(#z5):not(#z6){display:block!important}}
+#menu{box-sizing:border-box}
+@media (max-width:760px){#tocb .tl{display:none}#sbar{right:178px!important}}
+</style>
+<div class="pop" id="toc" role="dialog" aria-label="Contents"></div>
+<script>(function(){
+var $=function(i){return document.getElementById(i)};
+function heads(){
+  var a=[];try{__wbOrg.specs().forEach(function(c){if((c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y))a.push(c);});}catch(e){}
+  a.sort(function(x,y){return x.y-y.y||x.x-y.x;});return a;
+}
+function clean(t){return String(t).replace(/\$+/g,"").replace(/\\[a-zA-Z]+/g,"").replace(/[{}]/g,"").replace(/\*\*|__/g,"").replace(/\s+/g," ").trim();}
+function viewTop(){try{var a=__wbOrg.api().getAppState(),c=__wbOrg.camOf(a);return -c.y+a.height*.25/c.z;}catch(e){return 0;}}
+function render(){
+  var t=$("toc"),h=heads(),top=viewTop(),cur=-1;
+  h.forEach(function(c,i){if(c.y<=top)cur=i;});if(cur<0&&h.length)cur=0;
+  var n=0,html='<div class="th"><div><b>Contents</b><small>'+(h.length?h.length+(h.length==1?" section":" sections"):"")+'</small></div><button type="button" class="tx" aria-label="Close">✕</button></div>';
+  if(!h.length)html+='<div class="te">Nothing here yet. Each title and heading your tutor writes on this board shows up here, so you can jump straight to it.</div>';
+  h.forEach(function(c,i){var title=c.kind==="title"||c.lvl==="title";if(!title)n++;
+    var k=c.num?String(c.num):(title?"★":String(n));
+    html+='<button type="button" class="ti'+(title?" t-title":"")+(i===cur?" cur":"")+'" data-i="'+i+'"><span class="tk">'+k.replace(/[<>&]/g,"")+'</span><span>'+clean(c.text).replace(/[<>&]/g,function(m){return{"<":"&lt;",">":"&gt;","&":"&amp;"}[m];})+'</span></button>';});
+  t.innerHTML=html;t._h=h;
+  var on=t.querySelector(".ti.cur");if(on)on.scrollIntoView({block:"nearest"});
+}
+function count(){var b=$("tocb");if(!b)return;var n=heads().length;b.querySelector(".tn").textContent=n?String(n):"";}
+function open(v){var t=$("toc");if(v){try{$("menu").style.display="none";}catch(e){}render();}t.style.display=v?"flex":"none";$("tocb").classList.toggle("on",!!v);$("tocb").setAttribute("aria-expanded",v?"true":"false");}
+window.openContentsWB=open;
+function jump(c){try{var O=__wbOrg,a=O.api().getAppState(),z=O.camOf(a).z;O.camTo({x:O.camOf(a).x,y:-(c.y-Math.max(24,a.height*.06)/z),z:z},450);}catch(e){}}
+function init(){
+  if($("tocb"))return;
+  var b=document.createElement("button");b.type="button";b.id="tocb";b.title="Contents";b.setAttribute("aria-label","Contents");b.setAttribute("aria-expanded","false");
+  b.innerHTML='📑<span class="tl">Contents</span><span class="tn"></span>';
+  var r=$("topr");r.insertBefore(b,r.firstChild);
+  b.onclick=function(){open($("toc").style.display!=="flex");};
+  $("toc").addEventListener("click",function(e){var x=e.target.closest(".tx");if(x){open(false);return;}
+    var it=e.target.closest(".ti");if(!it)return;var c=($("toc")._h||[])[+it.dataset.i];if(!c)return;
+    if(window.innerWidth<=760)open(false);else{[].forEach.call($("toc").querySelectorAll(".ti"),function(z){z.classList.toggle("cur",z===it);});}
+    jump(c);});
+  // menu: labelled groups (Draw on phones · Tutor · Board)
+  var m=$("menu"),g=function(t){var d=document.createElement("div");d.className="mgl";d.textContent=t;return d;};
+  var w=$("wopts");if(w){var gd=g("Draw");gd.className+=" g-draw";m.insertBefore(gd,w);}
+  var tutb=$("tutb"),chkb=$("chkb"),exp=$("exp");
+  var tl=g("Tutor");m.appendChild(tl);if(tutb)m.appendChild(tutb);if(chkb)m.appendChild(chkb);
+  m.appendChild(g("Board"));
+  var tm=document.createElement("button");tm.type="button";tm.id="tocm";tm.textContent="📑 Contents";tm.onclick=function(){open(true);};m.appendChild(tm);
+  if(exp)m.appendChild(exp);
+  // close a panel when tapping elsewhere
+  document.addEventListener("pointerdown",function(e){var t=e.target;
+    if($("toc").style.display==="flex"&&!t.closest("#toc,#tocb,#tocm"))open(false);
+    if(m.style.display==="flex"&&!t.closest("#menu,#menubtn,#tutpick"))m.style.display="none";},true);
+  // status only while the tutor is busy
+  var s=$("stat");if(s){var f=function(){var v=(s.textContent||"").trim();s.classList.toggle("st-idle",!v||v==="idle"||v==="error");};f();new MutationObserver(f).observe(s,{childList:true,characterData:true,subtree:true});}
+  setInterval(function(){count();if($("toc").style.display==="flex"&&!$("toc").matches(":hover")){var h=heads();if(!$("toc")._h||h.length!==$("toc")._h.length)render();}},1500);
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
+})();<\/script>
 <style id="clt-theme">:root{--clt-ink:#0F172A;--clt-mut:#64748B;--clt-line:#E8EDF5;--clt-blue:#2563EB}
 html{background:#FFFFFF!important;min-height:100%}
 html body{background:transparent!important}
