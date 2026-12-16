@@ -19969,7 +19969,7 @@ function op(c,S,ch,del,tc){sdConvert(c);
       const prev=[...S.values()].filter(o=>o&&ch.has(o.id)&&o.kind!=="edge").pop();
       if(prev&&prev.kind==="callout"&&prev.ck===ck&&!tt&&(prev.lines||[]).length+ls.length<=8){   // the same label twice in a row: one card
         prev.lines=(prev.lines||[]).concat(ls);const d=sz(prev);prev.w=d[0];prev.h=d[1];break;}
-      add(Object.assign({kind:"callout",ck,tag:tg,title:tt,lines:ls,size:26},TURN_BOX++>=BOX_MAX?{plain:1}:{}));break;}
+      add(Object.assign({kind:"callout",ck,tag:tg,title:tt,lines:ls,size:26},ck!=="check"&&TURN_BOX++>=BOX_MAX?{plain:1}:{}));break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");let etag=c.tag?deTeX(c.tag).slice(0,30):"";
       if(etag){const nm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").replace(/\bthe\b/g,"").replace(/\s+/g," ").trim(),hd=[...S.values()].filter(o=>o&&o.kind==="heading").pop();
         const pv=[...S.values()].filter(o=>o&&o.kind!=="edge").pop();
@@ -20160,7 +20160,21 @@ function splitRoadmaps(plan){(plan.steps||[]).forEach(st=>{if(!Array.isArray(st.
     if(g.length<2||g.some(x=>!x||x.length<2)){out.push(c);return;}
     g.forEach((x,i)=>out.push(Object.assign({},c,{id:i?c.id+"_"+(i+1):c.id,lines:x.slice(0,7),text:undefined})));});
   st.commands=out;});}
-function markCardRows(plan){splitRoadmaps(plan);const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
+// MATHS QUESTIONS ON THE BOARD: in a maths or calculation turn, the question Emma asks out loud is also written on the board
+// (a TRY IT card), so the student can read it while working it out.
+const MATH_OPS=/^(add_equation|add_chart|add_plot|add_numberline|add_table)$/;
+const MATH_Q=/[=+×÷*\/^%√]|\b(calculate|compute|solve|work out|how (much|many|long|far|fast)|what is the (value|answer|total|result)|value of|find|simplif\w*|equation|formula|expand|factori[sz]e|differentiate|integrate|derivative|integral|percent|percentage|ratio|average|mean|probability|sum|product|difference|quotient|area|volume|perimeter|gradient|slope)\b/i;
+function questionsOnBoard(plan){let n=0;
+  const mathTurn=(plan.steps||[]).some(st=>(st.commands||[]).some(c=>c&&MATH_OPS.test(String(c.op||""))));
+  (plan.steps||[]).forEach((st,i)=>{if(n>=2||!Array.isArray(st.commands))return;
+    const say=String(st.say||"").replace(/\s+/g," ").trim(),qs=say.match(/[^.!?]*\?/g);if(!qs)return;
+    const q=qs[qs.length-1].replace(/^\s*(and|so|now|okay|ok|right|then)\s*,?\s*/i,"").trim();if(q.length<8)return;
+    if(!(mathTurn||/\d/.test(q))||!MATH_Q.test(q)&&!/\d/.test(q))return;
+    const cs=st.commands;if(cs.some(c=>c&&(c.op==="add_quiz"||c.op==="add_callout"&&c.kind==="check")))return;
+    const low=q.toLowerCase().slice(0,40);if(cs.some(c=>c&&JSON.stringify([c.text,c.lines,c.title]).toLowerCase().indexOf(low)>=0))return;
+    const card=cs.findIndex(c=>c&&/^add_(quiz|replies)$/.test(String(c.op||"")));const at=card>=0?card:cs.length;
+    cs.splice(at,0,{op:"add_callout",id:"askq_"+uid().slice(0,6),kind:"check",lines:[q.charAt(0).toUpperCase()+q.slice(1)]});n++;});}
+function markCardRows(plan){splitRoadmaps(plan);try{questionsOnBoard(plan);}catch(e){console.warn("questions on board",e);}const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
   for(let i=0;i<seq.length;i++){const c=seq[i];if(!c||c.op!=="add_note")continue;
     const ok=x=>x&&x.op==="add_note"&&isCardLines(toLines(Array.isArray(x.lines)?x.lines:x.text,12,200));
     if(ok(c)&&(ok(seq[i-1])||ok(seq[i+1])||/^\s*\d{1,2}[.)]\s+/.test(String(toLines(Array.isArray(c.lines)?c.lines:c.text,1,200)[0]||""))))c.__row=1;}}
@@ -22075,7 +22089,7 @@ add_subheading{id,text}: a smaller heading under 6 words for ONE idea, case or m
 FIGURES. The board numbers every drawing, diagram, plot, chart and illustration within its section (Figure 2.1, Figure 2.2) and writes "Figure 2.1:" in front of its title. So give each one a short title of 2 to 6 words, never write the word Figure or a number yourself, and put each figure straight after the heading or sub-heading it belongs to. When you talk about a figure you may call it by its number.
 add_text{id,text,size?}: one or two short sentences.
 add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line. NOTE CARDS: a note whose FIRST line is a short title (2 to 6 words, may start "1. ") followed by 2 to 5 lines that all start "- " is drawn as a coloured card when two or more such notes come one after another, or when its title is numbered ("1. Title"), and cards sit SIDE BY SIDE across the board (three in a row). Use the whole width of the board, never a long thin column of lines: write any overview, roadmap, set of parts, types, causes, stages, pros and cons or "three things to know" as SEVERAL card notes in a row (one card per item: its title, then 2 to 4 short bullets), never as one long list (a ROADMAP or lesson plan is ALWAYS a row of numbered card notes, one per part: "1. Part title" then 2 to 4 "- " bullets); and prefer add_table for comparisons and add_flow for sequences.
-add_callout{id,kind,title?,tag?,lines:[...]}: USE SPARINGLY, at most two in a whole turn (most turns need none or one; ordinary explanation goes in add_note or add_text, never in a callout). A labelled section (drawn as a soft coloured card with its label). kind is one of: given (the problem data), definition, formula, example, key (the ONE thing to remember from this turn: at most one key callout per turn, often none, one or two short lines that sum the idea up in new words and never repeat a note, card or earlier key idea already on the board; the board drops repeated lines and turns a second key callout into a plain note), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
+add_callout{id,kind,title?,tag?,lines:[...]}: USE SPARINGLY, at most two in a whole turn (most turns need none or one; ordinary explanation goes in add_note or add_text, never in a callout). A labelled section (drawn as a soft coloured card with its label). kind is one of: given (the problem data), definition, formula, example, key (the ONE thing to remember from this turn: at most one key callout per turn, often none, one or two short lines that sum the idea up in new words and never repeat a note, card or earlier key idea already on the board; the board drops repeated lines and turns a second key callout into a plain note), answer (the final result), warning (a common mistake), check (a short question for the student; in maths and calculation turns EVERY question you ask out loud is also written on the board as a check callout with the same words, numbers and maths, so the student can read it while they work). The box carries its label by itself (GIVEN, DEFINITION, ...).
 add_equation{id,latex,tag?,note?,why?}: one displayed maths expression. tag = a tiny label above it ("Formula", "Substitute", "Simplify"). note = a short remark beside it ("common denominator"). why = for a worked solution in aligned rows, the reason for each row in order, 2 to 6 words each ("given", "expand the bracket", "subtract 3x from both sides", "divide both sides by 2"): they are written in a neat column to the right of the working, like a textbook. Each row is then a named part l1, l2, l3... and each reason why1, why2..., so you can point at a whole line (part "l3") or at its reason.
 add_divider{id}: a thin rule. Rarely needed: the board already draws one above every section heading.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
