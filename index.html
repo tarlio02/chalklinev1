@@ -21217,6 +21217,62 @@ function asleep(ms){const end=TL.aNow()+Math.max(0,ms||0);return new Promise(r=>
 async function waitFor(cond,capMs){const t0=TL.aNow();while(!cond()&&TL.aNow()-t0<capMs)await asleep(16);}
 
 /* ---- words of the speech, with where they sit in the text and how long they take to say ---- */
+/* ===== LIP SYNC: the tutor's mouth shape at each moment of speech. The word being spoken is read off the speech timeline; its spelling
+   is turned into mouth shapes (visemes: open A, wide E, round O, pursed U/W, lips together for M B P, lip-on-teeth for F V, tongue
+   sounds, R...) spread over the word's own time, each easing into the next; the voice's real loudness sets how far the mouth opens
+   and closes it in every gap and breath. ===== */
+const VIS={rest:[0,1],mbp:[0,.94],fv:[.14,1.03],aa:[1,1],ae:[.82,1.08],ee:[.46,1.14],ih:[.52,1.08],oo:[.8,.76],uw:[.4,.66],ch:[.36,.82],dd:[.3,1.04],kk:[.44,.98],ll:[.38,1.02],rr:[.3,.8]};
+const LIP_NUM=["zero","one","two","three","four","five","six","seven","eight","nine"],LIP_SYM={"=":"equals","+":"plus","−":"minus","-":"minus","×":"times","÷":"divided","/":"over","%":"percent","√":"root","π":"pie","²":"squared","³":"cubed","^":"to the power"};
+function lipSegs(word){
+  let s=String(word||"").toLowerCase().replace(/[=+−×÷\/%√π²³^]/g,c=>" "+LIP_SYM[c]+" ").replace(/\d/g,d=>" "+LIP_NUM[+d]+" ").replace(/[^a-z ]/g,"").trim();
+  const out=[],P=(v,wt)=>out.push({v,wt}),V=/[aeiouy]/;
+  for(const w of s.split(/\s+/).filter(Boolean)){let i=0;
+    while(i<w.length){const c=w[i],d=w.slice(i,i+2),last=i===w.length-1;
+      if(d==="th"){P("dd",1);i+=2;continue;}
+      if(d==="sh"||d==="ch"||d==="ti"&&w.slice(i,i+4)==="tion"){P("ch",1.1);i+=2;continue;}
+      if(d==="ph"||d==="gh"&&i>0){P("fv",1);i+=2;continue;}
+      if(d==="wh"||d==="qu"){P("uw",1);i+=2;continue;}
+      if(d==="oo"||d==="ew"||d==="ue"){P("uw",1.6);i+=2;continue;}
+      if(d==="ou"||d==="ow"){P("aa",.9);P("uw",.8);i+=2;continue;}
+      if(d==="oi"||d==="oy"){P("oo",.9);P("ee",.8);i+=2;continue;}
+      if(d==="ee"||d==="ea"||d==="ie"||d==="ei"){P("ee",1.6);i+=2;continue;}
+      if(d==="ai"||d==="ay"||d==="ey"){P("ae",.9);P("ee",.7);i+=2;continue;}
+      if(d==="oa"||d==="oe"){P("oo",1.6);i+=2;continue;}
+      if(d==="au"||d==="aw"){P("oo",1.5);i+=2;continue;}
+      if(d==="ng"||d==="ck"){P("kk",1);i+=2;continue;}
+      if(d==="ll"||d==="ss"||d==="tt"||d==="mm"||d==="pp"||d==="bb"||d==="ff"||d==="nn"||d==="rr"||d==="dd"){i++;continue;}
+      if(c==="m"||c==="b"||c==="p")P("mbp",.95);
+      else if(c==="f"||c==="v")P("fv",1);
+      else if(c==="a")P(w[i+1]==="r"||w[i+1]==="l"?"aa":"ae",1.4);
+      else if(c==="e"){const silent=(last&&i>1&&!V.test(w[i-1])&&w.length>3)||(i===w.length-2&&w[i+1]==="s"&&i>1&&!V.test(w[i-1])&&!/[sxzhgc]/.test(w[i-1])&&V.test(w[i-2]||""));
+        if(!silent)P(last&&w.length<=3?"ee":"ih",1.2);}   // a silent e (make, makes) is skipped
+      else if(c==="i")P("ih",1.2);
+      else if(c==="y")P(i===0?"ee":"ih",i===0?.8:1.1);
+      else if(c==="o")P("oo",1.4);
+      else if(c==="u")P("uw",1.2);
+      else if(c==="w")P("uw",1);
+      else if(c==="j")P("ch",1);
+      else if(c==="r")P("rr",.9);
+      else if(c==="l")P("ll",.9);
+      else if(c==="k"||c==="g"||c==="c"||c==="q"||c==="x"||c==="h")P("kk",.85);
+      else P("dd",.8);   // t d n s z
+      i++;}}
+  const T=out.reduce((a,x)=>a+x.wt,0)||1;let acc=0;out.forEach(x=>{x.a=acc/T;acc+=x.wt;x.b=acc/T;});return out;}
+// {o: how open 0..1, w: width (1 normal, <1 rounded, >1 spread), v: the shape} for right now, or null when there is no timeline to follow
+function lipAt(){try{
+  const S=TL.step;if(!S||!S.words||!S.words.length)return null;if(TL.paused)return{o:0,w:1,v:"rest"};
+  const t=TL.now(),W=S.words;let lo=0,hi=W.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(W[m].t0<=t)lo=m;else hi=m-1;}
+  const wd=W[lo];if(t<wd.t0-.02||t>wd.t1+.02)return{o:0,w:1,v:"rest"};   // between words the lips meet
+  const sg=wd._lip||(wd._lip=lipSegs(S.clean.slice(wd.c0,wd.c1)));if(!sg.length)return{o:0,w:1,v:"rest"};
+  const f=Math.min(.999,Math.max(0,(t-wd.t0)/Math.max(.05,wd.t1-wd.t0)));
+  let k=0;while(k<sg.length-1&&sg[k].b<=f)k++;const cur=sg[k],nx=sg[k+1]||null;let o=VIS[cur.v][0],w=VIS[cur.v][1];
+  {const q=(f-cur.a)/Math.max(1e-3,cur.b-cur.a);   // coarticulation: the mouth starts towards the next shape before this one ends
+    const N=nx?VIS[nx.v]:(t>wd.t1-.06?VIS.rest:null);if(N&&q>.6){const e=(q-.6)/.4*.55;o+=(N[0]-o)*e;w+=(N[1]-w)*e;}}
+  let amp=.85;const al=player.src?ttsAlign.get(player.src):null;
+  if(al&&al.rms&&S.src==="audio"&&!player.paused){const i=Math.floor((player.currentTime||0)*100),R=al.rms;
+    const r=Math.max(R[Math.max(0,Math.min(R.length-1,i))]||0,(R[Math.max(0,Math.min(R.length-1,i+1))]||0)*.8);
+    if(r<=Math.max(.04,al.thr||0))return{o:0,w:1,v:"rest"};amp=Math.min(1,r);}   // the voice is silent: lips closed
+  return{o:o*(.5+.6*amp),w,v:cur.v};}catch(e){return null;}}
 function twords(clean){const out=[];
   for(const m of String(clean).matchAll(/\S+/g)){const tok=m[0];
     const lead=(/^[^\p{L}\p{N}+\-−×÷=\/^²³%√π]*/u.exec(tok)||[""])[0].length,trail=(/[^\p{L}\p{N}%²³]*$/u.exec(tok.slice(lead))||[""])[0].length,core=tok.slice(lead,tok.length-trail);
@@ -21438,7 +21494,8 @@ async function alignAudio(url,blob,text){try{
   const tbl=[];for(let i=0;i<anc.length-1;i++){const[wa,ta]=anc[i],[wb,tb]=anc[i+1];
     const va=vAt(ta),vb=vAt(tb),N=12;for(let k=0;k<N;k++){const f=k/N;tbl.push([wa+(wb-wa)*f,vb>va+.005?tAt(va+(vb-va)*f):ta+(tb-ta)*f]);}}   // a matched pause has no speaking time: it is crossed in real time
   tbl.push([W,t1]);for(let i=1;i<tbl.length;i++){if(tbl[i][1]<tbl[i-1][1])tbl[i][1]=tbl[i-1][1];if(tbl[i][0]<tbl[i-1][0])tbl[i][0]=tbl[i-1][0];}
-  ttsAlign.set(url,{tbl,W,dur:buf.duration,env:{ps,t0,t1}});
+  const top=so[Math.floor(n*.95)]||1e-4,rn=new Float32Array(n);for(let i=0;i<n;i++)rn[i]=Math.min(1,rms[i]/top);   // loudness, for the tutor's lip sync
+  ttsAlign.set(url,{tbl,W,dur:buf.duration,env:{ps,t0,t1},rms:rn,thr:Math.min(.5,thr/top)});
 }catch(e){console.warn("voice alignment",e);}}
 // seconds into the clip -> fraction of the clip's words already spoken (null when the clip has not been read)
 function alignFrac(url,t){const a=ttsAlign.get(url);if(!a)return null;const T=a.tbl;if(t<=T[0][1])return 0;if(t>=T[T.length-1][1])return 1;
@@ -23980,11 +24037,13 @@ function onChange(els,st){enforce(st);
     el.bL.setAttribute("transform","translate(36 "+(46+S.bL).toFixed(2)+") rotate("+(-S.rL).toFixed(2)+")");
     el.bR.setAttribute("transform","translate(64 "+(46+S.bR).toFixed(2)+") rotate("+S.rR.toFixed(2)+")");
     // 4. mouth: talks while the tutor speaks (a jaw envelope, kicked open on every spoken word)
-    if(st==="speaking"){if(now>nextSyl){nextSyl=now+70+Math.random()*90;mT=Math.random()<.18?.08:.3+Math.random()*.7;}if(now-beatAt<110)mT=Math.max(mT,.85);}else mT=0;
+    const lipN=st==="speaking"?lipAt():null;
+    if(lipN){mT=lipN.o;S.lw=(S.lw||1)+(lipN.w-(S.lw||1))*(1-Math.exp(-dt*24));}
+    else{S.lw=(S.lw||1)+(1-(S.lw||1))*(1-Math.exp(-dt*24));if(st==="speaking"){if(now>nextSyl){nextSyl=now+70+Math.random()*90;mT=Math.random()<.18?.08:.3+Math.random()*.7;}if(now-beatAt<110)mT=Math.max(mT,.85);}else mT=0;}
     S.m+=(mT-S.m)*(1-Math.exp(-dt*(mT>S.m?30:22)));
     const sT=st==="thinking"?.1:st==="error"?-.5:st==="speaking"?.35:who==="ai"?.25:st==="hint"?.3:.6;
     S.s+=(sT-S.s)*(1-Math.exp(-dt*8));
-    const m=S.m,s=S.s,w=10-2.2*m-(st==="thinking"?2:0),cy=-s*3,ct=cy+(s>=0?3+5*s:8*s)-m*5,cb=ct+2+m*13;
+    const m=S.m,s=S.s,w=(10-2.2*m-(st==="thinking"?2:0))*(S.lw||1),cy=-s*3,ct=cy+(s>=0?3+5*s:8*s)-m*5,cb=ct+2+m*13;
     const d="M"+(-w).toFixed(2)+" "+cy.toFixed(2)+"Q0 "+ct.toFixed(2)+" "+w.toFixed(2)+" "+cy.toFixed(2)+"Q0 "+cb.toFixed(2)+" "+(-w).toFixed(2)+" "+cy.toFixed(2)+"Z";
     el.m.setAttribute("d",d);el.mc.setAttribute("d",d);
     el.tg.setAttribute("cy",(.5*cy+.5*cb-1.2).toFixed(2));el.tg.setAttribute("rx",(w*.55).toFixed(2));el.tg.setAttribute("ry",(2.4+m*2.2).toFixed(2));el.tg.setAttribute("opacity",Math.min(1,m*2.5).toFixed(2));
@@ -24042,15 +24101,17 @@ function onChange(els,st){enforce(st);
         [[G.lL,28.75],[G.lR,26.25]].forEach(z=>{if(z[0])z[0].setAttribute("transform","translate(0 "+z[1]+") scale(1 "+ez.toFixed(3)+") translate(0 "+(-z[1])+")");});
         [[q(".glTL"),29.2],[q(".glTR"),27]].forEach(z=>{if(z[0])z[0].setAttribute("transform","translate(0 "+z[1]+") scale(1 "+bl.toFixed(3)+") translate(0 "+(-z[1])+")");});G.kk.forEach(z=>z.setAttribute("opacity",ez>.75?1:0));
         {const mo=G.mo2||(G.mo2=q(".gmo2"));if(mo){   // lips: closed unless she is really talking; while talking, syllables open and close the portrait's own mouth
-  let want=0;
-  if(st==="speaking"){let voiced=true;
+  let want=0,wid=1;
+  const LS=st==="speaking"?lipAt():null;
+  if(LS){want=LS.o;wid=LS.w;}
+  else if(st==="speaking"){let voiced=true;
     try{const al=typeof player!=="undefined"&&player.src?ttsAlign.get(player.src):null;if(al&&al.env&&!player.paused){const t=player.currentTime,E=al.env;if(t<E.t0-.02||t>E.t1+.02)voiced=false;else for(const p of E.ps){if(t>=p.s&&t<=p.e){voiced=false;break;}}}}catch(e){}
     if(voiced){const Y=G.sy||(G.sy={t:now,dur:190,amp:.6,lo:.1});
       if(now-Y.t>=Y.dur){Y.t=now;Y.dur=135+Math.random()*125;const r=Math.random();Y.amp=r<.15?.3:r<.4?.5:r<.75?.75:1;Y.lo=Math.random()<.35?0:.14;}
       want=Y.lo+(Y.amp-Y.lo)*Math.pow(Math.sin(Math.PI*Math.min(1,(now-Y.t)/Y.dur)),.8);}}
-  G.mm=(G.mm||0)+(want-(G.mm||0))*(1-Math.exp(-dt*(want>(G.mm||0)?26:20)));
+  G.mm=(G.mm||0)+(want-(G.mm||0))*(1-Math.exp(-dt*(want>(G.mm||0)?(LS?38:26):(LS?32:20))));G.mw=(G.mw||1)+(wid-(G.mw||1))*(1-Math.exp(-dt*24));
   const mm=calm?Math.min(G.mm,.5):G.mm,op=clamp((mm-.07)/.12,0,1);
-  mo.style.opacity=op.toFixed(3);mo.style.transform=op>0?"rotate(-12.1deg) scale(1,"+(.32+.83*mm).toFixed(3)+") rotate(12.1deg)":"none";}}   // closed lips (gmc2) stay under it, so a closed mouth is always closed
+  mo.style.opacity=op.toFixed(3);mo.style.transform=op>0?"rotate(-12.1deg) scale("+G.mw.toFixed(3)+","+(LS?.3+1.02*mm:.32+.83*mm).toFixed(3)+") rotate(12.1deg)":"none";}}   // closed lips (gmc2) stay under it, so a closed mouth is always closed
         // idle look: the new portrait (closed smile) sways, tilts her head and blinks; she crossfades to the talking pose when she starts
         {const I=G.I||(G.I={e:q(".gI"),w:q(".giw"),h:q(".gih"),k:q(".gik"),a:0,ev:null,evAt:now+2200});
           if(I.e){const want=st==="idle"?1:0;I.a+=(want-I.a)*(1-Math.exp(-dt*(want?8:13)));if(Math.abs(want-I.a)<.004)I.a=want;
