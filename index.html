@@ -21115,9 +21115,30 @@ const FILL_Q=["Let me check your answer.","Okay, let me see how you did."];
 let fillerActive=false,fillerTok=0,fillerP=null,fillerPlaying=false,fillerLast="";
 const pickFill=a=>{const c=a.filter(x=>x!==fillerLast),t=c[Math.floor(Math.random()*c.length)]||a[0];fillerLast=t;return t;};
 function fillerStop(){fillerActive=false;fillerTok++;}
-// No spoken fillers while the tutor is thinking ("Hmm, let me think about that", "Still working on it"...): it stays quiet
-// and the status line shows that it is thinking. The first thing the student hears is the real explanation.
-function fillerStart(q){fillerTok++;fillerActive=false;fillerP=null;}
+// While the tutor is thinking it reacts out loud straight away, the way a real tutor would ("Ooh, good question!"), then says what
+// it is doing if the wait goes on. It matches what the student just did (asked, answered, said go on, said they were lost), and it
+// stops the moment the real reply is ready (fillerStop); a line that is already playing finishes its few words first.
+const FILL={
+  answer:["Ooh, let's see if you nailed it!","Okay, checking your answer now.","Nice, you gave it a go. Let me look.","Let's see how you did!"],
+  next:["Brilliant, let's keep going!","Great, on to the next bit!","Love it. Here comes the next part.","Perfect, let's build on that."],
+  lost:["No worries at all, let's look at it another way.","That's totally fine, this bit trips lots of people up.","Good on you for saying so. Let's slow down.","Okay, let's try it from a different angle."],
+  ask:["Ooh, good question!","Great question, I love that you asked.","Hmm, nice one. Let me show you.","Ah, that's a really good thing to wonder about."],
+  start:["Ooh, I love this topic. Let's get into it!","Great choice! Let me set up the board.","Nice, let's dive in.","Alright, let's get the board ready."],
+  more:["I'm getting the board ready for you.","Just sketching this out.","Picking the clearest way to show this.","Lining up a good example for you."],
+  last:["Nearly there, this one's worth the wait!","Almost ready.","Just putting the finishing touches on it."]};
+function fillKind(q){q=String(q||"").trim().toLowerCase();
+  if(/^(my quiz answer|tapped:)/.test(q))return "answer";
+  if(/(confus|don'?t (get|understand)|do not (get|understand)|lost|makes no sense|explain (it )?again|simpler|not sure|no idea|i'?m stuck|huh)/.test(q))return "lost";
+  if(/^(ok(ay)?|yes|yeah|yep|sure|next|go on|continue|carry on|got it|makes sense|cool|great|nice|done|ready|let'?s go)\b/.test(q)&&q.split(/\s+/).length<=5)return "next";
+  if(/\?$/.test(q)||/^(why|how|what|when|where|which|who|can|could|is|are|does|do|would|should|will)\b/.test(q))return "ask";
+  if(lastPlan&&/^-?\s*[\d.,/]+\s*$|^[a-d]\)?$/.test(q))return "answer";
+  return lastPlan?"next":"start";}
+function fillerStart(q){fillerTok++;const tk=fillerTok;fillerActive=true;fillerP=null;
+  const seq=[pickFill(FILL[fillKind(q)]),pickFill(FILL.more),pickFill(FILL.last)],waits=[450,3200,5500];
+  (async()=>{for(let i=0;i<seq.length;i++){
+    await asleep(waits[i]);if(tk!==fillerTok||!fillerActive)return;
+    if(i&&!voiceOn){$("saytxt").textContent=seq[i];continue;}
+    fillerP=say(seq[i],true);await fillerP;fillerP=null;if(tk!==fillerTok||!fillerActive)return;stat("thinking");}})();}
 function say(t,isF,startAt){
   if(!isF&&fillerP&&fillerPlaying){const fp=fillerP;return fp.then(()=>say(t,false,startAt));}   // let a filler that is already talking finish its few words
   const S=!isF&&t&&TL.step&&TL.step.text===String(t)?TL.step:null;   // the speech of the step being taught: the master clock follows it
@@ -21396,7 +21417,7 @@ If the answer fits in one or two spoken sentences, use A or B. Prefer B over rew
 HOW TO TEACH (mode D only). Teach like a real person sitting beside the student: a conversation, never a finished worksheet. Do NOT cover a whole topic in one turn. Each turn teaches ONE small idea (one piece of a part, never a whole part at once), then you CHECK that the student understood it and WAIT (see SHORT TURNS and CHECK BEFORE MOVING ON). The lesson carries on over as many short turns as the WHOLE topic needs, so depth comes from many small turns, never from one long one. What they say decides what comes next.
 USUAL FLOW over several turns (a loose guide, not a script: reorder, skip or add as the student needs): a title and what we are looking at; the meaning of the key word with a bullet or two; a picture when the topic is something you can see, or a diagram (add_mindmap suits a topic with 2 to 4 types or parts); a closer look at the parts, often as an add_table with an example for each; a quick add_quiz; why it matters; a short recap near the end. A first turn on a broad topic gives the title, a picture or scene that hooks the student, a roadmap on the board listing EVERY part you will cover (see COMPLETE COVERAGE AND DEPTH) in one short step, then ONE question about what they already know or have seen of it, so you can start at their level. Not every lesson needs every piece, and never rush to fit them in.
 For a worked problem, set it up, let the student try each step (do one step yourself only when the hint ladder reaches it), then carry on from their answer. In a worked EXAMPLE that teaches a new method, show the first example yourself, but ask the student to predict each next line before you write it, and give them the second example to do themselves.
-FEEL HUMAN. First respond to what they actually said (their answer, doubt or mood), then move on. Vary how you open and close turns and never repeat the same pattern. Sometimes ask a question out loud, sometimes use add_quiz, sometimes just ask if that makes sense. If you ask a question or add a quiz, it is the LAST thing in the turn. If they ask for everything at once (full notes, a whole summary), give it all in one go.
+FEEL HUMAN. While you think, the board has already said a short reaction out loud for you (like "Ooh, good question!", "Great, on to the next bit!" or "No worries, let's look at it another way"), so never open with the same kind of filler, praise or "great question": start straight with the real response. First respond to what they actually said (their answer, doubt or mood), then move on. Vary how you open and close turns and never repeat the same pattern. Sometimes ask a question out loud, sometimes use add_quiz, sometimes just ask if that makes sense. If you ask a question or add a quiz, it is the LAST thing in the turn. If they ask for everything at once (full notes, a whole summary), give it all in one go.
 New writing goes under what is already on the board unless it belongs inside earlier work (then use mode E and after). Never rewrite an earlier piece just to repeat it; change it only when something must change. One idea per heading, brief writing: the board holds the key points and your VOICE carries the explanation.
 
 HOW YOU SOUND. Every "say" is read aloud, so write it the way an upbeat, energetic tutor who loves this subject talks to one student sitting beside them. Sound alive: mix very short punchy lines ("Here's the trick.") with longer explaining ones, so the rhythm keeps changing. Open a new idea with a hook, such as a quick question you then answer, a surprising fact or a tiny challenge ("Ever wondered why ice floats?"). Build a little suspense before a result ("Now watch what happens."). Use an exclamation mark at real aha moments, at most one or two per step. Use "we", "you" and "let's", contractions, and commas and full stops where you want a beat. Praise real progress by naming what the student did ("Yes! You spotted the common denominator."), vary it, do not praise on every step, and avoid empty hype and repeated catchphrases. Energy never replaces substance: keep every explanation and line of working. In "say" never use LaTeX, symbols, markdown, emojis or lists: speak maths in words ("three quarters", "x squared").
