@@ -18399,12 +18399,13 @@ function layPlot(d){
     scr.forEach(q => { if(clipIn(q[0], q[1])) it.push({ k:"e", x:q[0] - 5.5, y:q[1] - 5.5, w:11, h:11, c:col, bg:col, sw:2 }); });
     const lb = S.label || (S.partial ? "partial sums Sₙ" : S.a ? "aₙ = " + deTeX(S.a) : "aₙ = " + deTeX(S.rec)); if(lb && scr.length){ const q = scr[Math.min(scr.length - 1, 1)]; putLbl(lblBox(lb, 18, col), Math.min(R0 - 10, q[0] + 12), Math.max(T0 + 12, q[1] - 18), "left").forEach(j => it.push(j)); } });
   // y = f(x), each on its own domain, broken exactly at jumps and asymptotes; then derived curves
-  const legend = [];
+  const legend = [], curves = [];   // curves: kept so the tutor can point at a curve itself, its roots, turning points and crossings
   const drawFn = (f, spec, ci) => { const col = inkOf(spec.color, COLS[ci % COLS.length]), D = spec.domain ? [spec.domain[0] != null ? Math.max(x0, spec.domain[0]) : x0, spec.domain[1] != null ? Math.min(x1, spec.domain[1]) : x1] : [x0, x1];
     if(!(D[1] > D[0])) return; const segs = drawSampled(f, D[0], D[1], col, 3, spec.dash);
     if(spec.domain) [0, 1].forEach(e => { const xe = spec.domain[e]; if(xe == null || xe < x0 || xe > x1) return; let ye; try{ ye = f(xe); }catch(er){ return; } if(!isFinite(ye) || ye < ymin || ye > ymax){ const lim = f(xe + (e ? -1 : 1) * (x1 - x0) * 1e-9); if(!isFinite(lim)) return; ye = lim; }
       const open = spec.ends && spec.ends[e] === "open"; it.push({ k:"e", x:mx(xe) - 6, y:my(ye) - 6, w:12, h:12, c:col, bg:open ? "#ffffff" : col, sw:2.4 }); });
     const lbl = spec.label || (spec.f && d.fns.length > 1 && !d.fns.some(g => g.domain) ? "y = " + deTeX(spec.f) : "");
+    curves.push({ label:spec.label || lbl, f:spec.f || "", fn:x => { let y; try{ y = f(x); }catch(e){ y = NaN; } return y; }, segs });
     if(d.legend){ if(lbl) legend.push({ lbl, col, dash:spec.dash }); return; }
     if(lbl && segs.length){ const sg = segs[segs.length - 1], q = sg[sg.length - 1], px = q[0], py = q[1];
       const lb = txt(lbl, 20, col), left = px + lb.w + 14 > W; let ly = Math.min(B0 - 12, Math.max(T0 + 10, py - 16));
@@ -18446,6 +18447,7 @@ function layPlot(d){
       let best = cand[0], bs = 1e9; cand.forEach((c, k) => { const b = boxOf(c); let sc = k * .1 + (b[0] < L0 || b[2] > R0 + 20 || b[1] < T0 - 10 || b[3] > B0 + 10 ? 50 : 0); taken.forEach(t => { if(hit(b, t)) sc += 10; }); dots.forEach(t => { if(hit(b, t)) sc += 6; }); bands.forEach(t => { if(hit(b, t)) sc += 4; });
         let cp = 0; for(const q of curvePix){ if(q[0] > b[0] && q[0] < b[2] && q[1] > b[1] && q[1] < b[3]){ cp++; if(cp > 12) break; } } sc += cp * .8; if(sc < bs){ bs = sc; best = c; } });
       taken.push(boxOf(best)); putLbl(lb, px + best[0], py + best[1], best[2]).forEach(j => it.push(j)); } });
+  const ptsM = pts.map(p => ({ label:p.label, px:mx(p.x), py:my(p.y) }));
   if(cards.length){ const cw = Math.max(...cards.map(c => txt(c.lbl, 17, c.col).w)) + 16, chh = cards.length * 26 + 6;
     const cand = [[R0 - cw - 4, T0 + 4], [R0 - cw - 4, B0 - chh - 4], [L0 + 6, B0 - chh - 4], [L0 + 6, T0 + 4], [axX + 10, T0 + 4], [axX + 10, B0 - chh - 4], [axX - cw - 10, T0 + 4]];
     let best = cand[0], bs = 1e9; cand.forEach((q, k) => { if(q[0] < L0 || q[0] + cw > R0 + 2) return; let n = k * .2; for(const p of curvePix) if(p[0] > q[0] && p[0] < q[0] + cw && p[1] > q[1] && p[1] < q[1] + chh) n++; if(axX > q[0] && axX < q[0] + cw) n += 8; if(axY > q[1] && axY < q[1] + chh) n += 8; taken.forEach(t => { if(t[0] < q[0] + cw && q[0] < t[2] && t[1] < q[1] + chh && q[1] < t[3]) n += 10; }); if(n < bs){ bs = n; best = q; } });
@@ -18453,7 +18455,7 @@ function layPlot(d){
   if(d.title||d.fig) it.push.apply(it, mv(txt(figT(d), 28, d.figc||TITLEC, true).it, L0, 26));
   if(d.xLabel) putLbl(txt(deTeX(String(d.xLabel)), 20, INK), (L0 + R0) / 2, H - 16, "center").forEach(i => it.push(i));
   if(d.yLabel) putLbl(txt(deTeX(String(d.yLabel)), 20, INK), L0 + 10, T0 - 4, "left").forEach(i => it.push(i));
-  return mk(W, 0, H, it);
+  const out = mk(W, 0, H, it); out.meta = { L0, R0, T0, B0, axX, axY, x0, x1, ymin, ymax, mx, my, curves, pts:ptsM }; return out;
 }
 
 /* ============ add_chart: statistics, probability distributions, business and economics ============ */
@@ -19345,7 +19347,7 @@ function lay(s){
   else if(s.kind==="quiz")b=layQuiz(s.data||{});
   else if(s.kind==="flow")b=layFlow(s.data);
   else b=layRule();
-  f=scaleF(frame(b));lcache.set(key,f);if(lcache.size>400)lcache.delete(lcache.keys().next().value);return f;
+  f=scaleF(frame(b));if(b.meta)f.meta=Object.assign({},b.meta,{K:f.w/(b.w||1),oy:b.a});lcache.set(key,f);if(lcache.size>400)lcache.delete(lcache.keys().next().value);return f;
 }
 const SKETCH_KINDS=new Set(["drawing","flow","table","numline"]);   // diagrams get the hand-drawn Chalkline pen; plots and charts stay exact
 // laid-out diagrams and physics set-ups that get the sketch pen too (anatomy plates, scenes and chart-like templates stay exact)
@@ -19442,6 +19444,7 @@ function labelShapes(sp,pt){
 // The pieces that glow when the tutor points: boxes (text, shapes) and strokes (drawn lines), in scene coordinates.
 function ptrShapes(sp,pt){
   const out=[];pt=pt||"";
+  if(!pt&&sp.ptrLines&&sp.ptrLines.length){sp.ptrLines.forEach(l=>out.push({k:"line",pts:l.map(q=>[sp.x+q[0],sp.y+q[1]]),w:3}));return out;}   // a curve or an axis of a graph: the stroke itself
   if(!pt&&sp.ptrBox){const b=sp.ptrBox;out.push({k:"box",x1:sp.x+b[0],y1:sp.y+b[1],x2:sp.x+b[2],y2:sp.y+b[3],pd:Math.max(5,Math.min(14,(b[3]-b[1])*.2)),words:sp.ptrWords,rows:sp.ptrRows?sp.ptrRows.map(r=>({x1:sp.x+r.x1,y1:sp.y+r.y1,x2:sp.x+r.x2,y2:sp.y+r.y2})):undefined});return out;}   // an exact word / number / cell measured on the board
   if(!pt&&sp.ptrXY){const cx=sp.x+sp.ptrXY[0]*sp.w,cy=sp.y+sp.ptrXY[1]*sp.h,r=Math.max(26,Math.min(60,Math.min(sp.w,sp.h)*.1));out.push({k:"box",x1:cx-r,y1:cy-r,x2:cx+r,y2:cy+r,pd:2});return out;}
   let its=pt?lay(sp).it.filter(i=>nmOk(i.nm,pt)):[];
@@ -19590,15 +19593,23 @@ function place(S,sp,c,mv){
 }
 const ptxt=(v,n)=>v==null||v===""?"":deTeX(String(v)).replace(/\s+/g," ").trim().slice(0,n);
 // where one point command lands: a named part, an exact word, a spot (fx, fy), a fuzzy match, or a ring as the last resort
-function resolvePt(s,part,fx,fy,nth,read){const pt=part!=null?String(part).trim().slice(0,60):"";fx=fx!=null?+fx:NaN;fy=fy!=null?+fy:NaN;
+function resolvePt(s,part,fx,fy,nth,read,gx,gy){let pt=part!=null?String(part).trim().slice(0,60):"";fx=fx!=null?+fx:NaN;fy=fy!=null?+fy:NaN;
   const xy=isFinite(fx)&&isFinite(fy)?[Math.min(1,Math.max(0,fx)),Math.min(1,Math.max(0,fy))]:null;
   const boxed=(b,rows,words)=>({ptr:true,xy:null,box:[b.x1,b.y1,b.x2,b.y2],ring:null,rows:rows||null,words:words||0});
+  // a graph: a curve itself (the finger runs along it), an axis, the origin, an intersection / root / turning point, or a spot in graph units
+  if(s.kind==="plot"&&(pt||gx!=null)){const g=pPlot(s,pt,gx,gy);if(g){if(g.lines)return{ptr:true,xy:null,box:null,ring:null,lines:g.lines};return boxed(g.box,null,0);}}
   if(!pt){if(read&&NEWK.has(s.kind)){const rr=pAllRows(s,8);if(rr.length)return boxed({x1:Math.min(...rr.map(b=>b.x1)),y1:Math.min(...rr.map(b=>b.y1)),x2:Math.max(...rr.map(b=>b.x2)),y2:Math.max(...rr.map(b=>b.y2))},rr,99);}
     return{ptr:true,xy,box:null,ring:null};}
+  {const tn=pTableName(s,pt);if(tn)pt=tn;}   // "column PED", "row Cars": the table's own column / row
   if(NEWK.has(s.kind)){
+    if(s.kind==="equation"){const st=pStruct(s,pt,nth);if(st)return boxed(st.box,st.rows,st.words);}   // numerator, exponent, left side, second term...
     if(lay(s).it.some(i=>nmOk(i.nm,pt))||labelShapes(s,pt).length)return{ptr:pt,xy:null,box:null,ring:null};   // a named piece: drawing item, flow box, table cell
     if(read){const sx=pSentX(s,pt);if(sx)return boxed(sx.box,sx.rows,sx.words);}   // reading: the whole sentence it sits in
+    const sym=/[^\p{L}\p{N}\s.,'\u2019]/u.test(pt);   // maths, signs or symbols: matched character by character ("-10", "b^2-4ac", "%ΔP")
+    if(sym){const m=pMath(s,pt,nth);if(m)return boxed(m.box,m.rows,m.words);}
     const ex=pSpanX(s,pt,nth);if(ex)return boxed(ex.box,ex.rows,ex.words);   // EXACTLY these words / numbers (the nth time they appear)
+    if(!sym){const m=pMath(s,pt,nth);if(m)return boxed(m.box,m.rows,m.words);}
+    if(s.kind!=="equation"){const st=pStruct(s,pt,nth);if(st)return boxed(st.box,st.rows,st.words);}
     if(wordBox(s,pt))return{ptr:pt,xy:null,box:null,ring:null};}
   if(xy)return{ptr:true,xy,box:null,ring:null};
   const fz=NEWK.has(s.kind)?pFuzzy(s,pt):null;if(fz)return{ptr:true,xy:null,box:[fz.x1,fz.y1,fz.x2,fz.y2],ring:null};
@@ -19617,10 +19628,10 @@ function addPts(c,s,id,S){
     let r;
     if(sp2&&sp2.kind!=="edge"&&!many){const x1=Math.min(s.x,sp2.x),y1=Math.min(s.y,sp2.y),x2=Math.max(s.x+s.w,sp2.x+sp2.w),y2=Math.max(s.y+s.h,sp2.y+sp2.h);
       r={ptr:true,xy:null,box:[x1-s.x,y1-s.y,x2-s.x,y2-s.y],ring:null,rows:null,words:0};}
-    else r=resolvePt(s,q.part,q.fx,q.fy,nth,read);
-    s.ptrXY=r.xy;s.ptrBox=r.box;if(r.ptr)s.ptr=r.ptr;if(r.ring)s.ring=r.ring;
+    else r=resolvePt(s,q.part,q.fx,q.fy,nth,read,q.gx!=null?q.gx:(many?null:c.gx),q.gy!=null?q.gy:(many?null:c.gy));
+    s.ptrXY=r.xy;s.ptrBox=r.box;s.ptrLines=r.lines||null;if(r.ptr)s.ptr=r.ptr;if(r.ring)s.ring=r.ring;
     const mk=String(q.mark||(many?"":c.mark)||"").toLowerCase();
-    PT.push({id,label:ptxt(q.label!=null?q.label:(many?"":c.label),40),ptr:r.ptr||null,ring:r.ring||null,xy:r.xy,box:r.box,rows:r.rows||null,words:r.words||0,
+    PT.push({id,label:ptxt(q.label!=null?q.label:(many?"":c.label),40),ptr:r.ptr||null,ring:r.ring||null,xy:r.xy,box:r.box,rows:r.rows||null,lines:r.lines||null,words:r.words||0,
       at:q.at!=null?String(q.at).slice(0,80):(k?"":(c.at!=null?String(c.at).slice(0,80):"")),
       note:ptxt(q.note!=null?q.note:(many?"":c.note),110),mark:MARKS[mk]?mk:"",n:many?k+1:0,hl,read,spot:!!(q.spot!=null?q.spot:c.spot),pk,nthSet:q.nth!=null||(!many&&c.nth!=null),emph:Math.max(0,Math.min(3,Math.round(+(q.emph!=null?q.emph:c.emph)||0)))});});
 }
@@ -19730,7 +19741,7 @@ function op(c,S,ch,del,tc){
       // flow-chart connector below and rejected, which cost a whole retry of the reply.)
       if((c.from&&typeof c.from==="object")||(c.to&&typeof c.to==="object")){const f=c.from&&typeof c.from==="object"?c.from:{id:c.from},t=c.to&&typeof c.to==="object"?c.to:{id:c.to};
         if(!t.id)throw new Error("connect needs to:{id,part}");const A=need(String(f.id||id)),B=need(String(t.id));if(A.kind==="edge"||B.kind==="edge")throw new Error("cannot connect a connector");
-        const ra=resolvePt(A,f.part,f.fx,f.fy,f.nth),rb=resolvePt(B,t.part,t.fx,t.fy,t.nth),en=(sp,r)=>({id:sp.id,ptr:r.ptr||(r.ring?null:true),ring:r.ring||null,xy:r.xy,box:r.box,rows:r.rows||null,words:r.words||0});
+        const ra=resolvePt(A,f.part,f.fx,f.fy,f.nth),rb=resolvePt(B,t.part,t.fx,t.fy,t.nth),en=(sp,r)=>({id:sp.id,ptr:r.ptr||(r.ring?null:true),ring:r.ring||null,xy:r.xy,box:r.box,rows:r.rows||null,lines:r.lines||null,words:r.words||0});
         PT.push(Object.assign(en(A,ra),{kind:"connect",to:en(B,rb),label:ptxt(c.label,40),note:ptxt(c.note,110),at:c.at!=null?String(c.at).slice(0,80):"",mark:"",n:0}));
         if(tc){tc.add(A.id);tc.add(B.id);}break;}
       need(c.from);need(c.to);if(S.has(id))throw new Error("id already exists");S.set(id,{id,kind:"edge",from:c.from,to:c.to,label:c.label,owner:"ai",x:0,y:0,w:0,h:0});ch.add(id);break;
@@ -19853,7 +19864,7 @@ function runTurn(plan){
   try{stripGraphPics(plan);addDiagramPics(plan);}catch(e){console.warn("diagram pictures",e);}   // 1{,}000 becomes 1,000 everywhere: board text, equations, tables and what the tutor says
   const S=specs(),errs=[],per=[],off=new Set();
   try{dropRepeats(plan,S);}catch(e){console.warn("repeat check",e);}
-  S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY||s.ptrBox){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null,ptrBox:null}));off.add(k);}});
+  S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY||s.ptrBox||s.ptrLines){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null,ptrBox:null,ptrLines:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
     (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
     const touched=new Set([...ch,...tc]);if(i===0)off.forEach(k=>{if(S.has(k))ch.add(k);});const snap=new Map();ch.forEach(k=>{if(S.has(k))snap.set(k,Object.assign({},S.get(k)));});per.push({changed:ch,deleted:del,touched,ptrs:PT,snap});});
@@ -19983,6 +19994,12 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
       n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".66");n.setAttribute("stroke-width","2");n.setAttribute("stroke-linejoin","round");g.appendChild(n);return n;});
     const it={k:"hl",rows:rows.map(r=>({x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2})),g,ps,gs,t0:TL.aNow(),dur:Math.max(120,dur||500),keep:true,words:words||null,done:0,tilt:(Math.random()-.5)*2.4};
     this.add(it);return it;},
+  // a highlighter pen run ALONG a stroke (a curve, an axis, an arrow): a thick translucent marker line that draws itself from end to end
+  hlPath(lines,col,dur){if(!this.ok()||!lines||!lines.length)return null;const L=this.hlLayer();L.style.display="block";
+    const g=document.createElementNS(SVGNS,"g");L.appendChild(g);
+    const ps=lines.map(()=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("fill","none");n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".6");
+      n.setAttribute("stroke-linecap","round");n.setAttribute("stroke-linejoin","round");n.setAttribute("pathLength","1");g.appendChild(n);return n;});
+    const it={k:"hlp",lines:lines.map(l=>l.map(p=>[p[0],p[1]])),g,ps,t0:TL.aNow(),dur:Math.max(120,dur||700),keep:true};this.add(it);return it;},
   // SPOTLIGHT: everything except the piece dims a little, so the eye goes straight to it
   spot(bb){if(!this.ok())return;this.unspot();const n=this.el("path",{});n.style.cssText="fill:#0b1226;fill-opacity:.3;fill-rule:evenodd;stroke:none;opacity:0;transition:opacity .35s";
     const o={k:"spot",bb,n};this.spot0=o;this.add(o);requestAnimationFrame(()=>{n.style.opacity="1";});},
@@ -20002,9 +20019,9 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
     const keep=all?[]:this.items.filter(o=>o.keep);this.items.filter(o=>keep.indexOf(o)<0).forEach(gone);
     if(all){if(this.svg)while(this.svg.firstChild)this.svg.firstChild.remove();if(this.nb)this.nb.innerHTML="";if(this.hs)while(this.hs.firstChild)this.hs.firstChild.remove();}
     this.items=keep;this.note0=null;this.spot0=null;this.key="";this.on=keep.length>0;
-    if(!keep.some(o=>o.k!=="hl")&&this.svg)this.svg.style.display=keep.length?"block":"none";
-    if(this.hs&&!keep.some(o=>o.k==="hl"))this.hs.style.display="none";if(this.on)uiLoop();},
-  draw(a,r,z){const now=TL.aNow(),moving=this.items.some(o=>(o.k==="hl"&&(now-o.t0<o.dur+HL_DIM_MS+500||o.dirty)));
+    if(!keep.some(o=>o.k!=="hl"&&o.k!=="hlp")&&this.svg)this.svg.style.display=keep.length?"block":"none";
+    if(this.hs&&!keep.some(o=>o.k==="hl"||o.k==="hlp"))this.hs.style.display="none";if(this.on)uiLoop();},
+  draw(a,r,z){const now=TL.aNow(),moving=this.items.some(o=>(o.k==="hl"&&(now-o.t0<o.dur+HL_DIM_MS+500||o.dirty))||(o.k==="hlp"&&now-o.t0<o.dur+200));
     const key=[a.scrollX,a.scrollY,z,r.left,r.top,r.width,r.height,this.items.length].join();if(key===this.key&&!moving)return;this.key=key;
     const X=x=>r.left+(x+a.scrollX)*z,Y=y=>r.top+(y+a.scrollY)*z,f=v=>Math.round(v*10)/10;
     const clip="inset("+r.top+"px "+(innerWidth-r.right)+"px "+(innerHeight-r.bottom)+"px "+r.left+"px)";this.svg.style.clipPath=clip;if(this.hs)this.hs.style.clipPath=clip;
@@ -20026,6 +20043,8 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
           const h=(q.y2-q.y1)*z,mh=h*.8,yc=(Y(q.y1)+Y(q.y2))/2+h*.05,x1=X(q.x1)-3,x2=X(x2c)+3,t=o.tilt;
           n.setAttribute("d","M"+f(x1+1.5)+" "+f(yc-mh/2+t)+" L"+f(x2)+" "+f(yc-mh/2-t)+" L"+f(x2-1.5)+" "+f(yc+mh/2-t)+" L"+f(x1)+" "+f(yc+mh/2+t)+"Z");if(gn)gn.setAttribute("d",n.getAttribute("d"));});
         return;}
+      if(o.k==="hlp"){const p=Math.min(1,(now-o.t0)/o.dur),ez=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+        o.lines.forEach((l,i)=>{const n=o.ps[i];n.setAttribute("d","M"+l.map(q=>f(X(q[0]))+" "+f(Y(q[1]))).join(" L"));n.setAttribute("stroke-width",f(Math.max(9,15*z)));n.setAttribute("stroke-dasharray",ez>=.999?"none":(ez.toFixed(4)+" 1"));});return;}
       if(o.k==="spot"){const b=o.bb,pd=12*Math.max(.6,z),x1=X(b.x1)-pd,y1=Y(b.y1)-pd,x2=X(b.x2)+pd,y2=Y(b.y2)+pd,rr=Math.min(14,(y2-y1)/2);
         o.n.setAttribute("d","M-50 -50 H"+(innerWidth+50)+" V"+(innerHeight+50)+" H-50 Z M"+f(x1+rr)+" "+f(y1)+" H"+f(x2-rr)+" Q"+f(x2)+" "+f(y1)+" "+f(x2)+" "+f(y1+rr)+" V"+f(y2-rr)+" Q"+f(x2)+" "+f(y2)+" "+f(x2-rr)+" "+f(y2)+" H"+f(x1+rr)+" Q"+f(x1)+" "+f(y2)+" "+f(x1)+" "+f(y2-rr)+" V"+f(y1+rr)+" Q"+f(x1)+" "+f(y1)+" "+f(x1+rr)+" "+f(y1)+"Z");return;}
       if(o.k==="cover"){const b=o.bb,el=o.el,cw=Math.max(34,(b.x2-b.x1)*z+8),ch=Math.max(30,(b.y2-b.y1)*z+8),ccx=(X(b.x1)+X(b.x2))/2,ccy=(Y(b.y1)+Y(b.y2))/2;
@@ -20058,10 +20077,13 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
 // the lines of a pointed-at piece, in scene coordinates (what the highlighter covers and the finger reads along)
 function hlRowsOf(sp){try{const sh=ptrShapes(sp,sp.ptr===true?"":String(sp.ptr||"")),b0=sh[0];
   if(b0&&b0.k==="box"&&b0.rows&&b0.rows.length)return b0.rows.map(q=>({x1:q.x1,y1:q.y1,x2:q.x2,y2:q.y2}));
+  if(sh.length&&sh.every(q=>q.k==="line"))return[];   // strokes are highlighted along the stroke (hlLinesOf), not as a band
   const bb=shapesBox(sh);if(!bb)return[];
   if(sh.every(q=>q.k==="box")&&bb.y2-bb.y1<160)return[{x1:bb.x1,y1:bb.y1,x2:bb.x2,y2:bb.y2}];
   // a tall area (a picture, a whole table): the highlighter washes over it as a soft band of rows
   const n=Math.max(1,Math.min(8,Math.round((bb.y2-bb.y1)/70))),hh=(bb.y2-bb.y1)/n,out=[];for(let i=0;i<n;i++)out.push({x1:bb.x1,y1:bb.y1+i*hh,x2:bb.x2,y2:bb.y1+(i+1)*hh});return out;}catch(e){return[];}}
+// the strokes of a pointed-at curve, axis, arrow or line (what a highlighter pen traces along), in scene coordinates; null for writing
+function hlLinesOf(sp){try{const sh=ptrShapes(sp,sp.ptr===true?"":String(sp.ptr||""));if(sh.length&&sh.every(q=>q.k==="line"))return sh.map(q=>q.pts);}catch(e){}return null;}
 // every word / number inside those lines, in reading order, in scene coordinates (for reading along)
 function readWords(sp,rows){const out=[];try{const lr=pLineRows(sp);
   lr.forEach(row=>row.forEach(a=>{const b=pBoxOf([a]);if(!b)return;const x1=sp.x+b.x1,y1=sp.y+b.y1,x2=sp.x+b.x2,y2=sp.y+b.y2,cx=(x1+x2)/2,cy=(y1+y2)/2;
@@ -20377,6 +20399,189 @@ function pSpanX(sp,part,nth){
 }
 // every line of an object's writing (for reading a whole short text aloud), as boxes relative to the object
 function pAllRows(sp,max){try{return pLineRows(sp).slice(0,max||8).map(r=>pBoxOf(r)).filter(Boolean);}catch(e){return[];}}
+// ===== PRECISE POINTING: the exact characters of a piece of maths (signs, symbols, powers and all), the named PARTS of an equation
+// (numerator, denominator, exponent, root, left / right side, the nth term), table rows and columns by their names, and on a graph the
+// curves themselves, the axes, the origin, intersections, roots, turning points and any spot given in graph units.
+const M_MAP={"⁻":"-","⁺":"+","−":"-","–":"-","—":"-","∗":"*","⋅":"·","∙":"·","′":"'","’":"'","ˣ":"x"};
+const mCh=c=>{c=String(c).toLowerCase();return P_SUP[c]||M_MAP[c]||c;};
+const mNorm=p=>[...deTeX(String(p==null?"":p).replace(/\\left|\\right/g,"").replace(/[\^_]\{([^{}]*)\}/g,"$1").replace(/[\^_]/g,""))].map(mCh).filter(c=>!/[\s{}$^_\\]/.test(c)).join("");
+const mLoose=c=>/[()\[\]×·*]/.test(c);
+// every written character of an object, in lines (a power or an index joins its line; the top and the bottom of a fraction are lines of
+// their own), with its exact box relative to the object
+function pChars(sp){
+  const ts=lay(sp).it.filter(i=>i.k==="t"&&String(i.s==null?"":i.s).trim()),rows=[];
+  ts.forEach(i=>{const r=rows.find(r=>Math.abs(r.y-i.y)<Math.min(r.fs,i.fs)*.3&&Math.abs(r.fs-i.fs)<=Math.max(r.fs,i.fs)*.2);
+    if(r){r.t.push(i);r.fs=Math.max(r.fs,i.fs);}else rows.push({y:i.y,fs:i.fs,t:[i]});});
+  rows.forEach(r=>{r.x1=Math.min(...r.t.map(i=>i.x));r.x2=Math.max(...r.t.map(i=>i.x+tw(String(i.s),i.fs)));});
+  rows.forEach(R=>{let best=null;   // a small row sitting just above or below a bigger one is its powers / indices
+    rows.forEach(H=>{if(H===R||H.dead||R.fs>H.fs*.78||Math.abs(H.y-R.y)>.8*H.fs||R.x2<H.x1-H.fs||R.x1>H.x2+H.fs)return;if(!best||Math.abs(H.y-R.y)<Math.abs(best.y-R.y))best=H;});
+    if(best){best.t.push(...R.t);R.dead=true;}});
+  return rows.filter(r=>!r.dead).sort((a,b)=>a.y-b.y||a.x1-b.x1).map((r,ri)=>{const cs=[];
+    r.t.forEach(i=>{const s=String(i.s);for(let k=0;k<s.length;k++){if(/\s/.test(s[k]))continue;
+      cs.push({c:mCh(s[k]),x1:i.x+tw(s.slice(0,k),i.fs),x2:i.x+tw(s.slice(0,k+1),i.fs),y1:i.y-ASC*i.fs,y2:i.y+(LH-ASC)*i.fs,fs:i.fs,ri,rfs:r.fs,ry:r.y});}});
+    cs.sort((p,q)=>p.x1-q.x1);return{cs,fs:r.fs,y:r.y};});
+}
+const cBox=cs=>{if(!cs.length)return null;let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;cs.forEach(c=>{x1=Math.min(x1,c.x1);y1=Math.min(y1,c.y1);x2=Math.max(x2,c.x2);y2=Math.max(y2,c.y2);});return{x1,y1,x2,y2};};
+const uBox=bs=>{bs=bs.filter(Boolean);if(!bs.length)return null;return{x1:Math.min(...bs.map(b=>b.x1)),y1:Math.min(...bs.map(b=>b.y1)),x2:Math.max(...bs.map(b=>b.x2)),y2:Math.max(...bs.map(b=>b.y2))};};
+// a result: one box over everything, plus one box per written line (what the highlighter sweeps)
+function cRes(cs,count,one){if(!cs.length)return null;const by=new Map();cs.forEach(c=>{if(!by.has(c.ri))by.set(c.ri,[]);by.get(c.ri).push(c);});
+  const rows=one?[cBox(cs)]:[...by.values()].map(cBox),box=uBox(rows);return{box,rows,words:Math.max(1,Math.round(cs.length/4)),count:count||1};}
+// all the places a normalised string is written, as lists of characters
+// (a number never matches inside a longer number, and in writing a word never matches inside a longer word)
+function cHits(L,w,words){const out=[],all=[];if(!w)return out;const D=c=>c!=null&&/[\d.]/.test(c),A=c=>c!=null&&/\p{L}/u.test(c);
+  [false,true].forEach(loose=>{if(out.length||all.length)return;const W=loose?[...w].filter(c=>!mLoose(c)).join(""):w;if(!W)return;
+    L.forEach(r=>{const cs=loose?r.cs.filter(c=>!mLoose(c.c)):r.cs,s=cs.map(c=>c.c).join("");let k=s.indexOf(W);
+      while(k>=0){const h=cs.slice(k,k+W.length),pv=k>0?s[k-1]:null,nx=s[k+W.length],a=W[0],z=W[W.length-1];all.push(h);
+        if(!((/\d/.test(a)&&D(pv)&&pv!==".")||(/\d/.test(z)&&/\d/.test(nx||""))||(words&&((A(a)&&A(pv))||(A(z)&&A(nx))))))out.push(h);
+        k=s.indexOf(W,k+1);}});});
+  return out.length?out:all;}
+// EXACTLY this maths / these characters (the nth time they are written): "-10", "b^2-4ac", "\\%\\Delta P", "x²", "\\frac{-b}{2a}", "-2.5"
+function pMath(sp,part,nth){
+  try{
+    const w=mNorm(part);if(!w)return null;const L=pChars(sp);if(!L.length)return null;
+    const n=Math.max(1,Math.round(+nth||1));
+    let hits=cHits(L,w,sp.kind!=="equation");
+    if(hits.length){const h=hits[(n-1)%hits.length];return cRes(h,hits.length);}
+    // signs drawn as pen strokes (Greek letters, arrows...) are not characters: match the rest and stretch over the gap they leave
+    {const have=new Set(L.flatMap(r=>r.cs.map(c=>c.c))),w2=[...w].filter(c=>have.has(c)).join("");
+      if(w2&&w2!==w&&w2.length>=Math.max(2,w.length*.5)){const h2=cHits(L,w2,sp.kind!=="equation");if(h2.length){const r=cRes(h2[(n-1)%h2.length],h2.length);
+        const fs=h2[0][0].fs;let a=0;for(const c of w){if(have.has(c))break;a++;}let z=0;for(const c of [...w].reverse()){if(have.has(c))break;z++;}
+        if(a||z){r.box.x1-=a*.62*fs;r.box.x2+=z*.62*fs;if(r.rows.length===1){r.rows[0]=Object.assign({},r.box);}}return r;}}}
+    // a fraction named as a/b or \frac{a}{b}: its top and bottom are found separately, one above the other
+    let A=null,B=null;const fm=String(part).match(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/);
+    if(fm){A=fm[1];B=fm[2];}else{const k=w.indexOf("/");if(k>0&&k<w.length-1){A=w.slice(0,k);B=w.slice(k+1);}}
+    if(A!=null){const ha=cHits(L,mNorm(A)),hb=cHits(L,mNorm(B)),pairs=[];
+      ha.forEach(a=>{const ba=cBox(a);hb.forEach(b=>{const bb=cBox(b);if(bb.y1>=ba.y1+2&&bb.y1-ba.y2<ba.y2-ba.y1&&bb.x1<ba.x2+8&&ba.x1<bb.x2+8)pairs.push(a.concat(b));});});
+      if(pairs.length)return cRes(pairs[(n-1)%pairs.length],pairs.length,true);}
+  }catch(e){console.warn("pMath",e);}
+  return null;
+}
+const ORD={first:1,"1st":1,second:2,"2nd":2,third:3,"3rd":3,fourth:4,"4th":4,fifth:5,"5th":5,sixth:6,"6th":6,seventh:7,eighth:8,last:-1,final:-1};
+// "the second term", "term 3", "last fraction", "exponent": the kind of part and which one
+function sParse(part){
+  let s=String(part==null?"":part).toLowerCase().replace(/[_-]/g," ").replace(/\s+/g," ").trim().replace(/^the /,"");let n=0;
+  const m0=s.match(/^(\w+) /);if(m0&&ORD[m0[1]]!=null){n=ORD[m0[1]];s=s.slice(m0[0].length);}
+  const m1=s.match(/ (\d+)$/);if(m1){n=+m1[1];s=s.slice(0,-m1[0].length);}
+  s=s.replace(/ (of|in) the (equation|expression|fraction|formula|line)$/,"");
+  const K=[[/^(numerator|top( of the fraction)?|top line)$/,"num"],[/^(denominator|bottom( of the fraction)?|bottom line)$/,"den"],[/^(fraction|fraction bar|ratio)$/,"frac"],
+    [/^(exponent|power|index|indices|superscript|exponents|powers)$/,"sup"],[/^(subscript|subscripts|lower index)$/,"sub"],
+    [/^(radicand|under the (square )?root|inside the (square )?root|under the radical)$/,"rad"],[/^((square |cube )?root( sign)?|radical|surd)$/,"root"],
+    [/^(left|left side|left hand side|lhs|left side of the equation)$/,"lhs"],[/^(right|right side|right hand side|rhs|right side of the equation)$/,"rhs"],
+    [/^(equals( sign)?|equal sign|equality)$/,"eq"],[/^(term|terms)$/,"term"],[/^(line|row|step)$/,"line"],[/^(whole|entire|full) (equation|expression|line|formula)$/,"all"]];
+  for(const [re,k] of K)if(re.test(s))return{k,n};
+  return null;
+}
+const REL_CH=new Set(["=","<",">","≤","≥","≈","≠","≡","∝"]);
+function pStruct(sp,part,nth){
+  try{
+    if(!sp||!/^(equation|rich|callout)$/.test(sp.kind))return null;
+    const q=sParse(part);if(!q)return null;
+    const L=pChars(sp),all=L.flatMap(r=>r.cs);if(!all.length)return null;
+    let n=q.n||Math.max(1,Math.round(+nth||1));
+    const pick=(arr,f)=>{if(!arr.length)return null;const i=n<0?arr.length-1:Math.min(arr.length,n)-1;return f(arr[i],arr.length);};
+    const its=lay(sp).it,F=Math.max(...L.map(r=>r.fs)),cx=c=>(c.x1+c.x2)/2,cy=c=>(c.y1+c.y2)/2;
+    // fraction bars: short horizontal strokes with writing just above AND just below
+    const bars=its.filter(i=>i.k==="l"&&i.pts.length===2&&Math.abs(i.pts[0][1]-i.pts[1][1])<.6&&Math.abs(i.pts[1][0]-i.pts[0][0])>6).map(i=>{
+      const x1=Math.min(i.pts[0][0],i.pts[1][0]),x2=Math.max(i.pts[0][0],i.pts[1][0]),y=i.pts[0][1],inX=c=>cx(c)>=x1-1&&cx(c)<=x2+1;
+      const runs=cs=>[...new Set(cs.map(c=>c.ri))].some(ri=>L[ri].cs.some(c=>!inX(c)&&((c.x1>=x2-1&&c.x1-x2<.35*F)||(c.x2<=x1+1&&x1-c.x2<.35*F))));
+      const num=all.filter(c=>inX(c)&&cy(c)<y&&y-cy(c)<1.45*F),den=all.filter(c=>inX(c)&&cy(c)>y&&cy(c)-y<1.45*F);
+      return{x1,x2,y,num,den,ok:num.length&&den.length&&!runs(num)&&!runs(den)};}).filter(b=>b.ok).sort((a,b)=>a.x1-b.x1||a.y-b.y);
+    const roots=its.filter(i=>i.k==="l"&&i.pts.length===5&&Math.abs(i.pts[3][1]-i.pts[4][1])<.6&&i.pts[2][1]>i.pts[3][1]).map(i=>{
+      const xs=i.pts.map(p=>p[0]),ys=i.pts.map(p=>p[1]),b={x1:Math.min(...xs),y1:Math.min(...ys),x2:Math.max(...xs),y2:Math.max(...ys)};
+      return{b,rad:all.filter(c=>cx(c)>i.pts[3][0]&&cx(c)<i.pts[4][0]&&cy(c)>b.y1&&cy(c)<b.y2+4)};}).sort((a,b)=>a.b.x1-b.b.x1);
+    const fin=(cs,cnt,one,extra)=>{const r=cRes(cs,cnt,one);if(r&&extra){r.box=uBox([r.box,extra]);if(one)r.rows=[r.box];}return r;};
+    if(q.k==="num")return pick(bars,(b,c)=>fin(b.num,c,true));
+    if(q.k==="den")return pick(bars,(b,c)=>fin(b.den,c,true));
+    if(q.k==="frac")return pick(bars,(b,c)=>fin(b.num.concat(b.den),c,true,{x1:b.x1,y1:b.y-1,x2:b.x2,y2:b.y+1}));
+    if(q.k==="rad")return pick(roots,(r,c)=>fin(r.rad,c,true));
+    if(q.k==="root")return pick(roots,(r,c)=>fin(r.rad,c,true,r.b));
+    if(q.k==="sup"||q.k==="sub"){   // runs of small writing above (powers) or below (indices) the line they belong to
+      const sm=all.filter(c=>c.fs<=c.rfs*.78&&(q.k==="sup"?cy(c)<c.ry-.42*c.rfs:cy(c)>c.ry-.2*c.rfs)),g=[];
+      sm.sort((a,b)=>a.ri-b.ri||a.x1-b.x1).forEach(c=>{const G=g[g.length-1];if(G&&G[0].ri===c.ri&&c.x1-G[G.length-1].x2<c.fs*.35)G.push(c);else g.push([c]);});
+      return pick(g,(G,c)=>fin(G,c,true));}
+    // the lines of the equation that hold a relation sign (=, <, ≈ ...)
+    const main=L.map((r,ri)=>({r,ri,rel:r.cs.filter(c=>REL_CH.has(c.c)&&c.fs>=r.fs*.9)})).filter(o=>o.r.fs>=F*.9);
+    const band=o=>{const yc=o.r.y-.3*o.r.fs,fr=bars.filter(b=>Math.abs(b.y-yc)<.7*o.r.fs);return o.r.cs.concat(...fr.map(b=>b.num.concat(b.den)));};   // a line with its fractions, powers and indices
+    if(q.k==="line"||q.k==="all"){if(q.k==="all")return fin(all,1,false);return pick(main,(o,c)=>fin(band(o),c,true));}
+    if(q.k==="eq"){const rs=main.flatMap(o=>o.rel);return pick(rs,(c0,c)=>fin([c0],c,true));}
+    if(q.k==="lhs"||q.k==="rhs"){const rl=main.filter(o=>o.rel.length);if(!rl.length)return null;const k=q.n||1;
+      const o=rl[k<0?rl.length-1:Math.min(rl.length,k)-1],e=o.rel[0],e2=o.rel[o.rel.length-1];
+      const cs=band(o).filter(c=>q.k==="lhs"?c.x2<=e.x1+1:c.x1>=e2.x2-1);return fin(cs,1,true);}
+    if(q.k==="term"){   // the terms of the main line, split at + and - (and at =) that are not inside brackets, a fraction or a root
+      const o=main.find(o=>o.rel.length)||main.sort((a,b)=>b.r.cs.length-a.r.cs.length)[0];if(!o)return null;
+      const inside=c=>bars.some(b=>cx(c)>b.x1&&cx(c)<b.x2)||roots.some(r=>cx(c)>r.b.x1&&cx(c)<r.b.x2);
+      const cs=band(o).sort((a,b)=>a.x1-b.x1),seps=[];let dep=0;
+      o.r.cs.forEach(c=>{if(c.fs<o.r.fs*.9)return;if(/[(\[]/.test(c.c))dep++;else if(/[)\]]/.test(c.c))dep=Math.max(0,dep-1);
+        else if(!dep&&(c.c==="+"||c.c==="-"||REL_CH.has(c.c))&&!inside(c))seps.push(c);});
+      const terms=[];let x0=-1e9,lead=null;
+      seps.concat([{x1:1e9,x2:1e9,c:"end"}]).forEach(s=>{const t=cs.filter(c=>cx(c)>x0&&cx(c)<s.x1&&c!==lead);if(t.length)terms.push(lead?[lead].concat(t):t);
+        lead=s.c==="-"?s:null;x0=s.x2-.5;if(lead)x0=s.x2-.5;});
+      return pick(terms,(t,c)=>fin(t,c,true));}
+  }catch(e){console.warn("pStruct",e);}
+  return null;
+}
+// TABLES: "column PED", "PED column", "row Cars", "Cars row", "header row" -> the table's own c / r names
+function pTableName(sp,part){
+  try{
+    if(!sp||sp.kind!=="table")return null;const rows=(sp.data&&sp.data.rows)||[];if(!rows.length)return null;
+    const s=String(part==null?"":part).toLowerCase().replace(/^the /,"").trim(),eq=(a,b)=>normP(a)===normP(b)&&normP(a).length>0;
+    if(/^(header|headings?|header row|top row)$/.test(s))return"r0";
+    let m=s.match(/^(?:column|col)\s+(.+)$/)||s.match(/^(.+?)\s+(?:column|col)$/);
+    if(m){const k=rows[0].findIndex(h=>eq(h,m[1]));if(k>=0)return"c"+k;const o=ORD[m[1]];if(o)return"c"+(o<0?rows[0].length-1:o-1);}
+    m=s.match(/^row\s+(.+)$/)||s.match(/^(.+?)\s+row$/);
+    if(m){const k=rows.findIndex(r=>eq(r[0],m[1]));if(k>=0)return"r"+k;const o=ORD[m[1]];if(o)return"r"+(o<0?rows.length-1:o);}
+  }catch(e){}
+  return null;
+}
+// GRAPHS: what layPlot recorded (curves, points, axes, scale), in the object's own coordinates
+function plotMeta(sp){try{if(!sp||sp.kind!=="plot"||(sp.data&&sp.data.chart))return null;const f=lay(sp);return f.meta||null;}catch(e){return null;}}
+const gS=(M,x,y)=>[M.mx(x)*M.K,(M.my(y)+M.oy)*M.K];
+function pPlot(sp,part,gx,gy){
+  try{
+    const M=plotMeta(sp);if(!M)return null;
+    const K=M.K,P=(x,y)=>[x*K,(y+M.oy)*K],dot=(p,r)=>{r=r||14;return{box:{x1:p[0]-r,y1:p[1]-r,x2:p[0]+r,y2:p[1]+r},spot:p};};
+    const inside=p=>p&&isFinite(p[0])&&isFinite(p[1])&&p[0]>=M.L0*K-2&&p[0]<=M.R0*K+2&&p[1]>=(M.T0+M.oy)*K-2&&p[1]<=(M.B0+M.oy)*K+2;
+    const s=String(part==null?"":part).toLowerCase().replace(/^the /,"").trim(),ns=normP(s);
+    const curveOf=t=>{const n=normP(t);if(!n)return null;const o=sParse(t);
+      let c=M.curves.find(c=>c.label&&normP(c.label)===n)||M.curves.find(c=>c.f&&(normP(c.f)===n||normP("y="+c.f)===n||normP(c.f)===n.replace(/^(y|f\(x\)|fx)/,"")));
+      if(!c){const m=String(t).toLowerCase().match(/^(?:curve|graph|line|function|f)\s*(\d+)$/)||String(t).toLowerCase().match(/^(first|second|third|fourth|last) (?:curve|graph|line|function)$/);
+        if(m){const k=ORD[m[1]]!=null?ORD[m[1]]:+m[1];c=M.curves[k<0?M.curves.length-1:k-1];}}
+      if(!c&&M.curves.length===1&&/^(curve|graph|the graph|line|function|parabola|the curve)$/.test(String(t).toLowerCase()))c=M.curves[0];
+      if(!c)c=M.curves.find(c=>c.label&&normP(c.label).length>=2&&n.length>=2&&(normP(c.label).indexOf(n)===0||n.indexOf(normP(c.label))===0));
+      return c||null;};
+    // a spot in graph units: on a named curve at x (gy left out), or anywhere (gx and gy)
+    const gxv=gx!=null&&gx!==""?+gx:NaN,gyv=gy!=null&&gy!==""?+gy:NaN;
+    if(isFinite(gxv)){let yv=gyv;const c=s?curveOf(s):null;
+      if(!isFinite(yv)&&c&&c.fn){try{yv=c.fn(gxv);}catch(e){}}
+      if(!isFinite(yv)&&M.curves.length===1&&M.curves[0].fn){try{yv=M.curves[0].fn(gxv);}catch(e){}}
+      if(isFinite(yv)){const p=P(M.mx(gxv),M.my(yv));if(inside(p))return dot(p);}}
+    const cm=s.match(/^\(?\s*(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)\s*\)?$/);   // "(4, 6)"
+    if(cm){const p=P(M.mx(+cm[1]),M.my(+cm[2]));if(inside(p))return dot(p);}
+    if(!s)return null;
+    const pt=M.pts.find(p=>p.label&&normP(p.label)===ns)||M.pts.find(p=>p.label&&ns.length>=1&&normP(p.label).indexOf(ns)===0&&/^[a-z]\d?$/.test(ns));
+    if(pt){const p=P(pt.px,pt.py);if(inside(p))return dot(p,12);}
+    const ax=(a,b)=>({lines:[[P(a[0],a[1]),P(b[0],b[1])]]});
+    if(/^(x axis|x-axis|horizontal axis|the x axis)$/.test(s)||ns==="xaxis")return ax([M.L0,M.axY],[M.R0,M.axY]);
+    if(/^(y axis|y-axis|vertical axis)$/.test(s)||ns==="yaxis")return ax([M.axX,M.B0],[M.axX,M.T0]);
+    if(/^(axes|both axes)$/.test(s))return{lines:[ax([M.L0,M.axY],[M.R0,M.axY]).lines[0],ax([M.axX,M.B0],[M.axX,M.T0]).lines[0]]};
+    if(/^(origin|\(0, ?0\))$/.test(s)){const p=P(M.axX,M.axY);if(inside(p))return dot(p);}
+    // features found exactly from the functions themselves, drawn on the graph or not
+    const q=sParse(s.replace(/s$/,""))||{n:0},k0=q.n||0,fn=M.curves.filter(c=>c.fn),feats=[];
+    const base=s.replace(/^(first|second|third|last|1st|2nd|3rd) /,"").replace(/ \d+$/,"");
+    const near=(c,x,y)=>{const p=P(M.mx(x),M.my(y));if(inside(p))feats.push({p,x});};
+    if(/^(intersection|intersection point|point of intersection|crossing( point)?|where they (meet|cross)|equilibrium( point)?|break even( point)?)$/.test(base)){
+      for(let i=0;i<fn.length;i++)for(let j=i+1;j<fn.length;j++){const a=fn[i],b=fn[j],h=x=>a.fn(x)-b.fn(x),F=fnFeatures(h,M.x0,M.x1,M.ymax-M.ymin);F.roots.forEach(x=>near(a,x,a.fn(x)));}}
+    else if(/^(root|zero|x intercept|x-intercept|solution)$/.test(base))fn.forEach(c=>fnFeatures(c.fn,M.x0,M.x1,M.ymax-M.ymin).roots.forEach(x=>near(c,x,0)));
+    else if(/^(y intercept|y-intercept)$/.test(base))fn.forEach(c=>{try{near(c,0,c.fn(0));}catch(e){}});
+    else if(/^(vertex|turning point|stationary point|maximum|minimum|max|min|peak|lowest point|highest point|maximum point|minimum point)$/.test(base)){
+      const want=/max|peak|highest/.test(base)?"max":/min|lowest/.test(base)?"min":"";
+      fn.forEach(c=>fnFeatures(c.fn,M.x0,M.x1,M.ymax-M.ymin).stat.forEach(p=>{if(!want||p.kind===want)near(c,p.x,p.y);}));}
+    if(feats.length){feats.sort((a,b)=>a.x-b.x);const i=k0<0?feats.length-1:Math.min(feats.length,k0||1)-1;return dot(feats[i].p);}
+    const c=curveOf(s);
+    if(c&&c.segs&&c.segs.length)return{lines:c.segs.map(sg=>sg.map(p=>P(p[0],p[1])))};
+  }catch(e){console.warn("pPlot",e);}
+  return null;
+}
 const pEq=(a,b)=>a===b||(a.length>=5&&b.length>=5&&(a.startsWith(b)||b.startsWith(a)));
 const pSig=n=>/\d/.test(n)||(n.length>=3&&!PSTOP.has(n));
 // the best match for a part the tutor named loosely: the longest run of its words that really is on the board
@@ -20511,7 +20716,7 @@ function smartPts(pts0,say,res,vis,isNew){
       else{const b=pBoxOf(atoms);if(b)box=[b.x1,b.y1,b.x2,b.y2];const ex=pSentOfAtoms(sp0,atoms);if(ex){box=[ex.box.x1,ex.box.y1,ex.box.x2,ex.box.y2];prow=ex.rows;pw=ex.words;}}
       if(ptr===true&&!box)return null;
       return{t:{id:sp0.id,label:"",at:low.slice(m.pos,m.end),ptr,ring:null,xy:null,box,auto:true,posf:m.pos/L},
-        sp:Object.assign({},sp0,{ptr,ring:null,ptrXY:null,ptrBox:box,ptrRows:prow,ptrWords:pw}),auto:true,late:!!isNew(sp0.id)};
+        sp:Object.assign({},sp0,{ptr,ring:null,ptrXY:null,ptrBox:box,ptrRows:prow,ptrWords:pw,ptrLines:null}),auto:true,late:!!isNew(sp0.id)};
     }).filter(Boolean);
     const all=ex.concat(ap).sort((a,b)=>a.t.posf-b.t.posf);
     return all.filter((o,k)=>{const q=all[k-1];return !(o.auto&&q&&q.t.id===o.t.id&&String(q.t.ptr)===String(o.t.ptr)&&JSON.stringify(q.t.box)===JSON.stringify(o.t.box));});
@@ -20528,7 +20733,7 @@ async function playTurn0(plan,res){
     const els=ids.flatMap(x=>{const b=own(x);return b.some(e=>e.type==="image"&&!files[e.fileId])?(shown.has(x)?b.filter(e=>e.type!=="image"):[]):b;});   // a picture still being made is left out
     api.updateScene({elements:keep().concat(els),commitToHistory:true});}catch(e){console.warn("finish turn",e);}};
   curFinish=fin;
-  const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;delete o.ptrRows;delete o.ptrWords;return JSON.stringify(o);};
+  const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;delete o.ptrRows;delete o.ptrWords;delete o.ptrLines;return JSON.stringify(o);};
   aff.forEach(x=>{if(before.has(x))shown.add(x);});   // what was already on the board stays visible until the step that edits, moves or rubs it out
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];let lastSpec=new Map(before);
@@ -20546,7 +20751,7 @@ async function playTurn0(plan,res){
     ann.clear();   // marks, badges and notes belong to the step they explain
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,"");
     const S=TL.begin(sayTxt,startAt);   // the master clock for this step
-    const spOf=t=>res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null,ptrRows:t.rows||null,ptrWords:t.words||0}):null;
+    const spOf=t=>res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null,ptrRows:t.rows||null,ptrWords:t.words||0,ptrLines:t.lines||null}):null;
     const pts0=(p.ptrs||[]).map(t=>({t,sp:spOf(t),sp2:t.to?spOf(t.to):null})).filter(o=>o.sp&&(!o.t.to||o.sp2));
     // POINTER AUTOPILOT: the tutor's own point commands, plus a point on every board word, number, cell or label it names, in the order it says them
     const wasNew=x=>{if(!p.changed.has(x))return false;const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !(cur&&prev&&strip(prev)===strip(cur));};
@@ -20577,7 +20782,8 @@ async function playTurn0(plan,res){
         ptr.slide({x:w.x2-2,y:w.y2-3});if(it){it.done=k+1;it.dirty=true;ann.key="";}}
       await sleep(220);};
     // HIGHLIGHTER: the pointer becomes the pen and sweeps a marker stroke along each line of the exact words, left to right
-    const sweepHL=async(o,hc,fast)=>{const rows=hlRowsOf(o.sp);
+    const sweepHL=async(o,hc,fast)=>{const rows=hlRowsOf(o.sp),hls=rows.length?null:hlLinesOf(o.sp);
+      if(hls){const pa=ptrPath(o.sp),dur=(pa&&pa.dur)||Math.max(700,Math.min(2200,(pa?pa.length:10)*45))*(fast?.6:1);ann.hlPath(hls,hc,dur);if(pa){pa.dur=dur;await ptr.trace(pa);}return;}   // a curve or a line: the marker runs along it with the finger
       for(const q of rows){if(dead())return;const W=q.x2-q.x1,dur=Math.max(260,Math.min(1500,240+W*2.2))*(fast?.6:1),yb=q.y2-3;
         ann.hl([q],hc,dur);const pa=[{x:q.x1+2,y:yb},{x:q.x2-2,y:yb}];pa.dur=dur;await ptr.trace(pa);}};
     const important=sp=>sp&&(sp.kind==="callout"&&/^(definition|key|answer|formula)$/.test(sp.ck||"")||sp.kind==="equation");
@@ -20591,7 +20797,7 @@ async function playTurn0(plan,res){
       if(o.t.spot&&bb&&!o.sp2)ann.spot(bb);else ann.unspot();
       const gp=sp=>({sp,part:sp.ptr===true?"":(sp.ptr?String(sp.ptr):"")}),hc=o.t.hl&&HLC[o.t.hl]?HLC[o.t.hl]:null;
       if(jump){ptr.place(ptrTarget(o.sp),o.sp2?"":o.t.label);glow.set(hlAcc.concat(hc||o.t.read?[]:[gp(o.sp)]));if(o.t.mark)ann.mark(o.sp,o.t.mark);
-        if(hc){const rows=hlRowsOf(o.sp);if(rows.length)ann.hl(rows,hc,1);}if(o.t.note)ann.note(o.sp,o.t.note);return;}
+        if(hc){const rows=hlRowsOf(o.sp);if(rows.length)ann.hl(rows,hc,1);else{const hls=hlLinesOf(o.sp);if(hls)ann.hlPath(hls,hc,1);}}if(o.t.note)ann.note(o.sp,o.t.note);return;}
       const tw=o._f!=null?TL.tAtFrac(o._f):null,t0=TL.now();
       await ptr.go(ptrTarget(o.sp),o.sp2?"":o.t.label,fast,true);if(dead())return;
       if(tw!=null){const late=TL.now()-tw;{const pt=ptrTarget(o.sp);TL.stats.late.push({id:o.t.id,at:o.t.at||"",want:+tw.toFixed(3),got:+TL.now().toFixed(3),late:+late.toFixed(3),t0:+t0.toFixed(3),x:Math.round(pt.x),y:Math.round(pt.y),step:TL.turn?TL.turn.i:-1});}if(TL.stats.late.length>400)TL.stats.late.shift();}
@@ -20707,7 +20913,7 @@ async function playTurn0(plan,res){
       const first=lead?1:0;
       // seeking: points already due are not replayed; the pointer goes straight to where it should be now (the last one due)
       let j=first;if(startAt>0){let lastDue=-1;for(let q=first;q<pts.length;q++)if(twOf(pts[q])<=startAt+.05)lastDue=q;
-        if(lastDue>=0){for(let q=first;q<lastDue;q++){const o=pts[q],hc=o.t.hl&&HLC[o.t.hl]?HLC[o.t.hl]:null;if(hc){const rows=hlRowsOf(o.sp);if(rows.length)ann.hl(rows,hc,1);}}
+        if(lastDue>=0){for(let q=first;q<lastDue;q++){const o=pts[q],hc=o.t.hl&&HLC[o.t.hl]?HLC[o.t.hl]:null;if(hc){const rows=hlRowsOf(o.sp);if(rows.length)ann.hl(rows,hc,1);else{const hls=hlLinesOf(o.sp);if(hls)ann.hlPath(hls,hc,1);}}}
           const o=pts[lastDue],nd=ndOf(o);if(nd>0)await waitFor(()=>dead()||!revealing||wroteN>=nd,4000);if(dead())return;await pointAt(o,true,true);j=lastDue+1;}}
       for(;j<pts.length;j++){const o=pts[j];
         await waitFor(()=>dead()||talkDone||TL.now()>=twOf(o)-leadOf(o),60000);if(dead())return;
@@ -21385,7 +21591,7 @@ add_illustration{id,prompt,labels:[...],title}: a LABELLED ILLUSTRATION, the bes
 add_scene{id,show:[...],setting?,weather?,time?,caption?,counts?,share?,groups?,array?,compare?,queue?,race?,panels?,style?,title?}: a SCENE that the board draws INSTANTLY from its own library (no image model, no waiting, exact numbers), by default in a DETAILED textbook-illustration style (real body proportions, faces with eyes, noses and lips, shaded skin, clothes, fur and food, skies with gradients); style:"cartoon" gives simple shapes for very young learners. Scenes and library illustrations are finished like coloured-pencil drawings (bold ink outlines, pencil hatching); finish:"clean" gives flat colour instead. It has people of every age, role, skin tone, hair style, mood and pose, animals, food, toys and everyday objects, furniture, plants and weather, vehicles, buildings, space, science equipment, and whole settings. Use it for EVERY everyday situation, story, analogy or word problem (friends sharing sweets, a queue at a shop, a farmer with cows, a family picnic, paying with coins, a race, a pizza in slices, objects in equal groups). show = a list of plain phrases, one per kind of thing, for example ["3 children each with 4 sweets","a teacher pointing","a table"], ["a girl holding a balloon","a dog next to the girl"], ["6 apples in a basket","a cake with 5 candles on the table"], ["4 students at desks","a teacher"], ["a boy saying \"I have 5 coins!\"","5 R2 coins"], ["a pizza cut into 8 slices with 3 eaten"], ["12 apples in 3 groups"], ["4 children playing with a ball"], ["the planets"]. A phrase is: a number (digits or words), optional colour, size (big, small), mood (happy, sad, surprised, thinking, worried, excited, angry) and pose (waving, pointing, cheering, holding, giving, walking, running, sitting) words, the thing, then optionally: each with N X, holding X, with X, on/in/under/next to X, at desks, in N groups, in groups of N, in rows of N, in a row/circle/pile, saying "...", named A, B and C. People words: child, boy, girl, baby, teen, man, woman, mum, dad, grandma, grandpa, friend, student, teacher, doctor, nurse, chef, baker, farmer, scientist, police officer, firefighter, builder, shopkeeper, customer, worker, manager, athlete, runner, pilot, mechanic, waiter, king, queen, family. Things: everyday words (apple, sweet, cookie, cake, pizza, coin, banknote, book, pencil, ball, teddy, balloon, cup, plate, table, chair, desk, bench, sofa, bed, laptop, phone, dog, cat, bird, fish, cow, sheep, lion, elephant, tree, flower, sun, cloud, car, bus, bicycle, train, plane, house, school, shop, hospital, factory, beaker, microscope, magnet, battery, planet, rocket, alien...) and kind words (fruit, vegetables, toys, farm animals, sea animals, vehicles, planets, stationery, tools). setting = blank (default), park, playground, garden, farm, beach, city, road, classroom, kitchen, living room, bedroom, shop, market, lab, office, hospital room, space, underwater, forest, desert, mountains, river, snow, sky, sports field, and the painted landscapes: landscape (mountains, forest, river, big tree), waterfall, lake, valley, countryside, savanna (also veld, safari), and for geography and biology: volcano, glacier, canyon (gorge), cliffs (coastline with a sea arch and a stack), island, polar (icebergs, penguins), marsh (wetland, swamp), pond, mangrove, rainforest, tundra, taiga (boreal forest), grassland (prairie, highveld), fynbos, karoo (semi-desert, mesa), oasis, delta (estuary), meander (floodplain, oxbow lake), cave, geyser (hot springs), alpine meadow, coral reef. time = sunset or night. A setting alone, with nothing to show, paints a full landscape picture; with people or animals the foreground is kept clear for them. weather = sunny, rain, snow, storm, cloudy or windy; time = "night"; board = the words on a classroom blackboard. caption = one short line written at the top (a sum or a question). counts:true writes the number under every group. Ready-made situations (the board does the arithmetic and draws exactly the right number of things): share:{what:"14 sweets",among:"4 friends",show:"after"|"before"|"both",names?:[...]} (equal sharing: each person gets the same number in front of them and any remainder is drawn as left over; "both" draws Before and After panels); groups:{what:"12 apples",groups:3} or {what,of:4} (equal groups in rings); array:{what:"oranges",rows:3,cols:4}; compare:["5 red apples","3 green apples"]; queue:{what:"5 people",to:"shop"} (ordinal labels 1st, 2nd...); race:"4 runners"; panels:[{title:"Before",show:[...]},{title:"After",show:[...]}] for a story in 2 to 4 pictures (before and after, a sequence, a life cycle). Up to 12 people and 60 of any small thing. Every person and group is a named part you can point at: "child 1", "child 2" (or the names you gave), "child 1 sweets" (what child 1 has), "sweets" (a whole group), "sweets/3" (the third sweet), "left over", "table", "dog"; point{id,parts:["sweets/1","sweets/2","sweets/3"]} counts them one by one. update{id,show|share|...} draws the scene again with the change (for example after sharing). The scene builds on the board object by object while you speak. A word the library does not know is drawn as a word card, so use common words. Never use add_image for anything add_scene can draw.\nadd_mindmap{id,center:{title,sub,art},branches:[{title,sub,art},...]}: an illustrated mind map: a round centre with a small picture, arrows out to 2 to 4 branches, each with its own picture and a soft colour label. The board writes every word itself. title = 1 or 2 words; sub = 1 to 4 plain words shown in brackets; art = a short English description of what to draw for it, with no words in the picture (centre art is a small group of 2 or 3 objects, for example "a green leaf, a DNA double helix and a magnifying glass"). Use it to open a topic that splits into types, branches, parts or causes (for example Biology: Botany, Zoology, Microbiology, Ecology), or when the student asks for a mind map, overview or summary picture. At most 1 per turn, with no emojis in it. To point at it use fx,fy: centre 0.5,0.5; branches in order top-left 0.18,0.22, top-right 0.82,0.22, bottom-left 0.18,0.72, bottom-right 0.82,0.72.
 update{id,text|lines|latex|title|tag|note|label|props} add_to{id,...only the NEW parts,remove?:[names]} move{id,below} delete{id} (delete rubs a piece out) highlight{id,part?,nth?,color?,at?,label?,note?,parts?} (a real highlighter pen over exactly those words, default color yellow, the same as point with hl). On a drawing, plot, table, numberline or flow, update takes any of its own fields again (items, fns, rows, points, nodes...) and redraws it. Any add_* command may also carry after:<id of an earlier object> to INSERT the new piece directly under that earlier object, with everything already written below it moving down to make room (see mode E).
 circle{id,part?}: draw a red hand-drawn circle around something ALREADY on the board (part = the exact word or number as shown, for example "24%"; leave part out to box the whole object). The board scrolls back to it by itself and the circle is erased on the next turn.
-focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,nth?,fx?,fy?,label?,at?,note?,mark?,hl?,read?,spot?,span?,parts?,emph?}: your TEACHING POINTER, used like a real tutor's finger, pen and highlighter together. It can EXPLAIN, not just point: note = a short explanation bubble (6 to 16 words) that pops up beside the piece while you talk, saying WHY it matters or what it means ("this minus sign flips when we divide by a negative"); mark = a pen mark drawn on it: "circle" (look here), "underline" (the key word), "double" (double underline: the final answer), "wavy" (wavy underline: careful, a common trap), "box" (the result or rule), "arrow" (start here), "cancel" (one stroke through: these cancel out), "cross" (a mistake, in red), "tick" (correct, in green), "star" (important), "question" (a ? beside it: what is this?), "brace" (a curly bracket down its right side: these lines belong together, use it with span) or "cover" (a sticky note hides it so the student has to work it out; the student can tap it to peek and it stays until they reply: use it when you ask them for the next step or the answer); hl = a HIGHLIGHTER pen colour, "yellow", "green", "pink", "blue", "orange" or "purple": the pointer sweeps a real marker stroke over exactly those words as you speak and it stays until the student replies; colour-code with it like a tutor does (one colour per idea: the given values blue, the unknown pink, every x term yellow and every constant green, a key term yellow); read:true = the finger reads along under the words, word by word, in time with your voice, while you read them aloud (say the same words in say; add hl and the highlighter follows the finger): use it RARELY: only for one short definition or rule (under about 15 words) that the student must copy exactly, at most once in a turn, and never for notes, steps, questions, explanations or ordinary sentences; spot:true = a spotlight dims everything else for this point (a busy board); nth = which one when the same word or number appears more than once (1 = the first, 2 = the second); with no nth, pointing at the same part again in the same step moves on to its next appearance, so walking along an equation just works; span = another object's id: the point and its mark cover everything from this object down to that one (a group of lines of working, with "brace" or "box"); part is matched EXACTLY, so give the exact words or number as written ("subtract 7", "3x", "19") and only those light up, never the whole sentence; parts = a list of pieces walked IN ORDER with numbered badges 1, 2, 3 (each item {part,at,label?,note?,mark?}), perfect for the steps of a process, the order of operations, a cycle or a sequence of lines. Marks, badges and notes stay up for the rest of the step and clear on the next one.
+focus{id}: just scroll back to an existing object without marking it.\npoint{id,part?,nth?,fx?,fy?,gx?,gy?,label?,at?,note?,mark?,hl?,read?,spot?,span?,parts?,emph?}: your TEACHING POINTER, used like a real tutor's finger, pen and highlighter together. It can EXPLAIN, not just point: note = a short explanation bubble (6 to 16 words) that pops up beside the piece while you talk, saying WHY it matters or what it means ("this minus sign flips when we divide by a negative"); mark = a pen mark drawn on it: "circle" (look here), "underline" (the key word), "double" (double underline: the final answer), "wavy" (wavy underline: careful, a common trap), "box" (the result or rule), "arrow" (start here), "cancel" (one stroke through: these cancel out), "cross" (a mistake, in red), "tick" (correct, in green), "star" (important), "question" (a ? beside it: what is this?), "brace" (a curly bracket down its right side: these lines belong together, use it with span) or "cover" (a sticky note hides it so the student has to work it out; the student can tap it to peek and it stays until they reply: use it when you ask them for the next step or the answer); hl = a HIGHLIGHTER pen colour, "yellow", "green", "pink", "blue", "orange" or "purple": the pointer sweeps a real marker stroke over exactly those words as you speak and it stays until the student replies; colour-code with it like a tutor does (one colour per idea: the given values blue, the unknown pink, every x term yellow and every constant green, a key term yellow); read:true = the finger reads along under the words, word by word, in time with your voice, while you read them aloud (say the same words in say; add hl and the highlighter follows the finger): use it RARELY: only for one short definition or rule (under about 15 words) that the student must copy exactly, at most once in a turn, and never for notes, steps, questions, explanations or ordinary sentences; spot:true = a spotlight dims everything else for this point (a busy board); nth = which one when the same word or number appears more than once (1 = the first, 2 = the second); with no nth, pointing at the same part again in the same step moves on to its next appearance, so walking along an equation just works; span = another object's id: the point and its mark cover everything from this object down to that one (a group of lines of working, with "brace" or "box"); part is matched EXACTLY, character by character, so give the exact words, number or maths as written ("subtract 7", "3x", "-10" with its sign, "b^2-4ac", "\\\\frac{-b}{2a}", "x^2") and only those light up, never the whole sentence; PRECISE PARTS you can name instead of copying: in an equation "numerator", "denominator", "fraction", "exponent", "subscript", "radicand" (what is under the root), "root", "left side", "right side", "equals sign", "first term" / "second term" / "last term" (the terms split at + and -, with their minus sign), "line 2" (a row of aligned working), each with nth or an ordinal ("second fraction", "denominator" nth 2); in a table "column <header>", "row <first cell>", "header", or a cell by its words; on a graph (add_plot) the curve by its label, by its function ("10-x") or "curve 2" (the pointer runs ALONG the curve and hl draws the marker along it), "x-axis", "y-axis", "origin", "intersection", "root", "y-intercept", "maximum", "minimum", "turning point" (found exactly from the functions, with nth or "second root"), a labelled point ("A"), or a spot in GRAPH UNITS: gx and gy ({part:"(4, 6)"} also works), or a curve with gx alone for the point on that curve at x = gx; use gx/gy rather than fx/fy on graphs; parts = a list of pieces walked IN ORDER with numbered badges 1, 2, 3 (each item {part,at,label?,note?,mark?}), perfect for the steps of a process, the order of operations, a cycle or a sequence of lines. Marks, badges and notes stay up for the rest of the step and clear on the next one.
 connect{from:{id,part?,fx?,fy?},to:{id,part?,fx?,fy?},label,at,note?}: a curved arrow drawn live from one piece to another, anywhere on the board, with the pointer riding along it and a 1 to 4 word label on the arrow ("divide both sides", "comes from", "causes", "same value"). Use it to show WHERE SOMETHING CAME FROM (a number in the answer back to the line it came from, a term to the rule that produced it), cause and effect, a symbol to its meaning, a label to the part of a diagram, or before and after. It writes nothing on the board and does not count towards the command limit. You are given screenshots of the real board, so look at them and point at exactly what you see. A red pointer glides over to the object, a soft glow lights up exactly what you point at and the board scrolls to it. BE EXACT: nearly always give part so the pointer lands on the precise word, number, equation term, table cell or drawing item you are talking about; leave it out only for a small object that you mean as a whole. The Scene lists the pieces of every drawing, flow and table under parts: copy a name from there as part (a drawing item by its name such as p3, flow boxes n0, n1..., table cells r1c2, rows r1, columns c2); for a word or number inside text or an equation give that exact word or number. Use it EVERY time you refer to something already on the board (look at this branch, this term, this row, this curve). part picks one piece: in an add_drawing give EVERY important item a short unique name when you draw it (for example {t:"line",name:"b1",pts:[...]}) and point at that name later; in add_flow use n0, n1, n2 (node number from 0); in add_table use r1c2 (row and column from 0), r1 for a whole row or c2 for a whole column; for text or equations part is the exact word or number. label is a 2 to 5 word tag shown beside the pointer. Leave part out to point at the whole object. fx and fy (numbers from 0 to 1) are optional: when the thing has no name (a spot inside a picture, a point on a curve, a region), leave part out and give fx (across: 0 = left edge of the object, 1 = right edge) and fy (down: 0 = top edge, 1 = bottom edge) measured from the screenshot, and the pointer lands exactly there. MOVE THE POINTER AS YOU EXPLAIN, like a teacher with a finger on the board: use SEVERAL point commands in one step, in the same order as you mention things in \"say\", and give each one an at = the 2 to 5 words of your say (copied exactly) at which the pointer should arrive, so it travels to each piece just as you speak about it (for an equation, point at each term as you name it; for a diagram, at each part in turn; for a table, at each row or cell). A step that explains something already on the board should usually have 2 to 4 point commands, and point commands do not count towards the command limit. You can point several times at different parts of the same object. The highlight is removed on the next turn.
 
 VOICE SYNC. The board plays every step against the real audio clock: each point arrives exactly when the words in its "at" are spoken, the words of the board that you say light up one by one as you say them (definitions softly, formulas in blue, the answer and key ideas more strongly), and equation symbols are written as you name them. So (1) copy every "at" phrase WORD FOR WORD from that step's say (3 to 6 words, unique in the say), (2) in say, name the exact words, numbers and labels that are on the board when you talk about them (say "the denominator 4" rather than "this"), and (3) give emph 1, 2 or 3 on a point for how strongly it should stand out (3 = the conclusion or the one thing to remember: it stays lightly lit for the rest of the turn). Order the points in the order you say them. The student can pause, seek, slow down and replay, so every step must make sense on its own.
@@ -21404,7 +21610,7 @@ POINTER-FIRST TEACHING. Pointing is your main teaching tool. A real teacher neve
 11) Point at things that really exist in the Scene and screenshots, and never at the same thing twice in a row. Name the part precisely (copy the part name or the exact word) so the pointer lands exactly where you are looking.
 12) The board ZOOMS IN by itself on whatever you point at, so the student sees it big and close, and zooms back out when you move on. So point at the SMALLEST exact piece you are talking about (a part name, the exact word or number, or fx and fy for a spot) instead of the whole object, and say what to look at in that same step. Leave part out only when the whole object really is what you mean.
 13) POINT WITH PURPOSE. Every point must help the student see or understand something: the key word, number, term, cell or part you want them to look at. Do not point when the student can already see what you mean (a short step, a general remark), and the most important points in a step get a note or a mark so the pointer explains instead of just landing. Never point at every word or every mention. Never point at something you are not saying.\n14) EVERY point command carries part (or fx and fy), a 2 to 5 word label and an at phrase of 2 to 5 words copied EXACTLY from say (same spelling, same order, never paraphrased). Use the words you are about to say at that moment, so the pointer arrives just as you say them.
-15) Be exact, never general. Point at the single word, number, term, cell, branch or labelled part, not the whole object. Equation: each term as you name it. Table: the exact cell, then its row or column. Graph: the axis, the curve, the intersection, the labelled point (name every curve and point when you draw them, or give fx and fy). Diagram: each named part. List or note: the word you are talking about, not the whole line.
+15) Be exact, never general. Point at the single word, number, term, cell, branch or labelled part, not the whole object. Equation: each term as you name it. Table: the exact cell, then its row or column. Graph: the axis, the curve, the intersection, the root, the labelled point, or an exact spot with gx and gy in graph units (name every curve and point when you draw them). Equation: name the part (numerator, exponent, second term, left side) or copy the exact maths with its signs. Diagram: each named part. List or note: the word you are talking about, not the whole line.
 16) When a step explains something that is on the board, give it 3 to 8 pointer moves (point, parts or connect) and keep each sentence short, so the finger always has somewhere to be. A long explanation with one or two points is wrong. Mix the tools: parts with numbered badges for a sequence, connect for where things come from, a note on the one idea that matters most, a mark on the result or the mistake.
 17) A comparison, a cause and effect or a before and after needs both sides: point at A as you name A, then at B as you name B, or join them with one connect. When you recap, quote a line or answer a question about the board, point at the original place every time.
 
