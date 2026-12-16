@@ -20973,6 +20973,15 @@ async function playTurn0(plan,res){
     const els=ids.flatMap(x=>{const b=own(x);return b.some(e=>e.type==="image"&&!files[e.fileId])?(shown.has(x)?b.filter(e=>e.type!=="image"):[]):b;});   // a picture still being made is left out
     api.updateScene({elements:keep().concat(els),commitToHistory:true});}catch(e){console.warn("finish turn",e);}};
   curFinish=fin;
+  // A picture that could not be made leaves no hole: what this turn wrote below it (and has not shown yet) moves up into its place.
+  const closeGap=id=>{try{const g=res.gone&&res.gone.get(id);if(!g||!isFinite(g.y)||!isFinite(g.h))return;const gb=g.y+g.h;
+    const all=[...res.S.entries()].filter(([k,o])=>o&&o.kind!=="edge"&&isFinite(o.y)&&isFinite(o.h));
+    const mv=all.filter(([k,o])=>!before.has(k)&&!shown.has(k)&&o.y>=gb-2);if(!mv.length)return;
+    const top=Math.min(...mv.map(([,o])=>o.y)),gap=Math.max(20,Math.min(120,top-gb));let lim=g.y;
+    all.forEach(([k,o])=>{if(mv.some(m=>m[0]===k))return;if(o.y<top&&o.y+o.h>g.y-gap)lim=Math.max(lim,o.y+o.h+gap);});
+    const D=Math.round(top-lim);if(D<4)return;
+    mv.forEach(([k,o])=>{o.y-=D;res.per.forEach(q=>{const z=q.snap&&q.snap.get(k);if(z&&z!==o&&isFinite(z.y))z.y-=D;});});
+    console.info("closed the gap left by a missing picture:",D);}catch(e){console.warn("close gap",e);}};
   const before=specs(),strip=sp=>{const o=Object.assign({},sp);delete o.hl;delete o.ring;delete o.ptr;delete o.ptrXY;delete o.ptrBox;delete o.ptrRows;delete o.ptrWords;delete o.ptrLines;delete o.ptrTgt;return JSON.stringify(o);};
   aff.forEach(x=>{if(before.has(x))shown.add(x);});   // what was already on the board stays visible until the step that edits, moves or rubs it out
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
@@ -20986,7 +20995,7 @@ async function playTurn0(plan,res){
     const stk=TL.tok,dead=()=>ep!==epoch||stk!==TL.tok,p=res.per[i];TL.turn.i=i;tlUi();
     const waits=res.pending?[...p.changed].filter(x=>res.pending.has(x)):[];
     if(waits.length){waits.forEach(x=>{const u=res.urge&&res.urge.get(x);if(u)try{u();}catch(e){}});stat("drawing a picture");const ok=await Promise.all(waits.map(x=>res.pending.get(x)));
-      waits.forEach((x,k)=>{if(!ok[k]){p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);}});stat("idle");}
+      waits.forEach((x,k)=>{if(!ok[k]){p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);closeGap(x);}});stat("idle");}
     if(dead())return;
     ann.clear();   // marks, badges and notes belong to the step they explain
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,"");
@@ -23540,7 +23549,7 @@ function makeImages(plan,res){
       else{if(c.diagram){if(++dpics>2)throw new Error("only 2 diagram pictures per answer");}else if(++pics>2)throw new Error("only 2 pictures per answer");await makeImage(c);}
       return true;
     }
-    catch(e){console.error("image:",e);res.S.delete(c.id);logAdd("tutor","I couldn't make that picture: "+e.message);$("log").style.display="block";return false;}
+    catch(e){console.error("image:",e);{const g=res.S.get(c.id);if(g){res.gone=res.gone||new Map();res.gone.set(c.id,Object.assign({},g));}}res.S.delete(c.id);logAdd("tutor","I couldn't make that picture: "+e.message);$("log").style.display="block";return false;}
   })()));
 }
 function partsOf(s){try{
