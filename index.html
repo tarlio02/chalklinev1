@@ -14646,9 +14646,9 @@ function layHeading(s){
 }
 function layCallout(s){
   const fs=s.size||26,k=CK[s.ck]||CK.key;
-  return layKey(s);
-  const body=[txt(s.tag||k.t,Math.max(14,fs*.62),k.c,true)];
-  if(s.title)body.push(txt(s.title,fs+4,k.c,true));
+  if(!s.plain)return layKey(s);
+  const tg=txt(String(s.tag||k.t).toUpperCase(),Math.max(15,fs*.66),k.c);tg.it.forEach(i=>{if(i.k==="t")i.b=1;});const body=[tg];
+  if(s.title)body.push(txt(s.title,fs+4,k.c));
   if((s.lines||[]).length)body.push(layRich(s.lines,fs,INK,s.mw||TW));
   const inner=stack(body,.42*fs),W=Math.min(CW,Math.max(inner.w,200)),H=inner.a+inner.d;
   return mk(W,0,H,mv(inner.it,0,inner.a));
@@ -19576,7 +19576,7 @@ function scaleF(f){const K=f.w*HS>COLW?Math.max(.3,COLW/f.w):HS;return{w:f.w*K,h
   else{c.x*=K;c.y*=K;if(c.k==="t")c.fs*=K;else{if(c.w!=null)c.w*=K;if(c.h!=null)c.h*=K;}}
   return c;})};}
 function lay(s){
-  const key=JSON.stringify([s.kind,s.mw,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data,s.fig,s.hc,s.card||s.kind==="callout"?[s.card,TW,s.ci]:0]);
+  const key=JSON.stringify([s.kind,s.mw,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data,s.fig,s.hc,s.card||s.kind==="callout"?[s.card,TW,s.ci,s.plain]:0]);
   let f=lcache.get(key);if(f)return f;
   let b;
   if(s.kind==="equation")b=layEq(s);
@@ -19932,7 +19932,7 @@ function op(c,S,ch,del,tc){
       add({kind:"heading",text:t,num:"9",size:34,an:1});break;}
     case"add_subheading":{const t=deTeX(c.text||c.label||"").replace(/^\s*\d+(\.\d+)*[.):]?\s+/,"").slice(0,80);if(!t.trim())throw new Error("text required");add({kind:"heading",lvl:"sub",text:t,num:"9.9",size:28,an:1});break;}
     case"add_text":{const fs=Math.max(16,Math.min(56,+c.size||28)),ls=toLines(c.text!=null?c.text:c.label,8,300);if(!ls.join("").trim())throw new Error("text required");add({kind:"rich",lines:ls,size:fs,color:INKS[c.color]||INK,u:!!c.underline});break;}
-    case"add_note":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200);if(!ls.join("").trim())throw new Error("lines required");const cd=isCardLines(ls);add(Object.assign({kind:"rich",lines:ls,size:Math.max(16,Math.min(48,+c.size||26))},cd?{card:1,ci:1+[...S.values()].filter(o=>o&&o.card).length}:{}));break;}
+    case"add_note":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200);if(!ls.join("").trim())throw new Error("lines required");const cd=!!c.__row&&isCardLines(ls);add(Object.assign({kind:"rich",lines:ls,size:Math.max(16,Math.min(48,+c.size||26))},cd?{card:1,ci:1+[...S.values()].filter(o=>o&&o.card).length}:{}));break;}
     case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");
       if(!CK[c.kind]||c.kind==="key"){   // KEY IDEA: at most one per turn, and never a repeat of lines already on the board
         const nrm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim(),seen=new Set();
@@ -19949,7 +19949,7 @@ function op(c,S,ch,del,tc){
       const prev=[...S.values()].filter(o=>o&&ch.has(o.id)&&o.kind!=="edge").pop();
       if(prev&&prev.kind==="callout"&&prev.ck===ck&&!tt&&(prev.lines||[]).length+ls.length<=8){   // the same label twice in a row: one card
         prev.lines=(prev.lines||[]).concat(ls);const d=sz(prev);prev.w=d[0];prev.h=d[1];break;}
-      add({kind:"callout",ck,tag:tg,title:tt,lines:ls,size:26});break;}
+      add(Object.assign({kind:"callout",ck,tag:tg,title:tt,lines:ls,size:26},TURN_BOX++>=BOX_MAX?{plain:1}:{}));break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");let etag=c.tag?deTeX(c.tag).slice(0,30):"";
       if(etag){const nm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").replace(/\bthe\b/g,"").replace(/\s+/g," ").trim(),hd=[...S.values()].filter(o=>o&&o.kind==="heading").pop();
         const pv=[...S.values()].filter(o=>o&&o.kind!=="edge").pop();
@@ -20127,12 +20127,21 @@ function dropRepeats(plan,S){
       out.push(c);});
     st.commands=out;});
 }
+// FEW BOXES: a titled note is only drawn as a card when it is one of a row of such notes sent one after another, and a
+// turn draws at most two labelled boxes; any further callout is written plainly (its coloured label, then the lines).
+var TURN_BOX=0;const BOX_MAX=1;
+const QUIET_OPS=/^(point|highlight|circle|focus|connect|underline|mark)$/;
+function markCardRows(plan){const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
+  for(let i=0;i<seq.length;i++){const c=seq[i];if(!c||c.op!=="add_note")continue;
+    const ok=x=>x&&x.op==="add_note"&&isCardLines(toLines(Array.isArray(x.lines)?x.lines:x.text,12,200));
+    if(ok(c)&&(ok(seq[i-1])||ok(seq[i+1])))c.__row=1;}}
 function runTurn(plan){
   if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
   numFixDeep(plan);
   try{stripGraphPics(plan);addDiagramPics(plan);}catch(e){console.warn("diagram pictures",e);}   // 1{,}000 becomes 1,000 everywhere: board text, equations, tables and what the tutor says
   const S=specs(),errs=[],per=[],off=new Set();
   try{dropRepeats(plan,S);}catch(e){console.warn("repeat check",e);}
+  TURN_BOX=0;try{markCardRows(plan);}catch(e){console.warn("card rows",e);}
   S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY||s.ptrBox||s.ptrLines){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null,ptrBox:null,ptrLines:null,ptrTgt:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
     (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
@@ -22036,8 +22045,8 @@ add_heading{id,text}: a SECTION heading under 6 words, for a new main part of th
 add_subheading{id,text}: a smaller heading under 6 words for ONE idea, case or method step inside the current section; the board numbers it 1.1, 1.2... by itself. Use sub-headings for the steps of a method and for each small idea, and keep add_heading for the big parts, so the board reads like a textbook: Title, 1 Section, 1.1 Sub-heading, 1.2 Sub-heading, 2 Section...
 FIGURES. The board numbers every drawing, diagram, plot, chart and illustration within its section (Figure 2.1, Figure 2.2) and writes "Figure 2.1:" in front of its title. So give each one a short title of 2 to 6 words, never write the word Figure or a number yourself, and put each figure straight after the heading or sub-heading it belongs to. When you talk about a figure you may call it by its number.
 add_text{id,text,size?}: one or two short sentences.
-add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line. NOTE CARDS: a note whose FIRST line is a short title (2 to 6 words, may start "1. ") followed by 2 to 5 lines that all start "- " is drawn as a coloured card, and cards sent one after another sit SIDE BY SIDE across the board (three in a row). Use the whole width of the board, never a long thin column of lines: write any overview, roadmap, set of parts, types, causes, stages, pros and cons or "three things to know" as SEVERAL card notes in a row (one card per item: its title, then 2 to 4 short bullets), never as one long list; and prefer add_table for comparisons and add_flow for sequences.
-add_callout{id,kind,title?,tag?,lines:[...]}: a labelled section (a coloured label with the text under it, never drawn inside a box). kind is one of: given (the problem data), definition, formula, example, key (the ONE thing to remember from this turn: at most one key callout per turn, often none, one or two short lines that sum the idea up in new words and never repeat a note, card or earlier key idea already on the board; the board drops repeated lines and turns a second key callout into a plain note), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
+add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line. NOTE CARDS: a note whose FIRST line is a short title (2 to 6 words, may start "1. ") followed by 2 to 5 lines that all start "- " is drawn as a coloured card ONLY when two or more such notes come one after another, and then they sit SIDE BY SIDE across the board (three in a row). Use the whole width of the board, never a long thin column of lines: write any overview, roadmap, set of parts, types, causes, stages, pros and cons or "three things to know" as SEVERAL card notes in a row (one card per item: its title, then 2 to 4 short bullets), never as one long list; and prefer add_table for comparisons and add_flow for sequences.
+add_callout{id,kind,title?,tag?,lines:[...]}: USE SPARINGLY, at most two in a whole turn (most turns need none or one; ordinary explanation goes in add_note or add_text, never in a callout). A labelled section (drawn as a soft coloured card with its label). kind is one of: given (the problem data), definition, formula, example, key (the ONE thing to remember from this turn: at most one key callout per turn, often none, one or two short lines that sum the idea up in new words and never repeat a note, card or earlier key idea already on the board; the board drops repeated lines and turns a second key callout into a plain note), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
 add_equation{id,latex,tag?,note?,why?}: one displayed maths expression. tag = a tiny label above it ("Formula", "Substitute", "Simplify"). note = a short remark beside it ("common denominator"). why = for a worked solution in aligned rows, the reason for each row in order, 2 to 6 words each ("given", "expand the bracket", "subtract 3x from both sides", "divide both sides by 2"): they are written in a neat column to the right of the working, like a textbook. Each row is then a named part l1, l2, l3... and each reason why1, why2..., so you can point at a whole line (part "l3") or at its reason.
 add_divider{id}: a thin rule. Rarely needed: the board already draws one above every section heading.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
