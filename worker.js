@@ -13,7 +13,9 @@
  *                            { purpose:"tutor_hard" } -> XiaomiMiMo/MiMo-V2.6-Pro (rare: hard tutor turns only)
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1017 (incl. the tutor)
  *                          Tutor calls (purpose "tutor" or "tutor_hard") never think, for speed.
- *   POST /image         -> FLUX.2 [dev] picture on DeepInfra (shared picture library: the same prompt is served from storage)
+ *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
+ *   POST /image/edit    -> PrunaAI P-Image-Edit correction of a wrong diagram (replaces the library copy)
+ *   POST /chatterbox-tts -> Ben's voice: ResembleAI Chatterbox Multilingual on DeepInfra (same key); { text, language? } -> JSON { audio, words:[], output_format } or raw audio. Optional var CHATTERBOX_MODEL.
  *   POST /kokoro-tts    -> Kokoro-82M voice on DeepInfra; { text } -> audio/mpeg, or { text, words:true } -> JSON with word timestamps
  *   POST /tts           -> forwards body to ElevenLabs text-to-speech (voice/speech ONLY)
  *   POST /azure-tts     -> forwards body to Azure Speech text-to-speech
@@ -27,6 +29,10 @@
  *                               (this is what makes a subscription follow the account across devices)
  *   POST /checkout/start  -> { idToken, email } -> { url } Polar checkout link tied to this account
  *   POST /polar/webhook   -> called by Polar's servers (signature-verified, no Origin check)
+ *   POST /quiz/check      -> { token, answer } -> { correct, solved, hint?, explanation?, revealed?, answer? }
+ *                            (answer keys of tutor quiz cards are kept here, never sent to the browser)
+ *   POST /push/key|subscribe|unsubscribe|status|test -> Home Screen push notifications (daily study reminders);
+ *                            an hourly cron trigger sends them. See the WEB PUSH block at the bottom of this file.
  *
  * AI ROUTES + AUTH (new):
  *   Every AI route (/deepinfra, /tts, /azure-tts, /azure-stt) can require a signed-in Google
@@ -48,7 +54,8 @@
  *   1. npm install -g wrangler
  *   2. wrangler login
  *   3. wrangler secret put DEEPINFRA_API_KEY     (paste your DeepInfra key; this powers the tutor and every other AI feature)
- *   3b. DEEPINFRA_MODEL (optional): the main model, tutor included. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
+ *   3b. DEEPINFRA_MODEL (optional): the main model for everything except the Live Tutor. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
+ *   3b2. DEEPINFRA_TUTOR_MODEL (optional): the Live Tutor's main model. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
  *   3b'. DEEPINFRA_HARD_MODEL (optional): model for hard tutor turns only. Defaults to XiaomiMiMo/MiMo-V2.6-Pro.
  *   3b''. DEEPINFRA_TUTOR_THINKING (optional): "off" (default, fastest: tutor calls answer without a thinking
  *       phase) or "on" (let the model think as it otherwise would).
@@ -60,6 +67,11 @@
  *  13b. wrangler secret put POLAR_ORG_ID         (Polar dashboard -> Settings -> your Organization ID; needed for /subscription/verify)
  *  13c. wrangler secret put POLAR_WEBHOOK_SECRET (Polar dashboard -> Webhooks -> your endpoint's secret; needed for /polar/webhook)
  *  13d. wrangler secret put POLAR_CHECKOUT_URL   (your Polar checkout link; needed for /checkout/start)
+ *  13e. VOICE INPUT: POST /stt uses openai/whisper-large-v3-turbo on DeepInfra (same DEEPINFRA_API_KEY). Optional var STT_MODEL.
+ *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). New pictures come only from PrunaAI/p-image ($0.005 each);
+ *      wrong diagrams are corrected with PrunaAI/p-image-Edit ($0.01 each). Library pictures are free.
+ *        IMAGE_DAILY_BUDGET_USD = "1"   most the whole app may spend on pictures per day (UTC). Default $1 (~200 new pictures).
+ *        IMAGE_USER_DAILY       = "25"  new or corrected pictures one person may have per day. Default 25.
  *  15. No Cloudflare KV needed any more: content storage, plans and the AI
  *      call counters all live in Supabase (see 15b and 15c). If a leftover
  *      binding named CHALKLINE_KV exists it is only used, if it is a real KV
@@ -101,6 +113,8 @@ const ALLOWED_ORIGINS = [
 // can't ask for a different (more expensive) model. Override with the
 // DEEPINFRA_MODEL worker variable if you ever want to switch.
 const DEEPINFRA_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+// The Live Tutor's main model (every tutor turn that is not marked hard). Override with DEEPINFRA_TUTOR_MODEL.
+const DEEPINFRA_TUTOR_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
 // The stronger model, used RARELY: only when the page marks a tutor turn as hard with
 // { purpose: "tutor_hard" } (a retry after DeepSeek got the maths or the board commands wrong,
 // or a proof/derivation). That is the only choice the browser gets. Override with DEEPINFRA_HARD_MODEL.
@@ -108,6 +122,8 @@ const DEEPINFRA_HARD_MODEL = "XiaomiMiMo/MiMo-V2.6-Pro";
 // Ways to tell each model not to think, strongest first. The last one sends nothing extra.
 const NO_THINK = {
   deepseek: [{ reasoning_effort: "none" }, {}],
+  // Gemini 3 models cannot always switch thinking fully off: "minimal" is their lowest level
+  gemini: [{ reasoning_effort: "none" }, { reasoning_effort: "minimal" }, { reasoning_effort: "low" }, {}],
   mimo: [
     { thinking: { type: "disabled" }, chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "none" },
     { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "none" },
@@ -115,7 +131,7 @@ const NO_THINK = {
     {},
   ],
 };
-const noThinkPick = { deepseek: 0, mimo: 0 };   // the first variant DeepInfra accepted (kept while this worker instance lives)
+const noThinkPick = { deepseek: 0, mimo: 0, gemini: 0 };   // the first variant DeepInfra accepted (kept while this worker instance lives)
 
 function corsHeaders(origin) {
   const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -125,11 +141,6 @@ function corsHeaders(origin) {
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Expose-Headers": "X-Voice-Provider",
   };
-}
-
-// Passes a streamed (server-sent events) reply from DeepInfra straight through to the page, chunk by chunk.
-function streamOut(resp, headers) {
-  return new Response(resp.body, { status: resp.status, headers: { ...headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" } });
 }
 
 export default {
@@ -191,6 +202,18 @@ export default {
       if (url.pathname === "/storage/delete") return await storageDelete(request, env, headers);
       if (url.pathname === "/storage/list") return await storageList(request, env, headers);
 
+      // Home Screen push notifications (daily study reminders). See the WEB PUSH block at the bottom.
+      if (url.pathname === "/push/key") return await pushKey(request, env, headers);
+      if (url.pathname === "/push/subscribe") return await pushSubscribe(request, env, headers);
+      if (url.pathname === "/push/unsubscribe") return await pushUnsubscribe(request, env, headers);
+      if (url.pathname === "/push/status") return await pushStatus(request, env, headers);
+      if (url.pathname === "/push/test") return await pushTest(request, env, headers);
+
+      // Quiz cards: the student's answer is checked HERE against the key the worker kept back from the
+      // tutor's reply (see secureTutorReply), so answers never reach the browser before they are earned.
+      // No AI call: just a lookup, so the card answers instantly.
+      if (url.pathname === "/quiz/check") return await quizCheck(request, env, headers);
+
 
       // ---- Server-side gate for every AI route --------------------------
       // Runs BEFORE any provider is called, so an unauthenticated or
@@ -203,6 +226,27 @@ export default {
 
       // Azure STT reads raw audio bytes, not JSON — handle it before the
       // generic `await request.text()` below consumes the body as text.
+      // VOICE INPUT: the board records the student's voice and sends it here; Whisper large-v3-turbo on DeepInfra
+      // (about $0.0002 a minute) turns it into text. Body: { "audio": base64, "mime": "audio/webm" | "audio/mp4" | ..., "lang": "en" }.
+      if (url.pathname === "/stt") {
+        if (!env.DEEPINFRA_API_KEY) return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
+        let b = {}; try { b = (await request.json()) || {}; } catch (e) {}
+        const a64 = String(b.audio || "").replace(/^data:[^,]*,/, "");
+        if (!a64 || a64.length > 14000000) return json({ error: { message: "Send the recording as base64 audio (under 10 MB)." } }, 400, headers);
+        const mime = /^audio\/[\w.+-]+/.test(String(b.mime || "")) ? String(b.mime).split(";")[0] : "audio/webm";
+        const ext = /mp4|m4a|aac/.test(mime) ? "m4a" : /ogg/.test(mime) ? "ogg" : /wav/.test(mime) ? "wav" : /mpeg|mp3/.test(mime) ? "mp3" : "webm";
+        const fd = new FormData();
+        fd.append("audio", new Blob([b64ToBytes(a64)], { type: mime }), "voice." + ext);
+        const lang = String(b.lang || "").slice(0, 2).toLowerCase(); if (/^[a-z]{2}$/.test(lang)) fd.append("language", lang);
+        fd.append("task", "transcribe");
+        const r = await fetch("https://api.deepinfra.com/v1/inference/" + (env.STT_MODEL || "openai/whisper-large-v3-turbo"), {
+          method: "POST", headers: { "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` }, body: fd });
+        const raw = await r.text(); let o = null; try { o = JSON.parse(raw); } catch (e) {}
+        if (!r.ok || !o) return json({ error: { message: "Speech to text failed: " + raw.slice(0, 300) } }, r.ok ? 502 : r.status, headers);
+        const text = String(o.text || (Array.isArray(o.segments) ? o.segments.map(x => x.text || "").join(" ") : "")).replace(/\s+/g, " ").trim();
+        return json({ text }, 200, headers);
+      }
+
       if (url.pathname === "/azure-stt") {
         if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
           return json({ error: { message: "AZURE_SPEECH_KEY / AZURE_SPEECH_REGION is not set on the worker." } }, 500, headers);
@@ -248,6 +292,7 @@ export default {
         const isTutor = purpose === "tutor" || isHard;
         const model = isHard
           ? (env.DEEPINFRA_HARD_MODEL || DEEPINFRA_HARD_MODEL)
+          : isTutor ? (env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL)
           : (env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL);
         const payload = { ...parsedBody, model };
         delete payload.purpose;   // ours, not DeepInfra's
@@ -283,7 +328,7 @@ export default {
           delete payload.reasoning_effort;
           delete payload.thinking;
           delete payload.chat_template_kwargs;
-          const fam = /mimo/i.test(model) ? "mimo" : "deepseek";
+          const fam = /mimo/i.test(model) ? "mimo" : /gemini/i.test(model) ? "gemini" : "deepseek";
           const variants = NO_THINK[fam];
           let resp, text = "";
           for (let i = Math.min(noThinkPick[fam], variants.length - 1); i < variants.length; i++) {
@@ -296,16 +341,20 @@ export default {
             if (resp.ok) noThinkPick[fam] = i;
             break;
           }
-          // STREAMING: the whiteboard asks for { stream: true } so it can start teaching the first step while the rest of
-          // the reply is still being written. The words are passed straight through as they arrive.
-          if (payload.stream && resp.ok && resp.body) return streamOut(resp, headers);
+          // STREAMING (the whiteboard sends stream: true): start teaching the first step while the rest is written
+          if (payload.stream && resp.ok && resp.body) return streamTutorReply(resp, headers, env, ctx);
           text = await resp.text();
+          if (resp.ok) text = await secureTutorReply(text, env, ctx);
           return new Response(text, { status: resp.status, headers: { ...headers, "Content-Type": "application/json" } });
         }
 
         const resp = await callDeepInfra(payload);
-        if (payload.stream && resp.ok && resp.body) return streamOut(resp, headers);
-        const text = await resp.text();
+        if (payload.stream && resp.ok && resp.body) {
+          if (isTutor) return streamTutorReply(resp, headers, env, ctx);
+          return new Response(resp.body, { status: resp.status, headers: { ...headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform" } });
+        }
+        let text = await resp.text();
+        if (resp.ok && isTutor) text = await secureTutorReply(text, env, ctx);
         return new Response(text, { status: resp.status, headers: { ...headers, "Content-Type": "application/json" } });
       }
 
@@ -317,14 +366,14 @@ export default {
         if (!env.DEEPINFRA_API_KEY) {
           return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
         }
-        let text = "", wantWords = false;
-        try { const pb = JSON.parse(body); text = String(pb.text || "").trim().slice(0, 2000); wantWords = pb.words === true; } catch (e) {}
+        let text = "", wantWords = false, pickVoice = "";
+        try { const pb = JSON.parse(body); text = String(pb.text || "").trim().slice(0, 2000); wantWords = pb.words === true; if (/^[a-z]{2}_[a-z]+$/.test(String(pb.voice || ""))) pickVoice = pb.voice; } catch (e) {}
         if (!text) return json({ error: { message: "No text sent to /kokoro-tts." } }, 400, headers);
 
         const resp = await fetch("https://api.deepinfra.com/v1/inference/hexgrad/Kokoro-82M", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
-          body: JSON.stringify({ text, preset_voice: String(env.KOKORO_VOICE || "af_heart,af_bella").split(",").map((v) => v.trim()).filter(Boolean), output_format: "mp3", speed: 0.94 }),
+          body: JSON.stringify({ text, preset_voice: String(pickVoice || env.KOKORO_VOICE || "af_heart,af_bella").split(",").map((v) => v.trim()).filter(Boolean), output_format: "mp3", speed: 0.94 }),
         });
         const raw = await resp.text();
         let data = null;
@@ -343,49 +392,112 @@ export default {
         return new Response(audio, { status: 200, headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "kokoro" } });
       }
 
-      // IMAGES: FLUX.2 [dev] on DeepInfra (about $0.01 a picture; set the worker variable DEEPINFRA_IMAGE_MODEL to use another,
-      // e.g. black-forest-labs/FLUX-2-max). Body: { "prompt": "..." }. Returns { image: dataURL }.
-      // SHARED PICTURE LIBRARY: every picture is kept (180 days) under a hash of model + prompt, so when any student asks for
-      // exactly the same picture again it comes back at once and costs nothing.
-      if (url.pathname === "/image") {
+      // VOICE (Ben): ResembleAI Chatterbox Multilingual on DeepInfra (same DEEPINFRA_API_KEY). Body: { "text": "...", "language": "en" }.
+      // The browser never picks the model: it is CHATTERBOX_MODEL (default below). Answers JSON { audio, words: [], output_format }
+      // (no word timestamps, so the board reads the audio's loudness instead) or, if DeepInfra sends raw audio, that audio.
+      if (url.pathname === "/chatterbox-tts") {
         if (!env.DEEPINFRA_API_KEY) {
           return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
         }
-        let prompt = "";
-        try { prompt = String(JSON.parse(body).prompt || "").trim().slice(0, 2400); } catch (e) {}
-        if (!prompt) return json({ error: { message: "No prompt sent to /image." } }, 400, headers);
-        const imgModel = env.DEEPINFRA_IMAGE_MODEL || "black-forest-labs/FLUX-2-dev";
-        const cacheKey = "imgcache::" + await sha256Hex(imgModel + "|1024x1024|" + prompt);
-        if (env.SUPABASE_SERVICE_ROLE_KEY) {
-          try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) { /* the library is best-effort */ }
-        }
-
-        const resp = await fetch("https://api.deepinfra.com/v1/openai/images/generations", {
+        let text = "", lang = "en";
+        try { const pb = JSON.parse(body); text = String(pb.text || "").trim().slice(0, 2000); if (/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(pb.language || ""))) lang = String(pb.language).slice(0, 2).toLowerCase(); } catch (e) {}
+        if (!text) return json({ error: { message: "No text sent to /chatterbox-tts." } }, 400, headers);
+        const model = env.CHATTERBOX_MODEL || "ResembleAI/chatterbox-multilingual";
+        const callCb = (payload) => fetch("https://api.deepinfra.com/v1/inference/" + model, {
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
-          body: JSON.stringify({ model: imgModel, prompt, size: "1024x1024", n: 1 }),
+          body: JSON.stringify(payload),
         });
+        let resp = await callCb({ text, language_id: lang });
+        if (resp.status === 400 || resp.status === 422) resp = await callCb({ text });   // a field this model does not know: send just the text
+        const ct = resp.headers.get("Content-Type") || "";
+        if (resp.ok && /^audio\//i.test(ct)) {
+          return new Response(resp.body, { status: 200, headers: { ...headers, "Content-Type": ct, "X-Voice-Provider": "chatterbox" } });
+        }
         const raw = await resp.text();
-        let item = null;
-        try { item = JSON.parse(raw).data[0]; } catch (e) {}
-        let b64 = item && item.b64_json;
-        if (!b64 && item && item.url) {
-          if (item.url.startsWith("data:")) b64 = item.url.split(",")[1];
-          else {
-            const file = await fetch(item.url);
-            if (file.ok) b64 = bytesToB64(await file.arrayBuffer());
+        let data = null;
+        try { data = JSON.parse(raw); } catch (e) {}
+        const audio = data && (data.audio || data.audio_base64 || data.output);
+        if (!resp.ok || !audio) {
+          return json({ error: { message: "Chatterbox: " + raw.slice(0, 300) } }, resp.ok ? 502 : resp.status, headers);
+        }
+        const a = String(Array.isArray(audio) ? audio[0] : audio);
+        const mime = (/^data:([^;,]+)/.exec(a) || [0, "audio/wav"])[1];
+        return json({ audio: /^data:/.test(a) ? a : "data:" + mime + ";base64," + a, words: [], output_format: mime.split("/")[1] || "wav" }, 200, { ...headers, "X-Voice-Provider": "chatterbox" });
+      }
+
+      // IMAGES: PrunaAI/p-image on DeepInfra makes EVERY new picture (about $0.005 a picture, priced per picture, not per token).
+      // PrunaAI/p-image-Edit ($0.01) corrects a picture the board found wrong (POST /image/edit). The pictures carry NO words:
+      // the board writes every label itself, spelled exactly. Cost control: a shared picture library (a picture any student has had
+      // before is free), one request per picture at a time, and hard daily caps on spend for the whole app and pictures per person.
+      // /image body: { "subject": "...", "style": "sketch" | "plate" } (old pages send { "prompt": "..." }). Returns { image: dataURL }.
+      // /image/edit body: { "image": dataURL, "fix": "what to change", "subject", "style" }. The fixed picture replaces the
+      // library copy, so later students get the corrected one for free.
+      if (url.pathname === "/image" || url.pathname === "/image/edit") {
+        if (!env.DEEPINFRA_API_KEY) {
+          return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
+        }
+        const isEdit = url.pathname === "/image/edit";
+        let reqBody = {};
+        try { reqBody = JSON.parse(body) || {}; } catch (e) {}
+        const style = reqBody.style === "plate" ? "plate" : "sketch";
+        const subject = imgSubject(reqBody.subject != null ? reqBody.subject : reqBody.prompt);
+        if (!subject) return json({ error: { message: "No subject sent to " + url.pathname + "." } }, 400, headers);
+        const fix = isEdit ? String(reqBody.fix || "").replace(/\s+/g, " ").trim().slice(0, 300) : "";
+        const src = isEdit ? String(reqBody.image || "") : "";
+        if (isEdit && (!fix || !/^data:image\/(png|jpeg|webp);base64,/.test(src) || src.length > 3000000)) {
+          return json({ error: { message: "/image/edit needs an image (data URL under 3 MB) and a fix." } }, 400, headers);
+        }
+        const cacheKey = "imgcache::" + await sha256Hex(IMAGE_MODEL + "|" + IMG_STYLE_VERSION + "|" + style + "|" + imgKeyText(subject));
+        const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
+        const jobKey = isEdit ? cacheKey + "::edit" : cacheKey;
+        if (sb && !isEdit) {
+          try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) { /* the library is best-effort */ }
+        }
+        // the same picture already being made (or fixed) for someone else: wait for it instead of paying twice
+        if (IMG_INFLIGHT.has(jobKey)) {
+          try { const img = await IMG_INFLIGHT.get(jobKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {}
+        }
+
+        // ---- hard budgets (only new pictures and fixes count; library pictures are free) ----
+        const price = isEdit ? IMAGE_EDIT_USD : IMAGE_USD;
+        const budgetMicro = Math.round(Math.max(0, parseFloat(env.IMAGE_DAILY_BUDGET_USD || "1") || 0) * 1e6);
+        const perUser = Math.max(0, parseInt(env.IMAGE_USER_DAILY || "25", 10) || 0);
+        const day = new Date().toISOString().slice(0, 10);
+        const spendKey = USAGE_PREFIX + "imgusd::" + day;
+        const who = await imgWho(request);
+        if (sb) {
+          const spent = parseInt(await sbGet(env, spendKey).catch(() => null) || "0", 10) || 0;   // micro-dollars
+          if (spent + Math.round(price * 1e6) > budgetMicro) {
+            return json({ error: { message: "Today's picture budget is used up. Pictures already in the library still work.", code: "image_budget" } }, 429, headers);
+          }
+          if (await bumpCounter(env, "imgu::" + who, 24 * 60 * 60) > perUser) {
+            return json({ error: { message: "You've had all your new pictures for today.", code: "image_daily_cap" } }, 429, headers);
+          }
+          if (await bumpCounter(env, "imgm::" + who, 60) > 8) {
+            return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
           }
         }
-        if (!resp.ok || !b64) {
-          return json({ error: { message: "Image: " + raw.slice(0, 300) } }, resp.ok ? 502 : resp.status, headers);
-        }
-        const type = b64.startsWith("iVBOR") ? "image/png" : b64.startsWith("UklGR") ? "image/webp" : "image/jpeg";
-        const dataUrl = `data:${type};base64,${b64}`;
-        if (env.SUPABASE_SERVICE_ROLE_KEY && dataUrl.length < 4000000) {
-          const save = sbPut(env, cacheKey, dataUrl, 180 * 24 * 60 * 60).catch(() => {});
+
+        const job = (async () => {
+          const b64 = isEdit ? await pImageEdit(env, src, IMG_EDIT_PRE + fix + IMG_EDIT_POST) : await pImage(env, IMG_STYLE[style] + subject);
+          if (sb) {   // charge the day's budget
+            const add = (async () => { const cur = parseInt(await sbGet(env, spendKey) || "0", 10) || 0; await sbPut(env, spendKey, String(cur + Math.round(price * 1e6)), 3 * 24 * 60 * 60); })().catch(() => {});
+            if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add;
+          }
+          const type = b64.startsWith("iVBOR") ? "image/png" : b64.startsWith("UklGR") ? "image/webp" : "image/jpeg";
+          return `data:${type};base64,${b64}`;
+        })();
+        IMG_INFLIGHT.set(jobKey, job);
+        let dataUrl;
+        try { dataUrl = await job; }
+        catch (e) { return json({ error: { message: e.message } }, e.status || 502, headers); }
+        finally { setTimeout(() => IMG_INFLIGHT.delete(jobKey), 1000); }
+        if (sb && dataUrl.length < 4000000) {
+          const save = sbPut(env, cacheKey, dataUrl, 365 * 24 * 60 * 60).catch(() => {});
           if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save;
         }
-        return json({ image: dataUrl }, 200, headers);
+        return json({ image: dataUrl, fixed: isEdit || undefined }, 200, headers);
       }
 
       // Cloudflare Workers AI — used for VOICE (text-to-speech) ONLY.
@@ -515,6 +627,11 @@ export default {
     } catch (err) {
       return json({ error: { message: "Proxy error: " + err.message } }, 502, headers);
     }
+  },
+
+  // Cron trigger (hourly): sends the daily study reminders. See the WEB PUSH block below.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(sendDueReminders(env).catch((e) => console.log("[push] cron failed:", e && e.message)));
   },
 };
 
@@ -853,6 +970,96 @@ async function polarWebhook(request, env) {
    ===================================================================== */
 const PLAN_PREFIX = "plan::";
 const KEY_OWNER_PREFIX = "keyowner::";
+// ---------- PICTURES: PrunaAI P-Image only (P-Image-Edit for corrections) ----------
+const IMAGE_MODEL = "PrunaAI/p-image";
+const IMAGE_EDIT_MODEL = "PrunaAI/p-image-Edit";
+const IMAGE_USD = 0.005;        // DeepInfra price per new picture
+const IMAGE_EDIT_USD = 0.01;    // DeepInfra price per corrected picture
+const IMG_STYLE_VERSION = "p1"; // change this to start a fresh picture library after a style change
+// Short and fixed, so the same subject always gives the same library picture.
+const IMG_STYLE = {
+  sketch: "Colour sketch for a school lesson: clean dark ink lines, soft coloured-pencil shading, warm colours, accurate, plain white background, no text. ",
+  plate: "Very accurate textbook diagram drawn as a colour sketch: clean dark ink outlines, soft coloured-pencil shading, every part distinct, correct number, shape and position of every part, true proportions, plain white background, no text, no labels, no letters, no numbers. ",
+};
+const IMG_EDIT_PRE = "Edit image 1, a textbook colour-sketch diagram: ";
+const IMG_EDIT_POST = ". Keep everything else exactly the same: the same drawing style, colours, view, size and position. Plain white background. Do not add any text, labels, letters or numbers.";
+// DeepInfra's OpenAI-style picture call; returns base64.
+async function pImage(env, prompt) {
+  const resp = await fetch("https://api.deepinfra.com/v1/openai/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
+    body: JSON.stringify({ model: IMAGE_MODEL, prompt, size: "1024x1024", n: 1 }),
+  });
+  const raw = await resp.text();
+  const b64 = await imgB64(raw);
+  if (!resp.ok || !b64) { const er = new Error("Image: " + raw.slice(0, 300)); er.status = resp.ok ? 502 : resp.status; throw er; }
+  return b64;
+}
+// P-Image-Edit takes the picture to change as the first of its "images". DeepInfra's own inference route is tried first,
+// then its OpenAI-style edits route.
+async function pImageEdit(env, srcDataUrl, prompt) {
+  const auth = { "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` };
+  let last = "";
+  try {
+    const r = await fetch("https://api.deepinfra.com/v1/inference/" + IMAGE_EDIT_MODEL, {
+      method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, images: [srcDataUrl], aspect_ratio: "1:1" }),
+    });
+    const raw = await r.text();
+    const b64 = r.ok ? await imgB64(raw) : null;
+    if (b64) return b64;
+    last = "inference " + r.status + ": " + raw.slice(0, 200);
+  } catch (e) { last = String(e.message || e); }
+  try {
+    const m = /^data:(image\/[a-z]+);base64,(.*)$/.exec(srcDataUrl);
+    const fd = new FormData();
+    fd.append("model", IMAGE_EDIT_MODEL); fd.append("prompt", prompt); fd.append("n", "1"); fd.append("size", "1024x1024");
+    fd.append("image", new Blob([b64ToBytes(m[2])], { type: m[1] }), "image." + m[1].split("/")[1]);
+    const r = await fetch("https://api.deepinfra.com/v1/openai/images/edits", { method: "POST", headers: auth, body: fd });
+    const raw = await r.text();
+    const b64 = r.ok ? await imgB64(raw) : null;
+    if (b64) return b64;
+    last += " | edits " + r.status + ": " + raw.slice(0, 200);
+  } catch (e) { last += " | " + String(e.message || e); }
+  const er = new Error("Image edit: " + last); er.status = 502; throw er;
+}
+// Finds the picture in any of the reply shapes DeepInfra uses (OpenAI data[], inference images[] / image_url / output).
+async function imgB64(raw) {
+  let o = null; try { o = JSON.parse(raw); } catch (e) { return null; }
+  const cands = [];
+  const add = v => { if (typeof v === "string" && v) cands.push(v); else if (v && typeof v === "object") { add(v.b64_json); add(v.url); add(v.image); } };
+  if (Array.isArray(o.data)) o.data.forEach(add);
+  if (Array.isArray(o.images)) o.images.forEach(add);
+  add(o.image_url); add(o.image); if (Array.isArray(o.output)) o.output.forEach(add); else add(o.output);
+  for (const v of cands) {
+    if (v.startsWith("data:")) return v.split(",")[1];
+    if (/^https?:\/\//.test(v)) { try { const f = await fetch(v); if (f.ok) return bytesToB64(await f.arrayBuffer()); } catch (e) {} continue; }
+    if (/^[A-Za-z0-9+/=\s]{200,}$/.test(v.slice(0, 400))) return v;
+  }
+  return null;
+}
+const IMG_INFLIGHT = new Map();
+// The subject only: style words the page used to send are dropped, and it is capped at ~45 words (~60 tokens).
+function imgSubject(t) {
+  let s = String(t == null ? "" : t).replace(/\s+/g, " ").trim();
+  const m = /\bof:\s*(.+?)(?:\s+Centred on a plain|\s+Draw it large|$)/i.exec(s);   // old page: "...style..., of: SUBJECT Centred on..."
+  if (m && s.length > 300) s = m[1];
+  s = s.replace(/\b(photo[- ]?realistic|hyper[- ]?realistic|realistic|photograph(ic)?|photo|cinematic|3d render(ed)?|[48]k|studio lighting|depth of field|highly detailed|ultra detailed)\b/gi, "")
+       .replace(/\s+([,.;:])/g, "$1").replace(/\s{2,}/g, " ").trim();
+  const words = s.split(" ");
+  if (words.length > 45) s = words.slice(0, 45).join(" ");
+  return s.slice(0, 320);
+}
+// What two requests must share to get the same picture: lower case, no punctuation, no filler words, order kept.
+const IMG_STOP = new Set("a an the of with and showing show shows that which in on at to for its their is are be from by as very simple clear one".split(" "));
+function imgKeyText(s) {
+  return String(s).toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(w => w && !IMG_STOP.has(w)).map(w => w.length > 3 ? w.replace(/(es|s)$/, "") : w).join(" ");
+}
+async function imgWho(request) {
+  try { const sub = await verifyGoogleIdToken(bearerToken(request)); if (sub) return "u:" + sub; } catch (e) {}
+  return "ip:" + (request.headers.get("CF-Connecting-IP") || "anon");
+}
+
 const USAGE_PREFIX = "usage::";
 const PLAN_RECHECK_MS = 12 * 60 * 60 * 1000;      // re-validate with Polar at most every 12h
 const PLAN_GRACE_MS = 3 * 24 * 60 * 60 * 1000;    // keep working if Polar is unreachable
@@ -871,7 +1078,7 @@ const FREE_LIMITS = {
 };
 
 const AI_ROUTES = new Set([
-  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/kokoro-tts", "/image",
+  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/chatterbox-tts", "/image", "/image/edit",
 ]);
 
 // Returns the account's plan from Supabase, re-checking Polar when it's stale.
@@ -968,7 +1175,7 @@ async function gateAiRequest(request, env, path, headers) {
   const plan = await getPlanForSub(sub, env);
 
   // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance.
-  if (path === "/kokoro-tts") {
+  if (path === "/kokoro-tts" || path === "/chatterbox-tts") {
     if (await bumpCounter(env, sub + "::vm", 60) > 40) {
       return deny(429, "Voice is going too fast. Wait a few seconds.", { code: "rate_limited" });
     }
@@ -1294,4 +1501,600 @@ async function storageList(request, env, headers) {
   ]);
   const keys = Array.from(new Set(sbKeys.concat(kvKeys))).sort();
   return json({ keys, prefix, shared: false }, 200, headers);
+}
+
+/* =====================================================================
+   QUIZ CARDS: ANSWER KEYS STAY ON THE SERVER
+   The tutor's reply arrives here first. Every add_quiz card in it loses its answer, accepted answers,
+   tolerance, correct order / pairs, target part, explanation and hints; those are stored in Supabase
+   under a random token, and the card goes to the browser with only the token. The browser sends the
+   student's submission to /quiz/check, which marks it, hands out the next hint, and reveals the answer
+   only after the last allowed try. Each card's tries and solved state live with its key, so a repeated
+   or out-of-order submission can't change the result. Without SUPABASE_SERVICE_ROLE_KEY nothing is
+   stripped and the board falls back to marking cards itself.
+   ===================================================================== */
+const QUIZ_PREFIX = "quizkey::";
+const QUIZ_TTL_SEC = 60 * 24 * 60 * 60;   // cards on saved boards keep working for 60 days
+const QUIZ_TYPES = ["mcq", "tf", "blank", "calc", "order", "match", "hotspot"];
+
+function qNorm(s) {
+  return String(s == null ? "" : s).toLowerCase()
+    .replace(/\\text\w*\s*\{([^{}]*)\}/g, "$1").replace(/[$\\{}]/g, "")
+    .replace(/[“”"'`‘’]/g, "").replace(/[−–]/g, "-")
+    .replace(/\s+/g, " ").replace(/^[\s.,;:!?]+|[\s.,;:!?]+$/g, "").trim();
+}
+function qNum(s) {
+  const t = String(s == null ? "" : s).replace(/(\d),(?=\d{3}(\D|$))/g, "$1").replace(/[−–]/g, "-").replace(/\s+/g, "");
+  const m = t.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/i);
+  return m ? parseFloat(m[0]) : NaN;
+}
+function qUnit(s) {   // the unit a student wrote after the number, if any
+  const t = String(s == null ? "" : s).replace(/(\d),(?=\d{3}(\D|$))/g, "$1");
+  const m = t.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?\s*(.*)$/i);
+  return m ? qNorm(m[1]).replace(/\s+/g, "") : "";
+}
+function qType(c) {
+  let t = String(c.type || c.kind || "").toLowerCase().replace(/[\s-]+/g, "_");
+  const A = { multiple_choice: "mcq", mc: "mcq", choice: "mcq", true_false: "tf", truefalse: "tf", boolean: "tf",
+    fill_in: "blank", fill_in_the_blank: "blank", fill_blank: "blank", short_answer: "blank", calculation: "calc",
+    numeric: "calc", number: "calc", ordering: "order", sequence: "order", matching: "match", diagram: "hotspot",
+    identify: "hotspot", tap: "hotspot", diagram_identification: "hotspot" };
+  t = A[t] || t;
+  if (QUIZ_TYPES.includes(t)) return t;
+  if (Array.isArray(c.pairs)) return "match";
+  if (Array.isArray(c.items) && !Array.isArray(c.options)) return "order";
+  return "mcq";
+}
+function qShuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  if (a.length > 1 && a.every((x, i) => x === arr[i])) { a.push(a.shift()); }   // never hand back the answer order
+  return a;
+}
+const qStr = (v, n) => String(v == null ? "" : v).trim().slice(0, n || 300);
+const qList = (v, n, m) => (Array.isArray(v) ? v : []).map((x) => qStr(x, m)).filter(Boolean).slice(0, n);
+
+// Splits one model card into what the student may see (pub) and the key (kept here). null = leave the card as it is.
+function qSplit(c) {
+  const type = qType(c);
+  const hints = qList(c.hints || (c.hint ? [c.hint] : []), 3, 240);
+  const explanation = qStr(c.explanation || c.explain || c.why, 500);
+  const pub = { ...c, type };
+  ["answer", "answers", "accept", "value", "tolerance", "tol", "tol_pct", "correct", "correct_order", "pairs",
+   "explanation", "explain", "why", "hints", "hint", "target", "target_part", "answer_part", "key"].forEach((k) => delete pub[k]);
+  const key = { type, explanation, hints, tries: 0, solved: false, revealed: false };
+  if (type === "mcq") {
+    const opts = qList(c.options, 4, 300);
+    if (opts.length < 2) return null;
+    const a = c.answer;
+    let txt = typeof a === "number" && opts[a] != null ? opts[a] : qStr(a);
+    if (/^[a-d]$/i.test(txt) && !opts.some((o) => qNorm(o) === qNorm(txt))) txt = opts[txt.toLowerCase().charCodeAt(0) - 97] || txt;
+    const hit = opts.find((o) => qNorm(o) === qNorm(txt));
+    if (!hit) return null;
+    key.answer = hit; key.max = Math.max(1, Math.min(3, opts.length - 1));
+  } else if (type === "tf") {
+    const a = qNorm(c.answer);
+    if (!/^(true|false|t|f|yes|no)$/.test(a) && typeof c.answer !== "boolean") return null;
+    key.answer = c.answer === true || /^(true|t|yes)$/.test(a) ? "True" : "False";
+    pub.options = ["True", "False"]; key.max = 1;
+  } else if (type === "blank") {
+    const acc = qList(c.accept || c.answers, 8, 120); const a = qStr(c.answer, 120);
+    if (a && !acc.some((x) => qNorm(x) === qNorm(a))) acc.unshift(a);
+    if (!acc.length) return null;
+    key.accept = acc; key.max = Math.min(3, Math.max(2, hints.length + 1));
+  } else if (type === "calc") {
+    const v = typeof c.value === "number" ? c.value : qNum(c.value != null ? c.value : c.answer);
+    if (!isFinite(v)) return null;
+    key.value = v; key.unit = qStr(c.unit, 30);
+    const tol = typeof c.tolerance === "number" ? c.tolerance : typeof c.tol === "number" ? c.tol : NaN;
+    if (isFinite(tol) && tol >= 0) key.tol = tol;
+    if (typeof c.tol_pct === "number" && c.tol_pct >= 0) key.tol_pct = c.tol_pct;
+    key.max = Math.min(3, Math.max(2, hints.length + 1));
+  } else if (type === "order") {
+    const items = qList(c.items || c.correct_order, 8, 160);
+    if (items.length < 2) return null;
+    key.order = items; pub.items = qShuffle(items); key.max = Math.min(3, Math.max(2, hints.length + 1));
+  } else if (type === "match") {
+    const pairs = (Array.isArray(c.pairs) ? c.pairs : []).map((p) => Array.isArray(p) ? [qStr(p[0], 120), qStr(p[1], 120)]
+      : p && typeof p === "object" ? [qStr(p.left || p.term || p.a, 120), qStr(p.right || p.match || p.b, 120)] : null)
+      .filter((p) => p && p[0] && p[1]).slice(0, 6);
+    if (pairs.length < 2) return null;
+    key.pairs = pairs; pub.left = pairs.map((p) => p[0]); pub.right = qShuffle(pairs.map((p) => p[1]));
+    key.max = Math.min(3, Math.max(2, hints.length + 1));
+  } else if (type === "hotspot") {
+    const t = c.target && typeof c.target === "object" ? c.target : { id: c.on, part: c.target || c.answer || c.target_part };
+    const tid = qStr(t.id || c.on, 60), tpart = qStr(t.part, 80);
+    if (!tid && !tpart) return null;
+    key.target = { id: tid, part: tpart };
+    if (tid && !pub.on) pub.on = tid;   // which picture to tap is shown; WHICH part of it is the question
+    key.max = Math.min(3, Math.max(2, hints.length + 1));
+  }
+  return { pub, key };
+}
+
+function qCorrect(key, ans) {
+  const t = key.type;
+  if (t === "mcq" || t === "tf") return qNorm(ans) === qNorm(key.answer);
+  if (t === "blank") {
+    const n = qNorm(ans), x = qNum(ans);
+    return key.accept.some((a) => qNorm(a) === n || (isFinite(x) && isFinite(qNum(a)) && /^[-+\d.,\s]+$/.test(String(a)) && Math.abs(qNum(a) - x) <= 1e-9 * Math.max(1, Math.abs(x))));
+  }
+  if (t === "calc") {
+    const x = qNum(ans);
+    if (!isFinite(x)) return false;
+    const v = key.value, tol = key.tol != null ? key.tol : key.tol_pct != null ? Math.abs(v) * key.tol_pct / 100 : Math.max(Math.abs(v) * 0.005, 1e-9);
+    if (Math.abs(x - v) > tol + 1e-12) return false;
+    const u = qUnit(ans), ku = qNorm(key.unit).replace(/\s+/g, "");
+    return !(u && ku && u !== ku);
+  }
+  if (t === "order") return Array.isArray(ans) && ans.length === key.order.length && ans.every((a, i) => qNorm(a) === qNorm(key.order[i]));
+  if (t === "match") {
+    if (!Array.isArray(ans)) return false;
+    const got = new Map(ans.filter(Array.isArray).map((p) => [qNorm(p[0]), qNorm(p[1])]));
+    return key.pairs.every((p) => got.get(qNorm(p[0])) === qNorm(p[1]));
+  }
+  if (t === "hotspot") {
+    const a = ans && typeof ans === "object" ? ans : { part: ans };
+    const idOk = !key.target.id || qNorm(a.id) === qNorm(key.target.id);
+    const kp = qNorm(key.target.part), ap = qNorm(a.part), al = qNorm(a.label);
+    const partOk = !kp || (ap && (ap === kp || ap.includes(kp) || kp.includes(ap))) || (al && (al === kp || al.includes(kp)));
+    return idOk && !!partOk;
+  }
+  return false;
+}
+function qReveal(key) {
+  const t = key.type;
+  if (t === "mcq" || t === "tf") return key.answer;
+  if (t === "blank") return key.accept[0];
+  if (t === "calc") return String(key.value) + (key.unit ? " " + key.unit : "");
+  if (t === "order") return key.order.join(" → ");
+  if (t === "match") return key.pairs.map((p) => p[0] + " — " + p[1]).join("; ");
+  if (t === "hotspot") return key.target.part || key.target.id;
+  return "";
+}
+function qResult(key, extra) {
+  const out = { type: key.type, tries: key.tries, max: key.max, solved: key.solved, revealed: key.revealed, ...(extra || {}) };
+  if (key.solved || key.revealed) { out.explanation = key.explanation || ""; }
+  if (key.revealed) { out.answer = qReveal(key); if (key.type === "order") out.order = key.order; if (key.type === "match") out.pairs = key.pairs; }
+  if (key.solved && (key.type === "mcq" || key.type === "tf")) out.answer = key.answer;
+  return out;
+}
+
+// STREAMED TUTOR REPLY. The whiteboard asks for { stream: true } so it can start teaching while the reply is still being
+// written. The worker reads DeepInfra's stream itself and sends the page, as server-sent events:
+//   1. the start of the reply up to the end of its FIRST step, as soon as that step is complete (only if it holds no quiz
+//      card, so no answer key ever leaves the worker early);
+//   2. at the end, { final: <the whole reply, after secureTutorReply has taken the answer keys out> }, then [DONE].
+// Nothing after the first step is sent until the whole reply is secured, so quiz answers stay on the server as before.
+function firstStepEnd(t) {
+  const m = /"steps"\s*:\s*\[/.exec(t);
+  if (!m) return -1;
+  const i = t.indexOf("{", m.index + m[0].length);
+  if (i < 0) return -1;
+  let d = 0, inS = false, esc = false;
+  for (let k = i; k < t.length; k++) {
+    const ch = t[k];
+    if (inS) { if (esc) esc = false; else if (ch === "\\") esc = true; else if (ch === '"') inS = false; continue; }
+    if (ch === '"') inS = true;
+    else if (ch === "{") d++;
+    else if (ch === "}") { d--; if (!d) return k + 1; }
+  }
+  return -1;
+}
+function streamTutorReply(resp, headers, env, ctx) {
+  const enc = new TextEncoder();
+  const { readable, writable } = new TransformStream();
+  const w = writable.getWriter();
+  const send = (o) => w.write(enc.encode("data: " + (typeof o === "string" ? o : JSON.stringify(o)) + "\n\n"));
+  const pump = async () => {
+    const rd = resp.body.getReader(), dec = new TextDecoder();
+    let buf = "", content = "", model = "", finish = "", sentFirst = false;
+    const take = (line) => {
+      line = line.trim();
+      if (line.indexOf("data:") !== 0) return;
+      const d = line.slice(5).trim();
+      if (!d || d === "[DONE]") return;
+      let j; try { j = JSON.parse(d); } catch (e) { return; }
+      if (j.model) model = j.model;
+      const c = j.choices && j.choices[0];
+      if (!c) return;
+      if (c.delta && typeof c.delta.content === "string") content += c.delta.content;
+      else if (c.message && typeof c.message.content === "string") content += c.message.content;
+      if (c.finish_reason) finish = c.finish_reason;
+    };
+    try {
+      for (;;) {
+        const x = await rd.read();
+        if (x.done) break;
+        buf += dec.decode(x.value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 1); }
+        if (!sentFirst) {
+          const end = firstStepEnd(content);
+          if (end > 0) {
+            sentFirst = true;
+            const head = content.slice(0, end);
+            if (head.indexOf("add_quiz") < 0 && head.indexOf("quiz_cards") < 0) await send({ model, choices: [{ index: 0, delta: { content: head } }] });
+          }
+        }
+      }
+      buf += dec.decode();
+      buf.split("\n").forEach(take);
+      let outer = JSON.stringify({ model, choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: finish || "stop" }] });
+      outer = await secureTutorReply(outer, env, ctx);
+      await send({ final: JSON.parse(outer) });
+      await send("[DONE]");
+    } catch (e) {
+      try { await send({ error: { message: "stream failed: " + String((e && e.message) || e) } }); } catch (_) {}
+    } finally {
+      try { await w.close(); } catch (_) {}
+    }
+  };
+  if (ctx && ctx.waitUntil) ctx.waitUntil(pump()); else pump();
+  return new Response(readable, { status: 200, headers: { ...headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform" } });
+}
+
+// Called on every successful tutor reply. Returns the reply text, with answer keys removed when it could store them.
+async function secureTutorReply(text, env, ctx) {
+  if (!env.SUPABASE_SERVICE_ROLE_KEY) return text;
+  try {
+    const outer = JSON.parse(text);
+    const msg = outer && outer.choices && outer.choices[0] && outer.choices[0].message;
+    const content = msg && typeof msg.content === "string" ? msg.content : "";
+    const i = content.indexOf("{"), j = content.lastIndexOf("}");
+    if (i < 0 || j < i || content.indexOf("add_quiz") < 0 && content.indexOf("quiz_cards") < 0) return text;
+    const raw = content.slice(i, j + 1);
+    let plan;
+    try { plan = JSON.parse(raw); } catch (e) { plan = JSON.parse(raw.replace(/\\(?![\\"\/bfnrt]|u[0-9a-fA-F]{4})/g, "\\\\")); }
+    const cards = [];
+    (Array.isArray(plan.steps) ? plan.steps : []).forEach((st) => (st && Array.isArray(st.commands) ? st.commands : []).forEach((c) => {
+      if (c && typeof c === "object" && c.op === "add_quiz") cards.push(c);
+    }));
+    (Array.isArray(plan.quiz_cards) ? plan.quiz_cards : []).forEach((c) => { if (c && typeof c === "object") cards.push(c); });
+    if (!cards.length) return text;
+    const saves = [], verifyLater = [];
+    for (const c of cards) {
+      // a written answer (own words) has no key to hide: the tutor marks it when the student sends it
+      if (/^(open|written|write|explain|explanation|long_answer|free_text|free_response|essay|open_ended|own_words|describe)$/.test(String(c.type || c.kind || "").toLowerCase().replace(/[\s-]+/g, "_"))) { c.type = "open"; continue; }
+      if (/^(draw|handwrite|handwritten|handwriting|workspace|working|show_working|show_your_working|write_on_board|board|stylus|writing_box|scratchpad)$/.test(String(c.type || c.kind || "").toLowerCase().replace(/[\s-]+/g, "_"))) { c.type = "draw"; continue; }
+      const sp = qSplit(c);
+      if (!sp) continue;
+      const tok = Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, "0")).join("");
+      saves.push(sbPut(env, QUIZ_PREFIX + tok, JSON.stringify(sp.key), QUIZ_TTL_SEC));
+      if (sp.key.type === "mcq" || sp.key.type === "tf") verifyLater.push({ tok, q: qStr(c.question || c.text, 600), opts: sp.key.type === "tf" ? ["True", "False"] : qList(c.options, 4, 300) });
+      Object.keys(c).forEach((k) => delete c[k]);
+      Object.assign(c, sp.pub, { token: tok });
+    }
+    if (!saves.length) return text;
+    await Promise.all(saves);
+    // ACCURACY: each multiple-choice / true-false key is re-solved independently in the background (the student is
+    // still listening to the explanation), and corrected if the tutor marked the wrong option. Adds no waiting time.
+    if (verifyLater.length && ctx && ctx.waitUntil) ctx.waitUntil(Promise.all(verifyLater.slice(0, 3).map((v) => qVerify(env, v).catch(() => {}))));
+    msg.content = JSON.stringify(plan);
+    return JSON.stringify(outer);
+  } catch (e) {
+    console.log("[quiz] could not secure the reply, sent as is:", e && e.message);
+    return text;   // the board marks these cards itself
+  }
+}
+
+// POST /quiz/check  { token, answer }
+async function quizCheck(request, env, headers) {
+  if (!env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: { message: "Quiz checking isn't set up on the server." } }, 500, headers);
+  let body;
+  try { body = await request.json(); } catch (e) { return json({ error: { message: "Invalid JSON body." } }, 400, headers); }
+  const tok = String((body && body.token) || "");
+  if (!/^[0-9a-f]{36}$/.test(tok)) return json({ error: { message: "Unknown quiz card." } }, 404, headers);
+  const raw = await sbGet(env, QUIZ_PREFIX + tok);
+  if (!raw) return json({ error: { message: "This quiz card has expired." } }, 404, headers);
+  let key;
+  try { key = JSON.parse(raw); } catch (e) { return json({ error: { message: "Unknown quiz card." } }, 404, headers); }
+  if (body.peek) return json(qResult(key), 200, headers);   // a reloaded board asking how this card stands
+  if (key.solved) return json(qResult(key, { correct: true, already: true }), 200, headers);
+  if (key.revealed) return json(qResult(key, { correct: false, already: true }), 200, headers);
+  const ans = body.answer;
+  if (ans == null || (typeof ans === "string" && !ans.trim())) return json({ error: { message: "No answer sent." } }, 400, headers);
+  key.tries += 1;
+  const ok = qCorrect(key, ans);
+  const extra = { correct: ok };
+  if (ok) key.solved = true;
+  else if (key.tries >= key.max) key.revealed = true;
+  else {
+    extra.hint = key.hints[key.tries - 1] || key.hints[key.hints.length - 1] || "";
+    if (key.type === "calc" && isFinite(qNum(ans))) {
+      const u = qUnit(ans), ku = qNorm(key.unit).replace(/\s+/g, "");
+      const v = key.value, x = qNum(ans), tol = key.tol != null ? key.tol : key.tol_pct != null ? Math.abs(v) * key.tol_pct / 100 : Math.max(Math.abs(v) * 0.005, 1e-9);
+      if (u && ku && u !== ku && Math.abs(x - v) <= tol + 1e-12) extra.unitHint = "The number is right: check the unit.";
+    }
+    if (key.type === "match" && Array.isArray(ans)) {   // how many pairs are already right (not which)
+      const got = new Map(ans.filter(Array.isArray).map((p) => [qNorm(p[0]), qNorm(p[1])]));
+      extra.rightCount = key.pairs.filter((p) => got.get(qNorm(p[0])) === qNorm(p[1])).length;
+    }
+    if (key.type === "order" && Array.isArray(ans)) extra.rightCount = key.order.filter((x, i) => qNorm(ans[i]) === qNorm(x)).length;
+  }
+  await sbPut(env, QUIZ_PREFIX + tok, JSON.stringify(key), QUIZ_TTL_SEC);
+  return json(qResult(key, extra), 200, headers);
+}
+
+const QSOLVE_SYS = "You are a meticulous examiner checking a multiple-choice question for a university course. Solve it yourself from scratch, step by step, BEFORE choosing. Reply with ONE JSON object and nothing else: {\"working\":\"your short working\",\"answer\":\"the exact text of the single correct option, copied from the list\"}.";
+async function qVerify(env, v) {
+  if (!v.q || v.opts.length < 2) return;
+  const body = { model: env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL, max_tokens: 1500, temperature: 0.1, reasoning_effort: "none",
+    messages: [{ role: "system", content: QSOLVE_SYS }, { role: "user", content: "Question: " + v.q + "\nOptions:\n" + v.opts.map((x) => "- " + x).join("\n") }] };
+  const call = (b) => fetch("https://api.deepinfra.com/v1/openai/chat/completions", { method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` }, body: JSON.stringify(b) });
+  let r = await call(body);
+  if (r.status === 400 || r.status === 422) { delete body.reasoning_effort; r = await call(body); }
+  if (!r.ok) return;
+  const d = await r.json();
+  const t = String((d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || "");
+  const i = t.indexOf("{"), j = t.lastIndexOf("}");
+  if (i < 0 || j < i) return;
+  let o; try { o = JSON.parse(t.slice(i, j + 1)); } catch (e) { return; }
+  const hit = v.opts.find((x) => qNorm(x) === qNorm(o && o.answer));
+  if (!hit) return;
+  const raw = await sbGet(env, QUIZ_PREFIX + v.tok);
+  if (!raw) return;
+  const key = JSON.parse(raw);
+  if (key.tries > 0 || qNorm(key.answer) === qNorm(hit)) return;   // never change a card the student has already answered
+  console.log("[quiz] independent solve corrected the key:", key.answer, "->", hit);
+  key.answer = hit;
+  await sbPut(env, QUIZ_PREFIX + v.tok, JSON.stringify(key), QUIZ_TTL_SEC);
+}
+
+/* =====================================================================
+   WEB PUSH — daily study reminders (Home Screen push notifications)
+   ---------------------------------------------------------------------
+   Routes (all POST, all JSON, same origin allow-list as everything else):
+     /push/key          -> { key }                       the VAPID public key the browser subscribes with
+     /push/subscribe    -> { idToken, subscription, tz, hour }   save/refresh this device
+     /push/unsubscribe  -> { idToken, endpoint }         stop reminders on this device
+     /push/status       -> { idToken, endpoint }         { subscribed, enabled, hour, tz }
+     /push/test         -> { idToken, endpoint }         send one test notification to this device
+
+   A cron trigger (hourly) calls scheduled() below, which sends each due
+   device its reminder once a day around the hour it picked.
+
+   One-time setup (see SETUP-PUSH.md):
+     1. Supabase SQL editor: create the push_subscriptions table.
+     2. node gen-vapid.mjs  ->  wrangler secret put VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY
+        and wrangler secret put VAPID_SUBJECT   (e.g. mailto:you@example.com)
+     3. Add a cron trigger:  [triggers] crons = ["0 * * * *"]
+   ===================================================================== */
+const SB_PUSH = SUPABASE_URL + "/rest/v1/push_subscriptions";
+const PUSH_HOSTS = ["fcm.googleapis.com", "push.apple.com", "push.services.mozilla.com", "notify.windows.com"];
+const PUSH_DEFAULT_HOUR = 18;          // local hour used when the app doesn't send one
+const PUSH_MIN_GAP_MS = 20 * 3600 * 1000; // never remind the same device twice within 20 h
+const PUSH_MAX_DEVICES_PER_USER = 10;
+const PUSH_MESSAGES = [
+  { title: "Chalkline", body: "Ready for a quick study session? Ten minutes counts." },
+  { title: "Chalkline", body: "Your tutor is waiting. Pick up where you left off." },
+  { title: "Chalkline", body: "A short quiz today keeps the marks coming. Let's go." },
+  { title: "Chalkline", body: "Little and often wins. Open a lesson for 10 minutes." },
+];
+
+function b64uToBytes(s) {
+  s = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function bytesToB64u(b) {
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function concatBytes(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+// Only ever POST to the real browser push services (stops anyone using this
+// worker to make requests to arbitrary URLs).
+function pushEndpointOk(ep) {
+  try {
+    const u = new URL(ep);
+    if (u.protocol !== "https:" || ep.length > 1024) return false;
+    return PUSH_HOSTS.some((d) => u.hostname === d || u.hostname.endsWith("." + d));
+  } catch (e) { return false; }
+}
+
+// ---- VAPID (RFC 8292): proves to the push service that this worker is the sender ----
+let vapidKeyCache = null;
+async function vapidSigningKey(env) {
+  if (vapidKeyCache && vapidKeyCache.pub === env.VAPID_PUBLIC_KEY) return vapidKeyCache.key;
+  const pub = b64uToBytes(env.VAPID_PUBLIC_KEY);
+  if (pub.length !== 65 || pub[0] !== 4) throw new Error("VAPID_PUBLIC_KEY must be the 65-byte uncompressed key (base64url).");
+  const key = await crypto.subtle.importKey("jwk", {
+    kty: "EC", crv: "P-256", ext: true,
+    d: env.VAPID_PRIVATE_KEY, x: bytesToB64u(pub.slice(1, 33)), y: bytesToB64u(pub.slice(33, 65)),
+  }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  vapidKeyCache = { pub: env.VAPID_PUBLIC_KEY, key };
+  return key;
+}
+async function vapidAuthHeader(env, endpoint) {
+  const te = new TextEncoder();
+  const enc = (o) => bytesToB64u(te.encode(JSON.stringify(o)));
+  const unsigned = enc({ typ: "JWT", alg: "ES256" }) + "." +
+    enc({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: env.VAPID_SUBJECT });
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, await vapidSigningKey(env), te.encode(unsigned));
+  return "vapid t=" + unsigned + "." + bytesToB64u(new Uint8Array(sig)) + ", k=" + env.VAPID_PUBLIC_KEY;
+}
+
+// ---- Payload encryption (RFC 8291, aes128gcm) ----
+async function hkdfBytes(ikm, salt, info, bits) {
+  const k = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, k, bits));
+}
+async function encryptPushPayload(p256dhB64u, authB64u, payloadBytes) {
+  const te = new TextEncoder();
+  const uaPub = b64uToBytes(p256dhB64u);
+  const authSecret = b64uToBytes(authB64u);
+  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPub, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, eph.privateKey, 256));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const ikm = await hkdfBytes(shared, authSecret, concatBytes(te.encode("WebPush: info\0"), uaPub, asPub), 256);
+  const cek = await hkdfBytes(ikm, salt, te.encode("Content-Encoding: aes128gcm\0"), 128);
+  const nonce = await hkdfBytes(ikm, salt, te.encode("Content-Encoding: nonce\0"), 96);
+  const aes = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aes, concatBytes(payloadBytes, new Uint8Array([2]))));
+  const head = new Uint8Array(21 + 65);
+  head.set(salt, 0);
+  new DataView(head.buffer).setUint32(16, 4096);
+  head[20] = 65;
+  head.set(asPub, 21);
+  return concatBytes(head, ct);
+}
+
+// Sends one notification. Returns { ok, status, gone } — gone means the
+// device unsubscribed / the subscription expired, so it should be deleted.
+async function sendPush(env, row, payload, opts) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) {
+    throw new Error("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT must be set on the worker.");
+  }
+  if (!pushEndpointOk(row.endpoint)) return { ok: false, status: 400, gone: true };
+  const body = await encryptPushPayload(row.p256dh, row.auth, new TextEncoder().encode(JSON.stringify(payload)));
+  const resp = await fetch(row.endpoint, {
+    method: "POST",
+    headers: {
+      "Authorization": await vapidAuthHeader(env, row.endpoint),
+      "Content-Encoding": "aes128gcm",
+      "Content-Type": "application/octet-stream",
+      "TTL": String((opts && opts.ttl) || 6 * 3600),
+      "Urgency": (opts && opts.urgency) || "normal",
+    },
+    body,
+  });
+  return { ok: resp.status >= 200 && resp.status < 300, status: resp.status, gone: resp.status === 404 || resp.status === 410 };
+}
+
+// ---- Supabase helpers for push_subscriptions ----
+function pgQuote(v) { return '"' + String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'; }
+async function pushRows(env, query) {
+  const r = await fetch(SB_PUSH + "?" + query, { headers: sbHeaders(env) });
+  if (!r.ok) throw new Error("push_subscriptions read failed: " + r.status + " " + (await r.text()));
+  return await r.json();
+}
+async function pushDeleteEndpoints(env, endpoints) {
+  for (let i = 0; i < endpoints.length; i += 15) {
+    const list = endpoints.slice(i, i + 15).map(pgQuote).join(",");
+    await fetch(SB_PUSH + "?endpoint=in.(" + encodeURIComponent(list) + ")", { method: "DELETE", headers: sbHeaders(env) });
+  }
+}
+function validTimeZone(tz) {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return typeof tz === "string" && tz.length < 64; } catch (e) { return false; }
+}
+function localHour(tz, ms) {
+  try {
+    const h = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).formatToParts(new Date(ms)).find((p) => p.type === "hour");
+    return h ? parseInt(h.value, 10) % 24 : -1;
+  } catch (e) { return -1; }
+}
+
+// ---- Routes ----
+async function pushKey(request, env, headers) {
+  if (!env.VAPID_PUBLIC_KEY) return json({ error: { message: "VAPID_PUBLIC_KEY is not set on the worker." } }, 500, headers);
+  return json({ key: env.VAPID_PUBLIC_KEY }, 200, headers);
+}
+
+async function pushSubscribe(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  const s = body.subscription || {};
+  const keys = s.keys || {};
+  if (!pushEndpointOk(s.endpoint) || typeof keys.p256dh !== "string" || typeof keys.auth !== "string" ||
+      b64uToBytes(keys.p256dh).length !== 65 || b64uToBytes(keys.auth).length < 16) {
+    return json({ error: { message: "That notification subscription isn't valid." } }, 400, headers);
+  }
+  const tz = validTimeZone(body.tz) ? body.tz : "UTC";
+  let hour = parseInt(body.hour, 10);
+  if (!(hour >= 0 && hour <= 23)) hour = PUSH_DEFAULT_HOUR;
+
+  // Cap devices per account so one login can't fill the table.
+  const mine = await pushRows(env, "select=endpoint&sub=eq." + encodeURIComponent(sub) + "&limit=" + (PUSH_MAX_DEVICES_PER_USER + 1));
+  if (mine.length >= PUSH_MAX_DEVICES_PER_USER && !mine.some((m) => m.endpoint === s.endpoint)) {
+    return json({ error: { message: "Too many devices have reminders on. Turn them off on one first." } }, 429, headers);
+  }
+  const resp = await fetch(SB_PUSH, {
+    method: "POST",
+    headers: { ...sbHeaders(env), Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify([{ endpoint: s.endpoint, sub, p256dh: keys.p256dh, auth: keys.auth, tz, remind_hour: hour, enabled: true }]),
+  });
+  if (!resp.ok) throw new Error("push subscribe failed: " + resp.status + " " + (await resp.text()));
+  return json({ ok: true, hour, tz }, 200, headers);
+}
+
+async function pushUnsubscribe(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  const endpoint = String(body.endpoint || "");
+  if (!endpoint) return json({ error: { message: "No endpoint sent." } }, 400, headers);
+  const resp = await fetch(SB_PUSH + "?endpoint=eq." + encodeURIComponent(endpoint) + "&sub=eq." + encodeURIComponent(sub), { method: "DELETE", headers: sbHeaders(env) });
+  if (!resp.ok) throw new Error("push unsubscribe failed: " + resp.status);
+  return json({ ok: true }, 200, headers);
+}
+
+async function pushStatus(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  const rows = await pushRows(env, "select=enabled,remind_hour,tz&endpoint=eq." + encodeURIComponent(String(body.endpoint || "")) + "&sub=eq." + encodeURIComponent(sub));
+  if (!rows[0]) return json({ subscribed: false }, 200, headers);
+  return json({ subscribed: true, enabled: !!rows[0].enabled, hour: rows[0].remind_hour, tz: rows[0].tz }, 200, headers);
+}
+
+async function pushTest(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  const rows = await pushRows(env, "select=endpoint,p256dh,auth&endpoint=eq." + encodeURIComponent(String(body.endpoint || "")) + "&sub=eq." + encodeURIComponent(sub));
+  if (!rows[0]) return json({ error: { message: "This device isn't subscribed yet." } }, 404, headers);
+  const r = await sendPush(env, rows[0], { title: "Chalkline", body: "Reminders are working. See you at your study time!", url: "./", tag: "chalkline-test" }, { ttl: 300, urgency: "high" });
+  if (r.gone) { await pushDeleteEndpoints(env, [rows[0].endpoint]); return json({ error: { message: "This device's subscription expired. Turn reminders on again." } }, 410, headers); }
+  if (!r.ok) return json({ error: { message: "The push service refused it (" + r.status + ")." } }, 502, headers);
+  return json({ ok: true }, 200, headers);
+}
+
+// ---- Cron: runs hourly, sends each due device its reminder ----
+async function sendDueReminders(env) {
+  if (!env.SUPABASE_SERVICE_ROLE_KEY || !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) {
+    console.log("[push] skipped: Supabase or VAPID secrets missing");
+    return;
+  }
+  const now = Date.now();
+  const cutoff = new Date(now - PUSH_MIN_GAP_MS).toISOString();
+  // Cloudflare's free plan allows 50 outgoing requests per run, so cap sends per run
+  // (the rest are picked up by the next hourly run). Raise PUSH_MAX_PER_RUN on a paid plan.
+  const cap = Math.max(1, parseInt(env.PUSH_MAX_PER_RUN || "30", 10) || 30);
+  const rows = await pushRows(env,
+    "select=endpoint,p256dh,auth,tz,remind_hour&enabled=eq.true&or=(last_sent_at.is.null,last_sent_at.lt." + encodeURIComponent(cutoff) + ")&order=endpoint&limit=1000");
+  // Due = it's now the chosen hour or up to 2 hours after it (so a missed run still catches up).
+  const due = rows.filter((r) => {
+    const h = localHour(r.tz, now);
+    return h >= 0 && ((h - r.remind_hour + 24) % 24) <= 2;
+  }).slice(0, cap);
+  const sentOk = [], gone = [];
+  const day = Math.floor(now / 86400000);
+  for (const r of due) {
+    try {
+      const msg = PUSH_MESSAGES[(day + r.endpoint.length) % PUSH_MESSAGES.length];
+      const res = await sendPush(env, r, { ...msg, url: "./", tag: "chalkline-daily" });
+      if (res.ok) sentOk.push(r.endpoint);
+      else if (res.gone) gone.push(r.endpoint);
+      else console.log("[push] push service said", res.status);
+    } catch (e) { console.log("[push] send error:", e && e.message); }
+  }
+  for (let i = 0; i < sentOk.length; i += 15) {
+    const list = sentOk.slice(i, i + 15).map(pgQuote).join(",");
+    await fetch(SB_PUSH + "?endpoint=in.(" + encodeURIComponent(list) + ")", {
+      method: "PATCH", headers: { ...sbHeaders(env), Prefer: "return=minimal" },
+      body: JSON.stringify({ last_sent_at: new Date().toISOString() }),
+    });
+  }
+  if (gone.length) await pushDeleteEndpoints(env, gone);
+  console.log("[push] due:", due.length, "sent:", sentOk.length, "removed:", gone.length);
 }

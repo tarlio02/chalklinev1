@@ -22059,8 +22059,11 @@ async function streamTutor(prompt,vis,onStep0){
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);
   let r;try{r=await fetch(WORKER_URL+"/deepinfra",{method:"POST",headers:authH(),body:JSON.stringify(body),signal:ac.signal});}catch(e){clearTimeout(to);throw new Error("stream: network error ("+((e&&e.message)||e)+")");}
   if(!r.ok){clearTimeout(to);let m="";try{m=(await r.text()).slice(0,200);}catch(e){}const er=new Error("stream HTTP "+r.status+": "+m);er.code=r.status;throw er;}
-  let buf="",content="",model="",fired=false,finish="";
+  let buf="",content="",model="",fired=false,finish="",finalSeen=false;
   const take=line=>{line=line.trim();if(line.indexOf("data:")!==0)return;const d=line.slice(5).trim();if(!d||d==="[DONE]")return;let j;try{j=JSON.parse(d);}catch(e){return;}
+    if(j.error)throw new Error("stream: "+((j.error&&j.error.message)||"failed"));
+    if(j.final){const f=j.final,m=f&&f.choices&&f.choices[0]&&f.choices[0].message;if(m&&typeof m.content==="string"){content=m.content;finalSeen=true;}if(f&&f.model)model=f.model;return;}   // the whole reply, secured by the Worker (quiz answer keys taken out)
+    if(finalSeen)return;
     if(j.model)model=j.model;const c=j.choices&&j.choices[0];if(!c)return;
     if(c.delta&&typeof c.delta.content==="string")content+=c.delta.content;else if(c.message&&typeof c.message.content==="string")content+=c.message.content;
     if(c.finish_reason)finish=c.finish_reason;};
