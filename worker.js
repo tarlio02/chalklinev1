@@ -11,6 +11,8 @@
  *   POST /deepinfra     -> forwards body to DeepInfra's chat/completions endpoint. Models are fixed here,
  *                          never chosen by the browser:
  *                            { purpose:"tutor_hard" } -> XiaomiMiMo/MiMo-V2.6-Pro (rare: hard tutor turns only)
+ *                            { purpose:"diagram" }    -> anthropic/claude-haiku-4-5 (Claude Haiku 4.5: diagrams, graphs, charts,
+ *                                                        tables and flow charts ONLY; finished ones are kept in a shared library)
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1017 (incl. the tutor)
  *                          Tutor calls (purpose "tutor" or "tutor_hard") never think, for speed.
  *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
@@ -56,6 +58,7 @@
  *   3. wrangler secret put DEEPINFRA_API_KEY     (paste your DeepInfra key; this powers the tutor and every other AI feature)
  *   3b. DEEPINFRA_MODEL (optional): the main model for everything except the Live Tutor. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
  *   3b2. DEEPINFRA_TUTOR_MODEL (optional): the Live Tutor's main model. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
+ *   3a. DEEPINFRA_DIAGRAM_MODEL (optional): the diagram model. Defaults to anthropic/claude-haiku-4-5.
  *   3b'. DEEPINFRA_HARD_MODEL (optional): model for hard tutor turns only. Defaults to XiaomiMiMo/MiMo-V2.6-Pro.
  *   3b''. DEEPINFRA_TUTOR_THINKING (optional): "off" (default, fastest: tutor calls answer without a thinking
  *       phase) or "on" (let the model think as it otherwise would).
@@ -119,6 +122,10 @@ const DEEPINFRA_TUTOR_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
 // { purpose: "tutor_hard" } (a retry after DeepSeek got the maths or the board commands wrong,
 // or a proof/derivation). That is the only choice the browser gets. Override with DEEPINFRA_HARD_MODEL.
 const DEEPINFRA_HARD_MODEL = "XiaomiMiMo/MiMo-V2.6-Pro";
+// The diagram model: the whiteboard sends { purpose: "diagram" } ONLY to have a diagram, graph, chart, table or flow chart
+// drawn (never for teaching). Override with DEEPINFRA_DIAGRAM_MODEL.
+const DEEPINFRA_DIAGRAM_MODEL = "anthropic/claude-haiku-4-5";
+const DIAGRAM_LIB_TTL = 60 * 60 * 24 * 60;   // finished diagrams are reused for 60 days
 // Ways to tell each model not to think, strongest first. The last one sends nothing extra.
 const NO_THINK = {
   deepseek: [{ reasoning_effort: "none" }, {}],
@@ -288,6 +295,7 @@ export default {
           return json({ error: { message: "Invalid JSON body sent to /deepinfra." } }, 400, headers);
         }
         const purpose = parsedBody && parsedBody.purpose;
+        if (purpose === "diagram") return diagramCall(parsedBody, env, headers, ctx);
         const isHard = purpose === "tutor_hard";
         const isTutor = purpose === "tutor" || isHard;
         const model = isHard
@@ -634,6 +642,47 @@ export default {
     ctx.waitUntil(sendDueReminders(env).catch((e) => console.log("[push] cron failed:", e && e.message)));
   },
 };
+
+// DIAGRAMS: Claude Haiku 4.5 on DeepInfra. Only the fields DeepInfra knows are sent (the page's cache_key, nocache, vision and
+// model are ours), and no reasoning switch, which Claude models on DeepInfra may refuse. A finished diagram is kept under the
+// page's cache_key, so the same draft gets the same diagram for free; nocache asks for a fresh one, which replaces the copy.
+// If DeepInfra does not know the diagram model, the call falls back to the main model so the lesson still gets its diagram.
+async function diagramCall(b, env, headers, ctx) {
+  const model = env.DEEPINFRA_DIAGRAM_MODEL || DEEPINFRA_DIAGRAM_MODEL;
+  const p = { model, messages: b.messages, max_tokens: Math.min(Number(b.max_tokens) || 2500, 8000) };
+  if (typeof b.temperature === "number") p.temperature = b.temperature;
+  const canLib = !!(b.cache_key && env.SUPABASE_SERVICE_ROLE_KEY);
+  let libKey = "";
+  if (canLib) {
+    const sys = (b.messages && b.messages[0] && typeof b.messages[0].content === "string") ? b.messages[0].content : "";
+    libKey = "diag:" + (await sha256Hex(model + "|" + (await sha256Hex(sys)) + "|" + String(b.cache_key).slice(0, 600)));
+    if (!b.nocache) {
+      try { const hit = await sbGet(env, libKey); if (hit) return new Response(hit, { status: 200, headers: { ...headers, "Content-Type": "application/json", "X-Chalkline-Diagram": "library" } }); }
+      catch (e) { console.log("[diagram] library read failed", e && e.message); }
+    }
+  }
+  const call = (q) => fetch("https://api.deepinfra.com/v1/openai/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
+    body: JSON.stringify(q),
+  });
+  let resp = await call(p), text = await resp.text(), used = model;
+  if (!resp.ok && (resp.status === 404 || ((resp.status === 400 || resp.status === 422) && /model/i.test(text)))) {
+    console.log("[diagram] DeepInfra refused the diagram model", model, resp.status, text.slice(0, 300));
+    used = env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL;
+    resp = await call({ ...p, model: used, reasoning_effort: "none" });
+    text = await resp.text();
+  }
+  if (resp.ok && canLib && used === model) {
+    let good = false;
+    try { const d = JSON.parse(text); good = !!(d && d.choices && d.choices[0] && d.choices[0].message && String(d.choices[0].message.content || "").trim()); } catch (e) {}
+    if (good) {
+      const save = sbPut(env, libKey, text, DIAGRAM_LIB_TTL).catch((e) => console.log("[diagram] library write failed", e && e.message));
+      if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save;
+    }
+  }
+  return new Response(text, { status: resp.status, headers: { ...headers, "Content-Type": "application/json", "X-Chalkline-Diagram": used === model ? "diagram-model" : "fallback" } });
+}
 
 async function sha256Hex(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
