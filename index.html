@@ -22035,6 +22035,68 @@ async function diagramDesk(plan,ctx){
     else console.warn("diagram desk: Haiku's "+j.c.op+" did not fit the board, keeping the draft",ok&&ok.message);
   }));
 }
+/* ===== STREAMING: the tutor starts teaching its FIRST step while the rest of the reply is still being written =====
+   The reply streams in (server-sent events from the Worker). As soon as the first step is complete it is checked on its own
+   (board commands, maths), and if it is plain writing and talking it is played at once. The rest of the reply is checked and
+   laid out while that first step is being taught, then played straight after it. Anything unusual (pictures, diagrams, quiz
+   cards, an error, an older Worker that sends the reply in one piece) simply falls back to the usual whole-reply path. */
+let STREAM_OK=true;
+// the first complete {...} inside "steps":[ ... ] of a reply that is still arriving, or null
+function firstStepOf(t){
+  const m=/"steps"\s*:\s*\[/.exec(t);if(!m)return null;
+  let i=t.indexOf("{",m.index+m[0].length);if(i<0)return null;
+  let d=0,inS=false,esc=false;
+  for(let k=i;k<t.length;k++){const ch=t[k];
+    if(inS){if(esc)esc=false;else if(ch==="\\")esc=true;else if(ch==='"')inS=false;continue;}
+    if(ch==='"')inS=true;else if(ch==="{")d++;else if(ch==="}"){d--;if(!d){try{const pl=normalizePlan(parsePlan('{"steps":['+t.slice(i,k+1)+']}'));return pl&&pl.steps&&pl.steps[0]||null;}catch(e){return null;}}}}
+  return null;}
+async function streamTutor(prompt,vis,onStep0){
+  const hasImg=!!(vis&&vis.urls&&vis.urls.length&&!VIS_OFF),txt=String(prompt).replace("@@VIS@@",hasImg?vis.note:"");
+  const body={purpose:"tutor",max_tokens:10000,temperature:0.35,stream:true,
+    messages:[{role:"system",content:SYS+lessonSys()+tutorSys()},{role:"user",content:hasImg?[{type:"text",text:txt}].concat(vis.urls.map(u=>({type:"image_url",image_url:{url:u}}))):txt}]};
+  if(hasImg)body.vision=true;
+  const th=noneOK?"none":THINK;if(th&&thinkOK)body.reasoning_effort=th;
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);
+  let r;try{r=await fetch(WORKER_URL+"/deepinfra",{method:"POST",headers:authH(),body:JSON.stringify(body),signal:ac.signal});}catch(e){clearTimeout(to);throw new Error("stream: network error ("+((e&&e.message)||e)+")");}
+  if(!r.ok){clearTimeout(to);let m="";try{m=(await r.text()).slice(0,200);}catch(e){}const er=new Error("stream HTTP "+r.status+": "+m);er.code=r.status;throw er;}
+  let buf="",content="",model="",fired=false,finish="";
+  const take=line=>{line=line.trim();if(line.indexOf("data:")!==0)return;const d=line.slice(5).trim();if(!d||d==="[DONE]")return;let j;try{j=JSON.parse(d);}catch(e){return;}
+    if(j.model)model=j.model;const c=j.choices&&j.choices[0];if(!c)return;
+    if(c.delta&&typeof c.delta.content==="string")content+=c.delta.content;else if(c.message&&typeof c.message.content==="string")content+=c.message.content;
+    if(c.finish_reason)finish=c.finish_reason;};
+  const check=()=>{if(fired||!onStep0)return;const s0=firstStepOf(content);if(s0){fired=true;try{onStep0(s0);}catch(e){console.warn("early step",e);}}};
+  try{
+    if(r.body&&r.body.getReader){const rd=r.body.getReader(),dec=new TextDecoder();
+      for(;;){const x=await rd.read();if(x.done)break;buf+=dec.decode(x.value,{stream:true});let i;while((i=buf.indexOf("\n"))>=0){take(buf.slice(0,i));buf=buf.slice(i+1);}check();}
+      buf+=dec.decode();}
+    else buf=await r.text();
+  }finally{clearTimeout(to);}
+  if(!content&&!/^\s*data:/m.test(buf)){let d=null;try{d=JSON.parse(buf);}catch(e){}const c=d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;if(c){content=c;model=(d&&d.model)||"";}}   // a reply sent in one piece
+  else buf.split("\n").forEach(take);
+  check();
+  try{statReplied(model);}catch(e){}
+  const i=content.indexOf("{"),j=content.lastIndexOf("}");
+  if(i<0||j<i)throw new Error("stream: no JSON in the reply"+(finish==="length"?" (CUT OFF, too long)":""));
+  const pl=normalizePlan(parsePlan(content.slice(i,j+1)));if(!pl||!Array.isArray(pl.steps))throw new Error("stream: the reply has no steps array");
+  return pl;}
+// Play the first step now, if it is safe to: plain talking and writing that checks out on its own.
+const EARLY_OK=/^(add_title|add_heading|add_subheading|add_text|add_note|add_callout|add_equation|add_divider|point|highlight|focus|circle|connect)$/;
+function startEarly(st0){try{
+  const cm=st0.commands||[];
+  if(!String(st0.say||"").trim()||cm.some(c=>!c||!EARLY_OK.test(String(c.op))))return null;
+  const p0={steps:[st0]};
+  if(mathErrors(p0).length)return null;
+  const r0=runTurn(p0);if(r0.errs.length)return null;
+  fillerStop();
+  const snapped=cm.some(c=>/^add_/.test(c.op));if(snapped)snapVersion();
+  makeImages(p0,r0);
+  const done=playTurn(p0,r0).then(()=>Promise.all([...((r0.pending&&r0.pending.values())||[])])).catch(e=>console.warn("early step play",e));
+  return{st0,p0,r0,done,snapped};
+}catch(e){console.warn("early step",e);return null;}}
+// the rest of a turn whose first step was already taught (a retry, or after the stream broke): ask for the steps after it only
+async function restAfter(early,mk,vis,h){
+  const pl=await askModel(mk(h+"\nYOU ALREADY STARTED THIS TURN: the student has already heard and seen your FIRST step, exactly this: "+JSON.stringify(early.st0).slice(0,3000)+"\nSend the reply again WITHOUT that first step: only the steps that come after it (same JSON format and top-level fields). If nothing more is needed, send one short step that only says what comes next."),vis);
+  pl.steps=[early.st0].concat(pl.steps||[]);return pl;}
 async function askModel(prompt,vis){
   const parse=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the reply: "+t.slice(0,120));
     const pl=normalizePlan(parsePlan(t.slice(i,j+1)));if(!pl||!Array.isArray(pl.steps))throw new Error("the reply has no steps array");return pl;};
@@ -22939,7 +23001,7 @@ async function ask(){
     const lc=await lessonCtx();if(ep!==epoch)return;
     if(shotP){stat("looking at the board");vis=await shotP;}if(ep!==epoch)return;stat("thinking");
     const prompt=(course&&course!==QUICK_SUBJ_WB?"Course: "+course+"\n":"")+(lc?lc.text:"")+memText()+(hist?"Recent conversation:\n"+hist+"\n":"")+"@@VIS@@Scene (ids, each with its box [x,y,w,h] in board units): "+JSON.stringify(summary())+"\nSelected: "+JSON.stringify(selectionContext())+"\nStudent"+(spoken?" (SPOKE this aloud; it was transcribed by speech recognition, so allow for misheard words, missing punctuation and maths said in words, e.g. \"x squared plus two x\" is x² + 2x; answer what they meant, and ask briefly only if it is truly unclear)":"")+": "+q+intrNote(q);
-    let plan,res,hint="";
+    let plan,res,hint="",early=null,pplay=null;
     const visual="\n(Style for this answer: whenever you are explaining or teaching, explain in very simple everyday words with one natural analogy and never announce that you are simplifying, use a friendly handful of emojis (one at the start of each heading, a few on key bullets, status markers like ✅ ⚠️ 💡 🎯 on the lines they mark, none inside diagram boxes, labels, equations or the spoken text), and teach ONE small idea like a person would: usually open it with a visual (a scene, illustration, diagram, plot or drawing), explain it in short spoken sentences while pointing into the visual, explain fully and never rush, with turns that are not all the same size or shape (typically 3 or 4 steps and about 300 spoken words; anywhere from 2 to 6 steps and 160 to 480 words as the idea needs; write only what is NEW, as short note lines, and NEVER write or draw again anything already on the board: point at it and explain it instead), and end with ONE quick check (except in a NOTES turn) that makes the student show they understood before you move on: the check is usually ONE SPOKEN question that ends the last step's say (never written as plain text on the board); use an interactive add_quiz card ONLY when the CARD RULE at the end of the turn prompt allows it, and then choose the type that fits: \"calculation\" for any number answer (give answer, unit and tolerance), \"mcq\" or \"true_false\" for an idea, \"blank\" for a key word or formula, \"ordering\" for the steps of a method, \"matching\" for terms and meanings, \"hotspot\" for a part of a drawing already on the board, \"draw\" (a WRITING BOX on the board) for maths and any multi-step working: the board reserves a ruled box, the student writes their working in it by hand with a stylus or finger and taps Done, and you then SEE a close-up of their handwriting; say in that step something like \"write your working in the box with your stylus, then tap Done\"; set space to the height the working needs (300 for two or three lines, up to 600 for a long method); if they never use the box the board rubs it out by itself and you simply carry on writing there; \"written\" when the student should explain or describe something in their own words (they type a sentence or two and you mark it when it arrives: say what is right and what is missing; give the model answer only once they have it right or after their second real attempt); vary the type from turn to turn (true/false, multiple choice, written, calculation, fill in the blank, ordering, matching, hotspot), and give each card its explanation and 1 to 2 hints. Every quiz card automatically shows three buttons under it (Let's continue, Explain like I'm 5, I didn't understand), so never add a separate add_replies card after a quiz card; use add_replies on its own, with options like these, only to end a turn that has nothing to test (a notes turn, a recap or an overview). Go DEEP on the one small idea (see MICRO DEPTH): every symbol and unit explained, every arithmetic step written out, the key part emphasised on the board. Use add_image only when the topic is a concrete thing that is better seen than told and add_scene cannot draw it (never as decoration), but ALWAYS show the scene (an add_image colour sketch, or add_scene for a counting word problem) when you say imagine or tell a little story, and a detailed labelled DIAGRAM PICTURE beside every add_drawing diagram of a real thing (anatomy, cell, organ, apparatus, machine, map, structure); when no diagram template fits a complex real thing, show it with ONE add_illustration (a labelled illustration) instead of a hand-drawn sketch, but NEVER a picture for a graph, curve, axes, chart, table, equation, timeline or flow. Ignore this style for quick one-sentence replies.)";
     // EXACT MATHS FACTS: the maths in the question, and the student's answer checked against the newest equation on the board, worked
     // out exactly by the board before the tutor answers (the tutor answers instantly, without time to calculate)
@@ -22951,12 +23013,27 @@ async function ask(){
     const dctx={course,lesson:lc&&lc.les&&lc.les.title};
     const cardOK=cardGap>=2||/\b(quiz|test me|exercise|practi[sc]e|check me|question me|ask me)\b/i.test(q)||(typeof isRevision==="function"&&isRevision());
     const cardRule=cardOK?"\nCARD RULE FOR THIS TURN: you MAY end with ONE add_quiz card if the idea you taught is complete; otherwise end with a spoken question.":"\nCARD RULE FOR THIS TURN: do NOT add any add_quiz card. Finish with one short SPOKEN question at the end of the last step's say (still set checkQuestion as usual); the student answers by typing or speaking.";
-    for(let a=0;a<2;a++){plan=await askModel(prompt+mf+visual+wantPic+hint+cardRule,vis);if(ep!==epoch)return;ensureEndCard(plan);ttsWarm(plan.steps[0]&&plan.steps[0].say);try{await diagramDesk(plan,dctx);}catch(e){console.warn("diagram desk",e);}if(ep!==epoch)return;try{prepDrawings(plan);}catch(e){console.warn("prep drawings",e);}res=runTurn(plan);
-      if(!res.errs.length){const me=a===0?mathErrors(plan):[];if(!me.length)break;
+    const mk=h=>prompt+mf+visual+wantPic+h+cardRule;
+    for(let a=0;a<2;a++){
+      if(a===0&&STREAM_OK){   // stream the reply and start teaching its first step as soon as it is complete
+        try{plan=await streamTutor(mk(hint),vis,st0=>{if(ep===epoch&&!early)early=startEarly(st0);});}
+        catch(e){console.warn("streamed reply failed, asking again the usual way",e);if(ep!==epoch)return;if(e&&e.code>=400&&e.code<500)STREAM_OK=false;
+          plan=early?await restAfter(early,mk,vis,""):await askModel(mk(hint),vis);}
+      }else plan=early?await restAfter(early,mk,vis,hint):await askModel(mk(hint),vis);
+      if(ep!==epoch)return;
+      let extra=[];
+      if(early){plan.steps[0]=early.st0;const n0=(early.st0.commands||[]).length;ensureEndCard(plan);
+        if(plan.steps.length===1){extra=(early.st0.commands||[]).slice(n0);if(early.st0.commands)early.st0.commands.length=n0;}}   // an end card meant for the step already played becomes a step of its own
+      else ensureEndCard(plan);
+      pplay=early?Object.assign({},plan,{steps:plan.steps.slice(1).concat(extra.length?[{say:"",commands:extra}]:[])}):plan;
+      ttsWarm(pplay.steps[0]&&pplay.steps[0].say);try{await diagramDesk(pplay,dctx);}catch(e){console.warn("diagram desk",e);}if(ep!==epoch)return;try{prepDrawings(pplay);}catch(e){console.warn("prep drawings",e);}
+      if(early){await early.done;if(ep!==epoch)return;}   // the first step finishes before the rest is laid out under it
+      res=runTurn(pplay);
+      if(!res.errs.length){const me=a===0?mathErrors(pplay):[];if(!me.length)break;
         console.warn("arithmetic mistakes, asking for a fix",me);hint="\nThe board's exact maths engine found MATHS MISTAKES in your last reply. Redo each flagged line step by step (it gives the correct values), fix the board AND the spoken words (say must match the corrected maths), and resend the whole reply: "+me.join("; ");if(ep!==epoch)return;continue;}
       console.warn("invalid commands",res.errs);hint="\nYour last reply had errors; fix them and resend: "+res.errs.join("; ");if(ep!==epoch)return;}
     if(ep!==epoch)return;
-    fillerStop();lastPlan=plan;cardGap=(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op==="add_quiz"))||(Array.isArray(plan.quiz_cards)&&plan.quiz_cards.length))?0:cardGap+1;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point"&&c.op!=="connect")))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
+    fillerStop();lastPlan=plan;if(!pplay)pplay=plan;cardGap=(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op==="add_quiz"))||(Array.isArray(plan.quiz_cards)&&plan.quiz_cards.length))?0:cardGap+1;if(plan.steps.some(st=>(st.commands||[]).some(c=>c&&c.op!=="circle"&&c.op!=="highlight"&&c.op!=="focus"&&c.op!=="point"&&c.op!=="connect"))&&!(early&&early.snapped))snapVersion();turns.push({q,t:Date.now(),steps:plan.steps.length});turns=turns.slice(-5);
     plan.steps.forEach(st=>{if(st.say)logAdd("tutor",st.say);});
     try{mergeMem(plan.memory,q,plan.steps.map(st=>st.say||"").join(" "));memFallback(plan);}catch(e){console.warn("memory",e);}
     pendQ="";try{saveNow();}catch(e){}   // keep what was just taught right away: a refresh in the middle of this turn must not lose it
@@ -22966,10 +23043,11 @@ async function ask(){
       if("checking" in plan){st.checking=plan.checking||null;st.checkQ=plan.checking?String(plan.checkQuestion||"").slice(0,400):"";}
       if(Object.keys(st).length)saveLessonState(st);}
     if(plan.covered)markCovered(plan.covered);
-    try{bgStudio(plan,res,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}
-    try{bgQuizzes(plan,res);}catch(e){console.warn("quiz check",e);}
-    makeImages(plan,res);
-    await playTurn(plan,res);
+    if(pplay.steps.length){
+    try{bgStudio(pplay,res,{course,lesson:lc&&lc.les&&lc.les.title});}catch(e){console.warn("diagram studio",e);}
+    try{bgQuizzes(pplay,res);}catch(e){console.warn("quiz check",e);}
+    makeImages(pplay,res);
+    await playTurn(pplay,res);}else res.pending=res.pending||new Map();
     await Promise.all([...res.pending.values()]);
     if(ep!==epoch)return;
     saveNow();

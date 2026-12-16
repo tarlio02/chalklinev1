@@ -127,6 +127,11 @@ function corsHeaders(origin) {
   };
 }
 
+// Passes a streamed (server-sent events) reply from DeepInfra straight through to the page, chunk by chunk.
+function streamOut(resp, headers) {
+  return new Response(resp.body, { status: resp.status, headers: { ...headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" } });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
@@ -283,18 +288,23 @@ export default {
           let resp, text = "";
           for (let i = Math.min(noThinkPick[fam], variants.length - 1); i < variants.length; i++) {
             resp = await callDeepInfra({ ...payload, ...variants[i] });
-            text = await resp.text();
             if ((resp.status === 400 || resp.status === 422) && i < variants.length - 1) {
+              text = await resp.text();
               console.log("[tutor] DeepInfra refused no-thinking variant", fam, i, text.slice(0, 200));
               continue;
             }
             if (resp.ok) noThinkPick[fam] = i;
             break;
           }
+          // STREAMING: the whiteboard asks for { stream: true } so it can start teaching the first step while the rest of
+          // the reply is still being written. The words are passed straight through as they arrive.
+          if (payload.stream && resp.ok && resp.body) return streamOut(resp, headers);
+          text = await resp.text();
           return new Response(text, { status: resp.status, headers: { ...headers, "Content-Type": "application/json" } });
         }
 
         const resp = await callDeepInfra(payload);
+        if (payload.stream && resp.ok && resp.body) return streamOut(resp, headers);
         const text = await resp.text();
         return new Response(text, { status: resp.status, headers: { ...headers, "Content-Type": "application/json" } });
       }
