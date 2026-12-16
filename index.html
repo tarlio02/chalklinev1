@@ -14644,11 +14644,24 @@ function layHeading(s){
 }
 function layCallout(s){
   const fs=s.size||26,k=CK[s.ck]||CK.key;
+  if(s.ck==="key")return layKey(s);
   const body=[txt(s.tag||k.t,Math.max(14,fs*.62),k.c,true)];
   if(s.title)body.push(txt(s.title,fs+4,k.c,true));
   if((s.lines||[]).length)body.push(layRich(s.lines,fs,INK,s.mw||TW));
   const inner=stack(body,.42*fs),W=Math.min(CW,Math.max(inner.w,200)),H=inner.a+inner.d;
   return mk(W,0,H,mv(inner.it,0,inner.a));
+}
+// KEY IDEA: a soft amber card with an accent bar, so the one thing to remember stands out from the notes around it
+function layKey(s){
+  const fs=s.size||26,pad=.8*fs,bar=.22*fs,ind=pad+bar+.55*fs,maxW=s.mw||TW;
+  const tag=txt(s.tag?String(s.tag).toUpperCase():"KEY IDEA",Math.max(15,fs*.7),"#b45309");tag.it.forEach(i=>{if(i.k==="t")i.b=1;});
+  const body=[tag];
+  if(s.title){const t=stack(flowItems(inlineItems(s.title,fs+2,"#92400e"),maxW-ind-pad,fs+2),.15*fs);t.it.forEach(i=>{if(i.k==="t")i.b=1;});body.push(t);}
+  const ls=(s.lines||[]).map(x=>String(x).replace(/^\s*💡\s*/u,""));
+  if(ls.join("").trim())body.push(layRich(ls,fs*1.04,INK,maxW-ind-pad,s.u,"#d97706"));
+  const inner=stack(body,.38*fs),W=Math.min(maxW,Math.max(inner.w+ind+pad,maxW*.55)),H=inner.a+inner.d+2*pad;
+  const bg=[{k:"r",x:0,y:0,w:W,h:H,c:"#fcd34d",bg:"#fffbeb",sw:2,pp:1,q:1},{k:"r",x:pad*.55,y:pad*.7,w:bar,h:H-1.4*pad,c:"#f59e0b",bg:"#f59e0b",sw:1,pp:1,q:1}];
+  return mk(W,0,H,bg.concat(mv(inner.it,ind,pad+inner.a)));
 }
 // the reason for each line of working ("subtract 7 from both sides"), one per row, at most 12
 const whyOf=v=>{if(v==null)return null;const a=(Array.isArray(v)?v:String(v).split(/\n|;/)).map(x=>deTeX(String(x==null?"":x)).replace(/\s+/g," ").trim().slice(0,44)).slice(0,12);return a.some(Boolean)?a:null;};
@@ -19557,7 +19570,7 @@ function scaleF(f){const K=f.w*HS>COLW?Math.max(.3,COLW/f.w):HS;return{w:f.w*K,h
   else{c.x*=K;c.y*=K;if(c.k==="t")c.fs*=K;else{if(c.w!=null)c.w*=K;if(c.h!=null)c.h*=K;}}
   return c;})};}
 function lay(s){
-  const key=JSON.stringify([s.kind,s.mw,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data,s.fig,s.hc,s.card?[s.card,TW,s.ci]:0]);
+  const key=JSON.stringify([s.kind,s.mw,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data,s.fig,s.hc,s.card||s.ck==="key"?[s.card,TW,s.ci]:0]);
   let f=lcache.get(key);if(f)return f;
   let b;
   if(s.kind==="equation")b=layEq(s);
@@ -19914,7 +19927,15 @@ function op(c,S,ch,del,tc){
     case"add_subheading":{const t=deTeX(c.text||c.label||"").replace(/^\s*\d+(\.\d+)*[.):]?\s+/,"").slice(0,80);if(!t.trim())throw new Error("text required");add({kind:"heading",lvl:"sub",text:t,num:"9.9",size:28,an:1});break;}
     case"add_text":{const fs=Math.max(16,Math.min(56,+c.size||28)),ls=toLines(c.text!=null?c.text:c.label,8,300);if(!ls.join("").trim())throw new Error("text required");add({kind:"rich",lines:ls,size:fs,color:INKS[c.color]||INK,u:!!c.underline});break;}
     case"add_note":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,12,200);if(!ls.join("").trim())throw new Error("lines required");const cd=isCardLines(ls);add(Object.assign({kind:"rich",lines:ls,size:Math.max(16,Math.min(48,+c.size||26))},cd?{card:1,ci:1+[...S.values()].filter(o=>o&&o.card).length}:{}));break;}
-    case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
+    case"add_callout":{const ls=toLines(Array.isArray(c.lines)?c.lines:c.text,8,200).filter(x=>x!=null),ti=c.title?deTeX(c.title).slice(0,60):"";if(!ls.join("").trim()&&!ti)throw new Error("lines or title required");
+      if(!CK[c.kind]||c.kind==="key"){   // KEY IDEA: at most one per turn, and never a repeat of lines already on the board
+        const nrm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim(),seen=new Set();
+        [...S.values()].forEach(o=>{if(o&&(o.kind==="callout"||o.kind==="rich"))(o.lines||[]).forEach(l=>{const n=nrm(l);if(n)seen.add(n);});});
+        const fresh=ls.filter(l=>{const n=nrm(l);return n&&!seen.has(n);}),dup=[...ch].some(k=>{const o=S.get(k);return o&&o.kind==="callout"&&o.ck==="key"&&k!==id;});
+        if(!fresh.length&&!ti)throw new Error("this key idea is already on the board");
+        if(dup||!CK[c.kind]){add({kind:"rich",lines:fresh.length?fresh:[ti],size:26});break;}
+        ls.length=0;fresh.forEach(l=>ls.push(l));}
+      add({kind:"callout",ck:CK[c.kind]?c.kind:"key",tag:c.tag?deTeX(c.tag).slice(0,24):"",title:ti,lines:ls,size:26});break;}
     case"add_equation":{if(!c.latex)throw new Error("latex required");const sp={kind:"equation",latex:cleanTeX(c.latex),tag:c.tag?deTeX(c.tag).slice(0,30):"",note:c.note?deTeX(c.note).slice(0,50):""},why=whyOf(c.why);if(why)sp.why=why;const fs=eqFit(sp);if(!fs)throw new Error("equation too wide for the page: split it over several add_equation lines or use aligned rows");sp.size=fs;add(sp);break;}
     case"add_diagram":{const kind=String(c.kind||c.type||"").toLowerCase().replace(/[\s-]+/g,"_").replace(/^(mind_map)$/,"mindmap").replace(/^(hierarchy|org_chart|orgchart|classification|decision_tree)$/,"tree").replace(/^(quadrant|grid|swot|bcg|ansoff)$/,"matrix").replace(/^(graph|bar|histogram|pie|scatter|boxplot|box_plot|line_chart)$/,m=>(c.type=c.type||m,"chart")).replace(/^(life_cycle|lifecycle|curve|phases)$/,"stages").replace(/^(comparison|versus|vs)$/,"compare").replace(/^(ishikawa|cause_effect)$/,"fishbone").replace(/^(stack|bands)$/,"layers").replace(/^(extensive_form|extensive_game|game|sequential_game|game_theory)$/,"game_tree").replace(/^(alpha_beta|alphabeta|minimax_tree)$/,"minimax").replace(/^(graph_theory|network_graph|nodes_edges|weighted_graph|digraph)$/,"network");
       if(!TPL[kind]||!/^(matrix|cycle|tree|mindmap|timeline|pyramid|funnel|compare|stages|chart|layers|fishbone|venn|probability_tree|normal_curve|break_even|supply_demand|game_tree|minimax|network)$/.test(kind))throw new Error('add_diagram kind "'+(c.kind||"")+'" is not one of matrix, cycle, tree, mindmap, timeline, pyramid, funnel, compare, stages, chart, layers, fishbone, game_tree, minimax, network');
@@ -21988,7 +22009,7 @@ add_subheading{id,text}: a smaller heading under 6 words for ONE idea, case or m
 FIGURES. The board numbers every drawing, diagram, plot, chart and illustration within its section (Figure 2.1, Figure 2.2) and writes "Figure 2.1:" in front of its title. So give each one a short title of 2 to 6 words, never write the word Figure or a number yourself, and put each figure straight after the heading or sub-heading it belongs to. When you talk about a figure you may call it by its number.
 add_text{id,text,size?}: one or two short sentences.
 add_note{id,lines:[...]}: up to 6 short lines. A line starting "- " is a bullet, "1. " is a numbered line. NOTE CARDS: a note whose FIRST line is a short title (2 to 6 words, may start "1. ") followed by 2 to 5 lines that all start "- " is drawn as a coloured card, and cards sent one after another sit SIDE BY SIDE across the board (three in a row). Use the whole width of the board, never a long thin column of lines: write any overview, roadmap, set of parts, types, causes, stages, pros and cons or "three things to know" as SEVERAL card notes in a row (one card per item: its title, then 2 to 4 short bullets), never as one long list; and prefer add_table for comparisons and add_flow for sequences.
-add_callout{id,kind,title?,tag?,lines:[...]}: a labelled section (a coloured label with the text under it, never drawn inside a box). kind is one of: given (the problem data), definition, formula, example, key (the one thing to remember), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
+add_callout{id,kind,title?,tag?,lines:[...]}: a labelled section (a coloured label with the text under it, never drawn inside a box). kind is one of: given (the problem data), definition, formula, example, key (the ONE thing to remember from this turn: at most one key callout per turn, often none, one or two short lines that sum the idea up in new words and never repeat a note, card or earlier key idea already on the board; the board drops repeated lines and turns a second key callout into a plain note), answer (the final result), warning (a common mistake), check (a short question for the student). The box carries its label by itself (GIVEN, DEFINITION, ...).
 add_equation{id,latex,tag?,note?,why?}: one displayed maths expression. tag = a tiny label above it ("Formula", "Substitute", "Simplify"). note = a short remark beside it ("common denominator"). why = for a worked solution in aligned rows, the reason for each row in order, 2 to 6 words each ("given", "expand the bracket", "subtract 3x from both sides", "divide both sides by 2"): they are written in a neat column to the right of the working, like a textbook. Each row is then a named part l1, l2, l3... and each reason why1, why2..., so you can point at a whole line (part "l3") or at its reason.
 add_divider{id}: a thin rule. Rarely needed: the board already draws one above every section heading.
 add_node{id,label} + connect{id,from,to,label?}: flow diagrams. Nodes stack top to bottom; use right_of only to put two nodes of a process side by side.
