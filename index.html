@@ -2767,7 +2767,7 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
 })();
 </script>
 
-<iframe id="frame-home" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
+<iframe id="frame-home" class="shell-page" allow="microphone; camera *; autoplay; clipboard-write; fullscreen"></iframe>
 <iframe id="frame-tutor" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
 <iframe id="frame-summary" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
 <iframe id="frame-quiz" class="shell-page" allow="microphone; autoplay; clipboard-write; fullscreen"></iframe>
@@ -7505,6 +7505,10 @@ body{background:#FFFFFF !important}
       .qk-att-btn{border:1.5px solid #E2E8F0;background:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:12.5px;line-height:1;font-family:inherit;cursor:pointer;color:#334155}
       .qk-att-btn:hover{border-color:#93C5FD;background:#F8FBFF}
       #qk-att-list{display:flex;flex-wrap:wrap;gap:6px}
+      #qk-cam{margin-top:10px;border-radius:14px;overflow:hidden;background:#0F172A}#qk-cam[hidden]{display:none}
+      #qk-cam video{display:block;width:100%;max-height:52vh;object-fit:contain;background:#0F172A}
+      .qk-cam-bar{display:flex;align-items:center;gap:8px;padding:9px;background:#1E293B}
+      .qk-cam-bar #qk-cam-snap{margin-left:auto}
       .qk-chip{display:inline-flex;align-items:center;gap:6px;background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A;border-radius:999px;padding:3px 4px 3px 4px;font-size:12px;max-width:220px}
       .qk-chip img{width:26px;height:26px;border-radius:50%;object-fit:cover;flex:none}
       .qk-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
@@ -7829,14 +7833,24 @@ body{background:#FFFFFF !important}
   <div class="sm-card">
     <div class="sm-eyebrow">Quick space</div>
     <h2 id="qk-solve-title">✨ AI solve</h2>
-    <p>Type a question, or add a photo or PDF of it. You get a full worked solution, saved in your Quick space.</p>
+    <p>Type a question, or add a photo, camera shot or PDF of it. You get a full worked solution, saved in your Quick space.</p>
     <textarea id="qk-solve-q" placeholder="e.g. Solve 2x² − 3x − 5 = 0, or: Answer question 3 in the photo"></textarea>
     <div class="qk-att-row">
       <button type="button" class="qk-att-btn" id="qk-photo-btn">📷 Photo</button>
+      <button type="button" class="qk-att-btn" id="qk-cam-btn">📸 Camera</button>
       <button type="button" class="qk-att-btn" id="qk-pdf-btn">📄 PDF</button>
       <input type="file" id="qk-photo-in" accept="image/*" multiple hidden>
+      <input type="file" id="qk-cam-in" accept="image/*" capture="environment" hidden>
       <input type="file" id="qk-pdf-in" accept="application/pdf,.pdf" hidden>
       <div id="qk-att-list"></div>
+    </div>
+    <div id="qk-cam" hidden>
+      <video id="qk-cam-v" autoplay playsinline muted></video>
+      <div class="qk-cam-bar">
+        <button type="button" class="qk-att-btn" id="qk-cam-cancel">Cancel</button>
+        <button type="button" class="qk-att-btn" id="qk-cam-flip" hidden title="Use the other camera">🔄 Switch</button>
+        <button type="button" class="sm-go" id="qk-cam-snap">📸 Take photo</button>
+      </div>
     </div>
     <div id="qk-solve-out" aria-live="polite"></div>
     <div class="sm-actions">
@@ -11916,6 +11930,39 @@ dcRender();
     }
     document.getElementById('qk-photo-btn').addEventListener('click', () => document.getElementById('qk-photo-in').click());
     document.getElementById('qk-pdf-btn').addEventListener('click', () => document.getElementById('qk-pdf-in').click());
+    /* --- camera: phones open their own camera app (capture input); computers get a live preview here --- */
+    let camStream = null, camFacing = 'environment', camShots = 0;
+    const camBox = document.getElementById('qk-cam'), camV = document.getElementById('qk-cam-v');
+    function camStop(){ if(camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; } camV.srcObject = null; camBox.hidden = true; }
+    window.qkCamStop = camStop;
+    async function camStart(){
+      camStop();
+      camStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:camFacing, width:{ ideal:1920 }, height:{ ideal:1080 } }, audio:false });
+      camV.srcObject = camStream; camBox.hidden = false;
+      try{ const ds = await navigator.mediaDevices.enumerateDevices(); document.getElementById('qk-cam-flip').hidden = ds.filter(d => d.kind === 'videoinput').length < 2; }catch(e){}
+      try{ camBox.scrollIntoView({ block:'nearest', behavior:'smooth' }); }catch(e){}
+    }
+    document.getElementById('qk-cam-btn').addEventListener('click', async () => {
+      const touch = window.matchMedia && matchMedia('(pointer:coarse)').matches;
+      if(touch || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return document.getElementById('qk-cam-in').click();
+      try{ await camStart(); }
+      catch(e){
+        camStop();
+        const out = document.getElementById('qk-solve-out');
+        out.innerHTML = '<p>' + (e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera for this site in your browser, or use 📷 Photo instead.' : 'No camera was found on this device. Use 📷 Photo to pick a picture instead.') + '</p>';
+      }
+    });
+    document.getElementById('qk-cam-cancel').addEventListener('click', camStop);
+    document.getElementById('qk-cam-flip').addEventListener('click', async () => { camFacing = camFacing === 'environment' ? 'user' : 'environment'; try{ await camStart(); }catch(e){ camStop(); } });
+    document.getElementById('qk-cam-snap').addEventListener('click', async () => {
+      if(!camStream || !camV.videoWidth) return;
+      const c = document.createElement('canvas'); c.width = camV.videoWidth; c.height = camV.videoHeight;
+      c.getContext('2d').drawImage(camV, 0, 0, c.width, c.height);
+      camStop();
+      const shot = c.toDataURL('image/jpeg', .9);
+      await addFiles([{ name:'Camera photo ' + (++camShots) }], async f => ({ kind:'photo', name:f.name, imgs:[await toJpeg(shot, 1600)], text:'' }));
+    });
+    document.getElementById('qk-cam-in').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addFiles(f.map(x => { try{ Object.defineProperty(x, 'name', { value:'Camera photo ' + (++camShots) }); }catch(_){} return x; }), readPhoto); });
     document.getElementById('qk-photo-in').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addFiles(f, readPhoto); });
     document.getElementById('qk-pdf-in').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; addFiles(f, readPdf); });
     document.getElementById('qk-att-list').addEventListener('click', e => { const b = e.target.closest('[data-x]'); if(b){ atts.splice(+b.dataset.x, 1); renderAtts(); } });
@@ -11970,7 +12017,7 @@ dcRender();
       document.getElementById('qk-solve-modal').classList.add('open');
       setTimeout(() => { try{ document.getElementById('qk-solve-q').focus(); }catch(e){} }, 60);
     };
-    window.qkSolveClose = () => { document.getElementById('qk-solve-modal').classList.remove('open'); };
+    window.qkSolveClose = () => { if(window.qkCamStop) window.qkCamStop(); document.getElementById('qk-solve-modal').classList.remove('open'); };
     async function qkSolveShow(it){
       const rec = await window.storage.get(it.key, false); if(!rec) return;
       const o = JSON.parse(rec.value);
