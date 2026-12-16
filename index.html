@@ -31373,14 +31373,15 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   <input type="file" id="qn-file" accept=".pdf,.docx,.txt,.md,.markdown,application/pdf" hidden></div>
   <div id="qn-quiz-opts"><h5>Length</h5><div class="qn-chips" data-k="len"><button data-v="15">Short</button><button data-v="25" class="on">Medium</button><button data-v="40">Long</button></div>
   <h5>Question type</h5><div class="qn-chips" data-k="type"><button data-v="mixed" class="on">Mixed</button><button data-v="mc">Multiple choice</button><button data-v="tf">True / False</button><button data-v="fill">Fill the gap</button><button data-v="written">Written</button></div></div>
-  <div id="qn-paper-opts" style="display:none"><h5>Exam length</h5><div class="qn-chips" data-k="dur"><button data-v="30">30 min</button><button data-v="60" class="on">1 hour</button><button data-v="90">1½ hours</button><button data-v="120">2 hours</button></div><p style="margin:8px 0 0;font-size:12.5px;color:#6B7280;line-height:1.5">A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.</p></div>
+  <h5>Exam mode</h5><div class="qn-chips" data-k="ex"><button data-v="off" class="on">Off</button><button data-v="quiz">⏱️ Timed quiz</button><button data-v="paper">📄 Full exam paper</button></div>
+  <div id="qn-ex-opts" style="display:none"><h5>Time limit</h5><div class="qn-chips" data-k="min" id="qn-min"></div><p id="qn-ex-note" style="margin:8px 0 0;font-size:12.5px;color:#6B7280;line-height:1.5"></p></div>
   <h5>Difficulty</h5><div class="qn-chips" data-k="diff"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button></div>
   <div class="qn-err" id="qn-err">Pick a course, type a focus topic or add material first.</div>
   <button type="button" class="qn-go" id="qn-go">✨ Generate quiz</button>
 </div></div>
 <script>
 (function(){
-  const m=document.getElementById('qn-modal'),pick={len:'25',type:'mixed',diff:'medium',dur:'60',src:'topic'};let paperMode=false;
+  const m=document.getElementById('qn-modal'),pick={len:'25',type:'mixed',diff:'medium',min:'60',src:'topic',ex:'off'};
   // the lessons of a course: planned lessons (with their whiteboard) and whiteboard lessons of their own
   const esc=x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   let qnLessons=[];
@@ -31411,10 +31412,19 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   ['dragover','dragenter'].forEach(ev=>qd.addEventListener(ev,e=>{e.preventDefault();qd.classList.add('over');}));
   ['dragleave','drop'].forEach(ev=>qd.addEventListener(ev,e=>{e.preventDefault();qd.classList.remove('over');}));
   qd.addEventListener('drop',e=>{const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(f)setF(f);});
-  const openQN=async function(paper){
-    paperMode=!!paper;const $=i=>document.getElementById(i);
-    $('qn-quiz-opts').style.display=paper?'none':'';$('qn-paper-opts').style.display=paper?'':'none';
-    $('qn-title').textContent=paper?'Exam mode':'New quiz';$('qn-ico').textContent=paper?'📝':'🧠';$('qn-go').textContent=paper?'📝 Generate exam paper':'✨ Generate quiz';
+  // one Exam mode with two formats: a timed quiz, or a full exam paper (sections A, B and C)
+  const EXT={quiz:[10,15,20,30,45,60,90],paper:[30,60,90,120]};
+  const tl=v=>v===90?'1½ hours':v>=60&&v%60===0?(v/60)+(v===60?' hour':' hours'):v+' min';
+  function paintEx(){const $=i=>document.getElementById(i),ex=pick.ex;
+    m.querySelectorAll('.qn-chips[data-k="ex"] button').forEach(x=>x.classList.toggle('on',x.dataset.v===ex));
+    $('qn-ex-opts').style.display=ex==='off'?'none':'';$('qn-quiz-opts').style.display=ex==='paper'?'none':'';
+    if(ex!=='off'){const L=EXT[ex];if(L.indexOf(+pick.min)<0)pick.min=String(ex==='paper'?60:20);
+      $('qn-min').innerHTML=L.map(v=>'<button data-v="'+v+'"'+(String(v)===pick.min?' class="on"':'')+'>'+tl(v)+'</button>').join('');
+      $('qn-ex-note').textContent=ex==='paper'?'A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.':'Your quiz with a cover page and a countdown. It cannot be paused and hands itself in when time runs out.';}
+    $('qn-title').textContent=ex==='off'?'New quiz':'Exam mode';$('qn-ico').textContent=ex==='off'?'🧠':'📝';
+    $('qn-go').textContent=ex==='paper'?'📄 Generate exam paper':ex==='quiz'?'⏱️ Generate timed quiz':'✨ Generate quiz';}
+  const openQN=async function(exam){
+    pick.ex=exam?'paper':'off';paintEx();
     const row=document.getElementById('qn-course-row'),sel=document.getElementById('qn-course');
     if(historySubjectQH){row.style.display='none';document.getElementById('qn-sub').textContent='For '+historySubjectQH+'. Pick your settings and we\'ll start right away.';}
     else{row.style.display='';   // every quiz belongs to a course, so one must be chosen
@@ -31428,7 +31438,7 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   const close=()=>m.classList.remove('open');
   document.getElementById('qn-close').onclick=close;
   m.addEventListener('click',e=>{if(e.target===m)close();});
-  m.addEventListener('click',e=>{const b=e.target.closest('.qn-chips button');if(!b)return;const g=b.parentNode;pick[g.dataset.k]=b.dataset.v;g.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));if(g.dataset.k==='src')showSrcQN();});
+  m.addEventListener('click',e=>{const b=e.target.closest('.qn-chips button');if(!b)return;const g=b.parentNode;pick[g.dataset.k]=b.dataset.v;g.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));if(g.dataset.k==='src')showSrcQN();if(g.dataset.k==='ex')paintEx();});
   document.getElementById('qn-go').onclick=function(){
     const subject=historySubjectQH||document.getElementById('qn-course').value||'',topic=document.getElementById('qn-topic').value.trim();
     const er=document.getElementById('qn-err');
@@ -31439,9 +31449,9 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
     if(src==='topic')src=qnFile?'upload':'topic';
     if(src==='lesson'){const i=document.getElementById('qn-lesson').value,x=qnLessons[+i];
       if(i===''||!x){er.textContent='Choose the lesson to make it from.';er.style.display='block';return;}lesson=x.ref;lessonTitle=x.t;}
-    if(paperMode){parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,paper:true,minutes:+pick.dur,diff:pick.diff,file,src,lesson,lessonTitle}},'*');return;}
-    const exam=pick.len==='exam';
-    parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,count:exam?40:+pick.len,exam,qType:pick.type,diff:pick.diff,file,src,lesson,lessonTitle}},'*');
+    if(pick.ex==='paper'){parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,paper:true,minutes:+pick.min,diff:pick.diff,file,src,lesson,lessonTitle}},'*');return;}
+    const exam=pick.ex==='quiz';
+    parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,count:+pick.len,exam,examMinutes:exam?+pick.min:0,qType:pick.type,diff:pick.diff,file,src,lesson,lessonTitle}},'*');
   };
 })();
 <\/script>
@@ -37992,30 +38002,43 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
           </div>
         </section>
 
-        <section class="qs-panel">
-          <header class="qs-ph"><span class="qs-n">5</span><div><h2>Exam mode</h2><p>Practise under real exam conditions.</p></div></header>
+        <section class="qs-panel" id="qz-exam-panel">
+          <header class="qs-ph"><span class="qs-n">5</span><div><h2>Exam mode</h2><p>Practise under real exam conditions: a cover page, a countdown and no pausing.</p></div></header>
           <div class="exam-toggle-row">
             <div>
-              <div class="et-label">⏱️ Timed exam</div>
-              <div class="et-sub">Cover page, countdown timer, no pausing</div>
+              <div class="et-label">📝 Exam mode</div>
+              <div class="et-sub">Choose a timed quiz or a full exam paper</div>
             </div>
             <label class="qz-switch">
               <input type="checkbox" id="qz-exam-toggle">
               <span class="slider"></span>
             </label>
           </div>
-          <div class="exam-minutes-row" id="qz-exam-minutes-row" style="display:none;">
-            <select id="qz-exam-minutes">
-              <option value="10">10 minutes</option>
-              <option value="15">15 minutes</option>
-              <option value="20" selected>20 minutes</option>
-              <option value="30">30 minutes</option>
-              <option value="45">45 minutes</option>
-              <option value="60">60 minutes</option>
-              <option value="90">90 minutes</option>
-            </select>
+          <div id="qz-exam-opts" style="display:none;">
+            <div class="ex-fmt" id="qz-exam-fmt" role="radiogroup" aria-label="Exam format">
+              <button type="button" data-f="quiz" class="on" role="radio" aria-checked="true"><b>⏱️ Timed quiz</b><span>The questions you set above, against the clock.</span></button>
+              <button type="button" data-f="paper" role="radio" aria-checked="false"><b>📄 Full exam paper</b><span>Section A multiple choice, then structured and extended answers you type, upload or write by hand. Marked out of the total.</span></button>
+            </div>
+            <div class="exam-minutes-row" id="qz-exam-minutes-row" style="display:none;">
+              <label for="qz-exam-minutes" class="ex-tl">Time limit</label>
+              <select id="qz-exam-minutes"></select>
+            </div>
           </div>
         </section>
+        <style>
+          #qz-exam-opts{margin-top:10px}
+          .ex-fmt{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+          .ex-fmt button{text-align:left;border:1.5px solid #E2E8F0;background:#fff;border-radius:12px;padding:10px 12px;cursor:pointer;font:inherit;color:#0F172A;display:flex;flex-direction:column;gap:3px}
+          .ex-fmt button b{font-size:14px}
+          .ex-fmt button span{font-size:12px;color:#64748B;line-height:1.4}
+          .ex-fmt button.on{border-color:#2563EB;background:#EFF6FF;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+          .exam-minutes-row{display:flex;align-items:center;gap:10px;margin-top:10px}
+          .exam-minutes-row .ex-tl{font-size:13px;font-weight:700;color:#334155}
+          .exam-minutes-row select{border:1.5px solid #E2E8F0;border-radius:10px;padding:8px 10px;font:inherit;background:#fff}
+          .qs-panel.qs-na{opacity:.45;pointer-events:none}
+          .qs-panel.qs-na .qs-ph h2::after{content:' · set by the exam paper';font-weight:500;font-size:12px;color:#64748B}
+          @media (max-width:560px){.ex-fmt{grid-template-columns:1fr}}
+        </style>
       </div>
 
       <aside class="qs-side">
@@ -38070,7 +38093,7 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
         const tb=document.querySelector('.type-pill.active'),ty=({mc:'Multiple choice',mixed:'Mixed',written:'Written',fill:'Fill in the blank',tf:'True / False'})[tb&&tb.dataset.t]||'Mixed';
         const exam=$('qz-exam-toggle').checked;
         put('qs-s-course',course);put('qs-s-topic',topic||'Whole course');put('qs-s-n',n);put('qs-s-type',ty);
-        put('qs-s-time',exam?($('qz-exam-minutes').value+' min, timed exam'):('about '+(MIN[n]||7)+' min'+(tb&&tb.dataset.t==='written'?' or more':'')));
+        put('qs-s-time',exam?($('qz-exam-minutes').value+' min, '+(typeof examFormat!=='undefined'&&examFormat==='paper'?'exam paper':'timed quiz')):('about '+(MIN[n]||7)+' min'+(tb&&tb.dataset.t==='written'?' or more':'')));
       }catch(e){}
     }
     ['click','input','change'].forEach(ev=>document.addEventListener(ev,()=>setTimeout(upd,0),true));
@@ -38367,6 +38390,7 @@ let currentQuizTitle = '';
 let isReviewOfSaved = false;   // true when this results screen came from loadQuizId
 let selectedQType = 'mixed';   // 'mixed' | 'mc' | 'fill' | 'written' | 'tf'
 let examMode = false;
+let examFormat = 'quiz';   // 'quiz' (timed quiz on screen) or 'paper' (full exam paper: sections A, B and C)
 let examMinutes = 20;
 let examTimerId = null;
 let examEndAt = null;
@@ -38963,9 +38987,8 @@ document.querySelectorAll('.count-pill').forEach(btn=>{
     document.querySelectorAll('.count-pill').forEach(b=>b.classList.remove('active'));
     btn.classList.add('active');
     selectedCount = parseInt(btn.dataset.n, 10) || 25;
-    const ex = document.getElementById('qz-exam-toggle'), m = btn.dataset.exam;
-    ex.checked = !!m; ex.dispatchEvent(new Event('change'));
-    if(m) document.getElementById('qz-exam-minutes').value = m;
+    const m = btn.dataset.exam;
+    if(m) window.setExamModeQZ(true, 'quiz', +m);
   });
 });
 
@@ -38983,13 +39006,39 @@ document.querySelectorAll('.diff-pill').forEach(btn=>{
     btn.classList.add('active'); selectedDiff = btn.dataset.d;
   });
 });
-document.getElementById('qz-exam-toggle').addEventListener('change', (e)=>{
-  examMode = e.target.checked;
+// one Exam mode, two formats: a timed quiz, or a full exam paper (sections A, B and C)
+const EXAM_TIMES = { quiz:[10,15,20,30,45,60,90], paper:[30,60,90,120] };
+function examTimesQZ(){
+  const sel = document.getElementById('qz-exam-minutes'), list = EXAM_TIMES[examFormat];
+  if(list.indexOf(examMinutes) < 0) examMinutes = examFormat === 'paper' ? 60 : 20;
+  sel.innerHTML = list.map(m => '<option value="' + m + '"' + (m === examMinutes ? ' selected' : '') + '>' + (m % 60 === 0 && m >= 60 ? (m / 60) + (m === 60 ? ' hour' : ' hours') : m === 90 ? '1½ hours' : m + ' minutes') + '</option>').join('');
+}
+function setExamFormatQZ(f){
+  examFormat = f === 'paper' ? 'paper' : 'quiz';
+  document.querySelectorAll('#qz-exam-fmt button').forEach(b => { const on = b.dataset.f === examFormat; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); });
+  examTimesQZ(); paintExamQZ();
+}
+function paintExamQZ(){
+  document.getElementById('qz-exam-opts').style.display = examMode ? '' : 'none';
   document.getElementById('qz-exam-minutes-row').style.display = examMode ? '' : 'none';
+  const paper = examMode && examFormat === 'paper';
+  ['qz-count-pills','qz-type-pills'].forEach(id => { const p = document.getElementById(id); const sec = p && p.closest('.qs-panel'); if(sec) sec.classList.toggle('qs-na', paper); });
+  const go = document.getElementById('qz-generate-btn'); if(go && !go.dataset.t0) go.dataset.t0 = go.textContent;
+  if(go) go.textContent = paper ? '📄 Generate exam paper' : examMode ? '⏱️ Generate timed quiz' : go.dataset.t0;
+}
+window.setExamModeQZ = function(on, fmt, minutes){
+  const ex = document.getElementById('qz-exam-toggle'); examMode = !!on; ex.checked = examMode;
+  if(minutes) examMinutes = +minutes;
+  setExamFormatQZ(fmt || examFormat);
+};
+document.getElementById('qz-exam-toggle').addEventListener('change', (e)=>{
+  examMode = e.target.checked; examTimesQZ(); paintExamQZ();
 });
+document.getElementById('qz-exam-fmt').addEventListener('click', e => { const b = e.target.closest('button[data-f]'); if(b) setExamFormatQZ(b.dataset.f); });
 document.getElementById('qz-exam-minutes').addEventListener('change', (e)=>{
   examMinutes = parseInt(e.target.value, 10) || 20;
 });
+examTimesQZ();
 
 function backToSetup(){
   stopExamTimer();
@@ -39302,6 +39351,7 @@ async function startGenerateQuiz(){
     : srcModeQZ === 'topic' ? { mode:'topic' }
     : (srcModeQZ === 'pick' ? { mode:'pick', ids:Array.from(pickedQZ) } : { mode:'all' });
   document.getElementById('qz-setup-note').style.display = 'none';
+  if(examMode && examFormat === 'paper'){ startPaperPP({ subject, topic, paper:true, minutes:examMinutes, diff:selectedDiff, source }, subject); return; }
   lastGenParams = { subject, topic, diff: selectedDiff, count: selectedCount, qType: selectedQType, examMode, examMinutes, source };
   await runGeneration(lastGenParams);
 }
@@ -39955,13 +40005,15 @@ async function startPaperPP(qk, subj){
   let li = 0; ln.textContent = lines[0]; const lt = setInterval(()=>{ ln.textContent = lines[++li % lines.length]; }, 2200);
   try{
     const plan = PP_PLAN[qk.minutes] || PP_PLAN[60];
-    let source = { mode:'all' };
-    if(qk.file){
+    let source = qk.source || { mode:'all' };
+    if(qk.source){}
+    else if(qk.file){
       const r = await readUploadQZ(qk.file);
       if((r.text || '').length < 200) throw new Error('short');
       source = { mode:'upload', upload:{ name:qk.file.name, text:r.text, pages:r.pages, chars:r.text.length } };
     }
-    if(!qk.file && qk.lesson){
+    if(qk.source){}
+    else if(!qk.file && qk.lesson){
       const ids = await lessonPickIdsQZ(scopedSubject, qk.lesson);
       source = { mode:'lesson', ids, title:qk.lessonTitle || '' };
     }
@@ -40366,7 +40418,8 @@ window.addEventListener('message', (e)=>{
       if(!scopedSubject && qk.subject){ const sel = document.getElementById('qz-subject-select'); if(sel) sel.value = qk.subject; }
       document.getElementById('qz-topic-input').value = qk.topic || '';
       const click = sel => { const b = document.querySelector(sel); if(b) b.click(); };
-      click(qk.exam ? '.count-pill[data-exam]' : '.count-pill[data-n="' + qk.count + '"]:not([data-exam])');
+      click('.count-pill[data-n="' + (qk.count || 25) + '"]:not([data-exam])');
+      window.setExamModeQZ(!!qk.exam, 'quiz', qk.examMinutes || 20);
       click('#qz-type-pills .type-pill[data-t="' + (qk.qType||'mixed') + '"]');
       click('.diff-pill[data-d="' + (qk.diff||'medium') + '"]');
       const qs = quickSrcQZ(qk);
