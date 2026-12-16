@@ -12250,22 +12250,27 @@ dcRender();
           }
         }catch(e){}
       }
-      // whiteboard lessons: the board index (and each board's own record) carry the course
+      // whiteboard lessons: the board index (and each board's own record) carry the course. Once localStorage is full the
+      // whiteboard saves into IndexedDB instead and an OLDER copy can stay behind in localStorage, so read both stores:
+      // the lesson lists are merged and each board's newest copy wins.
       try{
-        const ir = await window.storage.get('scene:' + sub + ':index', false), idx = ir ? (JSON.parse(ir.value) || []) : [];
-        for(const b of idx){
-          if(!b || !b.id) continue;
+        const ovRaw = k => new Promise(res => { try{ const r = indexedDB.open('chalkline_overflow', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv');
+          r.onsuccess = () => { try{ const q = r.result.transaction('kv', 'readonly').objectStore('kv').get(k); q.onsuccess = () => res(q.result === undefined ? null : q.result); q.onerror = () => res(null); }catch(e){ res(null); } }; r.onerror = () => res(null); }catch(e){ res(null); } });
+        const both = async key => [localStorage.getItem('chalkline:' + key), await ovRaw('chalkline:' + key)];
+        const js = v => { try{ return v == null ? null : JSON.parse(v); }catch(e){ return null; } };
+        const [il, io] = await both('scene:' + sub + ':index'), m = new Map();
+        [].concat(js(il) || [], js(io) || []).forEach(x => { if(x && x.id) m.set(x.id, Object.assign({}, m.get(x.id) || {}, x)); });
+        for(const b of m.values()){
           try{
-            const rec = await window.storage.get('scene:' + sub + ':' + b.id, false); if(!rec) continue;
-            const tail = String(rec.value).slice(-4000), cm = tail.match(/"course":"((?:[^"\\]|\\.)*)"/);
-            let course = b.course || ''; if(cm){ try{ course = JSON.parse('"' + cm[1] + '"'); }catch(e){} }
+            const [vl, vo] = await both('scene:' + sub + ':' + b.id), rl = js(vl), ro = js(vo);
+            const r = rl && ro ? ((ro.opened || 0) > (rl.opened || 0) ? ro : rl) : (rl || ro); if(!r) continue;
+            const course = r.course != null && r.course !== '' ? r.course : (b.course || '');
             if(course !== Q) continue;
-            const r = JSON.parse(rec.value), seen = new Set(); let title = '';
+            const seen = new Set(); let title = '';
             (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); if(!title && c.kind === 'heading' && c.id !== 'welcome' && c.text) title = c.text; } });
             const turns = r.turns || [];
             if(!title && !turns.length) continue;   // an empty board is not worth keeping
-            const om = tail.match(/"opened":(\d+)/);
-            out.push({ k:'board', key:'scene:' + sub + ':' + b.id, id:b.id, title:String(title || (turns[0] && turns[0].q) || b.name || 'Whiteboard lesson').slice(0, 90), at:om ? +om[1] : 0 });
+            out.push({ k:'board', key:'scene:' + sub + ':' + b.id, id:b.id, title:String(title || (turns[0] && turns[0].q) || b.name || 'Whiteboard lesson').slice(0, 90), at:r.opened || 0 });
           }catch(e){}
         }
       }catch(e){}
@@ -23872,7 +23877,7 @@ function lget(k){const v=localStorage.getItem(k),o=OVC[k];if(o===undefined)retur
   return v===null||FRESH.has(k)||stamp(o)>stamp(v)?o:v;}
 // PICTURES never go into localStorage (only ~5 MB, and full pictures quickly filled it, which pushed whole lessons out of it): they live in IndexedDB
 function lset(k,v){if(/:img:/.test(k)){OVC[k]=v;FRESH.add(k);ovPut(k,v);try{localStorage.removeItem(k);}catch(e){}return;}
-  try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];ovDel(k);}FRESH.delete(k);}catch(e){OVC[k]=v;FRESH.add(k);ovPut(k,v);}}
+  try{localStorage.setItem(k,v);if(OVC[k]!==undefined){delete OVC[k];ovDel(k);}FRESH.delete(k);}catch(e){OVC[k]=v;FRESH.add(k);ovPut(k,v);try{localStorage.removeItem(k);}catch(e2){}}}   // never leave an older copy behind for other pages to read
 function ovDel(k){ovOpen().then(d=>{if(!d)return;try{d.transaction("kv","readwrite").objectStore("kv").delete(k);}catch(e){}});}
 // once: pictures saved in localStorage by older versions move to IndexedDB, freeing the room lessons need
 function ovPutP(k,v){return ovOpen().then(d=>new Promise(res=>{if(!d)return res(false);try{const t=d.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=()=>res(true);t.onerror=t.onabort=()=>res(false);}catch(e){res(false);}}));}
