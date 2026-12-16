@@ -23962,7 +23962,7 @@ body{background:#FFFFFF !important}
   function menu(anchor, entries){
     closeMenu();
     menuEl = document.createElement('div'); menuEl.className = 'cll-menu'; menuEl.setAttribute('role', 'menu');
-    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : '') + '>' + E(e.label) + '</button>').join('');
+    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : e.on ? ' class="on" aria-checked="true"' : '') + '>' + E(e.label) + '</button>').join('');
     document.body.appendChild(menuEl);
     const r = anchor.getBoundingClientRect(), w = menuEl.offsetWidth, h = menuEl.offsetHeight;
     menuEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
@@ -23970,7 +23970,7 @@ body{background:#FFFFFF !important}
     menuEl.addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if(!b) return; const e = entries[+b.dataset.i]; closeMenu(); e.fn(); });
     const f = menuEl.querySelector('button'); if(f) f.focus();
   }
-  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button')) closeMenu(); }, true);
+  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button,.cll-sortbtn')) closeMenu(); }, true);
   document.addEventListener('keydown', ev => { if(ev.key === 'Escape') closeMenu(); });
   addEventListener('scroll', closeMenu, true);
 
@@ -23994,21 +23994,25 @@ body{background:#FFFFFF !important}
     root.innerHTML =
       '<div class="cll-tools">' +
         '<label class="cll-search"><span aria-hidden="true">🔍</span><input type="search" placeholder="Search ' + E(N2) + '" aria-label="Search ' + E(N2) + '"></label>' +
-        '<select class="cll-sort" aria-label="Sort">' + (o.sorts || []).map(s => '<option value="' + s[0] + '">' + E(s[1]) + '</option>').join('') + '</select>' +
-        '<select class="cll-group" aria-label="Group" hidden><option value="chapter">By chapter</option><option value="date">By date</option></select>' +
+        '<button type="button" class="cll-sortbtn" aria-haspopup="menu">⇅ Sort</button>' +
         '<button type="button" class="cll-selbtn">Select</button>' +
       '</div>' +
-      '<div class="cll-chips" role="tablist">' + (o.filters || []).map(f => '<button type="button" role="tab" data-f="' + f.id + '">' + E(f.l) + '</button>').join('') + '</div>' +
+      '<div class="cll-chips"></div>' +
       '<div class="cll-slot"></div><div class="cll-list" aria-live="polite"></div>' +
       '<div class="cll-bar" hidden><span class="cll-n">0 selected</span><button type="button" data-b="all">Select all</button><button type="button" data-b="move">Move</button><button type="button" data-b="del" class="danger">Delete</button><button type="button" data-b="x" class="done">Done</button></div>';
     const $ = s => root.querySelector(s);
-    const inp = $('.cll-search input'), sortSel = $('.cll-sort'), grpSel = $('.cll-group'), list = $('.cll-list'), bar = $('.cll-bar');
-    sortSel.value = st.sort;
-    if((o.filters || []).length < 2) $('.cll-chips').hidden = true;
+    const inp = $('.cll-search input'), sortBtn = $('.cll-sortbtn'), list = $('.cll-list'), bar = $('.cll-bar');
     inp.addEventListener('input', () => { st.q = inp.value; render(); });
-    sortSel.addEventListener('change', () => { st.sort = sortSel.value; save(); render(); });
-    grpSel.addEventListener('change', () => { st.group = grpSel.value; save(); render(); });
-    $('.cll-chips').addEventListener('click', ev => { const b = ev.target.closest('[data-f]'); if(!b) return; st.filter = b.dataset.f; save(); render(); });
+    // one Sort button: what to show, the order, and how to group
+    sortBtn.addEventListener('click', () => {
+      if(menuEl){ closeMenu(); return; }
+      const set = (k, v) => () => { st[k] = v; save(); render(); }, m = [];
+      if((o.filters || []).length > 1){ m.push({ head:'Show' }); o.filters.forEach(f => m.push({ label:f.l, on:st.filter === f.id, fn:set('filter', f.id) })); }
+      m.push({ head:'Order' }); (o.sorts || []).forEach(x => m.push({ label:x[1], on:st.sort === x[0], fn:set('sort', x[0]) }));
+      if(chs){ const g = groupMode(); m.push({ head:'Group' }); [['chapter', 'By chapter'], ['date', 'By date']].forEach(x => m.push({ label:x[1], on:g === x[0], fn:set('group', x[0]) })); }
+      menu(sortBtn, m);
+    });
+    $('.cll-chips').addEventListener('click', ev => { if(ev.target.closest('.cll-fchip')){ st.filter = 'all'; save(); render(); } });
     $('.cll-selbtn').addEventListener('click', () => setSelecting(!selecting));
     function setSelecting(on){ selecting = on; sel.clear(); root.classList.toggle('cll-selecting', on); $('.cll-selbtn').textContent = on ? 'Cancel' : 'Select'; render(); }
 
@@ -24042,7 +24046,11 @@ body{background:#FFFFFF !important}
         const by = chs.map(() => []), other = [];
         rest2.forEach(it => { const i = chapterOf(it, chs); (i >= 0 ? by[i] : other).push(it); });
         const quiet = !!st.q || st.filter !== 'all';
-        chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
+        if(o.chapterRows){   // one compact list: a line per chapter, written or not
+          const rows = [];
+          chs.forEach((c, i) => { if(quiet && !by[i].length) return; rows.push({ ch:i, title:c.title, items:sorted(by[i]) }); });
+          if(rows.length) out.push({ t:'📖 Chapters', count:chs.filter((c, i) => by[i].length).length + ' of ' + chs.length + ' written', items:[], chRows:rows });
+        } else chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
         if(other.length) out.push({ t:'Other ' + N2, items:sorted(other) });
       } else if(st.sort === 'new' || st.sort === 'old'){
         const b = [[], [], []]; rest2.forEach(it => b[dateGroup(it.at)].push(it));
@@ -24064,14 +24072,26 @@ body{background:#FFFFFF !important}
         b + acts +
         '<button type="button" class="cll-more" aria-label="More for ' + E(it.title) + '" title="More">⋯</button></div>';
     }
+    function chRowHtml(r){
+      const it = r.items.find(x => x.kind === 'ch') || r.items[0], rest = r.items.filter(x => x !== it), P = pins();
+      const num = '<span class="cll-num" aria-hidden="true">' + (r.ch + 1) + '</span>';
+      if(!it) return '<div class="cll-row cll-chrow empty">' + num + '<span class="cll-main"><span class="cll-t">' + E(r.title) + '</span></span>' +
+        (o.makeForChapter ? '<button type="button" class="cll-mk" data-ch="' + r.ch + '">' + E(o.makeLabel || 'Make') + '</button>' : '') + '</div>';
+      return '<div class="cll-row cll-chrow' + (sel.has(it.id) ? ' on' : '') + '" data-id="' + E(it.id) + '" role="button" tabindex="0">' +
+        '<span class="cll-ck" aria-hidden="true"></span>' + num +
+        '<span class="cll-main"><span class="cll-t">' + (P.has(pid(it)) ? '<i class="cll-pin" title="Pinned">📌</i>' : '') + E(r.title) + '</span><span class="cll-m">' + E(ago(it.at)) + '</span></span>' +
+        '<button type="button" class="cll-more" aria-label="More for ' + E(r.title) + '" title="More">⋯</button></div>' +
+        rest.map(x => rowHtml(x).replace('class="cll-row', 'class="cll-row cll-sub')).join('');
+    }
     function render(){
-      grpSel.hidden = !chs; grpSel.value = groupMode();
-      root.querySelectorAll('.cll-chips [data-f]').forEach(b => { const on = b.dataset.f === st.filter; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+      const fAct = (o.filters || []).find(x => x.id === st.filter);
+      $('.cll-chips').innerHTML = fAct && st.filter !== 'all' ? '<button type="button" class="cll-fchip" title="Show all">' + E(fAct.l) + ' <b aria-label="Clear">✕</b></button>' : '';
+      sortBtn.classList.toggle('on', st.sort !== 'new' || st.filter !== 'all');
       const live = items.filter(it => !pending.has(it.id));
       if(o.onCount) o.onCount(live.length);
       const always = !!(o.alwaysTools && o.alwaysTools());
       const noTools = !live.length && !(chs && o.makeForChapter) && !always;
-      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools || (o.filters || []).length < 2;
+      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools;
       if(o.onState) o.onState(st);
       if(noTools){ list.innerHTML = o.empty || ''; bar.hidden = true; return; }
       const lt = o.listTitle && st.filter === 'all' ? '<h3 class="cll-lt">' + E(o.listTitle) + '</h3>' : '';
@@ -24080,8 +24100,8 @@ body{background:#FFFFFF !important}
       if(!vis.length && !gs.some(g => g.ch != null)){
         list.innerHTML = lt + '<div class="cll-none">Nothing matches' + (st.q ? ' “' + E(st.q) + '”' : ' this filter') + '. <button type="button" class="cll-clear">Show all</button></div>';
       } else {
-        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + '</h3>' : '') +
-          (g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
+        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + (g.count ? '<em>' + E(g.count) + '</em>' : '') + '</h3>' : '') +
+          (g.chRows ? '<div class="cll-rows">' + g.chRows.map(chRowHtml).join('') + '</div>' : g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
             : '<div class="cll-gap">No ' + E(N2) + ' yet' + (o.makeForChapter ? ' <button type="button" class="cll-mk" data-ch="' + g.ch + '">' + E(o.makeLabel || 'Make one') + '</button>' : '') + '</div>') + '</section>').join('');
       }
       bar.hidden = !selecting;
@@ -24212,10 +24232,25 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-search:focus-within{border-color:#93C5FD;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
 .cll-search span{font-size:14px;opacity:.6}
 .cll-search input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:14.5px;color:inherit;height:100%}
-.cll-sort,.cll-group{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:600;color:#334155;padding:0 8px;cursor:pointer;max-width:42vw}
-.cll-selbtn{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
+.cll-sortbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 13px;cursor:pointer;white-space:nowrap}
+.cll-sortbtn.on{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
+.cll-fchip{border:0;background:#1D4ED8;color:#fff;border-radius:999px;padding:5px 9px 5px 12px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.cll-fchip b{margin-left:3px;opacity:.85}
+.cll-menu button.on{color:#1D4ED8;background:#EFF6FF}
+.cll-menu button.on::after{content:'✓';float:right;margin-left:16px}
+.cll-gh em{font-style:normal;margin-left:auto;font-size:12px;font-weight:600;color:#64748B}
+.cll-num{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#DCFCE7;color:#166534}
+.cll-chrow{min-height:52px}
+.cll-chrow.empty{cursor:default}
+.cll-chrow.empty:hover{background:none}
+.cll-chrow.empty .cll-num{background:#F1F5F9;color:#94A3B8}
+.cll-chrow.empty .cll-t{color:#64748B;font-weight:600}
+.cll-chrow .cll-mk{flex:none;padding:5px 11px}
+.cll-sub{padding-left:53px!important}
+.cll-selbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
 .cll-selecting .cll-selbtn{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
-.cll-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 10px;padding:1px}
+.cll-chips{display:flex;gap:6px;margin:0 0 10px}
+.cll-chips:empty{display:none}
 .cll-chips::-webkit-scrollbar{display:none}
 .cll-chips button{flex:none;border:1.5px solid #E2E8F0;background:#fff;border-radius:999px;padding:6px 13px;font:inherit;font-size:13px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap}
 .cll-chips button.on{background:#1D4ED8;border-color:#1D4ED8;color:#fff}
@@ -24270,9 +24305,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-toast span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cll-toast button{border:0;background:#fff;color:#0F172A;border-radius:999px;padding:5px 12px;font:inherit;font-weight:800;cursor:pointer}
 @media (max-width:640px){
-  .cll-tools{flex-wrap:wrap}
-  .cll-search{flex:1 1 100%}
-  .cll-sort,.cll-group,.cll-selbtn{flex:1 1 0;max-width:none;height:36px;font-size:13px}
+  .cll-sortbtn,.cll-selbtn{padding:0 10px;font-size:13px}
+  .cll-search{padding:0 10px}
   .cll-row{min-height:56px;padding:8px 4px 8px 10px;gap:10px}
   .cll-ic{width:32px;height:32px;font-size:16px}
   .cll-act{padding:5px 9px;font-size:12px}
@@ -24285,6 +24319,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   .cll-act{order:3}
   .cll-badge+.cll-act,.cll-act+.cll-act{margin-left:0}
   .cll-ic+.cll-main+.cll-act{margin-left:42px}
+  .cll-chrow{flex-wrap:nowrap}
+  .cll-chrow .cll-main{flex:1 1 auto}
   html.cll-slim .page-head{padding:10px 12px!important;margin:10px 0!important}
   html.cll-slim .page-head>div:last-child:not(:first-child){width:100%!important}
 }`;
@@ -24665,7 +24701,7 @@ function mountLessons(host){
     chapters:() => CLL.chapters(sub, subject),
     alwaysTools:() => api.hasPlans, listTitle:'🎓 My own lessons',
     emptyOwn:'<div class="cll-gap">No lessons of your own yet. <button type="button" class="cll-mk" onclick="startNewLesson()">🎓 Start a new lesson</button></div>',
-    filters:[{ id:'all', l:'All' }, { id:'planned', l:'📅 Planned', test:() => false }, { id:'own', l:'🎓 My own' }, { id:'done', l:'✓ Finished', test:() => false }, { id:'pin', l:'📌 Pinned', test:(it, p) => p }],
+    filters:[{ id:'all', l:'All' }, { id:'planned', l:'📅 Planned', test:() => false }, { id:'own', l:'🎓 My own' }, { id:'done', l:'🏁 Finished', test:() => false }, { id:'pin', l:'📌 Pinned', test:(it, p) => p }],
     sorts:[['new','Newest first'], ['old','Oldest first'], ['az','A–Z']],
     empty:'<div class="empty-state cll-empty2">No lessons for ' + esc(subject || '') + ' yet.<br>Start one now, or let the Lesson planner lay out a schedule from your syllabus.<div class="cll-empty-acts"><button type="button" class="btn-primary" onclick="startNewLesson()">🎓 Start new lesson</button><button type="button" class="btn-secondary" onclick="parent.postMessage({ planPopup:true, presetSubject: subject || \'\' }, \'*\')">📅 Lesson planner</button></div></div>',
     onCount:n => { document.getElementById('cl-sub').textContent = (api.plannedN || 0) + n ? ((api.plannedN || 0) + n) + ((api.plannedN || 0) + n === 1 ? ' lesson' : ' lessons') : ''; },
@@ -28385,7 +28421,7 @@ body{background:#FFFFFF !important}
   function menu(anchor, entries){
     closeMenu();
     menuEl = document.createElement('div'); menuEl.className = 'cll-menu'; menuEl.setAttribute('role', 'menu');
-    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : '') + '>' + E(e.label) + '</button>').join('');
+    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : e.on ? ' class="on" aria-checked="true"' : '') + '>' + E(e.label) + '</button>').join('');
     document.body.appendChild(menuEl);
     const r = anchor.getBoundingClientRect(), w = menuEl.offsetWidth, h = menuEl.offsetHeight;
     menuEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
@@ -28393,7 +28429,7 @@ body{background:#FFFFFF !important}
     menuEl.addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if(!b) return; const e = entries[+b.dataset.i]; closeMenu(); e.fn(); });
     const f = menuEl.querySelector('button'); if(f) f.focus();
   }
-  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button')) closeMenu(); }, true);
+  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button,.cll-sortbtn')) closeMenu(); }, true);
   document.addEventListener('keydown', ev => { if(ev.key === 'Escape') closeMenu(); });
   addEventListener('scroll', closeMenu, true);
 
@@ -28417,21 +28453,25 @@ body{background:#FFFFFF !important}
     root.innerHTML =
       '<div class="cll-tools">' +
         '<label class="cll-search"><span aria-hidden="true">🔍</span><input type="search" placeholder="Search ' + E(N2) + '" aria-label="Search ' + E(N2) + '"></label>' +
-        '<select class="cll-sort" aria-label="Sort">' + (o.sorts || []).map(s => '<option value="' + s[0] + '">' + E(s[1]) + '</option>').join('') + '</select>' +
-        '<select class="cll-group" aria-label="Group" hidden><option value="chapter">By chapter</option><option value="date">By date</option></select>' +
+        '<button type="button" class="cll-sortbtn" aria-haspopup="menu">⇅ Sort</button>' +
         '<button type="button" class="cll-selbtn">Select</button>' +
       '</div>' +
-      '<div class="cll-chips" role="tablist">' + (o.filters || []).map(f => '<button type="button" role="tab" data-f="' + f.id + '">' + E(f.l) + '</button>').join('') + '</div>' +
+      '<div class="cll-chips"></div>' +
       '<div class="cll-slot"></div><div class="cll-list" aria-live="polite"></div>' +
       '<div class="cll-bar" hidden><span class="cll-n">0 selected</span><button type="button" data-b="all">Select all</button><button type="button" data-b="move">Move</button><button type="button" data-b="del" class="danger">Delete</button><button type="button" data-b="x" class="done">Done</button></div>';
     const $ = s => root.querySelector(s);
-    const inp = $('.cll-search input'), sortSel = $('.cll-sort'), grpSel = $('.cll-group'), list = $('.cll-list'), bar = $('.cll-bar');
-    sortSel.value = st.sort;
-    if((o.filters || []).length < 2) $('.cll-chips').hidden = true;
+    const inp = $('.cll-search input'), sortBtn = $('.cll-sortbtn'), list = $('.cll-list'), bar = $('.cll-bar');
     inp.addEventListener('input', () => { st.q = inp.value; render(); });
-    sortSel.addEventListener('change', () => { st.sort = sortSel.value; save(); render(); });
-    grpSel.addEventListener('change', () => { st.group = grpSel.value; save(); render(); });
-    $('.cll-chips').addEventListener('click', ev => { const b = ev.target.closest('[data-f]'); if(!b) return; st.filter = b.dataset.f; save(); render(); });
+    // one Sort button: what to show, the order, and how to group
+    sortBtn.addEventListener('click', () => {
+      if(menuEl){ closeMenu(); return; }
+      const set = (k, v) => () => { st[k] = v; save(); render(); }, m = [];
+      if((o.filters || []).length > 1){ m.push({ head:'Show' }); o.filters.forEach(f => m.push({ label:f.l, on:st.filter === f.id, fn:set('filter', f.id) })); }
+      m.push({ head:'Order' }); (o.sorts || []).forEach(x => m.push({ label:x[1], on:st.sort === x[0], fn:set('sort', x[0]) }));
+      if(chs){ const g = groupMode(); m.push({ head:'Group' }); [['chapter', 'By chapter'], ['date', 'By date']].forEach(x => m.push({ label:x[1], on:g === x[0], fn:set('group', x[0]) })); }
+      menu(sortBtn, m);
+    });
+    $('.cll-chips').addEventListener('click', ev => { if(ev.target.closest('.cll-fchip')){ st.filter = 'all'; save(); render(); } });
     $('.cll-selbtn').addEventListener('click', () => setSelecting(!selecting));
     function setSelecting(on){ selecting = on; sel.clear(); root.classList.toggle('cll-selecting', on); $('.cll-selbtn').textContent = on ? 'Cancel' : 'Select'; render(); }
 
@@ -28465,7 +28505,11 @@ body{background:#FFFFFF !important}
         const by = chs.map(() => []), other = [];
         rest2.forEach(it => { const i = chapterOf(it, chs); (i >= 0 ? by[i] : other).push(it); });
         const quiet = !!st.q || st.filter !== 'all';
-        chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
+        if(o.chapterRows){   // one compact list: a line per chapter, written or not
+          const rows = [];
+          chs.forEach((c, i) => { if(quiet && !by[i].length) return; rows.push({ ch:i, title:c.title, items:sorted(by[i]) }); });
+          if(rows.length) out.push({ t:'📖 Chapters', count:chs.filter((c, i) => by[i].length).length + ' of ' + chs.length + ' written', items:[], chRows:rows });
+        } else chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
         if(other.length) out.push({ t:'Other ' + N2, items:sorted(other) });
       } else if(st.sort === 'new' || st.sort === 'old'){
         const b = [[], [], []]; rest2.forEach(it => b[dateGroup(it.at)].push(it));
@@ -28487,14 +28531,26 @@ body{background:#FFFFFF !important}
         b + acts +
         '<button type="button" class="cll-more" aria-label="More for ' + E(it.title) + '" title="More">⋯</button></div>';
     }
+    function chRowHtml(r){
+      const it = r.items.find(x => x.kind === 'ch') || r.items[0], rest = r.items.filter(x => x !== it), P = pins();
+      const num = '<span class="cll-num" aria-hidden="true">' + (r.ch + 1) + '</span>';
+      if(!it) return '<div class="cll-row cll-chrow empty">' + num + '<span class="cll-main"><span class="cll-t">' + E(r.title) + '</span></span>' +
+        (o.makeForChapter ? '<button type="button" class="cll-mk" data-ch="' + r.ch + '">' + E(o.makeLabel || 'Make') + '</button>' : '') + '</div>';
+      return '<div class="cll-row cll-chrow' + (sel.has(it.id) ? ' on' : '') + '" data-id="' + E(it.id) + '" role="button" tabindex="0">' +
+        '<span class="cll-ck" aria-hidden="true"></span>' + num +
+        '<span class="cll-main"><span class="cll-t">' + (P.has(pid(it)) ? '<i class="cll-pin" title="Pinned">📌</i>' : '') + E(r.title) + '</span><span class="cll-m">' + E(ago(it.at)) + '</span></span>' +
+        '<button type="button" class="cll-more" aria-label="More for ' + E(r.title) + '" title="More">⋯</button></div>' +
+        rest.map(x => rowHtml(x).replace('class="cll-row', 'class="cll-row cll-sub')).join('');
+    }
     function render(){
-      grpSel.hidden = !chs; grpSel.value = groupMode();
-      root.querySelectorAll('.cll-chips [data-f]').forEach(b => { const on = b.dataset.f === st.filter; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+      const fAct = (o.filters || []).find(x => x.id === st.filter);
+      $('.cll-chips').innerHTML = fAct && st.filter !== 'all' ? '<button type="button" class="cll-fchip" title="Show all">' + E(fAct.l) + ' <b aria-label="Clear">✕</b></button>' : '';
+      sortBtn.classList.toggle('on', st.sort !== 'new' || st.filter !== 'all');
       const live = items.filter(it => !pending.has(it.id));
       if(o.onCount) o.onCount(live.length);
       const always = !!(o.alwaysTools && o.alwaysTools());
       const noTools = !live.length && !(chs && o.makeForChapter) && !always;
-      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools || (o.filters || []).length < 2;
+      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools;
       if(o.onState) o.onState(st);
       if(noTools){ list.innerHTML = o.empty || ''; bar.hidden = true; return; }
       const lt = o.listTitle && st.filter === 'all' ? '<h3 class="cll-lt">' + E(o.listTitle) + '</h3>' : '';
@@ -28503,8 +28559,8 @@ body{background:#FFFFFF !important}
       if(!vis.length && !gs.some(g => g.ch != null)){
         list.innerHTML = lt + '<div class="cll-none">Nothing matches' + (st.q ? ' “' + E(st.q) + '”' : ' this filter') + '. <button type="button" class="cll-clear">Show all</button></div>';
       } else {
-        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + '</h3>' : '') +
-          (g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
+        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + (g.count ? '<em>' + E(g.count) + '</em>' : '') + '</h3>' : '') +
+          (g.chRows ? '<div class="cll-rows">' + g.chRows.map(chRowHtml).join('') + '</div>' : g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
             : '<div class="cll-gap">No ' + E(N2) + ' yet' + (o.makeForChapter ? ' <button type="button" class="cll-mk" data-ch="' + g.ch + '">' + E(o.makeLabel || 'Make one') + '</button>' : '') + '</div>') + '</section>').join('');
       }
       bar.hidden = !selecting;
@@ -28635,10 +28691,25 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-search:focus-within{border-color:#93C5FD;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
 .cll-search span{font-size:14px;opacity:.6}
 .cll-search input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:14.5px;color:inherit;height:100%}
-.cll-sort,.cll-group{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:600;color:#334155;padding:0 8px;cursor:pointer;max-width:42vw}
-.cll-selbtn{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
+.cll-sortbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 13px;cursor:pointer;white-space:nowrap}
+.cll-sortbtn.on{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
+.cll-fchip{border:0;background:#1D4ED8;color:#fff;border-radius:999px;padding:5px 9px 5px 12px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.cll-fchip b{margin-left:3px;opacity:.85}
+.cll-menu button.on{color:#1D4ED8;background:#EFF6FF}
+.cll-menu button.on::after{content:'✓';float:right;margin-left:16px}
+.cll-gh em{font-style:normal;margin-left:auto;font-size:12px;font-weight:600;color:#64748B}
+.cll-num{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#DCFCE7;color:#166534}
+.cll-chrow{min-height:52px}
+.cll-chrow.empty{cursor:default}
+.cll-chrow.empty:hover{background:none}
+.cll-chrow.empty .cll-num{background:#F1F5F9;color:#94A3B8}
+.cll-chrow.empty .cll-t{color:#64748B;font-weight:600}
+.cll-chrow .cll-mk{flex:none;padding:5px 11px}
+.cll-sub{padding-left:53px!important}
+.cll-selbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
 .cll-selecting .cll-selbtn{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
-.cll-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 10px;padding:1px}
+.cll-chips{display:flex;gap:6px;margin:0 0 10px}
+.cll-chips:empty{display:none}
 .cll-chips::-webkit-scrollbar{display:none}
 .cll-chips button{flex:none;border:1.5px solid #E2E8F0;background:#fff;border-radius:999px;padding:6px 13px;font:inherit;font-size:13px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap}
 .cll-chips button.on{background:#1D4ED8;border-color:#1D4ED8;color:#fff}
@@ -28693,9 +28764,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-toast span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cll-toast button{border:0;background:#fff;color:#0F172A;border-radius:999px;padding:5px 12px;font:inherit;font-weight:800;cursor:pointer}
 @media (max-width:640px){
-  .cll-tools{flex-wrap:wrap}
-  .cll-search{flex:1 1 100%}
-  .cll-sort,.cll-group,.cll-selbtn{flex:1 1 0;max-width:none;height:36px;font-size:13px}
+  .cll-sortbtn,.cll-selbtn{padding:0 10px;font-size:13px}
+  .cll-search{padding:0 10px}
   .cll-row{min-height:56px;padding:8px 4px 8px 10px;gap:10px}
   .cll-ic{width:32px;height:32px;font-size:16px}
   .cll-act{padding:5px 9px;font-size:12px}
@@ -28708,6 +28778,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   .cll-act{order:3}
   .cll-badge+.cll-act,.cll-act+.cll-act{margin-left:0}
   .cll-ic+.cll-main+.cll-act{margin-left:42px}
+  .cll-chrow{flex-wrap:nowrap}
+  .cll-chrow .cll-main{flex:1 1 auto}
   html.cll-slim .page-head{padding:10px 12px!important;margin:10px 0!important}
   html.cll-slim .page-head>div:last-child:not(:first-child){width:100%!important}
 }`;
@@ -29211,11 +29283,11 @@ function shListSH(content, courseItems){
       sub:() => shUser && shUser.sub, course:() => historySubjectSH,
       courses:async () => { try{ const r = await window.storage.get('courses:' + shUser.sub, false); return r ? JSON.parse(r.value) : []; }catch(e){ return []; } },
       chapters:() => CLL.chapters(shUser && shUser.sub, historySubjectSH),
-      makeLabel:'✨ Write chapter notes',
+      makeLabel:'✨ Write', chapterRows:true,
       makeForChapter:(i, btn) => {
         const b = document.querySelectorAll('#sh-chapters .ai-ch > button')[i];
         if(!b){ CLL.toast('Still loading the chapters, try again in a moment'); return; }
-        btn.disabled = true; btn.textContent = 'Writing your notes… up to a minute';
+        btn.disabled = true; btn.textContent = 'Writing… (up to a minute)';
         b.click();
       },
       filters:[{ id:'all', l:'All' }, { id:'ch', l:'📖 Chapter notes', test:it => it.kind === 'ch' }, { id:'pdf', l:'📄 From PDFs', test:it => it.kind === 'pdf' }, { id:'pin', l:'📌 Pinned', test:(it, p) => p }],
@@ -29227,8 +29299,8 @@ function shListSH(content, courseItems){
   cllSH.set(courseItems.map(item => {
     const key = summaryKeyPrefixSH() + item.id, kind = item.chapter ? 'ch' : item.pdfFileName ? 'pdf' : 'other';
     return { id:item.id, title:item.title || 'Untitled', at:item.savedAt, kind, icon:kind === 'ch' ? '📖' : '📄', tone:kind === 'ch' ? '#2F9E6B' : '#2563EB',
-      meta:kind === 'ch' ? 'Chapter notes' : kind === 'pdf' ? 'From ' + item.pdfFileName : '',
-      preview:cllText(item.html || item.summary || '').slice(0, 160),
+      meta:kind === 'pdf' ? 'From ' + item.pdfFileName : '',
+      preview:kind === 'ch' ? '' : cllText(item.html || item.summary || '').slice(0, 160),
       open:() => parent.postMessage({ nav:'summary', loadSummaryId:item.id }, '*'),
       del:() => window.storage.delete(key, false),
       rename:async t => { await cllPatchJSON(key, o => { o.title = t; }); },
@@ -30298,7 +30370,7 @@ body{background:#FFFFFF !important}
   function menu(anchor, entries){
     closeMenu();
     menuEl = document.createElement('div'); menuEl.className = 'cll-menu'; menuEl.setAttribute('role', 'menu');
-    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : '') + '>' + E(e.label) + '</button>').join('');
+    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : e.on ? ' class="on" aria-checked="true"' : '') + '>' + E(e.label) + '</button>').join('');
     document.body.appendChild(menuEl);
     const r = anchor.getBoundingClientRect(), w = menuEl.offsetWidth, h = menuEl.offsetHeight;
     menuEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
@@ -30306,7 +30378,7 @@ body{background:#FFFFFF !important}
     menuEl.addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if(!b) return; const e = entries[+b.dataset.i]; closeMenu(); e.fn(); });
     const f = menuEl.querySelector('button'); if(f) f.focus();
   }
-  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button')) closeMenu(); }, true);
+  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button,.cll-sortbtn')) closeMenu(); }, true);
   document.addEventListener('keydown', ev => { if(ev.key === 'Escape') closeMenu(); });
   addEventListener('scroll', closeMenu, true);
 
@@ -30330,21 +30402,25 @@ body{background:#FFFFFF !important}
     root.innerHTML =
       '<div class="cll-tools">' +
         '<label class="cll-search"><span aria-hidden="true">🔍</span><input type="search" placeholder="Search ' + E(N2) + '" aria-label="Search ' + E(N2) + '"></label>' +
-        '<select class="cll-sort" aria-label="Sort">' + (o.sorts || []).map(s => '<option value="' + s[0] + '">' + E(s[1]) + '</option>').join('') + '</select>' +
-        '<select class="cll-group" aria-label="Group" hidden><option value="chapter">By chapter</option><option value="date">By date</option></select>' +
+        '<button type="button" class="cll-sortbtn" aria-haspopup="menu">⇅ Sort</button>' +
         '<button type="button" class="cll-selbtn">Select</button>' +
       '</div>' +
-      '<div class="cll-chips" role="tablist">' + (o.filters || []).map(f => '<button type="button" role="tab" data-f="' + f.id + '">' + E(f.l) + '</button>').join('') + '</div>' +
+      '<div class="cll-chips"></div>' +
       '<div class="cll-slot"></div><div class="cll-list" aria-live="polite"></div>' +
       '<div class="cll-bar" hidden><span class="cll-n">0 selected</span><button type="button" data-b="all">Select all</button><button type="button" data-b="move">Move</button><button type="button" data-b="del" class="danger">Delete</button><button type="button" data-b="x" class="done">Done</button></div>';
     const $ = s => root.querySelector(s);
-    const inp = $('.cll-search input'), sortSel = $('.cll-sort'), grpSel = $('.cll-group'), list = $('.cll-list'), bar = $('.cll-bar');
-    sortSel.value = st.sort;
-    if((o.filters || []).length < 2) $('.cll-chips').hidden = true;
+    const inp = $('.cll-search input'), sortBtn = $('.cll-sortbtn'), list = $('.cll-list'), bar = $('.cll-bar');
     inp.addEventListener('input', () => { st.q = inp.value; render(); });
-    sortSel.addEventListener('change', () => { st.sort = sortSel.value; save(); render(); });
-    grpSel.addEventListener('change', () => { st.group = grpSel.value; save(); render(); });
-    $('.cll-chips').addEventListener('click', ev => { const b = ev.target.closest('[data-f]'); if(!b) return; st.filter = b.dataset.f; save(); render(); });
+    // one Sort button: what to show, the order, and how to group
+    sortBtn.addEventListener('click', () => {
+      if(menuEl){ closeMenu(); return; }
+      const set = (k, v) => () => { st[k] = v; save(); render(); }, m = [];
+      if((o.filters || []).length > 1){ m.push({ head:'Show' }); o.filters.forEach(f => m.push({ label:f.l, on:st.filter === f.id, fn:set('filter', f.id) })); }
+      m.push({ head:'Order' }); (o.sorts || []).forEach(x => m.push({ label:x[1], on:st.sort === x[0], fn:set('sort', x[0]) }));
+      if(chs){ const g = groupMode(); m.push({ head:'Group' }); [['chapter', 'By chapter'], ['date', 'By date']].forEach(x => m.push({ label:x[1], on:g === x[0], fn:set('group', x[0]) })); }
+      menu(sortBtn, m);
+    });
+    $('.cll-chips').addEventListener('click', ev => { if(ev.target.closest('.cll-fchip')){ st.filter = 'all'; save(); render(); } });
     $('.cll-selbtn').addEventListener('click', () => setSelecting(!selecting));
     function setSelecting(on){ selecting = on; sel.clear(); root.classList.toggle('cll-selecting', on); $('.cll-selbtn').textContent = on ? 'Cancel' : 'Select'; render(); }
 
@@ -30378,7 +30454,11 @@ body{background:#FFFFFF !important}
         const by = chs.map(() => []), other = [];
         rest2.forEach(it => { const i = chapterOf(it, chs); (i >= 0 ? by[i] : other).push(it); });
         const quiet = !!st.q || st.filter !== 'all';
-        chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
+        if(o.chapterRows){   // one compact list: a line per chapter, written or not
+          const rows = [];
+          chs.forEach((c, i) => { if(quiet && !by[i].length) return; rows.push({ ch:i, title:c.title, items:sorted(by[i]) }); });
+          if(rows.length) out.push({ t:'📖 Chapters', count:chs.filter((c, i) => by[i].length).length + ' of ' + chs.length + ' written', items:[], chRows:rows });
+        } else chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
         if(other.length) out.push({ t:'Other ' + N2, items:sorted(other) });
       } else if(st.sort === 'new' || st.sort === 'old'){
         const b = [[], [], []]; rest2.forEach(it => b[dateGroup(it.at)].push(it));
@@ -30400,14 +30480,26 @@ body{background:#FFFFFF !important}
         b + acts +
         '<button type="button" class="cll-more" aria-label="More for ' + E(it.title) + '" title="More">⋯</button></div>';
     }
+    function chRowHtml(r){
+      const it = r.items.find(x => x.kind === 'ch') || r.items[0], rest = r.items.filter(x => x !== it), P = pins();
+      const num = '<span class="cll-num" aria-hidden="true">' + (r.ch + 1) + '</span>';
+      if(!it) return '<div class="cll-row cll-chrow empty">' + num + '<span class="cll-main"><span class="cll-t">' + E(r.title) + '</span></span>' +
+        (o.makeForChapter ? '<button type="button" class="cll-mk" data-ch="' + r.ch + '">' + E(o.makeLabel || 'Make') + '</button>' : '') + '</div>';
+      return '<div class="cll-row cll-chrow' + (sel.has(it.id) ? ' on' : '') + '" data-id="' + E(it.id) + '" role="button" tabindex="0">' +
+        '<span class="cll-ck" aria-hidden="true"></span>' + num +
+        '<span class="cll-main"><span class="cll-t">' + (P.has(pid(it)) ? '<i class="cll-pin" title="Pinned">📌</i>' : '') + E(r.title) + '</span><span class="cll-m">' + E(ago(it.at)) + '</span></span>' +
+        '<button type="button" class="cll-more" aria-label="More for ' + E(r.title) + '" title="More">⋯</button></div>' +
+        rest.map(x => rowHtml(x).replace('class="cll-row', 'class="cll-row cll-sub')).join('');
+    }
     function render(){
-      grpSel.hidden = !chs; grpSel.value = groupMode();
-      root.querySelectorAll('.cll-chips [data-f]').forEach(b => { const on = b.dataset.f === st.filter; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+      const fAct = (o.filters || []).find(x => x.id === st.filter);
+      $('.cll-chips').innerHTML = fAct && st.filter !== 'all' ? '<button type="button" class="cll-fchip" title="Show all">' + E(fAct.l) + ' <b aria-label="Clear">✕</b></button>' : '';
+      sortBtn.classList.toggle('on', st.sort !== 'new' || st.filter !== 'all');
       const live = items.filter(it => !pending.has(it.id));
       if(o.onCount) o.onCount(live.length);
       const always = !!(o.alwaysTools && o.alwaysTools());
       const noTools = !live.length && !(chs && o.makeForChapter) && !always;
-      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools || (o.filters || []).length < 2;
+      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools;
       if(o.onState) o.onState(st);
       if(noTools){ list.innerHTML = o.empty || ''; bar.hidden = true; return; }
       const lt = o.listTitle && st.filter === 'all' ? '<h3 class="cll-lt">' + E(o.listTitle) + '</h3>' : '';
@@ -30416,8 +30508,8 @@ body{background:#FFFFFF !important}
       if(!vis.length && !gs.some(g => g.ch != null)){
         list.innerHTML = lt + '<div class="cll-none">Nothing matches' + (st.q ? ' “' + E(st.q) + '”' : ' this filter') + '. <button type="button" class="cll-clear">Show all</button></div>';
       } else {
-        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + '</h3>' : '') +
-          (g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
+        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + (g.count ? '<em>' + E(g.count) + '</em>' : '') + '</h3>' : '') +
+          (g.chRows ? '<div class="cll-rows">' + g.chRows.map(chRowHtml).join('') + '</div>' : g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
             : '<div class="cll-gap">No ' + E(N2) + ' yet' + (o.makeForChapter ? ' <button type="button" class="cll-mk" data-ch="' + g.ch + '">' + E(o.makeLabel || 'Make one') + '</button>' : '') + '</div>') + '</section>').join('');
       }
       bar.hidden = !selecting;
@@ -30548,10 +30640,25 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-search:focus-within{border-color:#93C5FD;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
 .cll-search span{font-size:14px;opacity:.6}
 .cll-search input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:14.5px;color:inherit;height:100%}
-.cll-sort,.cll-group{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:600;color:#334155;padding:0 8px;cursor:pointer;max-width:42vw}
-.cll-selbtn{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
+.cll-sortbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 13px;cursor:pointer;white-space:nowrap}
+.cll-sortbtn.on{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
+.cll-fchip{border:0;background:#1D4ED8;color:#fff;border-radius:999px;padding:5px 9px 5px 12px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.cll-fchip b{margin-left:3px;opacity:.85}
+.cll-menu button.on{color:#1D4ED8;background:#EFF6FF}
+.cll-menu button.on::after{content:'✓';float:right;margin-left:16px}
+.cll-gh em{font-style:normal;margin-left:auto;font-size:12px;font-weight:600;color:#64748B}
+.cll-num{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#DCFCE7;color:#166534}
+.cll-chrow{min-height:52px}
+.cll-chrow.empty{cursor:default}
+.cll-chrow.empty:hover{background:none}
+.cll-chrow.empty .cll-num{background:#F1F5F9;color:#94A3B8}
+.cll-chrow.empty .cll-t{color:#64748B;font-weight:600}
+.cll-chrow .cll-mk{flex:none;padding:5px 11px}
+.cll-sub{padding-left:53px!important}
+.cll-selbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
 .cll-selecting .cll-selbtn{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
-.cll-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 10px;padding:1px}
+.cll-chips{display:flex;gap:6px;margin:0 0 10px}
+.cll-chips:empty{display:none}
 .cll-chips::-webkit-scrollbar{display:none}
 .cll-chips button{flex:none;border:1.5px solid #E2E8F0;background:#fff;border-radius:999px;padding:6px 13px;font:inherit;font-size:13px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap}
 .cll-chips button.on{background:#1D4ED8;border-color:#1D4ED8;color:#fff}
@@ -30606,9 +30713,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-toast span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cll-toast button{border:0;background:#fff;color:#0F172A;border-radius:999px;padding:5px 12px;font:inherit;font-weight:800;cursor:pointer}
 @media (max-width:640px){
-  .cll-tools{flex-wrap:wrap}
-  .cll-search{flex:1 1 100%}
-  .cll-sort,.cll-group,.cll-selbtn{flex:1 1 0;max-width:none;height:36px;font-size:13px}
+  .cll-sortbtn,.cll-selbtn{padding:0 10px;font-size:13px}
+  .cll-search{padding:0 10px}
   .cll-row{min-height:56px;padding:8px 4px 8px 10px;gap:10px}
   .cll-ic{width:32px;height:32px;font-size:16px}
   .cll-act{padding:5px 9px;font-size:12px}
@@ -30621,6 +30727,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   .cll-act{order:3}
   .cll-badge+.cll-act,.cll-act+.cll-act{margin-left:0}
   .cll-ic+.cll-main+.cll-act{margin-left:42px}
+  .cll-chrow{flex-wrap:nowrap}
+  .cll-chrow .cll-main{flex:1 1 auto}
   html.cll-slim .page-head{padding:10px 12px!important;margin:10px 0!important}
   html.cll-slim .page-head>div:last-child:not(:first-child){width:100%!important}
 }`;
@@ -30954,7 +31062,7 @@ function qhListQH(content, visibleItems){
       courses:async () => { try{ const r = await window.storage.get('courses:' + qhUser.sub, false); return r ? JSON.parse(r.value) : []; }catch(e){ return []; } },
       chapters:() => CLL.chapters(qhUser && qhUser.sub, historySubjectQH),
       filters:[{ id:'all', l:'All' }, { id:'open', l:'▶ Unfinished', test:it => it.unfinished }, { id:'weak', l:'⚠️ Needs work', test:it => it.score != null && it.score < 60 },
-        { id:'done', l:'✓ Done', test:it => !it.unfinished }, { id:'exam', l:'📝 Exams', test:it => it.exam }, { id:'pin', l:'📌 Pinned', test:(it, p) => p }],
+        { id:'done', l:'🏁 Finished', test:it => !it.unfinished }, { id:'exam', l:'📝 Exams', test:it => it.exam }, { id:'pin', l:'📌 Pinned', test:(it, p) => p }],
       sorts:[['new','Newest first'], ['old','Oldest first'], ['score','Lowest score first'], ['az','A–Z']],
       empty:'<div class="empty-state">No quizzes for ' + escapeHtmlQH(historySubjectQH || '') + ' yet — tap Start new quiz and it will show up here.</div>',
       onCount:n => { document.getElementById('qh-sub').textContent = n + (n === 1 ? ' quiz' : ' quizzes'); },
@@ -32176,7 +32284,7 @@ body{background:#FFFFFF !important}
   function menu(anchor, entries){
     closeMenu();
     menuEl = document.createElement('div'); menuEl.className = 'cll-menu'; menuEl.setAttribute('role', 'menu');
-    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : '') + '>' + E(e.label) + '</button>').join('');
+    menuEl.innerHTML = entries.map((e, i) => e.head ? '<div class="cll-mh">' + E(e.head) + '</div>' : '<button type="button" role="menuitem" data-i="' + i + '"' + (e.danger ? ' class="danger"' : e.on ? ' class="on" aria-checked="true"' : '') + '>' + E(e.label) + '</button>').join('');
     document.body.appendChild(menuEl);
     const r = anchor.getBoundingClientRect(), w = menuEl.offsetWidth, h = menuEl.offsetHeight;
     menuEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
@@ -32184,7 +32292,7 @@ body{background:#FFFFFF !important}
     menuEl.addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if(!b) return; const e = entries[+b.dataset.i]; closeMenu(); e.fn(); });
     const f = menuEl.querySelector('button'); if(f) f.focus();
   }
-  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button')) closeMenu(); }, true);
+  document.addEventListener('pointerdown', ev => { if(menuEl && !menuEl.contains(ev.target) && !ev.target.closest('.cll-more,.cll-bar button,.cll-sortbtn')) closeMenu(); }, true);
   document.addEventListener('keydown', ev => { if(ev.key === 'Escape') closeMenu(); });
   addEventListener('scroll', closeMenu, true);
 
@@ -32208,21 +32316,25 @@ body{background:#FFFFFF !important}
     root.innerHTML =
       '<div class="cll-tools">' +
         '<label class="cll-search"><span aria-hidden="true">🔍</span><input type="search" placeholder="Search ' + E(N2) + '" aria-label="Search ' + E(N2) + '"></label>' +
-        '<select class="cll-sort" aria-label="Sort">' + (o.sorts || []).map(s => '<option value="' + s[0] + '">' + E(s[1]) + '</option>').join('') + '</select>' +
-        '<select class="cll-group" aria-label="Group" hidden><option value="chapter">By chapter</option><option value="date">By date</option></select>' +
+        '<button type="button" class="cll-sortbtn" aria-haspopup="menu">⇅ Sort</button>' +
         '<button type="button" class="cll-selbtn">Select</button>' +
       '</div>' +
-      '<div class="cll-chips" role="tablist">' + (o.filters || []).map(f => '<button type="button" role="tab" data-f="' + f.id + '">' + E(f.l) + '</button>').join('') + '</div>' +
+      '<div class="cll-chips"></div>' +
       '<div class="cll-slot"></div><div class="cll-list" aria-live="polite"></div>' +
       '<div class="cll-bar" hidden><span class="cll-n">0 selected</span><button type="button" data-b="all">Select all</button><button type="button" data-b="move">Move</button><button type="button" data-b="del" class="danger">Delete</button><button type="button" data-b="x" class="done">Done</button></div>';
     const $ = s => root.querySelector(s);
-    const inp = $('.cll-search input'), sortSel = $('.cll-sort'), grpSel = $('.cll-group'), list = $('.cll-list'), bar = $('.cll-bar');
-    sortSel.value = st.sort;
-    if((o.filters || []).length < 2) $('.cll-chips').hidden = true;
+    const inp = $('.cll-search input'), sortBtn = $('.cll-sortbtn'), list = $('.cll-list'), bar = $('.cll-bar');
     inp.addEventListener('input', () => { st.q = inp.value; render(); });
-    sortSel.addEventListener('change', () => { st.sort = sortSel.value; save(); render(); });
-    grpSel.addEventListener('change', () => { st.group = grpSel.value; save(); render(); });
-    $('.cll-chips').addEventListener('click', ev => { const b = ev.target.closest('[data-f]'); if(!b) return; st.filter = b.dataset.f; save(); render(); });
+    // one Sort button: what to show, the order, and how to group
+    sortBtn.addEventListener('click', () => {
+      if(menuEl){ closeMenu(); return; }
+      const set = (k, v) => () => { st[k] = v; save(); render(); }, m = [];
+      if((o.filters || []).length > 1){ m.push({ head:'Show' }); o.filters.forEach(f => m.push({ label:f.l, on:st.filter === f.id, fn:set('filter', f.id) })); }
+      m.push({ head:'Order' }); (o.sorts || []).forEach(x => m.push({ label:x[1], on:st.sort === x[0], fn:set('sort', x[0]) }));
+      if(chs){ const g = groupMode(); m.push({ head:'Group' }); [['chapter', 'By chapter'], ['date', 'By date']].forEach(x => m.push({ label:x[1], on:g === x[0], fn:set('group', x[0]) })); }
+      menu(sortBtn, m);
+    });
+    $('.cll-chips').addEventListener('click', ev => { if(ev.target.closest('.cll-fchip')){ st.filter = 'all'; save(); render(); } });
     $('.cll-selbtn').addEventListener('click', () => setSelecting(!selecting));
     function setSelecting(on){ selecting = on; sel.clear(); root.classList.toggle('cll-selecting', on); $('.cll-selbtn').textContent = on ? 'Cancel' : 'Select'; render(); }
 
@@ -32256,7 +32368,11 @@ body{background:#FFFFFF !important}
         const by = chs.map(() => []), other = [];
         rest2.forEach(it => { const i = chapterOf(it, chs); (i >= 0 ? by[i] : other).push(it); });
         const quiet = !!st.q || st.filter !== 'all';
-        chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
+        if(o.chapterRows){   // one compact list: a line per chapter, written or not
+          const rows = [];
+          chs.forEach((c, i) => { if(quiet && !by[i].length) return; rows.push({ ch:i, title:c.title, items:sorted(by[i]) }); });
+          if(rows.length) out.push({ t:'📖 Chapters', count:chs.filter((c, i) => by[i].length).length + ' of ' + chs.length + ' written', items:[], chRows:rows });
+        } else chs.forEach((c, i) => { if((quiet || !o.makeForChapter) && !by[i].length) return; out.push({ t:'Chapter ' + (i + 1) + ': ' + c.title, items:sorted(by[i]), ch:i }); });
         if(other.length) out.push({ t:'Other ' + N2, items:sorted(other) });
       } else if(st.sort === 'new' || st.sort === 'old'){
         const b = [[], [], []]; rest2.forEach(it => b[dateGroup(it.at)].push(it));
@@ -32278,14 +32394,26 @@ body{background:#FFFFFF !important}
         b + acts +
         '<button type="button" class="cll-more" aria-label="More for ' + E(it.title) + '" title="More">⋯</button></div>';
     }
+    function chRowHtml(r){
+      const it = r.items.find(x => x.kind === 'ch') || r.items[0], rest = r.items.filter(x => x !== it), P = pins();
+      const num = '<span class="cll-num" aria-hidden="true">' + (r.ch + 1) + '</span>';
+      if(!it) return '<div class="cll-row cll-chrow empty">' + num + '<span class="cll-main"><span class="cll-t">' + E(r.title) + '</span></span>' +
+        (o.makeForChapter ? '<button type="button" class="cll-mk" data-ch="' + r.ch + '">' + E(o.makeLabel || 'Make') + '</button>' : '') + '</div>';
+      return '<div class="cll-row cll-chrow' + (sel.has(it.id) ? ' on' : '') + '" data-id="' + E(it.id) + '" role="button" tabindex="0">' +
+        '<span class="cll-ck" aria-hidden="true"></span>' + num +
+        '<span class="cll-main"><span class="cll-t">' + (P.has(pid(it)) ? '<i class="cll-pin" title="Pinned">📌</i>' : '') + E(r.title) + '</span><span class="cll-m">' + E(ago(it.at)) + '</span></span>' +
+        '<button type="button" class="cll-more" aria-label="More for ' + E(r.title) + '" title="More">⋯</button></div>' +
+        rest.map(x => rowHtml(x).replace('class="cll-row', 'class="cll-row cll-sub')).join('');
+    }
     function render(){
-      grpSel.hidden = !chs; grpSel.value = groupMode();
-      root.querySelectorAll('.cll-chips [data-f]').forEach(b => { const on = b.dataset.f === st.filter; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+      const fAct = (o.filters || []).find(x => x.id === st.filter);
+      $('.cll-chips').innerHTML = fAct && st.filter !== 'all' ? '<button type="button" class="cll-fchip" title="Show all">' + E(fAct.l) + ' <b aria-label="Clear">✕</b></button>' : '';
+      sortBtn.classList.toggle('on', st.sort !== 'new' || st.filter !== 'all');
       const live = items.filter(it => !pending.has(it.id));
       if(o.onCount) o.onCount(live.length);
       const always = !!(o.alwaysTools && o.alwaysTools());
       const noTools = !live.length && !(chs && o.makeForChapter) && !always;
-      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools || (o.filters || []).length < 2;
+      $('.cll-tools').hidden = noTools; $('.cll-chips').hidden = noTools;
       if(o.onState) o.onState(st);
       if(noTools){ list.innerHTML = o.empty || ''; bar.hidden = true; return; }
       const lt = o.listTitle && st.filter === 'all' ? '<h3 class="cll-lt">' + E(o.listTitle) + '</h3>' : '';
@@ -32294,8 +32422,8 @@ body{background:#FFFFFF !important}
       if(!vis.length && !gs.some(g => g.ch != null)){
         list.innerHTML = lt + '<div class="cll-none">Nothing matches' + (st.q ? ' “' + E(st.q) + '”' : ' this filter') + '. <button type="button" class="cll-clear">Show all</button></div>';
       } else {
-        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + '</h3>' : '') +
-          (g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
+        list.innerHTML = lt + gs.map(g => '<section class="cll-g">' + (g.t ? '<h3 class="cll-gh">' + E(g.t) + (g.items.length ? ' <span>' + g.items.length + '</span>' : '') + (g.count ? '<em>' + E(g.count) + '</em>' : '') + '</h3>' : '') +
+          (g.chRows ? '<div class="cll-rows">' + g.chRows.map(chRowHtml).join('') + '</div>' : g.items.length ? '<div class="cll-rows">' + g.items.map(rowHtml).join('') + '</div>'
             : '<div class="cll-gap">No ' + E(N2) + ' yet' + (o.makeForChapter ? ' <button type="button" class="cll-mk" data-ch="' + g.ch + '">' + E(o.makeLabel || 'Make one') + '</button>' : '') + '</div>') + '</section>').join('');
       }
       bar.hidden = !selecting;
@@ -32426,10 +32554,25 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-search:focus-within{border-color:#93C5FD;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
 .cll-search span{font-size:14px;opacity:.6}
 .cll-search input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:14.5px;color:inherit;height:100%}
-.cll-sort,.cll-group{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:600;color:#334155;padding:0 8px;cursor:pointer;max-width:42vw}
-.cll-selbtn{height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
+.cll-sortbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 13px;cursor:pointer;white-space:nowrap}
+.cll-sortbtn.on{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
+.cll-fchip{border:0;background:#1D4ED8;color:#fff;border-radius:999px;padding:5px 9px 5px 12px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+.cll-fchip b{margin-left:3px;opacity:.85}
+.cll-menu button.on{color:#1D4ED8;background:#EFF6FF}
+.cll-menu button.on::after{content:'✓';float:right;margin-left:16px}
+.cll-gh em{font-style:normal;margin-left:auto;font-size:12px;font-weight:600;color:#64748B}
+.cll-num{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#DCFCE7;color:#166534}
+.cll-chrow{min-height:52px}
+.cll-chrow.empty{cursor:default}
+.cll-chrow.empty:hover{background:none}
+.cll-chrow.empty .cll-num{background:#F1F5F9;color:#94A3B8}
+.cll-chrow.empty .cll-t{color:#64748B;font-weight:600}
+.cll-chrow .cll-mk{flex:none;padding:5px 11px}
+.cll-sub{padding-left:53px!important}
+.cll-selbtn{flex:none;height:40px;border:1.5px solid #E2E8F0;border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:#334155;padding:0 12px;cursor:pointer}
 .cll-selecting .cll-selbtn{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
-.cll-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 10px;padding:1px}
+.cll-chips{display:flex;gap:6px;margin:0 0 10px}
+.cll-chips:empty{display:none}
 .cll-chips::-webkit-scrollbar{display:none}
 .cll-chips button{flex:none;border:1.5px solid #E2E8F0;background:#fff;border-radius:999px;padding:6px 13px;font:inherit;font-size:13px;font-weight:600;color:#475569;cursor:pointer;white-space:nowrap}
 .cll-chips button.on{background:#1D4ED8;border-color:#1D4ED8;color:#fff}
@@ -32484,9 +32627,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .cll-toast span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cll-toast button{border:0;background:#fff;color:#0F172A;border-radius:999px;padding:5px 12px;font:inherit;font-weight:800;cursor:pointer}
 @media (max-width:640px){
-  .cll-tools{flex-wrap:wrap}
-  .cll-search{flex:1 1 100%}
-  .cll-sort,.cll-group,.cll-selbtn{flex:1 1 0;max-width:none;height:36px;font-size:13px}
+  .cll-sortbtn,.cll-selbtn{padding:0 10px;font-size:13px}
+  .cll-search{padding:0 10px}
   .cll-row{min-height:56px;padding:8px 4px 8px 10px;gap:10px}
   .cll-ic{width:32px;height:32px;font-size:16px}
   .cll-act{padding:5px 9px;font-size:12px}
@@ -32499,6 +32641,8 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
   .cll-act{order:3}
   .cll-badge+.cll-act,.cll-act+.cll-act{margin-left:0}
   .cll-ic+.cll-main+.cll-act{margin-left:42px}
+  .cll-chrow{flex-wrap:nowrap}
+  .cll-chrow .cll-main{flex:1 1 auto}
   html.cll-slim .page-head{padding:10px 12px!important;margin:10px 0!important}
   html.cll-slim .page-head>div:last-child:not(:first-child){width:100%!important}
 }`;
