@@ -23551,20 +23551,6 @@ async function fetchArt(prompt,diag,raw){
     return await artCanvas(d.image);
   }finally{clearTimeout(to);}
 }
-// CORRECTION: a diagram the board found wrong goes to the picture editor (P-Image-Edit) once, with one short instruction;
-// the corrected picture also replaces the library copy, so the next student gets it right first time.
-async function editArt(cv,fix,subject){
-  if(artOff){const er=new Error(artOff);er.status=429;throw er;}
-  const S=768,c2=document.createElement("canvas");c2.width=c2.height=S;const g=c2.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,S,S);g.drawImage(cv,0,0,S,S);
-  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),60000);
-  try{
-    const r=await fetch(WORKER_URL+"/image/edit",{method:"POST",headers:authH(),body:JSON.stringify({image:c2.toDataURL("image/jpeg",.88),fix:String(fix).slice(0,300),subject:String(subject).slice(0,300),style:"plate"}),signal:ac.signal}),txt=await r.text();
-    let d=null;try{d=JSON.parse(txt);}catch(e){}
-    if(r.status===429&&d&&d.error&&/image_budget|image_daily_cap/.test(d.error.code||""))artOff=d.error.message||"No more new pictures today.";
-    if(!r.ok||!d||!d.image){const er=new Error("HTTP "+r.status+": "+errText(d,txt));er.status=r.status;throw er;}
-    return await artCanvas(d.image);
-  }finally{clearTimeout(to);}
-}
 async function artCanvas(src){
   {
     const d={image:src};
@@ -24231,8 +24217,8 @@ async function makeIllustration(c,res){
   try{art=await fetchArt(illPrompt(m),false,true);}
   catch(e){if(e.name==="AbortError"||artOff||(e.status>=400&&e.status<500&&e.status!==429))throw e;await sleep(1500);art=await fetchArt(illPrompt(m),false,true);}
   let onWhite,ib,A,B,at=null;
-  // pass 1: find the parts AND check the picture; if it is wrong (or parts are missing) it is corrected once, then found again
-  for(let pass=0;pass<2;pass++){
+  // find the parts on the picture (a wrong picture is kept as it is: there is no correction step)
+  {   // one picture, no correction pass
     onWhite=document.createElement("canvas");onWhite.width=art.width;onWhite.height=art.height;onWhite.getContext("2d").drawImage(art,0,0);
     try{whiteToAlpha(art);}catch(e){console.warn("background removal failed",e);}
     ib=inkBox(art);A=art.width;B=art.height;
@@ -24245,12 +24231,6 @@ async function makeIllustration(c,res){
         fix=r.fix;at=r.pts.map(p=>p?[cr[0]+p[0]/100*cr[2],cr[1]+p[1]/100*cr[3]]:null);if(!at.some(Boolean))at=null;}
       catch(e){console.warn("illustration: could not find the parts -",(e&&e.message)||e);try{window.__labelFail=String((e&&e.message)||e);}catch(_){}at=null;}
     }
-    if(pass||artOff)break;
-    const miss=at?m.labels.filter((t,i)=>!at[i]):[];
-    const want=fix||(miss.length&&miss.length>=Math.max(1,Math.ceil(m.labels.length/4))?"add the missing "+miss.join(", ")+" in their true places":"");
-    if(!want)break;
-    try{art=await editArt(onWhite,want,illPrompt(m));console.info("illustration corrected:",want);}
-    catch(e){console.warn("illustration: the correction failed, keeping the first picture -",(e&&e.message)||e);break;}
   }
   // where the painted part goes: as big as fits in the picture area, centred across and close under the title
   const bx=m.box,k=Math.min(bx.w/ib[2],bx.h/ib[3]),fw=ib[2]*k,fh=ib[3]*k,fx=bx.x+(bx.w-fw)/2,fy=bx.y+Math.min(14,(bx.h-fh)/2);

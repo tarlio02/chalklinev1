@@ -15,7 +15,6 @@
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1214 (incl. the tutor)
  *                          Tutor calls (purpose "tutor"; older pages may still send "tutor_hard", treated the same) never think, for speed.
  *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
- *   POST /image/edit    -> PrunaAI P-Image-Edit correction of a wrong diagram (replaces the library copy)
  *   POST /kokoro-tts    -> Kokoro-82M voice on DeepInfra; { text } -> audio/mpeg, or { text, words:true } -> JSON with word timestamps
  *   POST /tts           -> forwards body to ElevenLabs text-to-speech (voice/speech ONLY)
  *   POST /azure-tts     -> forwards body to Azure Speech text-to-speech
@@ -69,9 +68,9 @@
  *  13d. wrangler secret put POLAR_CHECKOUT_URL   (your Polar checkout link; needed for /checkout/start)
  *  13e. VOICE INPUT: POST /stt uses openai/whisper-large-v3-turbo on DeepInfra (same DEEPINFRA_API_KEY). Optional var STT_MODEL.
  *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). New pictures come only from PrunaAI/p-image ($0.005 each);
- *      wrong diagrams are corrected with PrunaAI/p-image-Edit ($0.01 each). Library pictures are free.
+ *      Library pictures are free.
  *        IMAGE_DAILY_BUDGET_USD = "1"   most the whole app may spend on pictures per day (UTC). Default $1 (~200 new pictures).
- *        IMAGE_USER_DAILY       = "25"  new or corrected pictures one person may have per day. Default 25.
+ *        IMAGE_USER_DAILY       = "25"  new pictures one person may have per day. Default 25.
  *  15. No Cloudflare KV needed any more: content storage, plans and the AI
  *      call counters all live in Supabase (see 15b and 15c). If a leftover
  *      binding named CHALKLINE_KV exists it is only used, if it is a real KV
@@ -383,40 +382,32 @@ export default {
       }
 
       // IMAGES: PrunaAI/p-image on DeepInfra makes EVERY new picture (about $0.005 a picture, priced per picture, not per token).
-      // PrunaAI/p-image-Edit ($0.01) corrects a picture the board found wrong (POST /image/edit). The pictures carry NO words:
+      // The pictures carry NO words:
       // the board writes every label itself, spelled exactly. Cost control: a shared picture library (a picture any student has had
       // before is free), one request per picture at a time, and hard daily caps on spend for the whole app and pictures per person.
       // /image body: { "subject": "...", "style": "sketch" | "plate" } (old pages send { "prompt": "..." }). Returns { image: dataURL }.
-      // /image/edit body: { "image": dataURL, "fix": "what to change", "subject", "style" }. The fixed picture replaces the
-      // library copy, so later students get the corrected one for free.
-      if (url.pathname === "/image" || url.pathname === "/image/edit") {
+      if (url.pathname === "/image") {
         if (!env.DEEPINFRA_API_KEY) {
           return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
         }
-        const isEdit = url.pathname === "/image/edit";
         let reqBody = {};
         try { reqBody = JSON.parse(body) || {}; } catch (e) {}
         const style = reqBody.style === "plate" ? "plate" : "sketch";
         const subject = imgSubject(reqBody.subject != null ? reqBody.subject : reqBody.prompt);
         if (!subject) return json({ error: { message: "No subject sent to " + url.pathname + "." } }, 400, headers);
-        const fix = isEdit ? String(reqBody.fix || "").replace(/\s+/g, " ").trim().slice(0, 300) : "";
-        const src = isEdit ? String(reqBody.image || "") : "";
-        if (isEdit && (!fix || !/^data:image\/(png|jpeg|webp);base64,/.test(src) || src.length > 3000000)) {
-          return json({ error: { message: "/image/edit needs an image (data URL under 3 MB) and a fix." } }, 400, headers);
-        }
         const cacheKey = "imgcache::" + await sha256Hex(IMAGE_MODEL + "|" + IMG_STYLE_VERSION + "|" + style + "|" + imgKeyText(subject));
         const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
-        const jobKey = isEdit ? cacheKey + "::edit" : cacheKey;
-        if (sb && !isEdit) {
+        const jobKey = cacheKey;
+        if (sb) {
           try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) { /* the library is best-effort */ }
         }
-        // the same picture already being made (or fixed) for someone else: wait for it instead of paying twice
+        // the same picture already being made for someone else: wait for it instead of paying twice
         if (IMG_INFLIGHT.has(jobKey)) {
           try { const img = await IMG_INFLIGHT.get(jobKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {}
         }
 
-        // ---- hard budgets (only new pictures and fixes count; library pictures are free) ----
-        const price = isEdit ? IMAGE_EDIT_USD : IMAGE_USD;
+        // ---- hard budgets (only new pictures count; library pictures are free) ----
+        const price = IMAGE_USD;
         const budgetMicro = Math.round(Math.max(0, parseFloat(env.IMAGE_DAILY_BUDGET_USD || "1") || 0) * 1e6);
         const perUser = Math.max(0, parseInt(env.IMAGE_USER_DAILY || "25", 10) || 0);
         const day = new Date().toISOString().slice(0, 10);
@@ -436,7 +427,7 @@ export default {
         }
 
         const job = (async () => {
-          const b64 = isEdit ? await pImageEdit(env, src, IMG_EDIT_PRE + fix + IMG_EDIT_POST) : await pImage(env, IMG_STYLE[style] + subject);
+          const b64 = await pImage(env, IMG_STYLE[style] + subject);
           if (sb) {   // charge the day's budget
             const add = (async () => { const cur = parseInt(await sbGet(env, spendKey) || "0", 10) || 0; await sbPut(env, spendKey, String(cur + Math.round(price * 1e6)), 3 * 24 * 60 * 60); })().catch(() => {});
             if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add;
@@ -453,7 +444,7 @@ export default {
           const save = sbPut(env, cacheKey, dataUrl, 365 * 24 * 60 * 60).catch(() => {});
           if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save;
         }
-        return json({ image: dataUrl, fixed: isEdit || undefined }, 200, headers);
+        return json({ image: dataUrl }, 200, headers);
       }
 
       // Cloudflare Workers AI — used for VOICE (text-to-speech) ONLY.
@@ -979,19 +970,15 @@ async function polarWebhook(request, env) {
    ===================================================================== */
 const PLAN_PREFIX = "plan::";
 const KEY_OWNER_PREFIX = "keyowner::";
-// ---------- PICTURES: PrunaAI P-Image only (P-Image-Edit for corrections) ----------
+// ---------- PICTURES: PrunaAI P-Image only ----------
 const IMAGE_MODEL = "PrunaAI/p-image";
-const IMAGE_EDIT_MODEL = "PrunaAI/p-image-Edit";
 const IMAGE_USD = 0.005;        // DeepInfra price per new picture
-const IMAGE_EDIT_USD = 0.01;    // DeepInfra price per corrected picture
 const IMG_STYLE_VERSION = "p1"; // change this to start a fresh picture library after a style change
 // Short and fixed, so the same subject always gives the same library picture.
 const IMG_STYLE = {
   sketch: "Colour sketch for a school lesson: clean dark ink lines, soft coloured-pencil shading, warm colours, accurate, plain white background, no text. ",
   plate: "Very accurate textbook diagram drawn as a colour sketch: clean dark ink outlines, soft coloured-pencil shading, every part distinct, correct number, shape and position of every part, true proportions, plain white background, no text, no labels, no letters, no numbers. ",
 };
-const IMG_EDIT_PRE = "Edit image 1, a textbook colour-sketch diagram: ";
-const IMG_EDIT_POST = ". Keep everything else exactly the same: the same drawing style, colours, view, size and position. Plain white background. Do not add any text, labels, letters or numbers.";
 // DeepInfra's OpenAI-style picture call; returns base64.
 async function pImage(env, prompt) {
   const resp = await fetch("https://api.deepinfra.com/v1/openai/images/generations", {
@@ -1003,34 +990,6 @@ async function pImage(env, prompt) {
   const b64 = await imgB64(raw);
   if (!resp.ok || !b64) { const er = new Error("Image: " + raw.slice(0, 300)); er.status = resp.ok ? 502 : resp.status; throw er; }
   return b64;
-}
-// P-Image-Edit takes the picture to change as the first of its "images". DeepInfra's own inference route is tried first,
-// then its OpenAI-style edits route.
-async function pImageEdit(env, srcDataUrl, prompt) {
-  const auth = { "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` };
-  let last = "";
-  try {
-    const r = await fetch("https://api.deepinfra.com/v1/inference/" + IMAGE_EDIT_MODEL, {
-      method: "POST", headers: { ...auth, "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, images: [srcDataUrl], aspect_ratio: "1:1" }),
-    });
-    const raw = await r.text();
-    const b64 = r.ok ? await imgB64(raw) : null;
-    if (b64) return b64;
-    last = "inference " + r.status + ": " + raw.slice(0, 200);
-  } catch (e) { last = String(e.message || e); }
-  try {
-    const m = /^data:(image\/[a-z]+);base64,(.*)$/.exec(srcDataUrl);
-    const fd = new FormData();
-    fd.append("model", IMAGE_EDIT_MODEL); fd.append("prompt", prompt); fd.append("n", "1"); fd.append("size", "1024x1024");
-    fd.append("image", new Blob([b64ToBytes(m[2])], { type: m[1] }), "image." + m[1].split("/")[1]);
-    const r = await fetch("https://api.deepinfra.com/v1/openai/images/edits", { method: "POST", headers: auth, body: fd });
-    const raw = await r.text();
-    const b64 = r.ok ? await imgB64(raw) : null;
-    if (b64) return b64;
-    last += " | edits " + r.status + ": " + raw.slice(0, 200);
-  } catch (e) { last += " | " + String(e.message || e); }
-  const er = new Error("Image edit: " + last); er.status = 502; throw er;
 }
 // Finds the picture in any of the reply shapes DeepInfra uses (OpenAI data[], inference images[] / image_url / output).
 async function imgB64(raw) {
@@ -1087,7 +1046,7 @@ const FREE_LIMITS = {
 };
 
 const AI_ROUTES = new Set([
-  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/image", "/image/edit",
+  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/image",
 ]);
 
 // Returns the account's plan from Supabase, re-checking Polar when it's stale.
