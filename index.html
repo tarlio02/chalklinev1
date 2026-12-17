@@ -2854,6 +2854,7 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
     </div>
     <div id="paywall-pro-state">
       <p style="font-size:17px;margin:0 0 16px">You’re on <strong id="paywall-plan-name">Chalkline Pro</strong>. Thank you for supporting the app! 💜</p>
+      <button type="button" id="paywall-to-max" style="display:none;margin:0 0 12px;padding:12px 22px;border:none;border-radius:999px;font-weight:800;font-size:15px;color:#fff;background:linear-gradient(100deg,#2563EB,#1D4ED8);cursor:pointer">Upgrade to Max: no limits</button><br>
       <button type="button" id="paywall-manage">Manage subscription</button>
     </div>
   </div>
@@ -3155,6 +3156,7 @@ function refreshUpgradeUi(){
   const card = document.getElementById('paywall-card');
   if(card) card.classList.toggle('is-pro', pro && card.dataset.upsell !== '1');
   const pn = document.getElementById('paywall-plan-name'); if(pn) pn.textContent = 'Chalkline ' + planLabel();
+  const tm = document.getElementById('paywall-to-max'); if(tm) tm.style.display = planLabel() === 'Pro' ? '' : 'none';   // Pro can move up to Max any time
 }
 
 // Asks the worker which plan this account is on. The worker's /subscription/* routes take the Supabase
@@ -3296,6 +3298,16 @@ async function startCheckout(){
       body: JSON.stringify({ idToken: s0.token, email: shellUser.email || '', plan: paywallCycle, tier: paywallTier }),
     });
     const j = await r.json().catch(()=>null);
+    if(r.ok && j && j.upgraded){   // Pro -> Max on the subscription already paid for: no second checkout
+      try{ if(tab) tab.close(); }catch(e2){}
+      await refreshPlan();
+      if(j.tier === 'max'){ const s1 = readWorkerSession(); if(s1 && s1.plan !== 'max'){ localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, s1, { plan:'max' }))); } }
+      document.getElementById('paywall-card').dataset.upsell = '';
+      refreshUpgradeUi();
+      cta.disabled = false; delete cta.dataset.busy; cta.textContent = PAYWALL_PLANS[paywallCycle].cta;
+      msg.style.color = '#15803D'; msg.textContent = "You're on Chalkline Max now. Enjoy unlimited everything! 🎉";
+      return;
+    }
     if(!r.ok || !j || !j.url){
       throw new Error((j && j.error && j.error.message) || 'Checkout is unavailable right now. Please try again shortly.');
     }
@@ -3324,6 +3336,12 @@ document.getElementById('shell-gift-btn').addEventListener('click', (e)=>{ e.sto
 document.getElementById('paywall-close').addEventListener('click', closePaywall);
 document.getElementById('paywall-overlay').addEventListener('click', (e)=>{ if(e.target.id === 'paywall-overlay') closePaywall(); });
 document.getElementById('paywall-cta').addEventListener('click', startCheckout);
+document.getElementById('paywall-to-max').addEventListener('click', ()=>{
+  document.getElementById('paywall-card').dataset.upsell = '1'; paywallTier = 'max';
+  document.getElementById('paywall-reason').textContent = 'Max gives you unlimited lessons and no limits on anything. Your Pro subscription is switched over, so you only ever pay for one plan.';
+  document.getElementById('paywall-msg').textContent = '';
+  paywallRender(); refreshUpgradeUi();
+});
 document.getElementById('paywall-manage').addEventListener('click', ()=>{
   if(PAYWALL_CONFIG.portalUrl) window.open(PAYWALL_CONFIG.portalUrl, '_blank', 'noopener');
   else document.getElementById('paywall-msg').textContent = 'Subscription management is not connected yet.';
@@ -9707,6 +9725,11 @@ html:root{background:#FFFFFF!important}
     const label0 = btn.textContent;
     btn.disabled = true; btn.textContent = 'Checking…';
     if(!(await shCardsGate())){ btn.disabled = false; btn.textContent = label0; return; }
+    shMeterOn();
+    try{ await shGenerateRun(course, btn); }finally{ window.__clMeter = null; }
+  }
+  function shMeterOn(){ window.__clMeter = { k:'cards', g:'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) }; }
+  async function shGenerateRun(course, btn){
     btn.textContent = 'Reading your material…';
     const srcs = await shGatherNewSources(course);
     if(!srcs.length){ btn.textContent = 'Nothing new to turn into cards'; setTimeout(() => { if(window.__fcpRefresh) window.__fcpRefresh('Nothing new to turn into cards yet.'); else renderStudyHub(course); }, 2200); return; }
@@ -9824,6 +9847,10 @@ html:root{background:#FFFFFF!important}
   async function shMakeFromInput(course, topic, file, want, setLabel, deckId, lesson){
     setLabel('Checking…');
     if(!(await shCardsGate())) throw new Error("Today's free AI flashcard deck is used. Upgrade to Pro for unlimited flashcards, or make more tomorrow.");
+    shMeterOn();
+    try{ return await shMakeRun(course, topic, file, want, setLabel, deckId, lesson); }finally{ window.__clMeter = null; }
+  }
+  async function shMakeRun(course, topic, file, want, setLabel, deckId, lesson){
     let text = '';
     if(lesson) text = String(lesson.text || '').replace(/[ \t]+/g, ' ').trim();   // ONE lesson: the cards come only from it
     if(file){
@@ -24625,6 +24652,7 @@ let autoNext=false,viaAuto=false;
    working on the board within 15 minutes of it). A tutor turn or a new lesson only starts with time left; calls made by a turn that is
    already running are let through, so the turn in progress always finishes. ===== */
 let limGrace=0,wbLastInput=0,wbLastAI=0;
+window.__clMeter={k:"lesson"};   /* every AI call from this page is lesson time, for the worker's own check */
 ["pointerdown","keydown","wheel"].forEach(t=>addEventListener(t,()=>{wbLastInput=Date.now();},true));
 addEventListener("pointermove",e=>{if(e.buttons||e.pointerType==="pen")wbLastInput=Date.now();},true);
 function lessonLeft(){try{const L=parent!==window&&parent.clLimits;return L?L.left("lessonSec"):Infinity;}catch(e){return Infinity;}}
@@ -41748,8 +41776,9 @@ async function runGeneration(params){
   quizGenBusyQZ = true;
   let ok = false;
   try{ ok = await quizGateQZ(); }finally{ quizGenBusyQZ = false; }
-  if(ok) await runGenerationQZ(params);
+  if(ok){ meterOnQZ(); try{ await runGenerationQZ(params); }finally{ window.__clMeter = null; } }
 }
+function meterOnQZ(){ window.__clMeter = { k:'quiz', g:'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) }; }
 async function runGenerationQZ(params){
   flushRecordQZ();
   showScreen('qz-loading');
@@ -42442,7 +42471,7 @@ async function startPaperPP(qk, subj){
   quizGenBusyQZ = true;
   let ok = false;
   try{ ok = await quizGateQZ(); }finally{ quizGenBusyQZ = false; }
-  if(ok) await startPaperRunPP(qk, subj);
+  if(ok){ meterOnQZ(); try{ await startPaperRunPP(qk, subj); }finally{ window.__clMeter = null; } }
 }
 async function startPaperRunPP(qk, subj){
   scopedSubject = subj || qk.subject || null; currentQuestions = [];
@@ -43098,6 +43127,20 @@ const PAGE_AUTH_SHIM = '<script>(' + function(W){
       var abs; try{ abs = new URL(url, location.href).href; }catch(e){ return nativeFetch.apply(window, arguments); }
       if(abs.indexOf(W) !== 0) return nativeFetch.apply(window, arguments);
       init = init || {};
+      // PLAN METER: while a page has set window.__clMeter ({ k:"lesson" | "quiz" | "cards", g:<run id> }), its AI calls say so, with
+      // the student's local day, so the worker can hold each plan to its allowance too (see PLAN_ALLOWANCE in worker.js).
+      try{
+        var M = window.__clMeter;
+        if(M && M.k && /\/deepinfra(\?|$)/.test(abs) && typeof init.body === 'string' && init.body.charAt(0) === '{'){
+          var ob = JSON.parse(init.body);
+          if(ob && typeof ob === 'object' && !ob.meter){
+            var dt = new Date(), p2 = function(n){ return (n < 10 ? '0' : '') + n; };
+            ob.meter = { k:String(M.k), g:String(M.g || ''), d:dt.getFullYear() + '-' + p2(dt.getMonth() + 1) + '-' + p2(dt.getDate()) };
+            var i3 = {}; for(var k3 in init) i3[k3] = init[k3]; i3.body = JSON.stringify(ob); init = i3;
+            arguments[1] = init;
+          }
+        }
+      }catch(e){}
       var had = null;
       try{ had = new Headers(init.headers || {}).get('Authorization'); }catch(e){}
       if(!had || !/^Bearer /i.test(had)) return nativeFetch.apply(window, arguments);   // only calls that already carry a login token

@@ -30,7 +30,7 @@ The paywall offers two tiers, each with three billing cycles. In Polar, each one
    - Open **Discounts** (under Products), then **New discount**.
    - Make it a fixed **$5.00 off**, lasting **once** (the first payment only), for the Pro Weekly product.
    - You'll attach it to the Pro Weekly checkout link in Part 2.
-4. Open each **Max** product and copy its **Product ID**. Paste the three IDs into Notes for now; they're needed in Part 4.
+4. Open each **Max** product and copy its **Product ID**. Paste the three IDs into Notes, labelled Weekly, Monthly and Yearly; they're needed in Part 4.
 
 ## Part 2. Polar: one checkout link per product
 
@@ -51,6 +51,18 @@ This is how Polar tells the worker that someone paid, renewed or cancelled.
 3. Save, then copy the endpoint's **secret** into Notes.
 4. Open **Settings → General** and copy your **Organization ID** into Notes too. It's only used if you ever hand out license keys.
 
+## Part 3b. Polar: an access token, so Pro users can move up to Max
+
+When someone on Pro picks Max, the worker switches their existing subscription over to the Max product. They keep one subscription and pay the difference, instead of buying a second plan on top.
+
+1. In Polar, open **Settings → General** (or **Settings → Developers**) and find **Organization Access Tokens**.
+2. Tap **New token**.
+   - Give it a name like `chalkline worker`.
+   - Choose no expiry, or a long one. When it expires, upgrades stop until you make a new one.
+   - Tick the scope **`subscriptions:write`**. It's the only one needed.
+3. Copy the token into Notes. Polar shows it only once.
+
+
 ## Part 4. Cloudflare: put everything into the worker
 
 1. Go to **dash.cloudflare.com**, then **Workers & Pages**, and open the **api** worker.
@@ -65,6 +77,7 @@ This is how Polar tells the worker that someone paid, renewed or cancelled.
    | Name | Value |
    |---|---|
    | `POLAR_WEBHOOK_SECRET` | the webhook secret from Part 3 |
+   | `POLAR_ACCESS_TOKEN` | the access token from Part 3b |
    | `SUPABASE_SERVICE_ROLE_KEY` | only if it isn't there already (it should be, since sync works) |
 
    As **Text**:
@@ -78,9 +91,29 @@ This is how Polar tells the worker that someone paid, renewed or cancelled.
    | `POLAR_CHECKOUT_MAX_MONTHLY` | Max Monthly checkout link |
    | `POLAR_CHECKOUT_MAX_YEARLY` | Max Yearly checkout link |
    | `POLAR_MAX_PRODUCT_IDS` | the three Max product IDs, separated by commas, no spaces needed |
+   | `POLAR_PRODUCT_MAX_WEEKLY` | the Max Weekly product ID |
+   | `POLAR_PRODUCT_MAX_MONTHLY` | the Max Monthly product ID |
+   | `POLAR_PRODUCT_MAX_YEARLY` | the Max Yearly product ID |
    | `POLAR_ORG_ID` | your Organization ID (optional) |
+   | `COMP_ACCOUNTS` | testers who get a plan for free (see Part 4b) |
 
    If an old `POLAR_CHECKOUT_URL` is there, you can leave it. It's only used for a plan that has no link of its own.
+
+   Optional, for the Pro → Max switch:
+   - `POLAR_PRORATION`: leave it out to charge the price difference straight away. Set it to `prorate` to add the difference to their next bill instead.
+
+## Part 4b. Testers: give accounts a plan for free
+
+Add the **Text** variable `COMP_ACCOUNTS` with the email addresses of your testers, separated by commas. Each gets **Max** for free. Add `:pro` after an address to give that one **Pro** instead:
+
+```
+you@gmail.com, friend@gmail.com, tester@gmail.com:pro
+```
+
+- Use the Google email they sign in to Chalkline with.
+- It takes effect at once, on all their devices: their app picks it up the next time it opens. No payment, webhook or Polar setup is needed, so testing works before subscriptions are live.
+- To take it away, remove the address and **Save and deploy**.
+- Max upgrades don't apply to these accounts: the worker tells a free Pro tester to contact support. Change `:pro` to nothing to give them Max.
 
 ## Part 5. Supabase: check the table exists
 
@@ -110,19 +143,30 @@ create table chalkline_kv (
 4. In Polar, open **Webhooks → your endpoint → Deliveries**. Each delivery should show **202**.
    - **403:** the secret in Cloudflare is wrong.
    - **503:** a secret is missing.
-5. When it works, swap the Cloudflare values back to the **live** links and the live webhook secret.
+5. **Test Pro → Max:** while still in the sandbox, add a **Text** variable `POLAR_API_BASE` with the value `https://sandbox-api.polar.sh`, and use a **sandbox** access token and sandbox Max product IDs.
+   - Buy a Pro plan with the test card.
+   - In the app, open **Settings → Plan & billing → Upgrade to Max**, pick a cycle and tap **Unlock**. The app should say "You're on Chalkline Max now", and in Polar the same subscription should now show the Max product.
+6. When it works, swap the Cloudflare values back to the **live** links, live webhook secret, live access token and live Max product IDs, and **delete `POLAR_API_BASE`**.
 
 ## Part 7. Switching on protection and limits (after the test works)
 
-1. **Sign-in check:** in Cloudflare, add a **Text** variable `ENFORCE_AUTH`.
-   - Set it to `log` first. Check the worker's **Logs** for a day for "would block" lines from real users.
-   - Then change it to `on`. From then on, only signed-in people can use the AI.
-2. **Usage limits:** they are switched off in the code (`LIMITS_ENABLED = false`). Ask me to turn them on when you're ready. With them on:
+The app already enforces the plan limits by itself. This part makes the worker enforce them too, so someone who tampers with the app still can't get past them or run up your bill.
 
-   | Plan | AI calls a day | Pictures a day | Voice clips a day |
+1. In Cloudflare, add a **Text** variable `ENFORCE_AUTH` and set it to `log`.
+   - For a day, check the worker's **Logs** for "would block" lines. They show what would have been refused, without refusing anything.
+   - Paste me any that look wrong.
+2. Then change `ENFORCE_AUTH` to `on`. From then on, only signed-in people can use the AI, and the worker holds every plan to its limits:
+
+   | | Free | Pro | Max |
    |---|---|---|---|
-   | Free | 60 | 10 | 300 |
-   | Pro | 1,500 | 100 | 3,000 |
-   | Max | no daily cap | 100 | 3,000 |
+   | Lesson time a day | 10 min | 3 hours | no limit |
+   | AI quizzes / exam papers a day | 1 | no limit | no limit |
+   | AI flashcard runs a day | 1 | no limit | no limit |
+   | Other AI calls a day (Assistant, AI notes, Quick solve, planner) | 150 | 1,500 | no limit |
+   | Pictures a day | 10 | 100 | no limit |
+   | Voice clips a day | 300 | 3,000 | no limit |
 
-   Everyone, Max included, is limited to 20 AI calls a minute, so a script can't run up your bill.
+   - The worker gives lesson time a little leeway (about 25% plus 2 minutes), so honest students always see the app's own upgrade screen first.
+   - Days follow the student's own midnight.
+   - Everyone, Max included, is limited to 90 AI calls a minute, so a script can't run up your bill.
+3. To keep the sign-in check but switch the limits off, add a **Text** variable `PLAN_LIMITS` set to `off`.

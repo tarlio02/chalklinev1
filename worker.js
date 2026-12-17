@@ -45,6 +45,9 @@
  *     ENFORCE_AUTH unset / "off"  -> old behaviour, nothing is blocked
  *     ENFORCE_AUTH = "log"        -> checks run and are logged, nothing blocked
  *     ENFORCE_AUTH = "on"         -> unauthenticated / over-limit calls are rejected
+ *   With it "log" or "on", the plan limits run too (PLAN_ALLOWANCE: Free 10 lesson minutes, 1 quiz and 1 flashcard run a
+ *   day; Pro 3 hours of lessons; Max no limits). PLAN_LIMITS = "off" keeps the sign-in check and switches the limits off.
+ *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
  *   Set it with:  wrangler secret put ENFORCE_AUTH   (or under [vars] in wrangler.toml)
  *   Do NOT set it to "on" until index.html has been updated to send the
  *   Authorization header (see FRONTEND_PATCH.md), or the app will stop working.
@@ -70,6 +73,10 @@
  *        POLAR_CHECKOUT_MAX_WEEKLY, POLAR_CHECKOUT_MAX_MONTHLY, POLAR_CHECKOUT_MAX_YEARLY
  *        (POLAR_CHECKOUT_URL is used for any plan without its own link). POLAR_MAX_PRODUCT_IDS: the three Max
  *        product ids, comma-separated, so the webhook knows which payments are Max.
+ *  13d2. PRO -> MAX IN PLACE (no second subscription): POLAR_ACCESS_TOKEN (secret; Polar Organization Access Token with the
+ *        subscriptions:write scope), POLAR_PRODUCT_MAX_WEEKLY, POLAR_PRODUCT_MAX_MONTHLY, POLAR_PRODUCT_MAX_YEARLY (the Max
+ *        product ids), POLAR_API_BASE only while testing in the sandbox (https://sandbox-api.polar.sh), POLAR_PRORATION
+ *        optional ("invoice", the default, charges the difference now; "prorate" adds it to the next bill).
  *  13e. VOICE INPUT: POST /stt uses openai/whisper-large-v3-turbo on DeepInfra (same DEEPINFRA_API_KEY). Optional var STT_MODEL.
  *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). New pictures come only from PrunaAI/p-image ($0.005 each);
  *      Library pictures are free.
@@ -217,7 +224,7 @@ export default {
       // over-limit caller never spends your credits. Storage / subscription
       // routes above have already returned, so they are unaffected.
       if (AI_ROUTES.has(url.pathname)) {
-        const gate = await gateAiRequest(request, env, url.pathname, headers);
+        const gate = await gateAiRequest(request, env, url.pathname, headers, ctx);
         if (gate.response) return gate.response;
       }
 
@@ -291,6 +298,7 @@ export default {
           : (env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL);
         const payload = { ...parsedBody, model };
         delete payload.purpose;   // ours, not DeepInfra's
+        delete payload.meter;     // ours too: the plan meter tag (see PLAN_ALLOWANCE)
         // Only send DeepInfra the fields it knows; an unknown one (older pages send "vision": true) can make it reject the
         // whole request, which is what stopped the picture labels from being placed.
         delete payload.vision;
@@ -840,13 +848,22 @@ async function verifyPolarSignature(rawBody, headers, secret) {
 // POST /checkout/start  { idToken }  ->  { url }
 // Called by the app when a signed-in person clicks Upgrade.
 async function checkoutStart(request, env, headers) {
-  const { error, sub, body } = await readAuthedBodyLite(request, env, headers);
+  const { error, sub, email: emailVerified, body } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
   // Six plans: tier "pro" | "max", cycle "weekly" | "monthly" | "yearly". Each has its own Polar checkout link,
   // set as POLAR_CHECKOUT_PRO_WEEKLY, POLAR_CHECKOUT_MAX_YEARLY and so on. POLAR_CHECKOUT_URL is the fallback.
   const tier = String((body && body.tier) || "pro").toLowerCase() === "max" ? "max" : "pro";
   const cycleIn = String((body && body.plan) || "monthly").toLowerCase();
   const cycle = ["weekly", "monthly", "yearly"].includes(cycleIn) ? cycleIn : "monthly";
+  // Never sell a second subscription: someone already on Max, or on Pro asking for Pro, is told so; Pro asking for Max is
+  // switched over on the subscription they already have (see upgradeToMax), so they keep paying once.
+  const current = await getPlanForSub(sub, env, emailVerified);
+  if (current.subscriber) {
+    if (current.tier === "max" || tier === "pro") {
+      return json({ error: { message: "You're already on Chalkline " + (current.tier === "max" ? "Max" : "Pro") + ".", code: "already_subscribed" } }, 409, headers);
+    }
+    return await upgradeToMax(env, sub, cycle, current, headers);
+  }
   const link = env["POLAR_CHECKOUT_" + tier.toUpperCase() + "_" + cycle.toUpperCase()] || env.POLAR_CHECKOUT_URL;
   if (!link) {
     return json({ error: { message: "Checkout isn't configured on the server yet." } }, 500, headers);
@@ -862,6 +879,51 @@ async function checkoutStart(request, env, headers) {
   u.searchParams.set("reference_id", ref);
   if (email) u.searchParams.set("customer_email", email);
   return json({ url: u.toString() }, 200, headers);
+}
+
+// PRO -> MAX, in place. Polar's "update subscription" call (PATCH /v1/subscriptions/{id}, scope subscriptions:write) moves the
+// subscription the student already pays for onto the Max product, so there is never a second subscription. Needs:
+//   POLAR_ACCESS_TOKEN          an Organization Access Token with the subscriptions:write scope (a secret)
+//   POLAR_PRODUCT_MAX_WEEKLY / _MONTHLY / _YEARLY   the three Max product ids
+//   POLAR_API_BASE (optional)   https://api.polar.sh by default; https://sandbox-api.polar.sh while testing in the sandbox
+//   POLAR_PRORATION (optional)  "invoice" (default: the price difference is charged now) or "prorate" (added to the next bill)
+// The plan is switched to Max at once here; Polar's subscription.updated webhook confirms it shortly after.
+async function upgradeToMax(env, sub, cycle, current, headers) {
+  const product = String(env["POLAR_PRODUCT_MAX_" + cycle.toUpperCase()] || "").trim();
+  if (!env.POLAR_ACCESS_TOKEN || !product) {
+    console.log("[upgrade] not configured: POLAR_ACCESS_TOKEN or POLAR_PRODUCT_MAX_" + cycle.toUpperCase() + " missing");
+    return json({ error: { message: "Upgrading from Pro to Max isn't available yet. Please try again later.", code: "upgrade_unavailable" } }, 503, headers);
+  }
+  let rec = null;
+  try { rec = JSON.parse((await sbGet(env, PLAN_PREFIX + sub)) || "null"); } catch (e) {}
+  if (!rec || !rec.subscriptionId || current.comp) {
+    return json({ error: { message: "Your Pro plan can't be switched to Max automatically. Please contact support and we'll move you over.", code: "upgrade_manual" } }, 409, headers);
+  }
+  const base = String(env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "");
+  const proration = String(env.POLAR_PRORATION || "invoice").toLowerCase() === "prorate" ? "prorate" : "invoice";
+  let resp, data = null;
+  try {
+    resp = await fetch(base + "/v1/subscriptions/" + encodeURIComponent(rec.subscriptionId), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.POLAR_ACCESS_TOKEN },
+      body: JSON.stringify({ product_id: product, proration_behavior: proration }),
+    });
+    try { data = await resp.json(); } catch (e) {}
+  } catch (e) {
+    return json({ error: { message: "Couldn't reach the payment service. Try again in a moment." } }, 502, headers);
+  }
+  if (!resp.ok) {
+    console.log("[upgrade] Polar refused", resp.status, JSON.stringify(data).slice(0, 300));
+    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update your payment method in your Polar receipt email, then try again."
+      : resp.status === 403 ? "This subscription is cancelled or not active, so it can't be upgraded. Once it ends you can subscribe to Max."
+      : resp.status === 409 ? "Your subscription is already being changed. Give it a minute and check again."
+      : "The upgrade didn't go through. Please try again in a moment.";
+    return json({ error: { message: msg, code: "upgrade_failed" } }, resp.status === 402 ? 402 : 409, headers);
+  }
+  const periodEnd = data && data.current_period_end ? Date.parse(data.current_period_end) : null;
+  await grantPlan(env, sub, { subscriptionId: (data && data.id) || rec.subscriptionId, activeUntil: periodEnd || rec.activeUntil, tier: planTier(data || {}, env, "max") });
+  console.log("[upgrade] pro -> max", cycle, proration);
+  return json({ upgraded: true, tier: "max" }, 200, headers);
 }
 
 // Pulls every place a reference id might appear in a Polar payload.
@@ -906,7 +968,8 @@ async function resolveAccount(data, env) {
 // any other product is Pro. Without that list, a product whose name contains "Max" is Max, then the tier chosen at checkout.
 function planTier(data, env, fallback) {
   const pid = String((data && (data.product_id || (data.product && data.product.id))) || "");
-  const maxIds = String(env.POLAR_MAX_PRODUCT_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
+  const maxIds = String(env.POLAR_MAX_PRODUCT_IDS || "").split(",").map(x => x.trim()).filter(Boolean)
+    .concat(["WEEKLY", "MONTHLY", "YEARLY"].map(c => String(env["POLAR_PRODUCT_MAX_" + c] || "").trim()).filter(Boolean));
   if (pid && maxIds.length) return maxIds.includes(pid) ? "max" : "pro";
   const name = String((data && data.product && data.product.name) || "");
   if (name) return /\bmax\b/i.test(name) ? "max" : "pro";
@@ -1056,26 +1119,61 @@ const USAGE_PREFIX = "usage::";
 const PLAN_RECHECK_MS = 12 * 60 * 60 * 1000;      // re-validate with Polar at most every 12h
 const PLAN_GRACE_MS = 3 * 24 * 60 * 60 * 1000;    // keep working if Polar is unreachable
 
-// Free-tier limits, enforced on the server. Keep these in step with
-// PLAN_CONFIG in index.html.
-// MASTER SWITCH for every usage limit below (daily/minute AI calls, pictures, voice).
-// false = no limits at all (sign-in is still required). Set to true to turn them all back on.
-const LIMITS_ENABLED = false;
+// SERVER-SIDE LIMITS. They run whenever ENFORCE_AUTH is "on" (blocking) or "log" (logging what would be blocked).
+// Set the worker variable PLAN_LIMITS to "off" to keep the sign-in check but switch every limit below off.
+function limitsEnabled(env) { return String(env.PLAN_LIMITS || "on").toLowerCase() !== "off"; }
 
 const FREE_LIMITS = {
-  AI_CALLS_PER_DAY: 60,     // generic AI calls (chat turns, summaries, TTS chunks...) per rolling day
-  AI_CALLS_PER_MINUTE: 20,  // burst protection for everyone, including subscribers
-  SUBSCRIBER_CALLS_PER_DAY: 1500, // runaway-cost ceiling even for paying users
-  SUMMARY_ALLOWED: false,   // summaries are Pro-only (FREE_SUMMARIES: 0 in the app)
+  AI_CALLS_PER_DAY: 150,    // other AI calls on Free (Assistant, AI notes, Quick solve, planner...) per rolling day
+  AI_CALLS_PER_MINUTE: 90,  // burst protection for everyone, including Max (a lesson turn can make many calls at once)
+  SUBSCRIBER_CALLS_PER_DAY: 1500, // runaway-cost ceiling for those other calls on Pro (Max has none)
 };
+
+// The plan allowances, the same as PLAN_LIMITS in index.html. The app checks them first and shows the upgrade screen; the
+// worker is the backstop for an app that has been tampered with. Each call is tagged by the app with
+//   meter: { k:"lesson" | "quiz" | "cards", g:<id of one quiz or flashcard run>, d:"YYYY-MM-DD" (the student's local day) }
+// Whiteboard calls (purpose "tutor" / "diagram") count as lesson time even without the tag.
+const PLAN_ALLOWANCE = {
+  free: { lessonSec: 600,      quiz: 1,        cards: 1 },
+  pro:  { lessonSec: 3 * 3600, quiz: Infinity, cards: Infinity },
+};
+const LESSON_SLACK = (sec) => Math.round(sec * 1.25) + 120;   // the app's clock runs first; the worker only stops clear overuse
+const LESSON_GAP_SEC = 180;                                    // longest pause between two tutor calls still counted as lesson time
+const GEN_CALL_CAP = { quiz: 80, cards: 20 };                  // most AI calls one quiz / exam paper / flashcard run may make
+// The student's day: the one their app sends when it is within a day of the server's date, else the server's (UTC) date.
+function meterDay(d) {
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
+  if (typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return today;
+  const diff = Math.abs(Date.parse(d + "T00:00:00Z") - Date.parse(today + "T00:00:00Z"));
+  return diff <= 24 * 60 * 60 * 1000 ? d : today;
+}
 
 const AI_ROUTES = new Set([
   "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/image",
 ]);
 
+// TESTER / COMPLIMENTARY ACCOUNTS: the worker variable COMP_ACCOUNTS lists accounts that get a plan without paying,
+// comma-separated, each an email address (or a Google account id), optionally followed by ":pro" or ":max" (default max):
+//   COMP_ACCOUNTS = "me@gmail.com, tester1@gmail.com:pro, tester2@gmail.com"
+// Checked on every plan lookup, so adding or removing someone takes effect at once on all their devices.
+function compTier(env, sub, email) {
+  const list = String(env.COMP_ACCOUNTS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const em = String(email || "").trim().toLowerCase();
+  for (const item of list) {
+    const i = item.lastIndexOf(":");
+    const tag = i > 0 ? item.slice(i + 1).trim().toLowerCase() : "";
+    const who = (i > 0 && (tag === "pro" || tag === "max") ? item.slice(0, i) : item).trim().toLowerCase();
+    if (!who) continue;
+    if ((em && who === em) || who === String(sub)) return tag === "pro" ? "pro" : "max";
+  }
+  return null;
+}
+
 // Returns the account's plan from Supabase, re-checking Polar when it's stale.
-// Result: { subscriber: boolean, activeUntil?: number }
-async function getPlanForSub(sub, env) {
+// Result: { subscriber: boolean, activeUntil?: number, tier?: "pro" | "max", comp?: true }
+async function getPlanForSub(sub, env, email) {
+  const comp = compTier(env, sub, email);
+  if (comp) return { subscriber: true, activeUntil: null, tier: comp, comp: true };
   if (!env.SUPABASE_SERVICE_ROLE_KEY) return { subscriber: false };
   const raw = await sbGet(env, PLAN_PREFIX + sub);
   if (!raw) return { subscriber: false };
@@ -1110,10 +1208,10 @@ async function getPlanForSub(sub, env) {
 // This is what a NEW device calls right after Google sign-in, so the
 // subscription is picked up automatically with no license key to re-enter.
 async function subscriptionStatus(request, env, headers) {
-  const { error, sub } = await readAuthedBodyLite(request, env, headers);
+  const { error, sub, email } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
-  const plan = await getPlanForSub(sub, env);
-  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free" }, 200, headers);
+  const plan = await getPlanForSub(sub, env, email);
+  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp }, 200, headers);
 }
 
 function bearerToken(request) {
@@ -1140,7 +1238,7 @@ async function bumpCounter(env, name, windowSeconds) {
 }
 
 // The gate. Returns { response } to short-circuit, or {} to let the call through.
-async function gateAiRequest(request, env, path, headers) {
+async function gateAiRequest(request, env, path, headers, ctx) {
   const mode = String(env.ENFORCE_AUTH || "off").toLowerCase();
   if (mode !== "on" && mode !== "log") return {};          // feature switched off
   const enforcing = mode === "on";
@@ -1156,22 +1254,23 @@ async function gateAiRequest(request, env, path, headers) {
     return deny(500, "SUPABASE_SERVICE_ROLE_KEY is not set on the worker.");
   }
 
-  const sub = await verifyGoogleIdToken(bearerToken(request));
-  if (!sub) {
+  const who = await verifyAccount(bearerToken(request));
+  if (!who) {
     return deny(401, "Sign-in required or expired — please sign in again.", { code: "auth_required" });
   }
+  const sub = who.sub;
 
-  // Limits are switched off for now (see LIMITS_ENABLED): signed-in users pass straight through.
-  if (!LIMITS_ENABLED) return {};
+  // PLAN_LIMITS = "off": signed-in users pass straight through.
+  if (!limitsEnabled(env)) return {};
 
-  const plan = await getPlanForSub(sub, env);
+  const plan = await getPlanForSub(sub, env, who.email);
 
   // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance.
   if (path === "/kokoro-tts") {
     if (await bumpCounter(env, sub + "::vm", 60) > 40) {
       return deny(429, "Voice is going too fast. Wait a few seconds.", { code: "rate_limited" });
     }
-    if (await bumpCounter(env, sub + "::vd", 24 * 60 * 60) > (plan.subscriber ? 3000 : 300)) {
+    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::vd", 24 * 60 * 60) > (plan.subscriber ? 3000 : 300)) {   // Max: no daily cap
       return deny(429, "Daily voice limit reached.", { code: "daily_cap" });
     }
     return {};
@@ -1182,7 +1281,7 @@ async function gateAiRequest(request, env, path, headers) {
     if (await bumpCounter(env, sub + "::im", 60) > 6) {
       return deny(429, "Too many pictures at once. Wait a minute.", { code: "rate_limited" });
     }
-    if (await bumpCounter(env, sub + "::id", 24 * 60 * 60) > (plan.subscriber ? 100 : 10)) {
+    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::id", 24 * 60 * 60) > (plan.subscriber ? 100 : 10)) {   // Max: no daily cap
       return deny(429, "Daily picture limit reached.", { code: "daily_cap" });
     }
     return {};
@@ -1194,10 +1293,29 @@ async function gateAiRequest(request, env, path, headers) {
     return deny(429, "You're going a bit fast — wait a few seconds and try again.", { code: "rate_limited" });
   }
 
+  if (plan.subscriber && plan.tier === "max") return {};   // Max: no limits
+
+  // Plan allowances for lessons, quizzes and flashcards (/deepinfra only: that is where those calls go).
+  if (path === "/deepinfra") {
+    let meter = null, purpose = "";
+    try { const b = JSON.parse(await request.clone().text()); meter = b && typeof b.meter === "object" ? b.meter : null; purpose = String((b && b.purpose) || ""); } catch (e) {}
+    const kind = meter && ["lesson", "quiz", "cards"].includes(meter.k) ? meter.k
+      : (purpose === "tutor" || purpose === "tutor_hard" || purpose === "diagram") ? "lesson" : "";
+    if (kind) {
+      try {
+        const r = await meterCall(env, ctx, sub, plan.subscriber ? "pro" : "free", kind, meter);
+        if (r) return deny(r.status, r.message, { code: r.code, kind });
+        return {};
+      } catch (e) {
+        console.log("[gate] plan meter unavailable, letting the call through:", e && e.message);   // a storage hiccup must not stop lessons
+        return {};
+      }
+    }
+  }
+
   const perDay = await bumpCounter(env, sub + "::d", 24 * 60 * 60);
 
   if (plan.subscriber) {
-    if (plan.tier === "max") return {};   // Max: no daily cap
     if (perDay > FREE_LIMITS.SUBSCRIBER_CALLS_PER_DAY) {
       return deny(429, "Daily usage limit reached. It resets within 24 hours.", { code: "daily_cap" });
     }
@@ -1209,6 +1327,41 @@ async function gateAiRequest(request, env, path, headers) {
     return deny(402, "You've used today's free allowance. Subscribe for unlimited access.", { code: "free_limit" });
   }
   return {};
+}
+
+// Counts one lesson / quiz / flashcard call against the plan. Returns null to allow it, or { status, code, message } to refuse.
+async function meterCall(env, ctx, sub, tier, kind, meter) {
+  const A = PLAN_ALLOWANCE[tier] || PLAN_ALLOWANCE.free;
+  const day = meterDay(meter && meter.d);
+  const save = (k, v) => { const p = sbPut(env, k, JSON.stringify(v), 3 * 24 * 60 * 60); if (ctx && ctx.waitUntil) ctx.waitUntil(p.catch(() => {})); else return p; };
+  if (kind === "lesson") {
+    const k = USAGE_PREFIX + sub + "::lesson";
+    let rec = null; try { rec = JSON.parse((await sbGet(env, k)) || "null"); } catch (e) {}
+    if (!rec || rec.day !== day) rec = { day, sec: 0, last: 0 };
+    if (rec.sec >= LESSON_SLACK(A.lessonSec)) {
+      return { status: 402, code: "plan_limit", message: tier === "pro" ? "You've used today's 3 hours of lessons. Max has no limit." : "You've used today's free lesson time. Upgrade to keep learning." };
+    }
+    const now = Date.now();
+    if (rec.last) rec.sec += Math.min(LESSON_GAP_SEC, Math.max(0, (now - rec.last) / 1000));
+    rec.last = now;
+    await save(k, rec);
+    return null;
+  }
+  // quiz / cards: each run carries its own id g; a day allows A[kind] different runs, each with at most GEN_CALL_CAP calls
+  const g = String((meter && meter.g) || "").slice(0, 40) || "nogen";
+  const k = USAGE_PREFIX + sub + "::" + kind;
+  let rec = null; try { rec = JSON.parse((await sbGet(env, k)) || "null"); } catch (e) {}
+  if (!rec || rec.day !== day || !rec.runs || typeof rec.runs !== "object") rec = { day, runs: {} };
+  if (!rec.runs[g] && Object.keys(rec.runs).length >= A[kind]) {
+    return { status: 402, code: "plan_limit", message: kind === "quiz" ? "You've used today's free AI quiz. Upgrade for unlimited quizzes." : "You've used today's free AI flashcards. Upgrade for unlimited flashcards." };
+  }
+  if ((rec.runs[g] || 0) >= GEN_CALL_CAP[kind]) {
+    return { status: 429, code: "rate_limited", message: "That's a lot of requests for one " + (kind === "quiz" ? "quiz" : "flashcard deck") + ". Please start a new one." };
+  }
+  rec.runs[g] = (rec.runs[g] || 0) + 1;
+  if (Object.keys(rec.runs).length > 200) rec.runs = { [g]: rec.runs[g] };   // Pro: keep the record small
+  await save(k, rec);
+  return null;
 }
 
 /* =====================================================================
@@ -1233,7 +1386,12 @@ const SUPABASE_ANON_KEY = "sb_publishable_3M3ZN-JrPl5iDn_ar7oyVA_X2fxx9CZ"; // s
 // Verifies a Supabase access token with Supabase itself and returns the
 // underlying Google account id (sub), or null if the token is missing,
 // invalid/expired, or the account has no recoverable Google sub.
-async function verifyGoogleIdToken(idToken) {
+// The account behind a token: { sub, email } or null. email is the verified address of the Google account.
+async function verifyAccount(idToken) {
+  const sub = await verifyGoogleIdToken(idToken, true);
+  return sub;
+}
+async function verifyGoogleIdToken(idToken, withEmail) {
   if (!idToken || typeof idToken !== "string" || idToken.length > 4096) return null;
   let resp;
   try {
@@ -1264,6 +1422,7 @@ async function verifyGoogleIdToken(idToken) {
   // overlap and let one account touch another's plan data.
   const sub = String(raw);
   if (!/^[0-9]{5,32}$/.test(sub)) return null;
+  if (withEmail) return { sub, email: String((data && data.email) || "").trim().toLowerCase() };
   return sub;
 }
 
@@ -1333,9 +1492,9 @@ async function sbDelete(env, key) {
 async function readAuthedBodyLite(request, env, headers) {
   let body;
   try { body = await request.json(); } catch (e) { return { error: json({ error: { message: "Invalid JSON body." } }, 400, headers) }; }
-  const sub = await verifyGoogleIdToken(body && body.idToken);
-  if (!sub) return { error: json({ error: { message: "Sign-in required or expired — please sign in again." } }, 401, headers) };
-  return { sub, body };
+  const who = await verifyAccount(body && body.idToken);
+  if (!who) return { error: json({ error: { message: "Sign-in required or expired — please sign in again." } }, 401, headers) };
+  return { sub: who.sub, email: who.email, body };
 }
 
 async function readAuthedBody(request, env, headers) {
