@@ -21534,6 +21534,21 @@ function markCardRows(plan){splitRoadmaps(plan);try{questionsOnBoard(plan);}catc
 // CARD ROWS STAY A GRID: a run of note cards that ended up stacked in one column (the reply placed each "below" or "after"
 // the last one) or overlapping (a card re-sized after it was placed) is laid out again side by side, as many across as fit,
 // rows as tall as their tallest card; whatever was written under the run moves up or down by the change in height.
+// NO "TRY IT" BOX RIGHT AFTER A ROADMAP: the lesson's module cards end the overview cleanly; a TRY IT card written straight
+// after them (by the tutor or by questionsOnBoard) is dropped, with any pointing / highlighting that refers to it.
+function noTryAfterCards(plan,S){
+  const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
+  const lastOnBoard=()=>{const a=[...S.values()].filter(o=>o&&o.kind!=="edge"&&!isFloat(o)&&isFinite(o.y));return a.sort((p,q)=>(p.y+p.h)-(q.y+q.h))[a.length-1];};
+  const drop=new Set();
+  seq.forEach((c,i)=>{if(c.op!=="add_callout"||c.kind!=="check")return;
+    const prev=seq.slice(0,i).filter(x=>!drop.has(x)).pop();
+    const afterCards=prev?(prev.op==="add_note"&&prev.__row):!!(lastOnBoard()||{}).card;
+    if(afterCards)drop.add(c);});
+  if(!drop.size)return;
+  const ids=new Set([...drop].map(c=>String(c.id)));
+  const refs=c=>["id","target","of","right_of","below","after","from","to"].some(k=>{const v=c[k];return v!=null&&ids.has(String(typeof v==="object"&&v.id!=null?v.id:v));});
+  (plan.steps||[]).forEach(st=>{if(Array.isArray(st.commands))st.commands=st.commands.filter(c=>c&&!drop.has(c)&&!refs(c));});
+}
 function settleCards(S,ch){
   const col=Math.round(TW*HS),all=[...S.values()].filter(o=>o&&o.kind!=="edge"&&isFinite(o.x)&&isFinite(o.y)),runs=[];let cur=[];
   all.forEach(o=>{if(o.card&&!isFloat(o))cur.push(o);else if(o.kind!=="rule"||!cur.length){if(cur.length>1)runs.push(cur);cur=[];}});
@@ -21559,7 +21574,7 @@ function runTurn(plan){
   try{noPaintedDiagrams(plan);stripGraphPics(plan);}catch(e){console.warn("diagram pictures",e);}   // 1{,}000 becomes 1,000 everywhere: board text, equations, tables and what the tutor says
   const S=specs(),errs=[],per=[],off=new Set();
   try{dropRepeats(plan,S);}catch(e){console.warn("repeat check",e);}
-  TURN_BOX=0;try{markCardRows(plan);}catch(e){console.warn("card rows",e);}
+  TURN_BOX=0;try{markCardRows(plan);}catch(e){console.warn("card rows",e);}try{noTryAfterCards(plan,S);}catch(e){console.warn("try-it after cards",e);}
   S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY||s.ptrBox||s.ptrLines){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null,ptrBox:null,ptrLines:null,ptrTgt:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
     (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
