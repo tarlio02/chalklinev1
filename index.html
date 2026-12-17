@@ -41825,6 +41825,89 @@ const CL_LOGO_FULL_LG = 'data:image/webp;base64,UklGRsgKAQBXRUJQVlA4WAoAAAAQAAAA
 // worker, and nothing renewed it for them, so after an hour of use (or a night asleep) they sent a dead token and showed
 // a "sign in expired" error. This makes each worker call that carries a login token (1) use the shell's freshly renewed
 // token, and (2) if the worker still answers 401, renew once and retry the same request.
+// ASMR PEN SOUND: writing with a stylus on any page (whiteboard, notes, exam answers) sounds like a pen on paper. Synthesised live,
+// so it follows the pen exactly: paper-grain noise whose loudness and brightness follow the stroke speed and pressure, a soft
+// tap when the pen lands, the tiny catch of the nib where a stroke turns back, and a quick fade the moment the pen stops.
+const PEN_SFX = '<script>(' + function(){
+  if(window.__penSfx) return; window.__penSfx = 1;
+  var off = false; try{ off = localStorage.getItem('chalkline:penSound') === 'off'; }catch(e){}
+  function Synth(ctx, out){
+    var sr = ctx.sampleRate, n = sr * 2, i;
+    // paper grain: slightly softened white noise with rare fibre crackles
+    var b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0), lp = 0;
+    for(i = 0; i < n; i++){ lp += ((Math.random() * 2 - 1) - lp) * 0.55; var v = lp; if(Math.random() < 0.0012) v += (Math.random() * 2 - 1) * 2.4; d[i] = v * 0.6; }
+    // body: the low rub of the nib through the page into the desk
+    var bb = ctx.createBuffer(1, n, sr), e = bb.getChannelData(0), p = 0;
+    for(i = 0; i < n; i++){ p += ((Math.random() * 2 - 1) - p) * 0.05; e[i] = p * 2.6; }
+    var s1 = ctx.createBufferSource(); s1.buffer = b; s1.loop = true;
+    var s2 = ctx.createBufferSource(); s2.buffer = bb; s2.loop = true;
+    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 650;
+    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3200; bp.Q.value = 0.65;
+    var pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 5400; pk.gain.value = 5; pk.Q.value = 1.1;
+    var lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 10500;
+    var g = ctx.createGain(); g.gain.value = 0;
+    var bl = ctx.createBiquadFilter(); bl.type = 'lowpass'; bl.frequency.value = 650;
+    var g2 = ctx.createGain(); g2.gain.value = 0;
+    s1.connect(hp); hp.connect(bp); bp.connect(pk); pk.connect(lo); lo.connect(g); g.connect(out);
+    s2.connect(bl); bl.connect(g2); g2.connect(out);
+    s1.start(0, Math.random() * 1.5); s2.start(0, Math.random() * 1.5);
+    this.ctx = ctx; this.out = out; this.g = g; this.g2 = g2; this.bp = bp; this.tk = 0;
+  }
+  // v = pen speed in CSS px per ms, pr = pressure 0..1
+  Synth.prototype.set = function(v, pr, t){
+    var sp = Math.min(1, Math.pow(Math.max(0, v) / 1.5, 0.7)), P = 0.5 + 0.65 * Math.min(1, pr > 0 ? pr : 0.5), lv = sp * P * (0.82 + 0.36 * Math.random());
+    this.g.gain.setTargetAtTime(lv * 0.5, t, 0.012);
+    this.g2.gain.setTargetAtTime(lv * 0.22, t, 0.02);
+    this.bp.frequency.setTargetAtTime(2100 + 3200 * sp + 500 * (Math.random() - 0.5), t, 0.018);
+  };
+  Synth.prototype.stop = function(t){ this.g.gain.setTargetAtTime(0, t, 0.016); this.g2.gain.setTargetAtTime(0, t, 0.024); };
+  // a tiny dry click: the nib landing, or catching as the stroke turns back
+  Synth.prototype.tick = function(t, amp){
+    if(t - this.tk < 0.035) return; this.tk = t;
+    var ctx = this.ctx, len = Math.floor(ctx.sampleRate * 0.014), b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0);
+    for(var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    var s = ctx.createBufferSource(); s.buffer = b;
+    var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1700 + Math.random() * 1600; f.Q.value = 1.3;
+    var g = ctx.createGain(); g.gain.value = amp;
+    s.connect(f); f.connect(g); g.connect(this.out); s.start(t);
+  };
+  window.ClPenSynth = Synth;
+  var ctx = null, syn = null, last = null, idle = 0, active = null;
+  function ensure(){
+    if(syn) return true;
+    var AC = window.AudioContext || window.webkitAudioContext; if(!AC) return false;
+    try{
+      ctx = new AC({ latencyHint:'interactive' });
+      var comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 3; comp.attack.value = 0.003; comp.release.value = 0.08;
+      var m = ctx.createGain(); m.gain.value = 0.9; comp.connect(m); m.connect(ctx.destination);
+      syn = new Synth(ctx, comp);
+    }catch(e){ return false; }
+    return true;
+  }
+  function writing(e){ if(e.pointerType !== 'pen') return false; var t = e.target; return !!(t && (t.tagName === 'CANVAS' || (t.closest && t.closest('.excalidraw')))); }
+  addEventListener('pointerdown', function(e){
+    if(off || !writing(e) || !ensure()) return;
+    if(ctx.state !== 'running') try{ ctx.resume(); }catch(_){}
+    active = e.pointerId; last = { x:e.clientX, y:e.clientY, t:e.timeStamp, dx:0, dy:0 };
+    syn.tick(ctx.currentTime, 0.16 * (0.5 + (e.pressure || 0.5)));
+  }, true);
+  addEventListener('pointermove', function(e){
+    if(active !== e.pointerId || !syn || !last) return;
+    var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : []; if(!evs.length) evs = [e];
+    var dist = 0, x = last.x, y = last.y, ddx = 0, ddy = 0;
+    evs.forEach(function(q){ ddx += q.clientX - x; ddy += q.clientY - y; dist += Math.hypot(q.clientX - x, q.clientY - y); x = q.clientX; y = q.clientY; });
+    var dt = Math.max(4, e.timeStamp - last.t), v = dist / dt, now = ctx.currentTime;
+    var pl = Math.hypot(last.dx, last.dy), cl = Math.hypot(ddx, ddy);
+    if(pl > 1.5 && cl > 1.5 && (last.dx * ddx + last.dy * ddy) / (pl * cl) < -0.25) syn.tick(now, 0.05 + 0.08 * Math.min(1, v));
+    syn.set(v, e.pressure, now);
+    last = { x:x, y:y, t:e.timeStamp, dx:ddx, dy:ddy };
+    clearTimeout(idle); idle = setTimeout(function(){ if(syn) syn.stop(ctx.currentTime); }, 45);   // the pen rests: silence at once
+  }, true);
+  function up(e){ if(active !== e.pointerId) return; active = null; last = null; if(syn) syn.stop(ctx.currentTime); }
+  addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+  window.__penDbg = function(){ return { state: ctx && ctx.state, g: syn ? +syn.g.gain.value.toFixed(3) : null, active: active }; };
+  window.clPenSound = function(on){ off = !on; try{ localStorage.setItem('chalkline:penSound', on ? 'on' : 'off'); }catch(e){} };
+} + ')();<\/script>';
 const PAGE_AUTH_SHIM = '<script>(' + function(W){
   try{
     var P = window.parent;
@@ -41862,7 +41945,7 @@ function unwrap(id){
     .replace(/<\\\/script/gi, '</script')
     .split('%%CL_ICON_SM%%').join(CL_LOGO_ICON_SM)
     .split('%%CL_FULL_LG%%').join(CL_LOGO_FULL_LG)
-    .replace(/<head>/i, () => '<head>' + PAGE_AUTH_SHIM);
+    .replace(/<head>/i, () => '<head>' + PAGE_AUTH_SHIM + PEN_SFX);
 }
 const frames = {
   home: document.getElementById('frame-home'),
