@@ -9382,7 +9382,7 @@ html:root{background:#FFFFFF!important}
           if(info.link && info.link.planId){
             try{ const pr = await window.storage.get('plan:' + sub + ':' + info.link.planId, false); const pl = pr && JSON.parse(pr.value), l = pl && (pl.lessons || []).find(x => x.id === info.link.lessonId); if(l) title = 'Lesson ' + l.n + ': ' + (l.title || title); }catch(e){}
           }
-          const om = String(rec.value).slice(-4000).match(/"opened":(\d+)/);
+          const om = (v => v.slice(Math.max(0, v.lastIndexOf('"opened":'))).match(/^"opened":(\d+)/))(String(rec.value));
           boards.push({ id:id, title:title, text:info.text.slice(0, 7000), at:om ? +om[1] : 0 });
         }catch(e){}
       }
@@ -9759,8 +9759,8 @@ html:root{background:#FFFFFF!important}
     for(const b of idx){
       let raw = null; try{ raw = localStorage.getItem(pre + b.id); }catch(e){}
       if(!raw) continue;
-      const tail = raw.slice(-4000), om = tail.match(/"opened":(\d+)/); if(!om) continue;
-      const cm = tail.match(/"course":"((?:[^"\\]|\\.)*)"/);
+      const tail = raw.slice(Math.max(0, raw.lastIndexOf('"opened":'))), om = tail.match(/^"opened":(\d+)/); if(!om) continue;
+      const cm = tail.match(/^"opened":\d+,"course":"((?:[^"\\]|\\.)*)"/);
       let c = b.course || ''; if(cm){ try{ c = JSON.parse('"' + cm[1] + '"'); }catch(e){} }
       if((c || 'Unsorted') !== course) continue;
       out.push({ id:b.id, at:+om[1], fallback:b.name || '' });
@@ -10246,33 +10246,57 @@ html:root{background:#FFFFFF!important}
     const d = Math.round(h / 24); if(d < 30) return d + (d === 1 ? ' day ago' : ' days ago');
     return new Date(t).toLocaleDateString(undefined, { day:'numeric', month:'short' });
   }
+  // A saved board's top-level fields sit after its elements, and "opened" is the first of them, so read
+  // from the last "opened" on (fields like a solo plan can push it far from the end). Text inside
+  // elements is escaped, so it never holds a bare "opened":.
+  function cnBoardMeta(raw){
+    const i = raw.lastIndexOf('"opened":'); if(i < 0) return null;
+    const rest = raw.slice(i), om = rest.match(/^"opened":(\d+)/); if(!om) return null;
+    const cm = rest.match(/^"opened":\d+,"course":"((?:[^"\\]|\\.)*)"/);
+    let course = null; if(cm){ try{ course = JSON.parse('"' + cm[1] + '"'); }catch(e){} }
+    return { at:+om[1], course };
+  }
+  // Big boards live in the overflow store, not localStorage: window.storage reads both.
+  async function cnReadBoard(sub, id){
+    try{ const v = localStorage.getItem('chalkline:scene:' + sub + ':' + id); if(v) return v; }catch(e){}
+    try{ const r = await window.storage.get('scene:' + sub + ':' + id, false); return r && r.value ? String(r.value) : null; }catch(e){ return null; }
+  }
+  async function cnBoardIndex(sub){
+    try{ const v = localStorage.getItem('chalkline:scene:' + sub + ':index'); if(v) return JSON.parse(v) || []; }catch(e){}
+    try{ const r = await window.storage.get('scene:' + sub + ':index', false); return (r && JSON.parse(r.value)) || []; }catch(e){ return []; }
+  }
   async function cnLatestBoard(sub, name){
-    let idx = [];
-    try{ idx = JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':index') || '[]') || []; }catch(e){}
-    let best = null;
+    const idx = await cnBoardIndex(sub), found = [];
     for(const b of idx){
-      let raw = null; try{ raw = localStorage.getItem('chalkline:scene:' + sub + ':' + b.id); }catch(e){}
-      if(!raw) continue;
-      const tail = raw.slice(-4000);
-      const om = tail.match(/"opened":(\d+)/); if(!om) continue;
-      const cm = tail.match(/"course":"((?:[^"\\]|\\.)*)"/);
-      let course = b.course || ''; if(cm){ try{ course = JSON.parse('"' + cm[1] + '"'); }catch(e){} }
-      if((course || 'Unsorted') !== name) continue;
-      const at = +om[1];
-      if(!best || at > best.at) best = { id:b.id, at, fallback:b.name || '' };
+      const raw = await cnReadBoard(sub, b.id); if(!raw) continue;
+      const m = cnBoardMeta(raw); if(!m) continue;
+      if(((m.course !== null ? m.course : b.course) || 'Unsorted') !== name) continue;
+      found.push({ id:b.id, at:m.at, fallback:b.name || '', raw });
     }
-    if(!best) return null;
-    // Only the winning board is parsed in full, to get its title and how many questions were asked.
-    try{
-      const r = JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':' + best.id));
-      const seen = new Set(), heads = [];
-      (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); if(c.kind === 'heading' && c.id !== 'welcome' && c.text) heads.push(c); } });
-      const turns = r.turns || [];
-      if(!heads.length && !turns.length) return null;      // an empty board isn't something to continue
-      best.title = (heads.find(x => x.lvl === 'title') || heads[0] || {}).text || (turns[0] && turns[0].q) || best.fallback || 'Whiteboard lesson';
-      best.asked = turns.length; best.link = r.lesson || null;
-    }catch(e){ return null; }
-    return best;
+    found.sort((a, b) => b.at - a.at);
+    // Newest first; an empty board isn't something to continue, so fall through to the next one.
+    for(const best of found){
+      try{
+        const r = JSON.parse(best.raw);
+        const seen = new Set(), heads = [];
+        (r.elements || []).forEach(e => { const c = !e.isDeleted && e.customData && e.customData.chalk; if(c && c.id && !c.ref && !seen.has(c.id)){ seen.add(c.id); if(c.kind === 'heading' && c.id !== 'welcome' && c.text) heads.push(c); } });
+        const turns = r.turns || [];
+        if(!heads.length && !turns.length) continue;
+        delete best.raw;
+        best.title = (heads.find(x => x.lvl === 'title') || heads[0] || {}).text || (turns[0] && turns[0].q) || best.fallback || 'Whiteboard lesson';
+        best.asked = turns.length; best.link = r.lesson || null;
+        return best;
+      }catch(e){}
+    }
+    return null;
+  }
+  const CN_PRE = { quiz:'quiz:', summary:'summary:', note:'notes:' };
+  async function cnLiveRecord(sub, c){
+    const keys = [CN_PRE[c.k] + sub + ':' + c.id]; if(String(c.id).indexOf(':') >= 0) keys.push(String(c.id));
+    for(const k of keys){
+      try{ const r = await window.storage.get(k, false); if(r && r.value){ const m = ccMeta(r.value); if(m) return m; } }catch(e){}
+    }
+    return null;
   }
   async function renderContinueStrip(name){
     const box = document.getElementById('continue-strip'); if(!box) return;
@@ -10280,12 +10304,29 @@ html:root{background:#FFFFFF!important}
     const hide = () => { box.style.display = 'none'; box.innerHTML = ''; };
     if(!homeShellUser || !name){ hide(); return; }
     const sub = homeShellUser.sub;
-    const cands = [];
-    Object.keys(ccDetails || {}).forEach(dk => (ccDetails[dk] || []).forEach(e => { if(e.k !== 'lesson') cands.push({ k:e.k, id:e.id, title:e.title, at:e.at }); }));
+    // One entry per item (the log can hold the same item on several days), at its newest time.
+    const byId = {};
+    Object.keys(ccDetails || {}).forEach(dk => (ccDetails[dk] || []).forEach(e => {
+      if(e.k === 'lesson' || !CN_PRE[e.k]) return;
+      const key = e.k + '|' + e.id;
+      if(!byId[key] || (e.at || 0) > (byId[key].at || 0)) byId[key] = { k:e.k, id:e.id, title:e.title, at:e.at };
+    }));
+    const cands = Object.values(byId);
     let board = null; try{ board = await cnLatestBoard(sub, name); }catch(e){}
     if(board) cands.push({ k:'board', id:board.id, title:board.title, at:board.at, asked:board.asked, link:board.link });
     cands.sort((a, b) => (b.at || 0) - (a.at || 0));
-    const top = cands[0];
+    // The history log keeps items after they are deleted or moved to another course: check the record itself.
+    let top = null;
+    for(const c of cands){
+      if(c.k === 'board'){ top = c; break; }
+      const live = await cnLiveRecord(sub, c);
+      if(req !== cnReq) return;
+      if(!live) continue;
+      if((live.subject || 'Unsorted') !== name) continue;
+      if(live.title) c.title = live.title;
+      const t = Math.max(+live.savedAt || 0, +live.updatedAt || 0, +live.createdAt || 0); if(t) c.at = t;
+      top = c; break;
+    }
     if(req !== cnReq || openCourseName !== name){ return; }
     if(!top){ hide(); return; }
 
@@ -10460,7 +10501,7 @@ html:root{background:#FFFFFF!important}
             if(!rec) continue;
             const m = ccMeta(rec.value);
             if(!m) continue;
-            const at = m.savedAt || m.updatedAt || m.createdAt;   // notes carry updatedAt, the rest savedAt
+            const at = Math.max(+m.savedAt || 0, +m.updatedAt || 0, +m.createdAt || 0);   // the newest of the three: an edit after the first save counts
             if(!at) continue;
             out.push({ k:src.k, id:String(m.id || key), title:m.title || '', subject:m.subject || 'Unsorted', at:at });
           }catch(e){ /* skip corrupt entry */ }
