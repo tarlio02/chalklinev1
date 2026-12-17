@@ -21531,6 +21531,28 @@ function markCardRows(plan){splitRoadmaps(plan);try{questionsOnBoard(plan);}catc
     if(ok(c)&&(ok(seq[i-1])||ok(seq[i+1])||/^\s*\d{1,2}[.)]\s+/.test(String(toLines(Array.isArray(c.lines)?c.lines:c.text,1,200)[0]||""))))c.__row=1;}
   for(let i=0;i<seq.length;){if(!(seq[i]&&seq[i].__row)){i++;continue;}let j=i;while(j<seq.length&&seq[j]&&seq[j].__row)j++;
     if(j-i>1){const sib=seq.slice(i,j).map(x=>toLines(Array.isArray(x.lines)?x.lines:x.text,12,200));for(let k=i;k<j;k++)seq[k].__sib=sib;}i=j;}}
+// CARD ROWS STAY A GRID: a run of note cards that ended up stacked in one column (the reply placed each "below" or "after"
+// the last one) or overlapping (a card re-sized after it was placed) is laid out again side by side, as many across as fit,
+// rows as tall as their tallest card; whatever was written under the run moves up or down by the change in height.
+function settleCards(S,ch){
+  const col=Math.round(TW*HS),all=[...S.values()].filter(o=>o&&o.kind!=="edge"&&isFinite(o.x)&&isFinite(o.y)),runs=[];let cur=[];
+  all.forEach(o=>{if(o.card&&!isFloat(o))cur.push(o);else if(o.kind!=="rule"||!cur.length){if(cur.length>1)runs.push(cur);cur=[];}});
+  if(cur.length>1)runs.push(cur);
+  const hit=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+  runs.forEach(run=>{
+    let bad=false;
+    for(let i=1;i<run.length&&!bad;i++){const p=run[i-1],q=run[i];
+      if(run.slice(0,i).some(o=>hit(o,q)))bad=true;
+      else if(q.x<=p.x&&q.y>=p.y+p.h-1&&p.x+p.w+GX+q.w<=M+col+2&&!run.slice(0,i).some(o=>o.x>p.x&&o.y===p.y))bad=true;}   // went under the last card although it fitted beside it
+    if(!bad)return;
+    const top=Math.min(...run.map(o=>o.y)),oldBot=Math.max(...run.map(o=>o.y+o.h)),gy=Math.max(gapOf(run[0])[0],GY);
+    let x=M,y=top,rowH=0;const pos=[];
+    run.forEach(o=>{if(x>M&&x+o.w>M+col+2){y+=rowH+gy;x=M;rowH=0;}pos.push([x,y]);x+=o.w+GX;rowH=Math.max(rowH,o.h);});
+    const newBot=y+rowH,dy=newBot-oldBot,ids=new Set(run.map(o=>o.id));
+    run.forEach((o,i)=>{if(o.x!==pos[i][0]||o.y!==pos[i][1]){S.set(o.id,Object.assign({},S.get(o.id),{x:pos[i][0],y:pos[i][1]}));ch.add(o.id);}});
+    if(dy)S.forEach((o,k)=>{if(o.kind!=="edge"&&!ids.has(k)&&isFinite(o.y)&&o.y>=oldBot-1){S.set(k,Object.assign({},o,{y:o.y+dy}));ch.add(k);}});
+  });
+}
 function runTurn(plan){
   if(!plan||!Array.isArray(plan.steps))throw new Error("reply needs a steps array");
   numFixDeep(plan);
@@ -21541,6 +21563,7 @@ function runTurn(plan){
   S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY||s.ptrBox||s.ptrLines){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null,ptrBox:null,ptrLines:null,ptrTgt:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
     (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
+    try{settleCards(S,ch);}catch(e){console.warn("card rows",e);}
     const touched=new Set([...ch,...tc]);if(i===0)off.forEach(k=>{if(S.has(k))ch.add(k);});const snap=new Map();ch.forEach(k=>{if(S.has(k))snap.set(k,Object.assign({},S.get(k)));});per.push({changed:ch,deleted:del,touched,ptrs:PT,snap});});
   return{S,per,errs};
 }
@@ -25543,7 +25566,7 @@ function memFallback(plan){
   if(!mem.topic)mem.topic=mclip(heads[0]||course||"",120);
 }
 /* What is written on this board right now (titles and headings, top to bottom), read from the board itself. */
-window.__wbOrg={specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api};   // read by the Contents panel
+window.__wbOrg={localTurn:c=>localTurn(c),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api};   // read by the Contents panel
 function boardRecap(){
   try{const a=[...specs().values()].filter(c=>(c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y)).sort((x,y)=>x.y-y.y);
     const seen=new Set(),out=[];a.forEach(c=>{const t=mclip(c.text,80);if(t&&!seen.has(t)){seen.add(t);out.push(t);}});
