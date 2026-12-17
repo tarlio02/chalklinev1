@@ -17,7 +17,6 @@
  *                          Tutor calls (purpose "tutor" or "tutor_hard") never think, for speed.
  *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
  *   POST /image/edit    -> PrunaAI P-Image-Edit correction of a wrong diagram (replaces the library copy)
- *   POST /chatterbox-tts -> Ben's voice: ResembleAI Chatterbox Multilingual on DeepInfra (same key); { text, language? } -> JSON { audio, words:[], output_format } or raw audio. Optional var CHATTERBOX_MODEL.
  *   POST /kokoro-tts    -> Kokoro-82M voice on DeepInfra; { text } -> audio/mpeg, or { text, words:true } -> JSON with word timestamps
  *   POST /tts           -> forwards body to ElevenLabs text-to-speech (voice/speech ONLY)
  *   POST /azure-tts     -> forwards body to Azure Speech text-to-speech
@@ -398,40 +397,6 @@ export default {
         }
         const audio = b64ToBytes(String(data.audio).replace(/^data:[^,]*,/, ""));
         return new Response(audio, { status: 200, headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "kokoro" } });
-      }
-
-      // VOICE (Ben): ResembleAI Chatterbox Multilingual on DeepInfra (same DEEPINFRA_API_KEY). Body: { "text": "...", "language": "en" }.
-      // The browser never picks the model: it is CHATTERBOX_MODEL (default below). Answers JSON { audio, words: [], output_format }
-      // (no word timestamps, so the board reads the audio's loudness instead) or, if DeepInfra sends raw audio, that audio.
-      if (url.pathname === "/chatterbox-tts") {
-        if (!env.DEEPINFRA_API_KEY) {
-          return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
-        }
-        let text = "", lang = "en";
-        try { const pb = JSON.parse(body); text = String(pb.text || "").trim().slice(0, 2000); if (/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(pb.language || ""))) lang = String(pb.language).slice(0, 2).toLowerCase(); } catch (e) {}
-        if (!text) return json({ error: { message: "No text sent to /chatterbox-tts." } }, 400, headers);
-        const model = env.CHATTERBOX_MODEL || "ResembleAI/chatterbox-multilingual";
-        const callCb = (payload) => fetch("https://api.deepinfra.com/v1/inference/" + model, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
-          body: JSON.stringify(payload),
-        });
-        let resp = await callCb({ text, language_id: lang });
-        if (resp.status === 400 || resp.status === 422) resp = await callCb({ text });   // a field this model does not know: send just the text
-        const ct = resp.headers.get("Content-Type") || "";
-        if (resp.ok && /^audio\//i.test(ct)) {
-          return new Response(resp.body, { status: 200, headers: { ...headers, "Content-Type": ct, "X-Voice-Provider": "chatterbox" } });
-        }
-        const raw = await resp.text();
-        let data = null;
-        try { data = JSON.parse(raw); } catch (e) {}
-        const audio = data && (data.audio || data.audio_base64 || data.output);
-        if (!resp.ok || !audio) {
-          return json({ error: { message: "Chatterbox: " + raw.slice(0, 300) } }, resp.ok ? 502 : resp.status, headers);
-        }
-        const a = String(Array.isArray(audio) ? audio[0] : audio);
-        const mime = (/^data:([^;,]+)/.exec(a) || [0, "audio/wav"])[1];
-        return json({ audio: /^data:/.test(a) ? a : "data:" + mime + ";base64," + a, words: [], output_format: mime.split("/")[1] || "wav" }, 200, { ...headers, "X-Voice-Provider": "chatterbox" });
       }
 
       // IMAGES: PrunaAI/p-image on DeepInfra makes EVERY new picture (about $0.005 a picture, priced per picture, not per token).
@@ -1139,7 +1104,7 @@ const FREE_LIMITS = {
 };
 
 const AI_ROUTES = new Set([
-  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/chatterbox-tts", "/image", "/image/edit",
+  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/image", "/image/edit",
 ]);
 
 // Returns the account's plan from Supabase, re-checking Polar when it's stale.
@@ -1236,7 +1201,7 @@ async function gateAiRequest(request, env, path, headers) {
   const plan = await getPlanForSub(sub, env);
 
   // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance.
-  if (path === "/kokoro-tts" || path === "/chatterbox-tts") {
+  if (path === "/kokoro-tts") {
     if (await bumpCounter(env, sub + "::vm", 60) > 40) {
       return deny(429, "Voice is going too fast. Wait a few seconds.", { code: "rate_limited" });
     }
