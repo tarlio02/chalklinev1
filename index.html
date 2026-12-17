@@ -209,7 +209,7 @@
   #fa-input:focus{ border-color:#3B82F6; box-shadow:0 0 0 3px rgba(59,130,246,.22); }
   #fa-send{ border:none; width:40px; height:40px; border-radius:50%; background:linear-gradient(135deg,#3B82F6,#2563EB); color:#fff; font-size:15px; cursor:pointer; flex:none; }
   #fa-send:disabled{ opacity:.5; cursor:default; }
-  @media (max-width:640px){ #shell-fox{ width:76px; height:76px; } #fa-pill{ margin-bottom:20px; font-size:13px; padding:9px 12px; } #fa-panel{ height:min(520px, calc(var(--shell-h, 100vh) - 120px)); } }
+  @media (max-width:640px){ #shell-fox{ width:76px; height:76px; } #fa-pill{ display:none; }   /* on a phone the speech bubble covered the page under it (course tabs): the fox alone opens the chat */ #fa-panel{ height:min(520px, calc(var(--shell-h, 100vh) - 120px)); } }
   #shell-fox svg{ width:100%; height:100%; overflow:visible; display:block; }
   #shell-fox{ --lx:0px; --ly:0px; --hd:8deg; }
   #shell-fox .fx-all{ transform-origin:60px 114px; }
@@ -9085,7 +9085,7 @@ html:root{background:#FFFFFF!important}
     if(sub){ try{ days = await ccLoadLog(sub); const recs = await ccScanRecords(sub); if(ccMergeLog(days, recs)) ccSaveLog(sub, days); }catch(e){} }
     // whiteboard lessons live in their own store: add them (not saved into the log) so they count too
     if(sub){ try{
-      const idx = JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':index') || '[]') || [];
+      const idx = (a => Array.isArray(a) ? a.filter(x => x && typeof x === 'object' && x.id) : [])(JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':index') || '[]'));
       idx.forEach(bd => { const raw = localStorage.getItem('chalkline:scene:' + sub + ':' + bd.id); if(!raw) return;
         const om = raw.match(/"opened":(\d+)/); if(!om) return; const at = +om[1];
         const cm = raw.match(/"course":"((?:[^"\\]|\\.)*)"/), tm = raw.match(/"lvl":"title","text":"((?:[^"\\]|\\.)*)"/);
@@ -9793,7 +9793,7 @@ html:root{background:#FFFFFF!important}
   // Every non-empty whiteboard lesson of this course, newest first (only the cheap tail of each saved board is read).
   function shCourseBoards(course){
     const sub = shSub(), pre = 'chalkline:scene:' + sub + ':', out = [];
-    let idx = []; try{ idx = JSON.parse(localStorage.getItem(pre + 'index') || '[]') || []; }catch(e){}
+    let idx = []; try{ const a = JSON.parse(localStorage.getItem(pre + 'index') || '[]'); if(Array.isArray(a)) idx = a.filter(x => x && typeof x === 'object' && x.id); }catch(e){}
     for(const b of idx){
       let raw = null; try{ raw = localStorage.getItem(pre + b.id); }catch(e){}
       if(!raw) continue;
@@ -9845,7 +9845,7 @@ html:root{background:#FFFFFF!important}
     } else {
       next = flat.filter(x => x.l.status !== 'done').sort((a, b) => (a.l.status === 'doing' ? 0 : 1) - (b.l.status === 'doing' ? 0 : 1) || String(a.l.date || '9999').localeCompare(String(b.l.date || '9999')) || byN(a, b))[0] || null;
     }
-    const idxB = (() => { try{ return JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':index') || '[]') || []; }catch(e){ return []; } })();
+    const idxB = (() => { try{ const a = JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':index') || '[]'); return Array.isArray(a) ? a.filter(x => x && typeof x === 'object' && x.id) : []; }catch(e){ return []; } })();
     const total = x => (x.p.lessons || []).length;
     const newLesson = () => { pg.shut(); parent.postMessage({ nav:'whiteboard', presetSubject:course, newLesson:true }, '*'); };
 
@@ -10300,8 +10300,9 @@ html:root{background:#FFFFFF!important}
     try{ const r = await window.storage.get('scene:' + sub + ':' + id, false); return r && r.value ? String(r.value) : null; }catch(e){ return null; }
   }
   async function cnBoardIndex(sub){
-    try{ const v = localStorage.getItem('chalkline:scene:' + sub + ':index'); if(v) return JSON.parse(v) || []; }catch(e){}
-    try{ const r = await window.storage.get('scene:' + sub + ':index', false); return (r && JSON.parse(r.value)) || []; }catch(e){ return []; }
+    const ok = a => Array.isArray(a) ? a.filter(b => b && typeof b === 'object' && b.id) : [];
+    try{ const v = localStorage.getItem('chalkline:scene:' + sub + ':index'); if(v) return ok(JSON.parse(v)); }catch(e){}
+    try{ const r = await window.storage.get('scene:' + sub + ':index', false); return ok(r && JSON.parse(r.value)); }catch(e){ return []; }
   }
   async function cnLatestBoard(sub, name){
     const idx = await cnBoardIndex(sub), found = [];
@@ -10426,7 +10427,7 @@ html:root{background:#FFFFFF!important}
   function courseBoardPics(sub, name){
     const pics = [], pre = 'chalkline:scene:' + sub + ':', want = name === 'Unsorted' ? '' : name;
     try{
-      const idx = JSON.parse(localStorage.getItem(pre + 'index') || '[]') || [], mine = [];
+      const idx = (a => Array.isArray(a) ? a.filter(x => x && typeof x === 'object' && x.id) : [])(JSON.parse(localStorage.getItem(pre + 'index') || '[]')), mine = [];
       for(const b of idx){
         const raw = localStorage.getItem(pre + b.id); if(!raw) continue;
         if(want && raw.indexOf('"course":' + JSON.stringify(want)) < 0) continue;
@@ -10495,8 +10496,9 @@ html:root{background:#FFFFFF!important}
   async function ccLoadLog(sub){
     try{
       const r = await window.storage.get('activity:' + sub, false);
-      const o = r ? JSON.parse(r.value) : null;
-      return (o && o.days) || {};
+      const o = r ? JSON.parse(r.value) : null, days = (o && o.days && typeof o.days === 'object') ? o.days : {};
+      Object.keys(days).forEach(k => { days[k] = Array.isArray(days[k]) ? days[k].filter(e => e && typeof e === 'object' && e.k) : []; if(!days[k].length) delete days[k]; });   // damaged entries are dropped
+      return days;
     }catch(e){ return {}; }
   }
   async function ccSaveLog(sub, days){
@@ -24575,7 +24577,7 @@ function memText(){
   return L.join("\n")+"\n";
 }
 const K=(...a)=>["chalkline:scene",sub].concat(a).join(":");
-const idx=()=>{try{return JSON.parse(lget(K("index")))||[];}catch(e){return[];}};
+const idx=()=>{try{const a=JSON.parse(lget(K("index")));return Array.isArray(a)?a.filter(b=>b&&typeof b==="object"&&b.id):[];}catch(e){return[];}};   // damaged entries are dropped
 const rec=id=>{try{return JSON.parse(lget(K(id)))||{};}catch(e){return{};}};
 function refreshBoards(){const h=v=>String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;");$("boards").innerHTML=idx().filter(x=>!course||boardCourse(x.id)===course||x.id===boardId).map(x=>`<option value="${x.id}">${h(x.name||"Board")}${x.course?" · "+h(x.course):""}</option>`).join("");$("boards").value=boardId;}
 let syncT=0;
@@ -29753,7 +29755,7 @@ async function refreshSummarySessionList(){
     if(keys.length===0){ listEl.innerHTML = '<div class="empty-hint">No saved AI notes yet.</div>'; return; }
     const items = [];
     for(const key of keys){
-      try{ const rec = await window.storage.get(key, false); if(rec) items.push(JSON.parse(rec.value)); } catch(e){}
+      try{ const rec = await window.storage.get(key, false); if(rec){ const o = JSON.parse(rec.value); if(o && typeof o === "object") items.push(o); } } catch(e){}   /* a damaged record is skipped, not the whole list */
     }
     if(myReq !== summarySessionListReq) return;
     items.sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
@@ -31788,7 +31790,7 @@ async function refreshSummaryHistory(){
     const keys = (result && result.keys) ? result.keys : [];
     const items = [];
     for(const key of keys){
-      try{ const rec = await window.storage.get(key, false); if(rec) items.push(JSON.parse(rec.value)); } catch(e){}
+      try{ const rec = await window.storage.get(key, false); if(rec){ const o = JSON.parse(rec.value); if(o && typeof o === "object") items.push(o); } } catch(e){}   /* a damaged record is skipped, not the whole list */
     }
     if(myReq !== summaryHistoryReqSH) return;
     items.sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
@@ -33660,7 +33662,7 @@ async function refreshQuizHistory(){
     const keys = (result && result.keys) ? result.keys : [];
     const items = [];
     for(const key of keys){
-      try{ const rec = await window.storage.get(key, false); if(rec) items.push(JSON.parse(rec.value)); } catch(e){}
+      try{ const rec = await window.storage.get(key, false); if(rec){ const o = JSON.parse(rec.value); if(o && typeof o === "object") items.push(o); } } catch(e){}   /* a damaged record is skipped, not the whole list */
     }
     if(myReq !== quizHistoryReqQH) return;
     items.sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
@@ -33967,7 +33969,8 @@ async function loadAll(){
   ]);
   if(my !== reqId) return;
   S.courses = Array.isArray(courses) ? courses : []; S.doc = doc; S.daily = daily || {}; S.stats = stats || {};
-  S.mistakes = Array.isArray(mistakes) ? mistakes : []; S.log = (act && act.days) ? act : { days:{} };
+  S.mistakes = Array.isArray(mistakes) ? mistakes.filter(x => x && typeof x === 'object') : []; S.log = (act && act.days && typeof act.days === 'object') ? act : { days:{} };
+  Object.keys(S.log.days).forEach(k => { S.log.days[k] = Array.isArray(S.log.days[k]) ? S.log.days[k].filter(e => e && typeof e === 'object') : []; });   // a damaged entry is dropped, not the page
   try{ const r = await window.storage.get('progress:xp:'+sub, false); S.xp = r ? parseInt(r.value,10) || 0 : 0; }catch(e){}
   await seedFromMistakes(sub);
   S.quizzes = await loadQuizzes(sub);
