@@ -22419,14 +22419,23 @@ async function illustrate(c,plan,ctx,sayTxt,first){
     (need.length?"\nThe lesson will point at these parts by NAME, so give each one its own item with exactly this \"name\": "+need.join(", ")+".":"")+
     "\nThe canvas is FIXED at w "+W0+" x h "+H0+": use exactly these values for w and h.\nThe tutor's rough draft (same canvas), only a hint of what to include and how to word the labels; redo the layout, proportions and detail properly:\n"+draft+
     "\nNow draw the final diagram, following every rule. Before you reply, check it yourself like a strict art editor: every label ON the right part and spelled exactly, no label or leader crossing a line or another label, true proportions, nothing missing, nothing outside the canvas, at most 60 items.";
-  let d=null;
-  // ONE careful pass (the old second "review" pass doubled the cost). Capped at 3000 written tokens, at most 60 items.
-  const key=drawKey(c,need);
-  try{const o=await callLLM(drawSys((c.title||"")+" "+(ctx.lesson||"")+" "+draft.slice(0,1500)),ask1,3000,parseDraw,.2,null,undefined,key?{cache:key}:true);/* drawing = Claude Haiku 4.5 */const sp=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title}));d=sp.data;}
-  catch(e){console.warn("illustrator pass failed",e);}
-  if(first&&d&&!missing(d).length){first.d=d;if(first.onFirst)try{first.onFirst();}catch(e){}}
-  if(!d||missing(d).length)return null;
-  return d;
+  // HAIKU NEVER GIVES UP: up to 4 attempts. A reply that fails (network, cut off, bad JSON, a drawing that will not build) is
+  // asked again with what went wrong; a drawing that misses named parts is asked again for them, and the best drawing so far
+  // is kept, so the student always gets Haiku's diagram.
+  const key=drawKey(c,need),sys=drawSys((c.title||"")+" "+(ctx.lesson||"")+" "+draft.slice(0,1500));
+  let best=null,bestMiss=1e9,why="";
+  for(let a=0;a<4&&bestMiss>0;a++){
+    if(a)await sleep(500*a);
+    const ask=ask1+(why?"\n\nYOUR LAST ATTEMPT FAILED: "+why+" Fix exactly that this time"+(a>=2?", and keep it simpler: at most 40 items, compact JSON":"")+".":"");
+    try{const o=await callLLM(sys,ask,a?4200:3000,parseDraw,a?.3:.2,null,undefined,key?{cache:key+(a?"|r"+a:"")}:true);/* drawing = Claude Haiku 4.5 */
+      const d=mkDrawing(Object.assign({},c,{id:c.id,items:o.items,w:o.w,h:o.h,title:o.title||c.title})).data,ms=missing(d);
+      if(ms.length<bestMiss){best=d;bestMiss=ms.length;}
+      why=ms.length?"these parts have no item with exactly this name: "+ms.join(", ")+"; give each one its own named item.":"";}
+    catch(e){why=String((e&&e.message)||e).slice(0,200);console.warn("diagram studio attempt "+(a+1)+" failed",e);}
+    if(best&&first&&!first.d&&bestMiss===0){first.d=best;if(first.onFirst)try{first.onFirst();}catch(e){}}
+  }
+  if(best&&first&&!first.d){first.d=best;if(first.onFirst)try{first.onFirst();}catch(e){}}
+  return best;
 }
 const QSOLVE_SYS="You are a meticulous examiner checking a multiple-choice question for a university course. Solve it yourself from scratch, step by step, BEFORE choosing. Reply with ONE JSON object and nothing else: {\"working\":\"your short working\",\"answer\":\"the exact text of the single correct option, copied from the list\"}.";
 async function verifyQuizzes(plan){
@@ -22451,7 +22460,7 @@ async function refineDrawings(plan,ctx){
   stat("drawing the diagram carefully");
   const to=ms=>new Promise(r=>setTimeout(()=>r(null),ms));
   const done=await Promise.all(jobs.map(async j=>{const first={};
-    const full=await Promise.race([illustrate(j.c,plan,ctx,j.say,first).catch(e=>{console.warn("illustrate",e);return null;}),to(22000)]);
+    const full=await Promise.race([illustrate(j.c,plan,ctx,j.say,first).catch(e=>{console.warn("illustrate",e);return null;}),to(STUDIO_WAIT)]);
     return full||first.d||null;}));
   done.forEach((d,k)=>{if(!d)return;const c=jobs[k].c;c.items=d.items;c.w=d.w;c.h=d.h;if(d.title)c.title=d.title;});
 }
@@ -22465,7 +22474,8 @@ function scaleItems(items,k,dx,dy){const P=q=>Array.isArray(q)&&q.length>=2&&isF
     ["w","h","r","amp","off","xlen","ylen","xneg","yneg"].forEach(f=>{if(o[f]!=null&&isFinite(+o[f]))o[f]=+o[f]*k;});
     if(Array.isArray(o.box)&&o.box.length>=4)o.box=[+o.box[0]*k+dx,+o.box[1]*k+dy,+o.box[2]*k,+o.box[3]*k];
     return o;});}
-const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>=3&&!c.items.some(x=>x&&/^(template|picture)$/i.test(String(x.t||x.type||"")))&&jobs.length<4&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
+const STUDIO_WAIT=90000;   // Haiku gets all the time it needs (with its retries); the board's spot pulses and Emma says she is drawing meanwhile
+const refineJobs=plan=>{const jobs=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_drawing"&&Array.isArray(c.items)&&c.items.length>=3&&!c.items.some(x=>x&&/^(template|picture)$/i.test(String(x.t||x.type||"")))&&jobs.length<10&&!partsFor(plan,c.id).some(x=>/^p\d+$/i.test(x)))jobs.push({c,say:st.say});}));return jobs;};
 // Before the board is laid out: give each diagram that will be redrawn a full-size canvas (the draft is scaled up to fill it),
 // so the finished diagram can later drop into exactly the same box without moving anything below it.
 function prepDrawings(plan){refineJobs(plan).forEach(j=>{const c=j.c,W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),k=Math.min(760/W0,640/H0,900/W0);
@@ -22483,7 +22493,7 @@ function bgStudio(plan,res,ctx){
   res.pending=res.pending||new Map();res.urge=res.urge||new Map();
   jobs.forEach(j=>{let done=false,urged=false,ok;const first={},pr=new Promise(r=>ok=r);
     const finish=d=>{if(done)return;done=true;if(d)swapDrawing(res,j.c,d);ok(true);};
-    setTimeout(()=>finish(first.d||null),22000);
+    setTimeout(()=>finish(first.d||null),STUDIO_WAIT);
     first.onFirst=()=>{if(urged)finish(first.d);};
     res.urge.set(j.c.id,()=>{urged=true;if(first.d)finish(first.d);});
     illustrate(j.c,plan,ctx,j.say,first).then(d=>finish(d||first.d||null),e=>{console.warn("illustrate",e);finish(first.d||null);});
@@ -22846,7 +22856,7 @@ const wantsVisual=q=>/\b(draw\w*|redraw\w*|sketch\w*|diagrams?|graphs?|graphing|
 /* ===== DIAGRAM DESK (Claude Haiku 4.5): one call per diagram command, all in parallel, each returning ONLY that command ===== */
 const DESK_OPS=/^(add_plot|add_graph|add_chart|add_diagram|add_flow|add_table|add_numberline|add_mindmap|add_scene|add_illustration)$/;
 const DESK_KEEP=["op","id","right_of","below","after","x","y"];   // where the tutor put it on the board stays exactly as it was
-const DESK_WAIT=20000;   // the longest a turn waits for Haiku before it uses DeepSeek's draft
+const DESK_WAIT=60000;   // the longest a turn waits for Haiku before it uses DeepSeek's draft
 const DESK_SYS=`You are Chalkline's diagram artist, the ONLY one: you draw the diagrams, graphs, charts, tables, flow charts, number lines, game trees, mind maps, scenes and labelled illustrations on a whiteboard lesson. Another model teaches; it has written the lesson and a DRAFT of ONE board command. Return that ONE command, finished. Reply with ONE JSON object and nothing else: the complete command, with the same "op" and the same "id".
 RULES.
 1. ONLY THE DIAGRAM. Never add teaching text, speech, questions, other commands or fields the reference does not list. Leave out right_of, below, after, x and y (the board keeps the tutor's placement).
@@ -22868,15 +22878,15 @@ function deskOK(c){   // does this command build on the board? (tried on a scrat
     const saved=PT;try{op(t,new Map(specs()),new Set(),new Set(),new Set());}finally{PT=saved;}return true;}
   catch(e){return e;}
 }
-async function deskOne(c,sayTxt,ctx){
-  const doc=opDoc(c.op);
-  const ask="Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nWhat the tutor says while this goes on the board: "+String(sayTxt||"").slice(0,700)+
+async function deskOne(c,sayTxt,ctx,att,why){
+  const doc=opDoc(c.op);att=att|0;
+  const ask=(why?"YOUR LAST ATTEMPT FAILED: "+why+" Fix exactly that this time.\n\n":"")+"Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nWhat the tutor says while this goes on the board: "+String(sayTxt||"").slice(0,700)+
     "\nThe tutor's DRAFT command (finish it, following every rule):\n"+JSON.stringify(c).slice(0,7000)+"\nReply with the finished command as ONE JSON object with \"op\":\""+c.op+"\" and \"id\":\""+c.id+"\".";
   const val=t=>{const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i<0||j<i)throw new Error("no JSON in the diagram reply");
     let o=parsePlan(t.slice(i,j+1));if(o&&o.command&&typeof o.command==="object")o=o.command;
     if(!o||typeof o!=="object"||Array.isArray(o))throw new Error("the diagram reply is not one command");
     if(o.op&&o.op!==c.op)throw new Error("the diagram reply changed the op");return o;};
-  const lib=(()=>{const t=Object.assign({},c);DESK_KEEP.forEach(k=>delete t[k]);return "desk|"+c.op+"|"+JSON.stringify(t).slice(0,500);})();   // the exact same draft gets the same finished diagram
+  const lib=(()=>{const t=Object.assign({},c);DESK_KEEP.forEach(k=>delete t[k]);return "desk|"+c.op+"|"+JSON.stringify(t).slice(0,500)+(att?"|r"+att:"");})();   // the exact same draft gets the same finished diagram
   const o=await callLLM(DESK_SYS+"\n\nREFERENCE FOR "+c.op+":\n"+doc,ask,2500,val,.2,null,undefined,{cache:lib});
   const n=Object.assign({},o);DESK_KEEP.forEach(k=>{delete n[k];if(c[k]!=null)n[k]=c[k];});n.op=c.op;n.id=c.id;
   return n;
@@ -22917,12 +22927,16 @@ async function diagramDesk(plan,ctx){
     cs.forEach((c,i)=>{if(c&&(c.op==="add_image"||c.op==="add_illustration"||c.of))k=i;});   // just after the picture (and its labelled copy)
     const card=cs.findIndex(c=>c&&/^add_(quiz|replies)$/.test(String(c.op||"")));if(card>=0&&k>=card)k=card-1;
     cs.splice(k+1,0,n);}));
+  // every desk job retries (up to 4 attempts) with what went wrong, until Haiku's version fits the board
+  const deskTry=async j=>{let why="",last=null;
+    for(let a=0;a<4;a++){if(a)await sleep(500*a);
+      try{const n=await deskOne(j.c,j.say,ctx||{},a,why),ok=deskOK(n);if(ok===true)return n;last=n;why="it did not fit the board: "+((ok&&ok.message)||"invalid")+".";}
+      catch(e){why=String((e&&e.message)||e).slice(0,200);console.warn("diagram desk ("+j.c.op+") attempt "+(a+1),e);}}
+    return deskOK(j.c)!==true?last:null;};
   await Promise.all(jobs.map(async j=>{
-    const n=await Promise.race([deskOne(j.c,j.say,ctx||{}).catch(e=>{console.warn("diagram desk ("+j.c.op+")",e);return null;}),to]);
-    if(!n)return;
-    const ok=deskOK(n);
-    if(ok===true||deskOK(j.c)!==true){j.arr[j.k]=n;}
-    else console.warn("diagram desk: Haiku's "+j.c.op+" did not fit the board, keeping the draft",ok&&ok.message);
+    const n=await Promise.race([deskTry(j),to]);
+    if(!n){console.warn("diagram desk: no fitting "+j.c.op+" from Haiku in time, keeping the draft");return;}
+    j.arr[j.k]=n;
   }));
 }
 /* ===== STREAMING: the tutor starts teaching its FIRST step while the rest of the reply is still being written =====
@@ -41281,8 +41295,11 @@ async function ppHaikuFigures(secs, userMsg){
         (q.options ? '\nOptions: ' + q.options.join(' | ') : '') + '\n\nFigure caption: ' + (q.figure.caption || '-') +
         '\n\nA rough draft of the figure (only a hint of what it should show; redraw it properly, in full detail and to scale):\n' + String(q.figure.svg || '').slice(0, 5000) +
         '\n\nNow draw the final figure as one SVG, following every rule.';
-      const svg = ppDiagSVG(await callDiagramAI(PP_DIAG_SYS, ask, 7000, 70000)), c = svg && ppSanSVG(svg);
-      if(c && c.length > 600) q.figure = Object.assign({}, q.figure, { svg:c, by:'haiku' });
+      for(let a = 0; a < 4; a++){   // Haiku must not fail: ask again (after a short pause) until a usable figure comes back
+        if(a) await new Promise(r => setTimeout(r, 800 * a));
+        const svg = ppDiagSVG(await callDiagramAI(PP_DIAG_SYS, ask + (a ? '\n\nYour last reply was not a complete, valid SVG. Reply with ONLY the full SVG this time.' : ''), 7000, 70000)), c = svg && ppSanSVG(svg);
+        if(c && c.length > 600){ q.figure = Object.assign({}, q.figure, { svg:c, by:'haiku' }); break; }
+      }
     }catch(e){ console.warn('Exam diagram failed', e); } } };
   await Promise.all(Array.from({ length:Math.min(6, jobs.length) }, work));
 }

@@ -666,12 +666,24 @@ async function diagramCall(b, env, headers, ctx) {
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
     body: JSON.stringify(q),
   });
-  let resp = await call(p), text = await resp.text(), used = model;
+  // Haiku must not fail: a busy, overloaded or erroring reply (or a dropped connection) is retried up to 3 more times with a
+  // short backoff before anything else is tried.
+  const callRetry = async (q) => {
+    let r = null, t = "";
+    for (let a = 0; a < 4; a++) {
+      if (a) await new Promise((ok) => setTimeout(ok, 700 * a * a));
+      try { r = await call(q); t = await r.text(); } catch (e) { r = null; t = String((e && e.message) || e); continue; }
+      if (r.ok || !(r.status === 429 || r.status === 408 || r.status >= 500)) break;
+      console.log("[diagram] retrying after HTTP", r.status, t.slice(0, 160));
+    }
+    if (!r) r = new Response(JSON.stringify({ error: { message: "diagram model unreachable: " + t.slice(0, 200) } }), { status: 502 });
+    return [r, t];
+  };
+  let [resp, text] = await callRetry(p), used = model;
   if (!resp.ok && (resp.status === 404 || ((resp.status === 400 || resp.status === 422) && /model/i.test(text)))) {
     console.log("[diagram] DeepInfra refused the diagram model", model, resp.status, text.slice(0, 300));
     used = env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL;
-    resp = await call({ ...p, model: used, reasoning_effort: "none" });
-    text = await resp.text();
+    [resp, text] = await callRetry({ ...p, model: used, reasoning_effort: "none" });
   }
   if (resp.ok && canLib && used === model) {
     let good = false;
