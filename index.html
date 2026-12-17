@@ -3670,7 +3670,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone|solve):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone|solve|activity|chap|lesson-meta|pins|prefs|wb:intake|wb:last):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -3706,6 +3706,26 @@ function applyStoredProfileToShellUser(){
   });
   if(changed){ try{ localStorage.setItem(SHELL_AUTH_STORAGE_KEY, JSON.stringify(shellUser)); }catch(e){} }
   return changed;
+}
+// Settings saved without an account id (pen sound, pens, paper, tutor voice, captions ...) travel as one synced
+// bundle, "chalkline:prefs:<sub>", so they follow you to every device. Device-only state (window fit, push
+// permission, last screen) is left out on purpose.
+const PREF_KEYS = ['chalkline:penSound','chalkline:fingerDraw','chalkline:notes-erase-mode','chalkline:notes-line-kind','chalkline:notes-line-mode','chalkline:notes-paper-default','chalkline:notes-pen-size','chalkline:notes-pens','chalkline:notes-refine','chalkline:notes-scroll-dir','chalkline:notes-snap','chalkline:wb:avatar','chalkline:wb:barge','chalkline:wb:cc','chalkline:wb:drawLines','chalkline:wb:ink','chalkline:wb:mode','chalkline:wb:lastmode','chalkline:wb:tutor','chalkline:wb:tools','chalkRate','chalkline_vision_off','chalkline_notif_smart'];
+const prefsKey = sub => 'chalkline:prefs:' + sub;
+function prefsCollect(sub){   // this device's settings -> the bundle (only rewritten when something differs)
+  try{
+    let cur = {}; try{ cur = (JSON.parse(localStorage.getItem(prefsKey(sub)) || '{}') || {}).v || {}; }catch(e){}
+    const o = {}; PREF_KEYS.forEach(n => { const v = localStorage.getItem(n); if(v !== null) o[n] = v; });
+    const same = Object.keys(o).length === Object.keys(cur).length && Object.keys(o).every(n => cur[n] === o[n]);
+    if(!same) localStorage.setItem(prefsKey(sub), JSON.stringify({ v:o }));
+  }catch(e){}
+}
+function prefsApply(sub){     // the bundle (maybe just downloaded) -> this device's settings
+  let b = null; try{ b = JSON.parse(localStorage.getItem(prefsKey(sub)) || 'null'); }catch(e){}
+  if(!b || !b.v) return false;
+  let ch = false;
+  PREF_KEYS.forEach(n => { const v = b.v[n]; if(typeof v === 'string' && localStorage.getItem(n) !== v){ try{ localStorage.setItem(n, v); ch = true; }catch(e){} } });
+  return ch;
 }
 const isCoursesKey = k => k.indexOf('chalkline:courses:') === 0;
 // Progress data changed on two devices: merge instead of letting one overwrite the other.
@@ -4068,7 +4088,7 @@ async function pushLocal(sub){
       if(job.del){
         await workerStorage('delete', { key: job.k });
         delete meta[job.k];
-        if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true;
+        if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true; else pushedData.d.push(job.k);
         return;
       }
       if(isProgressKey(job.k) && cloudLoadedFor === sub){
@@ -4092,7 +4112,7 @@ async function pushLocal(sub){
         await workerStorage('set', { key: job.k, value: await gzipToB64(job.v) });
       }
       meta[job.k] = { h: fnv(job.v) }; nmSaveBase(job.k, job.v);
-      if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true;
+      if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true; else pushedData.k.push(job.k);
     } catch(e){
       if(e && e.message === 'session expired') throw e;    // stop the batch, don't mark as skip
       // Only park an item for good when the worker refused it (too big / invalid). Offline, timeouts and 5xx errors
@@ -4127,11 +4147,15 @@ async function syncNow(pullFirst){
       for(const k of Object.keys(mm)){ if(mm[k] && mm[k].skip){ delete mm[k]; cleared = true; } }
       if(cleared) saveSyncMeta(sub, mm);
     }
-    const changed = (pullFirst || firstLoad) ? await pullCloud(sub, firstLoad) : false;
+    if(!firstLoad) prefsCollect(sub);   // settings changed here go up with this pass
+    let changed = (pullFirst || firstLoad) ? await pullCloud(sub, firstLoad) : false;
+    if(prefsApply(sub)) changed = true;
+    prefsCollect(sub);
     if(firstLoad){ cloudLoadedFor = sub; ensureRealtime(); setTimeout(function(){ try{ window.ChalklineTour && window.ChalklineTour.recheck(); }catch(e){} }, 1500); }
     const profileChanged = applyStoredProfileToShellUser();   // pick up a profile pulled just now (or from another device)
     const pushFailed = await pushLocal(sub);
     if(pushedNotes){ pushedNotes = false; sendNotesPing(); }
+    if(pushedData.k.length || pushedData.d.length){ const pd = pushedData; pushedData = { k:[], d:[] }; sendDataPing(pd); }
     if(changed || profileChanged || pushMerged){ pushMerged = false; broadcastAuthState(); }   // pages re-read their data now that it changed
     const i = window.__syncInfo || {};
     if(firstLoad || changed) setSyncStatus('OK — ' + (i.matched || 0) + ' item(s) in cloud for this account (id …' + String(i.sub || '').slice(-4) + ')' + (i.total && !i.matched ? ' — account id mismatch: ' + i.sample + ' vs ' + i.sub : ''), !!(i.total && !i.matched));
@@ -4146,7 +4170,10 @@ async function syncNow(pullFirst){
 }
 function scheduleSync(ms){ clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms === undefined ? 2500 : ms); }
 
-window.addEventListener('storage', (e) => { if(e.key && e.key.indexOf('chalkline:') === 0) scheduleSync(150); });
+window.addEventListener('storage', (e) => {
+  if(!e.key || !shellUser || !shellUser.sub) return;
+  if(syncKeyRegex(shellUser.sub).test(e.key) || PREF_KEYS.indexOf(e.key) >= 0) scheduleSync(150);
+});
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') syncNow(false); });
 window.addEventListener('online', () => syncNow(true));
 setInterval(() => syncNow(false), 60000);
@@ -4229,7 +4256,7 @@ async function pullNotesList(){
 // (no note content, no names) on a Supabase Realtime channel private to your account id. Other devices signed in
 // as you react by checking right away instead of waiting for the next timer tick. If Realtime is unavailable the
 // timers below still keep everything up to date.
-let rtChan = null, rtSub = null, pushedNotes = false, rtOkAt = 0;
+let rtChan = null, rtSub = null, pushedNotes = false, rtOkAt = 0, pushedData = { k:[], d:[] };
 function reviveRealtime(){ if(!shellUser || !shellUser.sub) return; rtSub = null; try{ ensureRealtime(); }catch(e){} }
 let rtHiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
@@ -4251,6 +4278,7 @@ function ensureRealtime(){
         liveLastAt = 0; nlLastAt = 0;
         try{ frames.notes.contentWindow.postMessage({ chalklineLivePing:true }, '*'); }catch(e){}
       })
+      .on('broadcast', { event:'data' }, (m) => { receiveDataPing(m && m.payload); })
       .on('broadcast', { event:'ink' }, (m) => { receiveInk(m && m.payload, 'ink'); })
       .on('broadcast', { event:'text' }, (m) => { receiveInk(m && m.payload, 'text'); })
       .subscribe((status) => {
@@ -4306,6 +4334,51 @@ function receiveInk(pl, ev){
     const o = JSON.parse(new TextDecoder().decode(pt));
     try{ frames.notes.contentWindow.postMessage(ev === 'text' ? { chalklineText:true, key:o.key, page:o.page, np:o.np, html:o.html, body:o.body, title:o.title } : { chalklineInk:true, key:o.key, page:o.page, n:o.n, rec:o.rec }, '*'); }catch(e){}
   }).catch(() => {});
+}
+/* Everything else (courses, lessons, plans, progress, settings ...): after an upload, the other devices get the list of
+   keys that changed (encrypted, like ink) and download just those, so a change shows up there within a second or two. */
+function sendDataPing(pd){
+  if(!rtChan) return;
+  inkSendChain = inkSendChain.then(async () => {
+    const k = await getLiveCryptoKey(); if(!k || !rtChan) return;
+    const body = pd.k.length + pd.d.length > 150 ? { all:1 } : { k:pd.k, d:pd.d };
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, k, new TextEncoder().encode(JSON.stringify(body))));
+    rtChan.send({ type:'broadcast', event:'data', payload:{ iv:u8ToB64(iv), ct:u8ToB64(ct) } });
+  }).catch(() => {});
+}
+function receiveDataPing(pl){
+  inkRecvChain = inkRecvChain.then(async () => {
+    const k = await getLiveCryptoKey(); if(!k || !pl || !pl.iv || !pl.ct) return;
+    const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv:b64ToU8(pl.iv) }, k, b64ToU8(pl.ct));
+    applyDataPing(JSON.parse(new TextDecoder().decode(pt)), 0);
+  }).catch(() => {});
+}
+async function applyDataPing(o, tries){
+  if(!o || !shellUser || !shellUser.sub || cloudLoadedFor !== shellUser.sub) return;
+  if(o.all){ lastPullAt = 0; syncNow(true); return; }
+  if(syncBusy){ if(tries < 20) setTimeout(() => applyDataPing(o, tries + 1), 700); return; }
+  const sub = shellUser.sub, re = syncKeyRegex(sub);
+  const keys = (o.k || []).filter(x => typeof x === 'string' && re.test(x) && !nmIsNoteKey(x));
+  const dels = (o.d || []).filter(x => typeof x === 'string' && re.test(x) && !nmIsNoteKey(x));
+  if(!keys.length && !dels.length) return;
+  syncBusy = true; syncBusySince = Date.now();
+  let changed = false, clash = false;
+  try{
+    const meta = loadSyncMeta(sub);
+    const res = await parallelMapN(keys, 4, x => applyCloudKeyN(sub, x, meta));
+    for(const [x, v] of res){ if(v === true) changed = true; else if(v !== false || !(meta[x] && meta[x].h === fnv(await lsGet(x) || ''))) clash = true; }
+    for(const x of dels){
+      const local = await lsGet(x), m = meta[x];
+      if(local !== null && m && m.h === fnv(local)){ await lsDel(x); changed = true; }
+      delete meta[x];
+    }
+    saveSyncMeta(sub, meta);
+    if(prefsApply(sub)) changed = true;
+  } catch(e){ console.warn('Live update skipped:', (e && e.message) || e); clash = true; }
+  finally { syncBusy = false; }
+  if(changed){ applyStoredProfileToShellUser(); broadcastAuthState(); }
+  if(clash || syncAgain){ syncAgain = false; lastPullAt = 0; syncNow(true); }   // edited on both devices: the full sync merges it
 }
 function sendNotesPing(){
   if(!rtChan) return;
@@ -8234,6 +8307,8 @@ html:root{background:#FFFFFF!important}
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -8245,13 +8320,13 @@ html:root{background:#FFFFFF!important}
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -8259,6 +8334,7 @@ html:root{background:#FFFFFF!important}
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -29197,6 +29273,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -29208,13 +29286,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -29222,6 +29300,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -30993,6 +31072,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -31004,13 +31085,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -31018,6 +31099,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -31874,6 +31956,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -31885,13 +31969,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -31899,6 +31983,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -33141,6 +33226,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -33152,13 +33239,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -33166,6 +33253,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -33488,6 +33576,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -33499,13 +33589,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -33513,6 +33603,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -35130,6 +35221,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -35141,13 +35234,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -35155,6 +35248,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
@@ -39944,6 +40038,8 @@ if(!window.storage || !window.storage.__isRealBackend){
       keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
     };
   })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
   window.storage = {
     __isRealBackend: false,
     async get(key){
@@ -39955,13 +40051,13 @@ if(!window.storage || !window.storage.__isRealBackend){
     async set(key, value){
       // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
       if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
       }
       try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
       catch(e){
         // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
         console.warn('localStorage full, saving big note to overflow store:', e);
-        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} return { key, value, shared: false }; }
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
         return null;
       }
     },
@@ -39969,6 +40065,7 @@ if(!window.storage || !window.storage.__isRealBackend){
       const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
       localStorage.removeItem(STORAGE_NS + key);
       await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
       return { key, deleted: existed, shared: false };
     },
     async list(prefix){
