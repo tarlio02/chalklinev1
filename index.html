@@ -10407,7 +10407,7 @@ html:root{background:#FFFFFF!important}
     const groups = await shCoveredConcepts(course);
     if(!ov.isConnected) return;
     const nAll = groups.reduce((n, g) => n + g.items.length, 0);
-    const custom = () => { pg.shut(); parent.postMessage({ nav:'quiz', presetSubject:course }, '*'); };
+    const custom = () => { window.clNewQuiz({ subject:course }); };
     if(!nAll){
       ov.innerHTML = '<div class="fcp-page"><div class="fcp-head"><div>' + back + '<h1 class="fcp-h">🧠 Practise</h1><p class="fcp-sub">' + h(course) + ' · Nothing covered yet</p></div><div class="fcp-actions"><button type="button" class="sh-btn" id="pq-custom">Make a custom quiz</button></div></div>' +
         '<div class="fcp-empty">No concepts covered yet.</div></div>';
@@ -12929,7 +12929,7 @@ dcRender();
     }catch(e){}
     const signedIn = () => { if(homeShellUser) return true; parent.postMessage({ navLoginClick:true }, '*'); return false; };
     window.qkLesson = () => { parent.postMessage({ nav:'whiteboard', presetSubject:Q, newLesson:true }, '*'); };
-    window.qkQuiz = () => { parent.postMessage({ nav:'quiz', presetSubject:Q }, '*'); };
+    window.qkQuiz = () => { window.clNewQuiz({ quick:true }); };   // the New quiz box, right here on the Dashboard
     window.qkSummary = () => { parent.postMessage({ nav:'summary', presetSubject:Q }, '*'); };
 
     /* --- what is in the Quick space --- */
@@ -29206,7 +29206,7 @@ async function onAct(act, t, ev){
     }
     case 'planFromMat': S.src = 'saved'; S.pickMat = t.dataset.id; { const m = S.mats.find(q => q.id === t.dataset.id); if(m && !S.subject) S.subject = m.subject; } S.view = 'new'; S.pending = null; render(); break;
     case 'ics': if(p) downloadIcs(p); break;
-    case 'quiz': if(p) parent.postMessage({ nav:'quiz', presetSubject:p.subject }, '*'); break;
+    case 'quiz': if(p) window.clNewQuiz({ subject:p.subject }); break;
     case 'resched': S.resched = !S.resched; render(); break;
     case 'addRev': {
       if(!p) break;
@@ -33882,100 +33882,6 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
 .nn-card #btn-summarize,.qn-go{box-shadow:0 10px 20px -10px rgba(47,95,208,.8)}
 .nn-card #btn-summarize{background:linear-gradient(135deg,#4F8EF7,#2F5FD0)!important;color:#fff!important;border:0!important}
 </style>
-<div id="qn-modal" class="qn-overlay"><div class="qn-card" role="dialog" aria-modal="true" aria-label="New quiz">
-  <button type="button" class="qn-x" id="qn-close" aria-label="Close">✕</button>
-  <div class="qn-head"><span class="qn-ico" id="qn-ico">🧠</span><div><h3 id="qn-title">New quiz</h3><p id="qn-sub"></p></div></div>
-  <div id="qn-course-row"><h5>Course</h5><select id="qn-course"></select></div>
-  <h5>Make it from</h5><div class="qn-chips" data-k="src"><button data-v="topic" class="on">✍️ A topic or file</button><button data-v="lesson">🎓 One lesson</button><button data-v="all">📚 Everything I've covered</button></div>
-  <div id="qn-lesson-row" style="display:none"><h5>Lesson</h5><select id="qn-lesson"><option value="">Choose a course first…</option></select></div>
-  <div id="qn-topic-row"><h5 id="qn-topic-h">Topic</h5><input type="text" id="qn-topic" placeholder="e.g. cellular respiration"></div>
-  <div id="qn-file-row"><h5>Material <span style="text-transform:none;font-weight:400">(optional)</span></h5>
-  <label class="qn-drop" id="qn-drop" for="qn-file"><b id="qn-drop-t">Drop a file here, or tap to choose</b><small id="qn-drop-s">PDF, Word, .txt or .md</small></label>
-  <input type="file" id="qn-file" accept=".pdf,.docx,.txt,.md,.markdown,application/pdf" hidden></div>
-  <div id="qn-quiz-opts"><h5>Length</h5><div class="qn-chips" data-k="len"><button data-v="15">Short</button><button data-v="25" class="on">Medium</button><button data-v="40">Long</button></div>
-  <h5>Question type</h5><div class="qn-chips" data-k="type"><button data-v="mixed" class="on">Mixed</button><button data-v="mc">Multiple choice</button><button data-v="tf">True / False</button><button data-v="fill">Fill the gap</button><button data-v="written">Written</button></div></div>
-  <h5>Exam mode</h5><div class="qn-chips" data-k="ex"><button data-v="off" class="on">Off</button><button data-v="quiz">⏱️ Timed quiz</button><button data-v="paper">📄 Full exam paper</button></div>
-  <div id="qn-ex-opts" style="display:none"><h5>Time limit</h5><div class="qn-chips" data-k="min" id="qn-min"></div><p id="qn-ex-note" style="margin:8px 0 0;font-size:12.5px;color:#6B7280;line-height:1.5"></p></div>
-  <h5>Difficulty</h5><div class="qn-chips" data-k="diff"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button></div>
-  <div class="qn-err" id="qn-err">Pick a course, type a focus topic or add material first.</div>
-  <button type="button" class="qn-go" id="qn-go">✨ Generate quiz</button>
-</div></div>
-<script>
-(function(){
-  const m=document.getElementById('qn-modal'),pick={len:'25',type:'mixed',diff:'medium',min:'60',src:'topic',ex:'off'};
-  // the lessons of a course: planned lessons (with their whiteboard) and whiteboard lessons of their own
-  const esc=x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-  let qnLessons=[];
-  async function loadLessonsQN(subject){
-    const out=[];if(!qhUser||!subject)return out;const sub=qhUser.sub,boards=new Set();
-    try{const pl=await window.storage.list('plan:'+sub+':',false);
-      for(const key of ((pl&&pl.keys)||[])){try{const r=await window.storage.get(key,false);if(!r)continue;const p=JSON.parse(r.value);if(!p||(p.subject||'Unsorted')!==subject)continue;
-        const planId=key.slice(('plan:'+sub+':').length);
-        (p.lessons||[]).forEach(l=>{if(l.boardId)boards.add(l.boardId);out.push({t:'Lesson '+l.n+': '+(l.title||''),ref:{planId,lessonId:l.id||l.n,boardId:l.boardId||null},st:l.status==='done'?'done':(l.status==='doing'?'in progress':'')});});}catch(e){}}}catch(e){}
-    try{const ir=await window.storage.get('scene:'+sub+':index',false);const idx=ir?(JSON.parse(ir.value)||[]):[];
-      idx.forEach(b=>{if(!b||!b.id||boards.has(b.id))return;if((b.course||'')!==subject)return;out.push({t:b.name||'Whiteboard lesson',ref:{boardId:b.id},st:''});});}catch(e){}
-    return out;
-  }
-  async function fillLessonsQN(){
-    const sel=document.getElementById('qn-lesson'),subject=historySubjectQH||document.getElementById('qn-course').value||'';
-    if(!subject){sel.innerHTML='<option value="">Choose a course first…</option>';qnLessons=[];return;}
-    sel.innerHTML='<option value="">Loading lessons…</option>';qnLessons=await loadLessonsQN(subject);
-    sel.innerHTML=qnLessons.length?'<option value="">Choose a lesson…</option>'+qnLessons.map((x,i)=>'<option value="'+i+'">'+esc(x.t)+(x.st?' ('+x.st+')':'')+'</option>').join(''):'<option value="">No lessons in this course yet</option>';
-  }
-  function showSrcQN(){const v=pick.src;
-    document.getElementById('qn-lesson-row').style.display=v==='lesson'?'':'none';
-    document.getElementById('qn-file-row').style.display=v==='topic'?'':'none';
-    document.getElementById('qn-topic-h').innerHTML=v==='topic'?'Topic':'Focus <span style="text-transform:none;font-weight:400">(optional)</span>';
-    if(v==='lesson')fillLessonsQN();}
-  let qnFile=null;const qf=document.getElementById('qn-file'),qd=document.getElementById('qn-drop');
-  const setF=f=>{if(!f)return;qnFile=f;qd.classList.add('has');document.getElementById('qn-drop-t').textContent='📄 '+f.name;document.getElementById('qn-drop-s').textContent=Math.max(1,Math.round(f.size/1024))+' KB · tap to change';};
-  qf.addEventListener('change',()=>setF(qf.files&&qf.files[0]));
-  ['dragover','dragenter'].forEach(ev=>qd.addEventListener(ev,e=>{e.preventDefault();qd.classList.add('over');}));
-  ['dragleave','drop'].forEach(ev=>qd.addEventListener(ev,e=>{e.preventDefault();qd.classList.remove('over');}));
-  qd.addEventListener('drop',e=>{const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(f)setF(f);});
-  // one Exam mode with two formats: a timed quiz, or a full exam paper (sections A, B and C)
-  const EXT={quiz:[10,15,20,30,45,60,90],paper:[30,60,90,120]};
-  const tl=v=>v===90?'1½ hours':v>=60&&v%60===0?(v/60)+(v===60?' hour':' hours'):v+' min';
-  function paintEx(){const $=i=>document.getElementById(i),ex=pick.ex;
-    m.querySelectorAll('.qn-chips[data-k="ex"] button').forEach(x=>x.classList.toggle('on',x.dataset.v===ex));
-    $('qn-ex-opts').style.display=ex==='off'?'none':'';$('qn-quiz-opts').style.display=ex==='paper'?'none':'';
-    if(ex!=='off'){const L=EXT[ex];if(L.indexOf(+pick.min)<0)pick.min=String(ex==='paper'?60:20);
-      $('qn-min').innerHTML=L.map(v=>'<button data-v="'+v+'"'+(String(v)===pick.min?' class="on"':'')+'>'+tl(v)+'</button>').join('');
-      $('qn-ex-note').textContent=ex==='paper'?'A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.':'Your quiz with a cover page and a countdown. It cannot be paused and hands itself in when time runs out.';}
-    $('qn-title').textContent=ex==='off'?'New quiz':'Exam mode';$('qn-ico').textContent=ex==='off'?'🧠':'📝';
-    $('qn-go').textContent=ex==='paper'?'📄 Generate exam paper':ex==='quiz'?'⏱️ Generate timed quiz':'✨ Generate quiz';}
-  const openQN=async function(exam){
-    pick.ex=exam?'paper':'off';paintEx();
-    const row=document.getElementById('qn-course-row'),sel=document.getElementById('qn-course');
-    if(historySubjectQH){row.style.display='none';document.getElementById('qn-sub').textContent='For '+historySubjectQH;}
-    else{row.style.display='';   // every quiz belongs to a course, so one must be chosen
-      let names=[];try{const r=qhUser&&await window.storage.get('courses:'+qhUser.sub,false);names=r?(JSON.parse(r.value)||[]):[];}catch(e){}
-      names=[...new Set(names.concat(window.__qhSubjects||[]))].filter(Boolean).sort((a,b)=>a.localeCompare(b));
-      sel.innerHTML='<option value="">Choose a course…</option>'+names.map(x=>'<option>'+x.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</option>').join('');}
-    document.getElementById('qn-err').style.display='none';showSrcQN();m.classList.add('open');
-  };
-  document.getElementById('qn-course').addEventListener('change',()=>{if(pick.src==='lesson')fillLessonsQN();});
-  window.openNewQuizQH=()=>openQN(false);window.openExamQH=()=>openQN(true);
-  const close=()=>m.classList.remove('open');
-  document.getElementById('qn-close').onclick=close;
-  m.addEventListener('click',e=>{if(e.target===m)close();});
-  m.addEventListener('click',e=>{const b=e.target.closest('.qn-chips button');if(!b)return;const g=b.parentNode;pick[g.dataset.k]=b.dataset.v;g.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));if(g.dataset.k==='src')showSrcQN();if(g.dataset.k==='ex')paintEx();});
-  document.getElementById('qn-go').onclick=function(){
-    const subject=historySubjectQH||document.getElementById('qn-course').value||'',topic=document.getElementById('qn-topic').value.trim();
-    const er=document.getElementById('qn-err');
-    if(!subject){er.textContent='Choose a course first: every quiz is saved inside its course.';er.style.display='block';return;}
-    // what the questions come from: exactly what was chosen, nothing else
-    let src=pick.src,lesson=null,lessonTitle='',file=src==='topic'?qnFile:null;
-    if(src==='topic'&&!topic&&!qnFile){er.textContent='Type a topic or add a file, or choose One lesson.';er.style.display='block';return;}
-    if(src==='topic')src=qnFile?'upload':'topic';
-    if(src==='lesson'){const i=document.getElementById('qn-lesson').value,x=qnLessons[+i];
-      if(i===''||!x){er.textContent='Choose the lesson to make it from.';er.style.display='block';return;}lesson=x.ref;lessonTitle=x.t;}
-    if(pick.ex==='paper'){parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,paper:true,minutes:+pick.min,diff:pick.diff,file,src,lesson,lessonTitle}},'*');return;}
-    const exam=pick.ex==='quiz';
-    parent.postMessage({nav:'quiz',presetSubject:subject,presetQuick:{subject,topic,count:+pick.len,exam,examMinutes:exam?+pick.min:0,qType:pick.type,diff:pick.diff,file,src,lesson,lessonTitle}},'*');
-  };
-})();
-<\/script>
   <div id="qh-content">
     <div class="empty-hint">Loading…</div>
   </div>
@@ -34078,11 +33984,10 @@ function applyScopeQH(){
   document.getElementById('qh-back').style.display = 'inline-flex';
   document.getElementById('qh-back-name').textContent = scoped ? historySubjectQH : 'Dashboard';
 }
-function startNewQH(){
-  parent.postMessage(historySubjectQH
-    ? { nav:'quiz', presetSubject: historySubjectQH }
-    : { nav:'quiz' }, '*');
-}
+function startNewQH(){ openNewQuizQH(); }
+// "Start new quiz" / "Exam mode": the shared New quiz box (NEW_QUIZ_KIT, added to every page by the shell)
+window.openNewQuizQH = () => window.clNewQuiz({ subject: historySubjectQH || '', subjects: window.__qhSubjects || [] });
+window.openExamQH = () => window.clNewQuiz({ subject: historySubjectQH || '', subjects: window.__qhSubjects || [], exam:true });
 function goBackToCourseQH(){
   parent.postMessage(historySubjectQH
     ? { nav:'home', openCourse: historySubjectQH }
@@ -40539,7 +40444,7 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
 #qz-setup .qs-cards button:hover{transform:none!important}
 #qz-setup #qz-generate-btn{padding:14px!important;font-size:16px!important;position:sticky;bottom:10px}
 </style>
-  <div id="qz-setup" class="qz-screen qs2">
+  <div id="qz-setup" class="qz-screen qs2" style="display:none;">
     <section class="qs-hero">
       <div class="qs-blob b1"></div><div class="qs-blob b2"></div>
       <div class="qs-hero-text">
@@ -40725,7 +40630,7 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
   })();
   <\/script>
 
-  <div id="qz-loading" class="qz-screen" style="display:none;">
+  <div id="qz-loading" class="qz-screen">
     <div class="quiz-mid">
       <div class="quiz-badge spin">🧠</div>
       <p class="quiz-eyebrow">Working on it</p>
@@ -40782,7 +40687,7 @@ body.pp-on .back-link,body.pp-on .sidebar,body.pp-on .sidebar-toggle,body.pp-on 
     </div>
     <div class="results-actions">
       <button class="btn-primary" id="qz-retake-btn" onclick="retakeQuiz();">🔁 Retake</button>
-      <button class="btn-secondary" id="qz-new-btn" onclick="backToSetup();">New quiz</button>
+      <button class="btn-secondary" id="qz-new-btn" onclick="newQuizQZ();">New quiz</button>
       <button class="btn-secondary" id="qz-review-back-btn" onclick="goToQuizzes();">Back to tests & quizzes</button>
     </div>
     <div class="review-list" id="qz-review-list"></div>
@@ -41024,7 +40929,7 @@ let currentWritten = [];       // parallel array: student's typed text per quest
 let currentFill = [];          // parallel array: typed blanks per question (fill type only)
 let currentFeedback = [];      // parallel array: AI marking feedback per written question
 
-let qzScreenShown = 'qz-setup';
+let qzScreenShown = 'qz-loading';
 function showScreen(name){
   if(name !== 'qz-paper'){ document.body.classList.remove('pp-on'); if(typeof ppTimer !== 'undefined' && ppTimer){ clearInterval(ppTimer); ppTimer = null; } }
   ['qz-setup','qz-loading','qz-error','qz-cover','qz-play','qz-results','qz-paper'].forEach(id=>{
@@ -41666,11 +41571,24 @@ document.getElementById('qz-exam-minutes').addEventListener('change', (e)=>{
 });
 examTimesQZ();
 
+// "New quiz": the shared New quiz box on top of this page (there is no setup page to go back to)
+function newQuizQZ(){
+  const s = scopedSubject || currentSubject || '';
+  window.clNewQuiz(s === QUICK_SUBJ_QZ ? { quick:true } : { subject:s });
+}
+// A quiz that was asked for but never started (nothing to make it from, or today's free quiz is used): say why, or go back.
+function quickDidNotStartQZ(){
+  if(document.getElementById('qz-loading').style.display === 'none') return;
+  const note = document.getElementById('qz-setup-note');
+  if(note && note.style.display !== 'none' && note.textContent){
+    document.getElementById('qz-error-msg').textContent = note.textContent; showScreen('qz-error');
+  } else goToQuizzes();
+}
 function backToSetup(){
   stopExamTimer();
   document.getElementById('qz-timer').style.display = 'none';
-  showScreen('qz-setup');
   populateSetupScreen();
+  newQuizQZ();
 }
 
 /* ---------------- gathering study material ---------------- */
@@ -42518,7 +42436,7 @@ async function finishQuiz(){
 async function loadSavedQuiz(id){
   showScreen('qz-loading');
   document.getElementById('qz-loading-line').textContent = 'Loading your quiz…';
-  if(!quizUser){ showScreen('qz-setup'); return; }
+  if(!quizUser){ goToQuizzes(); return; }
   try{
     const rec = await window.storage.get('quiz:' + quizUser.sub + ':' + id, false);
     if(!rec) throw new Error('not found');
@@ -42562,8 +42480,8 @@ async function loadSavedQuiz(id){
     showScreen('qz-results');
   } catch(e){
     console.error('Loading saved quiz failed:', e);
-    showScreen('qz-setup');
     populateSetupScreen();
+    goToQuizzes();
   }
 }
 
@@ -43101,6 +43019,8 @@ window.addEventListener('message', (e)=>{
     if(!currentQuestions.length) populateSetupScreen();
     return;
   }
+  if(d.loadQuizId || d.presetQuick || d.presetPaste){ qzGotJobQZ = true; const qm = document.getElementById('qn-modal'); if(qm) qm.classList.remove('open'); }
+  if(d.presetSubject) qzGotJobQZ = true;
   if(d.loadQuizId){
     loadSavedQuiz(d.loadQuizId).then(() => { if(d.retake && isReviewOfSaved && lastGenParams) retakeQuiz(); });
     return;
@@ -43110,7 +43030,8 @@ window.addEventListener('message', (e)=>{
     if(qk.paper){ startPaperPP(qk, d.presetSubject); return; }
     if(scopedSubject) document.getElementById('qz-back-label').textContent = backLabelQZ(scopedSubject);
     currentQuestions = []; fileQZ = null;
-    showScreen('qz-setup');
+    // straight to "Writing your questions…": the choices were made in the New quiz box
+    showScreen('qz-loading'); document.getElementById('qz-loading-line').textContent = 'Writing your questions…';
     populateSetupScreen().then(async ()=>{
       if(!scopedSubject && qk.subject){ const sel = document.getElementById('qz-subject-select'); if(sel) sel.value = qk.subject; }
       document.getElementById('qz-topic-input').value = qk.topic || '';
@@ -43131,7 +43052,8 @@ window.addEventListener('message', (e)=>{
         else if(qk.topic || qk.lessonTitle){ if(!qk.topic) document.getElementById('qz-topic-input').value = qk.lessonTitle; setSourceModeQZ('topic'); }
       }
       else setSourceModeQZ(qs === 'topic' && qk.topic ? 'topic' : qs === 'pick' ? 'pick' : 'all');
-      startGenerateQuiz();
+      await startGenerateQuiz();
+      quickDidNotStartQZ();
     });
     return;
   }
@@ -43144,20 +43066,31 @@ window.addEventListener('message', (e)=>{
     setSourceModeQZ('upload');
     if(d.presetDiff){ const b=document.querySelector('.diff-pill[data-d="'+d.presetDiff+'"]'); if(b) b.click(); }
     if(d.presetType){ const b=document.querySelector('.type-pill[data-t="'+d.presetType+'"]'); if(b) b.click(); }
-    if(d.presetAuto){ populateSetupScreen(); setTimeout(()=>startGenerateQuiz(), 150); return; }
+    if(d.presetAuto){ showScreen('qz-loading'); document.getElementById('qz-loading-line').textContent = 'Writing your questions…'; populateSetupScreen(); setTimeout(async ()=>{ await startGenerateQuiz(); quickDidNotStartQZ(); }, 150); return; }
     populateSetupScreen();
     return;
   }
   if(d.presetSubject){
     scopedSubject = d.presetSubject;
     document.getElementById('qz-back-label').textContent = backLabelQZ(scopedSubject);
-    if(scopedSubject === QUICK_SUBJ_QZ){ currentQuestions = []; fileQZ = null; showScreen('qz-setup'); }
-    populateSetupScreen().then(() => { if(scopedSubject === QUICK_SUBJ_QZ){ try{ setSourceModeQZ('topic'); }catch(e){} try{ document.getElementById('qz-topic-input').focus(); }catch(e){} } });
+    populateSetupScreen();
+    // Only a course and no quiz (e.g. this page restored after a refresh): no setup page any more, so offer the New quiz box;
+    // closing it goes back to the quizzes.
+    if(!currentQuestions.length && !document.body.classList.contains('pp-on')){
+      fileQZ = null; showScreen('qz-none');
+      window.clNewQuiz(scopedSubject === QUICK_SUBJ_QZ ? { quick:true, onClose:goToQuizzes } : { subject:scopedSubject, onClose:goToQuizzes });
+    }
     return;
   }
 });
 
 populateSetupScreen();
+// Opened with nothing to do (no quiz to make, load or show): offer the New quiz box instead of an empty page.
+let qzGotJobQZ = false;
+setTimeout(() => {
+  if(qzGotJobQZ || qzScreenShown !== 'qz-loading' || currentQuestions.length) return;
+  showScreen('qz-none'); window.clNewQuiz({ onClose:goToQuizzes });
+}, 4000);
 
 <\/script>
 <style id="clt-theme">@import url('https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..800&display=swap');:root{--clt-ink:#0F172A;--clt-mut:#64748B;--clt-line:#E8EDF5;--clt-blue:#2563EB}
@@ -43378,12 +43311,196 @@ const PAGE_AUTH_SHIM = '<script>(' + function(W){
     };
   }catch(e){}
 }.toString() + ')(' + JSON.stringify(WORKER_URL) + ');</scr' + 'ipt>';
+// The "New quiz" box, the ONLY way a quiz is set up (Tests & Quizzes, the Dashboard's Quick quiz, a course's Practise page,
+// study plans, the quiz page's own "New quiz"). It opens on top of whatever page you are on, and Generate goes straight to
+// "Writing your questions…" and then the quiz: there is no separate setup page. Every page gets it through unwrap().
+const NEW_QUIZ_KIT = '<script>(' + function(){
+  if(window.clNewQuiz) return;
+  var QUICK = 'Quick space';
+  var CSS = '#qn-modal{position:fixed;inset:0;z-index:2147480000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(20,28,45,.5);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;color:#1D2330;-webkit-font-smoothing:antialiased}' +
+    '#qn-modal.open{display:flex;animation:qnF .18s ease}' +
+    '#qn-modal .qn-card{position:relative;width:min(460px,100%);max-height:92vh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;box-sizing:border-box;background:linear-gradient(180deg,#F7F9FF 0,#fff 120px);border:1px solid rgba(120,140,200,.18);border-radius:22px;padding:20px;box-shadow:0 30px 70px -20px rgba(0,0,0,.45);animation:qnP .22s cubic-bezier(.2,.8,.3,1.1);text-align:left}' +
+    '@keyframes qnF{from{opacity:0}}@keyframes qnP{from{opacity:0;transform:translateY(14px) scale(.96)}}' +
+    '#qn-modal .qn-x{position:absolute;top:12px;right:12px;width:30px;height:30px;border:0;border-radius:50%;background:#F1F3F7;color:#555;font-size:13px;cursor:pointer;font-family:inherit}#qn-modal .qn-x:hover{background:#E4E8F1}' +
+    '#qn-modal .qn-head{display:flex;gap:12px;align-items:center;margin-bottom:12px;padding-right:34px}' +
+    '#qn-modal .qn-ico{width:44px;height:44px;flex:none;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;background:linear-gradient(140deg,#D9F3E4,#B9E6CD);box-shadow:0 8px 16px -8px rgba(47,95,208,.5)}' +
+    '#qn-modal .qn-head h3{margin:0;font-size:19px;font-family:"Fraunces",Georgia,serif;letter-spacing:-.01em;font-weight:600}#qn-modal .qn-head p{margin:2px 0 0;font-size:12.5px;color:#6B7280}' +
+    '#qn-modal h5{margin:12px 0 6px;font-size:12px;color:#6B7280;font-weight:600;letter-spacing:.02em;text-transform:uppercase;font-family:inherit}' +
+    '#qn-modal select,#qn-modal input[type=text]{width:100%;box-sizing:border-box;padding:11px 13px;border:1.5px solid #DCE3F2;border-radius:12px;font:inherit;font-size:14px;background:#fff;color:inherit;transition:border-color .15s,box-shadow .15s}' +
+    '#qn-modal select:focus,#qn-modal input:focus{outline:0;border-color:#4F8EF7;box-shadow:0 0 0 4px rgba(79,142,247,.15)}' +
+    '#qn-modal .qn-chips{display:flex;flex-wrap:wrap;gap:6px}#qn-modal .qn-chips button{border:1px solid #D9DEE7;background:#fff;border-radius:999px;padding:6px 12px;font:600 12.5px inherit;font-family:inherit;color:#1D2330;cursor:pointer;transition:all .15s}' +
+    '#qn-modal .qn-chips button:hover{border-color:#8FB7A3}#qn-modal .qn-chips button.on{background:#DDF3E6;border-color:#2E9E62;color:#1E7A48;box-shadow:0 4px 10px -4px rgba(46,158,98,.45)}' +
+    '#qn-modal .qn-go{margin-top:16px;width:100%;border:0;border-radius:12px;padding:13px;font:600 15px inherit;font-family:inherit;color:#fff;background:linear-gradient(135deg,#34B173,#1E8A56);box-shadow:0 10px 20px -10px rgba(47,95,208,.8);cursor:pointer}#qn-modal .qn-go:disabled{opacity:.6;cursor:default}' +
+    '#qn-modal .qn-drop{display:block;width:100%;box-sizing:border-box;text-align:center;padding:18px 12px;border:2px dashed #9ED8B8;border-radius:16px;background:linear-gradient(160deg,#F3FBF6,#E9F7EF);color:#3F6B55;font:inherit;font-size:12.5px;cursor:pointer;transition:all .18s}' +
+    '#qn-modal .qn-drop::before{content:"";display:block;width:46px;height:46px;margin:0 auto 8px;border-radius:50%;background:#fff url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%231E8A56%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M12 16V4M7 9l5-5 5 5M5 20h14%27/%3E%3C/svg%3E") center/22px no-repeat;box-shadow:0 6px 14px -8px rgba(30,138,86,.5)}' +
+    '#qn-modal .qn-drop b{display:block;color:#1D2330;font-size:14px;margin-bottom:2px}#qn-modal .qn-drop small{font-size:12px}' +
+    '#qn-modal .qn-drop:hover,#qn-modal .qn-drop.over{transform:translateY(-2px);border-color:#34B173;background:linear-gradient(160deg,#E9F7EF,#DDF3E6);box-shadow:0 12px 22px -14px rgba(30,138,86,.55)}#qn-modal .qn-drop.has{border-style:solid;border-color:#34B173}' +
+    '#qn-modal .qn-err{color:#c0392b;font-size:12.5px;margin-top:8px;display:none}' +
+    '@media (prefers-reduced-motion:reduce){#qn-modal,#qn-modal .qn-card{animation:none}}';
+  var HTML = '<div class="qn-card" role="dialog" aria-modal="true" aria-label="New quiz">' +
+    '<button type="button" class="qn-x" id="qn-close" aria-label="Close">✕</button>' +
+    '<div class="qn-head"><span class="qn-ico" id="qn-ico">🧠</span><div><h3 id="qn-title">New quiz</h3><p id="qn-sub"></p></div></div>' +
+    '<div id="qn-course-row"><h5>Course</h5><select id="qn-course"></select></div>' +
+    '<div id="qn-src-row"><h5>Make it from</h5><div class="qn-chips" data-k="src"><button type="button" data-v="topic" class="on">✍️ A topic or file</button><button type="button" data-v="lesson">🎓 One lesson</button><button type="button" data-v="all">📚 Everything I\'ve covered</button></div></div>' +
+    '<div id="qn-lesson-row" style="display:none"><h5>Lesson</h5><select id="qn-lesson"><option value="">Choose a course first…</option></select></div>' +
+    '<div id="qn-topic-row"><h5 id="qn-topic-h">Topic</h5><input type="text" id="qn-topic" maxlength="200" autocomplete="off" placeholder="e.g. cellular respiration"></div>' +
+    '<div id="qn-file-row"><h5>Material <span style="text-transform:none;font-weight:400">(optional)</span></h5>' +
+    '<button type="button" class="qn-drop" id="qn-drop"><b id="qn-drop-t">Drop a file here, or tap to choose</b><small id="qn-drop-s">PDF, Word, .txt or .md</small></button>' +
+    '<input type="file" id="qn-file" accept=".pdf,.docx,.txt,.md,.markdown,application/pdf" hidden></div>' +
+    '<div id="qn-quiz-opts"><h5>Length</h5><div class="qn-chips" data-k="len"><button type="button" data-v="15">Short</button><button type="button" data-v="25" class="on">Medium</button><button type="button" data-v="40">Long</button></div>' +
+    '<h5>Question type</h5><div class="qn-chips" data-k="type"><button type="button" data-v="mixed" class="on">Mixed</button><button type="button" data-v="mc">Multiple choice</button><button type="button" data-v="tf">True / False</button><button type="button" data-v="fill">Fill the gap</button><button type="button" data-v="written">Written</button></div></div>' +
+    '<h5>Exam mode</h5><div class="qn-chips" data-k="ex"><button type="button" data-v="off" class="on">Off</button><button type="button" data-v="quiz">⏱️ Timed quiz</button><button type="button" data-v="paper">📄 Full exam paper</button></div>' +
+    '<div id="qn-ex-opts" style="display:none"><h5>Time limit</h5><div class="qn-chips" data-k="min" id="qn-min"></div><p id="qn-ex-note" style="margin:8px 0 0;font-size:12.5px;color:#6B7280;line-height:1.5"></p></div>' +
+    '<h5>Difficulty</h5><div class="qn-chips" data-k="diff"><button type="button" data-v="easy">Easy</button><button type="button" data-v="medium" class="on">Medium</button><button type="button" data-v="hard">Hard</button></div>' +
+    '<div class="qn-err" id="qn-err"></div>' +
+    '<button type="button" class="qn-go" id="qn-go">✨ Generate quiz</button></div>';
+  var m = null, opts = {}, pick = {}, lessons = [], file = null;
+  function $(id){ return document.getElementById(id); }
+  function esc(x){ return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+  function sub(){ try{ var u = JSON.parse(localStorage.getItem('chalkline_shell_user') || 'null'); return (u && u.sub) || ''; }catch(e){ return ''; } }
+  function sget(key){
+    if(window.storage && window.storage.get) return Promise.resolve(window.storage.get(key, false)).then(function(r){ return r ? r.value : null; }).catch(function(){ return null; });
+    try{ return Promise.resolve(localStorage.getItem('chalkline:' + key)); }catch(e){ return Promise.resolve(null); }
+  }
+  function slist(prefix){
+    if(window.storage && window.storage.list) return Promise.resolve(window.storage.list(prefix, false)).then(function(r){ return (r && r.keys) || []; }).catch(function(){ return []; });
+    var out = []; try{ for(var i = 0; i < localStorage.length; i++){ var k = localStorage.key(i); if(k && k.indexOf('chalkline:' + prefix) === 0) out.push(k.slice(10)); } }catch(e){}
+    return Promise.resolve(out);
+  }
+  function subject(){ return opts.quick ? QUICK : (opts.subject || ($('qn-course') && $('qn-course').value) || ''); }
+  // the lessons of a course: planned lessons (with their whiteboard) and whiteboard lessons of their own
+  async function loadLessons(subj){
+    var out = [], u = sub(), boards = {};
+    if(!u || !subj) return out;
+    try{
+      var keys = await slist('plan:' + u + ':');
+      for(var i = 0; i < keys.length; i++){
+        try{
+          var raw = await sget(keys[i]); if(!raw) continue; var p = JSON.parse(raw);
+          if(!p || (p.subject || 'Unsorted') !== subj) continue;
+          var planId = keys[i].slice(('plan:' + u + ':').length);
+          (p.lessons || []).forEach(function(l){ if(l.boardId) boards[l.boardId] = 1; out.push({ t:'Lesson ' + l.n + ': ' + (l.title || ''), ref:{ planId:planId, lessonId:l.id || l.n, boardId:l.boardId || null }, st:l.status === 'done' ? 'done' : (l.status === 'doing' ? 'in progress' : '') }); });
+        }catch(e){}
+      }
+    }catch(e){}
+    try{
+      var idx = JSON.parse((await sget('scene:' + u + ':index')) || '[]') || [];
+      idx.forEach(function(b){ if(!b || !b.id || boards[b.id] || (b.course || '') !== subj) return; out.push({ t:b.name || 'Whiteboard lesson', ref:{ boardId:b.id }, st:'' }); });
+    }catch(e){}
+    return out;
+  }
+  async function fillLessons(){
+    var sel = $('qn-lesson'), subj = subject();
+    if(!subj){ sel.innerHTML = '<option value="">Choose a course first…</option>'; lessons = []; return; }
+    sel.innerHTML = '<option value="">Loading lessons…</option>';
+    lessons = await loadLessons(subj);
+    sel.innerHTML = lessons.length ? '<option value="">Choose a lesson…</option>' + lessons.map(function(x, i){ return '<option value="' + i + '">' + esc(x.t) + (x.st ? ' (' + x.st + ')' : '') + '</option>'; }).join('') : '<option value="">No lessons in this course yet</option>';
+  }
+  function showSrc(){
+    var v = pick.src;
+    $('qn-lesson-row').style.display = v === 'lesson' ? '' : 'none';
+    $('qn-file-row').style.display = v === 'topic' ? '' : 'none';
+    $('qn-topic-h').innerHTML = v === 'topic' ? 'Topic' : 'Focus <span style="text-transform:none;font-weight:400">(optional)</span>';
+    if(v === 'lesson') fillLessons();
+  }
+  function setFile(f){
+    if(!f) return; file = f; $('qn-drop').classList.add('has');
+    $('qn-drop-t').textContent = '📄 ' + f.name; $('qn-drop-s').textContent = Math.max(1, Math.round(f.size / 1024)) + ' KB · tap to change';
+  }
+  function clearFile(){ file = null; $('qn-drop').classList.remove('has'); $('qn-drop-t').textContent = 'Drop a file here, or tap to choose'; $('qn-drop-s').textContent = 'PDF, Word, .txt or .md'; try{ $('qn-file').value = ''; }catch(e){} }
+  // one Exam mode with two formats: a timed quiz, or a full exam paper (sections A, B and C)
+  var EXT = { quiz:[10, 15, 20, 30, 45, 60, 90], paper:[30, 60, 90, 120] };
+  function tl(v){ return v === 90 ? '1½ hours' : v >= 60 && v % 60 === 0 ? (v / 60) + (v === 60 ? ' hour' : ' hours') : v + ' min'; }
+  function paintEx(){
+    var ex = pick.ex;
+    m.querySelectorAll('.qn-chips[data-k="ex"] button').forEach(function(x){ x.classList.toggle('on', x.dataset.v === ex); });
+    $('qn-ex-opts').style.display = ex === 'off' ? 'none' : ''; $('qn-quiz-opts').style.display = ex === 'paper' ? 'none' : '';
+    if(ex !== 'off'){
+      var L = EXT[ex]; if(L.indexOf(+pick.min) < 0) pick.min = String(ex === 'paper' ? 60 : 20);
+      $('qn-min').innerHTML = L.map(function(v){ return '<button type="button" data-v="' + v + '"' + (String(v) === pick.min ? ' class="on"' : '') + '>' + tl(v) + '</button>'; }).join('');
+      $('qn-ex-note').textContent = ex === 'paper' ? 'A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.' : 'Your quiz with a cover page and a countdown. It cannot be paused and hands itself in when time runs out.';
+    }
+    $('qn-title').textContent = ex === 'off' ? (opts.quick ? 'Quick quiz' : 'New quiz') : 'Exam mode'; $('qn-ico').textContent = ex === 'off' ? '🧠' : '📝';
+    $('qn-go').textContent = ex === 'paper' ? '📄 Generate exam paper' : ex === 'quiz' ? '⏱️ Generate timed quiz' : '✨ Generate quiz';
+  }
+  function err(t){ var e = $('qn-err'); e.textContent = t || ''; e.style.display = t ? 'block' : 'none'; }
+  function close(){ if(m) m.classList.remove('open'); var cb = opts.onClose; opts.onClose = null; if(cb) try{ cb(); }catch(e){} }
+  function build(){
+    var st = document.createElement('style'); st.id = 'qn-kit-css'; st.textContent = CSS; (document.head || document.documentElement).appendChild(st);
+    m = document.createElement('div'); m.id = 'qn-modal'; m.innerHTML = HTML; document.body.appendChild(m);
+    $('qn-close').onclick = close;
+    m.addEventListener('click', function(e){ if(e.target === m) close(); });
+    document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && m.classList.contains('open')){ e.stopPropagation(); close(); } }, true);
+    m.addEventListener('click', function(e){
+      var b = e.target.closest('.qn-chips button'); if(!b) return;
+      var g = b.parentNode; pick[g.dataset.k] = b.dataset.v;
+      g.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
+      err(''); if(g.dataset.k === 'src') showSrc(); if(g.dataset.k === 'ex') paintEx();
+    });
+    $('qn-course').addEventListener('change', function(){ err(''); if(pick.src === 'lesson') fillLessons(); });
+    var qf = $('qn-file'), qd = $('qn-drop');
+    qd.onclick = function(){ qf.click(); };
+    qf.addEventListener('change', function(){ setFile(qf.files && qf.files[0]); err(''); });
+    ['dragover', 'dragenter'].forEach(function(ev){ qd.addEventListener(ev, function(e){ e.preventDefault(); qd.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function(ev){ qd.addEventListener(ev, function(e){ e.preventDefault(); qd.classList.remove('over'); }); });
+    qd.addEventListener('drop', function(e){ var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if(f) setFile(f); });
+    $('qn-topic').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); $('qn-go').click(); } });
+    $('qn-go').onclick = go;
+  }
+  async function go(){
+    var subj = subject(), topic = $('qn-topic').value.trim(), g = $('qn-go');
+    if(!subj){ err('Choose a course first: every quiz is saved inside its course.'); return; }
+    // what the questions come from: exactly what was chosen, nothing else
+    var src = pick.src, lesson = null, lessonTitle = '', f = src === 'topic' ? file : null;
+    if(src === 'topic' && !topic && !f){ err('Type a topic or add a file' + (opts.quick ? '.' : ', or choose One lesson.')); $('qn-topic').focus(); return; }
+    if(src === 'topic') src = f ? 'upload' : 'topic';
+    if(src === 'lesson'){
+      var i = $('qn-lesson').value, x = lessons[+i];
+      if(i === '' || !x){ err(lessons.length ? 'Choose the lesson to make it from.' : 'There are no lessons in this course yet. Choose A topic or file instead.'); return; }
+      lesson = x.ref; lessonTitle = x.t;
+    }
+    // the Free plan's daily quiz: asked here so a "used up" answer keeps you in this box
+    var L = null; try{ L = parent !== window && parent.clLimits; }catch(e){}
+    if(L && L.gate){
+      g.disabled = true; var lbl = g.textContent; g.textContent = 'Checking…';
+      var ok = true; try{ ok = await L.gate('quiz'); }catch(e){ ok = true; }
+      g.disabled = false; g.textContent = lbl;
+      if(!ok){ err("Today's free AI quiz is used. Upgrade to Pro for unlimited quizzes, or make another tomorrow."); return; }
+    }
+    var q = pick.ex === 'paper'
+      ? { subject:subj, topic:topic, paper:true, minutes:+pick.min, diff:pick.diff, file:f, src:src, lesson:lesson, lessonTitle:lessonTitle }
+      : { subject:subj, topic:topic, count:+pick.len, exam:pick.ex === 'quiz', examMinutes:pick.ex === 'quiz' ? +pick.min : 0, qType:pick.type, diff:pick.diff, file:f, src:src, lesson:lesson, lessonTitle:lessonTitle };
+    opts.onClose = null; m.classList.remove('open');
+    parent.postMessage({ nav:'quiz', presetSubject:subj, presetQuick:q }, '*');
+  }
+  // opts: { subject } a fixed course · { quick:true } a Quick quiz (Dashboard) · { subjects:[...] } extra course names to offer
+  //       { exam:true } start in exam mode · { onClose } called when the box is closed without generating
+  window.clNewQuiz = async function(o){
+    opts = o || {}; if(!m) build();
+    pick = { len:'25', type:'mixed', diff:'medium', min:'60', src:'topic', ex:opts.exam ? 'paper' : 'off' };
+    m.querySelectorAll('.qn-chips').forEach(function(g){ var k = g.dataset.k; if(k && k !== 'min') g.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x.dataset.v === pick[k]); }); });
+    $('qn-topic').value = opts.topic || ''; clearFile(); err(''); lessons = [];
+    $('qn-src-row').style.display = opts.quick ? 'none' : '';
+    var row = $('qn-course-row'), sel = $('qn-course');
+    if(opts.quick){ row.style.display = 'none'; $('qn-sub').textContent = 'Any topic · saved in your Quick space'; }
+    else if(opts.subject){ row.style.display = 'none'; $('qn-sub').textContent = 'For ' + opts.subject; }
+    else {
+      row.style.display = ''; $('qn-sub').textContent = '';   // every quiz belongs to a course, so one must be chosen
+      var names = []; try{ names = JSON.parse((await sget('courses:' + sub())) || '[]') || []; }catch(e){}
+      names = names.concat(opts.subjects || []).filter(function(x, i, a){ return x && x !== QUICK && x !== 'Unsorted' && a.indexOf(x) === i; }).sort(function(a, b){ return a.localeCompare(b); });
+      sel.innerHTML = '<option value="">Choose a course…</option>' + names.map(function(x){ return '<option>' + esc(x) + '</option>'; }).join('');
+    }
+    paintEx(); showSrc();
+    m.classList.add('open');
+    setTimeout(function(){ try{ $('qn-topic').focus({ preventScroll:true }); }catch(e){} }, 60);
+  };
+}.toString() + ')();</scr' + 'ipt>';
 function unwrap(id){
   return document.getElementById(id).textContent
     .replace(/<\\\/script/gi, '</script')
     .split('%%CL_ICON_SM%%').join(CL_LOGO_ICON_SM)
     .split('%%CL_FULL_LG%%').join(CL_LOGO_FULL_LG)
-    .replace(/<head>/i, () => '<head>' + PAGE_AUTH_SHIM + PEN_SFX);
+    .replace(/<head>/i, () => '<head>' + PAGE_AUTH_SHIM + PEN_SFX + NEW_QUIZ_KIT);
 }
 const frames = {
   home: document.getElementById('frame-home'),
