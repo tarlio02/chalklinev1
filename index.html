@@ -1621,6 +1621,8 @@ body.install-visible #shell-install{ display:block; }
 body.install-visible #fullscreen-toggle{ top:calc(16px + env(safe-area-inset-top,0px)); right:calc(136px + env(safe-area-inset-right,0px)); }
 body.install-visible.account-chip-visible #fullscreen-toggle{ right:calc(184px + env(safe-area-inset-right,0px)); }
 body.wb-page #shell-install, body.landing-active #shell-install, body:not(.on-home) #shell-install, body:not(.on-home) #shell-gift-btn{ display:none !important; }
+/* the Dashboard's menu or a pop-up is open over it: these buttons go under it instead of floating on top */
+body.home-covered #shell-install, body.home-covered #shell-gift-btn, body.home-covered #shell-install-help{ display:none !important; }
 /* ---- Top-right: account button removed; the gift (limited offer) button takes its slot ---- */
 #shell-account-btn, #shell-account-menu{ display:none !important; }
 :root{ --gift-w:150px; }
@@ -6398,6 +6400,7 @@ window.addEventListener('message', (e)=>{
   if(d.openSettings){ openSettingsModal(); }
   if(d.showPaywall){ openPaywall(typeof d.reason === 'string' ? d.reason : 'default'); }
   if(d.openAssistant){ navTo('assistant', true, { course: d.course || null }); }
+  if(typeof d.homeCovered === 'boolean') document.body.classList.toggle('home-covered', d.homeCovered);
   // A page just saved something worth uploading right away (lessons autosave often).
   if(d.syncSoon) scheduleSync(100);   // progress / lesson saves go straight to the cloud (tiny delay just batches a burst of writes)
   if(d.flushSync) syncNow(false);
@@ -7596,9 +7599,10 @@ body{
 #course-map .cm-pics img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:9px;background:#fff;opacity:0;transition:opacity .6s ease}
 #course-map .cm-pics img.on{opacity:1}
 #course-map .cm-pics.dg{height:auto;aspect-ratio:320/178}
-#course-map .cm-sl{position:absolute;inset:0;opacity:0;transition:opacity .6s ease}
+#course-map .cm-sl{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;transition:opacity .6s ease;overflow:hidden}
 #course-map .cm-sl.on{opacity:1}
-#course-map .cm-sl svg{width:100%;height:100%;max-width:none}
+#course-map .cm-sl svg{position:absolute;top:0;left:0;width:100%;height:100%;max-width:none;max-height:none}
+#course-map .cm-pics{overflow:hidden}
 #course-map .cm-sl img{width:100%;height:100%;object-fit:contain}
 #course-map .cm-dots i{cursor:pointer}
 #course-map .cm-dots{display:flex;justify-content:center;gap:4px;margin-top:5px}
@@ -8722,7 +8726,8 @@ html:root{background:#FFFFFF!important}
       #course-map .cm-box{margin:0!important;padding:14px 16px!important;border-radius:16px!important}
       #course-map .cm-box h4,#dash-course-view .cc-head h3{font-family:'Fraunces','Source Serif 4',Georgia,serif!important;font-size:17px!important;font-weight:600!important;letter-spacing:-.01em;margin:0 0 8px!important;color:var(--ink)}
       #course-map .cm-box p{font-family:'DM Sans',system-ui,sans-serif;font-size:13px!important;color:#475569;text-align:left}
-      #course-map .cm-concept svg{display:block;max-height:180px;margin:0 auto}
+      #course-map .cm-concept svg{display:block;width:100%;height:180px;max-height:180px;margin:0 auto}
+      #course-map .cm-box{min-width:0;max-width:100%}
       #course-map .cm-concept .cm-pics.dg{height:180px!important;aspect-ratio:auto!important}
       #course-map .cm-concept p{text-align:center}
       .cv-plan-btn{display:inline-flex;align-items:center;gap:6px;margin-top:10px;border:0;border-radius:999px;padding:9px 15px;background:#2563EB;color:#fff;font:700 13px/1 'DM Sans',system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 10px rgba(37,99,235,.25)}
@@ -9136,6 +9141,16 @@ html:root{background:#FFFFFF!important}
   const sbScrim = document.getElementById('sidebar-scrim');
   function closeSidebar(){ shell.classList.add('sidebar-closed'); document.body.classList.add('sb-closed'); }
   function openSidebar(){ shell.classList.remove('sidebar-closed'); document.body.classList.remove('sb-closed'); }
+  // The shell's Install / offer buttons float above this page: tell it when the menu or a pop-up covers the page, so they hide under it.
+  (function(){
+    let was = null, q = 0;
+    const covered = () => !shell.classList.contains('sidebar-closed') && innerWidth <= 900
+      || !!document.querySelector('.modal-overlay.open, [id$="-modal"].open, [id$="-overlay"].open, #fcp-dlg, #fc-overlay, #fcn-making, #qn-modal.open');
+    const send = () => { q = 0; const c = covered(); if(c === was) return; was = c; try{ parent.postMessage({ homeCovered:c }, '*'); }catch(e){} };
+    const soon = () => { if(!q) q = requestAnimationFrame(send); };
+    new MutationObserver(soon).observe(document.body, { attributes:true, attributeFilter:['class'], childList:true, subtree:true });
+    addEventListener('resize', soon); soon();
+  })();
   document.getElementById('sidebar-toggle').addEventListener('click', ()=>
     shell.classList.contains('sidebar-closed') ? openSidebar() : closeSidebar()
   );
