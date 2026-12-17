@@ -48,6 +48,7 @@
  *   With it "log" or "on", the plan limits run too (PLAN_ALLOWANCE: Free 10 lesson minutes, 1 quiz and 1 flashcard run a
  *   day; Pro 3 hours of lessons; Max no limits). PLAN_LIMITS = "off" keeps the sign-in check and switches the limits off.
  *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
+ *   RESEND_API_KEY (or BREVO_API_KEY) + EMAIL_FROM send a welcome email when someone subscribes (see sendWelcomeEmail).
  *   Set it with:  wrangler secret put ENFORCE_AUTH   (or under [vars] in wrangler.toml)
  *   Do NOT set it to "on" until index.html has been updated to send the
  *   Authorization header (see FRONTEND_PATCH.md), or the app will stop working.
@@ -169,7 +170,7 @@ export default {
     // so it must be handled BEFORE the origin allow-list below.
     if (new URL(request.url).pathname === "/polar/webhook") {
       try {
-        return await polarWebhook(request, env);
+        return await polarWebhook(request, env, ctx);
       } catch (err) {
         // Always answer 2xx-or-5xx deliberately; never leak internals.
         console.log("[webhook] unexpected error:", err && err.message);
@@ -870,7 +871,7 @@ async function checkoutStart(request, env, headers) {
     if (current.tier === "max" || tier === "pro") {
       return json({ error: { message: "You're already on Chalkline " + (current.tier === "max" ? "Max" : "Pro") + ".", code: "already_subscribed" } }, 409, headers);
     }
-    return await upgradeToMax(env, sub, cycle, current, headers);
+    return await upgradeToMax(env, sub, cycle, current, headers, emailVerified);
   }
   if (current.lapsed === "payment_failed") {
     // Their subscription still exists (Polar is retrying the card): a new checkout would make a second one.
@@ -900,7 +901,7 @@ async function checkoutStart(request, env, headers) {
 //   POLAR_API_BASE (optional)   https://api.polar.sh by default; https://sandbox-api.polar.sh while testing in the sandbox
 //   POLAR_PRORATION (optional)  "invoice" (default: the price difference is charged now) or "prorate" (added to the next bill)
 // The plan is switched to Max at once here; Polar's subscription.updated webhook confirms it shortly after.
-async function upgradeToMax(env, sub, cycle, current, headers) {
+async function upgradeToMax(env, sub, cycle, current, headers, email) {
   const product = String(env["POLAR_PRODUCT_MAX_" + cycle.toUpperCase()] || "").trim();
   if (!env.POLAR_ACCESS_TOKEN || !product) {
     console.log("[upgrade] not configured: POLAR_ACCESS_TOKEN or POLAR_PRODUCT_MAX_" + cycle.toUpperCase() + " missing");
@@ -936,7 +937,90 @@ async function upgradeToMax(env, sub, cycle, current, headers) {
   await grantPlan(env, sub, { subscriptionId: (data && data.id) || rec.subscriptionId, customerId: (data && data.customer_id) || rec.customerId,
     activeUntil: periodEnd || rec.activeUntil, eventAt: rec.eventAt, tier: planTier(data || {}, env, "max") });
   console.log("[upgrade] pro -> max", cycle, proration);
+  await sendWelcomeEmail(env, { sub, tier: "max", subscriptionId: (data && data.id) || rec.subscriptionId, to: email || "" });
   return json({ upgraded: true, tier: "max" }, 200, headers);
+}
+
+/* =====================================================================
+   WELCOME EMAIL: sent when someone subscribes to Pro or Max (or moves up from Pro to Max), saying what they can now do.
+   Needs ONE email service (both have free plans):
+     RESEND_API_KEY  (resend.com; sends from your own domain once it is verified there)       or
+     BREVO_API_KEY   (brevo.com; can send from a single verified address, e.g. your Gmail)
+     EMAIL_FROM      the sender, e.g.  Chalkline <hello@yourdomain.com>   (must be verified with the service)
+     EMAIL_REPLY_TO  (optional) where replies go
+     APP_URL         (optional) the app's address for the button; defaults to the GitHub Pages site
+   Without a key and EMAIL_FROM nothing is sent and nothing else changes. Each subscription gets each welcome once
+   (webhook retries and the several events of one purchase never send two).
+   ===================================================================== */
+const WELCOME_PREFIX = "welcome::";
+function welcomeEmailContent(tier, name, back, appUrl) {
+  const plan = tier === "max" ? "Max" : "Pro";
+  const hi = name ? "Hi " + name.split(/\s+/)[0] + "," : "Hi there,";
+  const perks = [
+    tier === "max" ? ["♾️", "Unlimited lesson time", "Learn with Emma for as long as you like, every day."]
+                   : ["⏱️", "3 hours of lessons a day", "18 times the free plan's lesson time with Emma, across all your courses."],
+    ["🧠", "Unlimited AI quizzes and exam papers", "Quick quizzes, full quizzes and exam papers, as many as you need."],
+    ["🃏", "Unlimited AI flashcards", "Turn any topic, lesson or file into a deck in seconds."],
+    ["📚", "Unlimited courses", "Add as many courses as you like, plus everything in the course catalogue."],
+    ["🖊️", "The ASMR pen sound", "A soft pen-on-paper sound as you and Emma write. Switch it on in Settings."],
+  ];
+  const subject = back ? "Welcome back to Chalkline " + plan + "!" : tier === "max" ? "Welcome to Chalkline Max: no limits! 👑" : "Welcome to Chalkline Pro! ⚡";
+  const intro = back ? "Your Chalkline " + plan + " plan is back on. Here's everything you can do again:"
+    : tier === "max" ? "Thank you for subscribing to Chalkline Max. Every limit is gone. Here's everything you can do now:"
+    : "Thank you for subscribing to Chalkline Pro. Your study limits just got a lot bigger. Here's everything you can do now:";
+  const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const rows = perks.map(([ic, t, d]) => '<tr><td style="padding:10px 12px 10px 0;font-size:24px;vertical-align:top">' + ic + '</td><td style="padding:10px 0;vertical-align:top"><div style="font-weight:700;font-size:16px;color:#1D2330">' + esc(t) + '</div><div style="font-size:14px;color:#5B6270;line-height:1.45">' + esc(d) + "</div></td></tr>").join("");
+  const html = '<!doctype html><html><body style="margin:0;background:#EEF4FF;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF4FF;padding:24px 12px"><tr><td align="center">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:20px;overflow:hidden">'
+    + '<tr><td style="background:' + (tier === "max" ? "linear-gradient(135deg,#F59E0B,#EF4444 60%,#EC4899);background-color:#EF4444" : "linear-gradient(135deg,#3B82F6,#1D4ED8);background-color:#2563EB") + ';padding:30px 28px;text-align:center;color:#ffffff">'
+    + '<div style="font-size:44px;line-height:1">' + (tier === "max" ? "👑" : "⚡") + '</div>'
+    + '<div style="font-size:24px;font-weight:800;margin-top:10px">' + esc(back ? "Welcome back to " + plan + "!" : "Welcome to Chalkline " + plan + "!") + "</div></td></tr>"
+    + '<tr><td style="padding:26px 28px 8px;font-size:16px;color:#1D2330;line-height:1.5">' + esc(hi) + "<br><br>" + esc(intro) + "</td></tr>"
+    + '<tr><td style="padding:4px 28px 8px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%">' + rows + "</table></td></tr>"
+    + '<tr><td align="center" style="padding:18px 28px 8px"><a href="' + esc(appUrl) + '" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;font-weight:800;font-size:16px;padding:14px 30px;border-radius:999px">Start learning</a></td></tr>'
+    + '<tr><td style="padding:18px 28px 26px;font-size:13px;color:#8A909C;line-height:1.5;text-align:center">Your plan renews automatically. Manage it or cancel any time in the app: Settings, Plan &amp; billing.<br>Happy studying! Emma and the Chalkline team</td></tr>'
+    + "</table></td></tr></table></body></html>";
+  const text = hi + "\n\n" + intro + "\n\n" + perks.map(([, t, d]) => "- " + t + ": " + d).join("\n")
+    + "\n\nStart learning: " + appUrl + "\n\nYour plan renews automatically. Manage it or cancel any time in the app: Settings, Plan & billing.\n\nHappy studying!\nEmma and the Chalkline team";
+  return { subject, html, text };
+}
+async function sendWelcomeEmail(env, o) {
+  try {
+    const to = String(o.to || "").trim().toLowerCase();
+    const from = String(env.EMAIL_FROM || "").trim();
+    if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) { console.log("[welcome] no email address for the account"); return false; }
+    if (!from || !(env.RESEND_API_KEY || env.BREVO_API_KEY)) { console.log("[welcome] email not configured"); return false; }
+    const key = WELCOME_PREFIX + o.sub + "::" + (o.subscriptionId || "none") + "::" + o.tier;
+    if (await sbGet(env, key)) return false;                       // already welcomed to this plan
+    await sbPut(env, key, String(Date.now()));                       // claim it first, so retries never send twice
+    const c = welcomeEmailContent(o.tier, o.name || "", !!o.back, String(env.APP_URL || "https://tarlio02.github.io/chalklinev1/"));
+    const replyTo = String(env.EMAIL_REPLY_TO || "").trim();
+    let resp;
+    if (env.RESEND_API_KEY) {
+      resp = await fetch("https://api.resend.com/emails", {
+        method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.RESEND_API_KEY },
+        body: JSON.stringify(Object.assign({ from, to: [to], subject: c.subject, html: c.html, text: c.text }, replyTo ? { reply_to: replyTo } : {})),
+      });
+    } else {
+      const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+      const sender = m ? { name: m[1].replace(/^"|"$/g, "") || "Chalkline", email: m[2] } : { name: "Chalkline", email: from };
+      resp = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json", "api-key": env.BREVO_API_KEY },
+        body: JSON.stringify(Object.assign({ sender, to: [{ email: to }], subject: c.subject, htmlContent: c.html, textContent: c.text }, replyTo ? { replyTo: { email: replyTo } } : {})),
+      });
+    }
+    if (!resp.ok) {
+      console.log("[welcome] email service refused", resp.status, (await resp.text()).slice(0, 300));
+      await sbDelete(env, key);                                      // let a later event try again
+      return false;
+    }
+    console.log("[welcome] sent", o.tier);
+    return true;
+  } catch (e) {
+    console.log("[welcome] failed", e && e.message);
+    return false;
+  }
 }
 
 // POST /billing/portal  { idToken, returnUrl? }  ->  { url }
@@ -1020,7 +1104,7 @@ async function resolveAccount(data, env) {
     if (!raw) continue;
     try {
       const rec = JSON.parse(raw);
-      if (rec && rec.sub) return { sub: String(rec.sub), how: "ref", ref, custId, tier: rec.tier };
+      if (rec && rec.sub) return { sub: String(rec.sub), how: "ref", ref, custId, tier: rec.tier, email: rec.email };
     } catch (e) { /* ignore corrupt record */ }
   }
   return null;
@@ -1058,7 +1142,7 @@ const SUB_LAPSED = new Set(["past_due", "unpaid", "canceled", "incomplete_expire
 const PAYMENT_FAILED_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Entry point for POST /polar/webhook
-async function polarWebhook(request, env) {
+async function polarWebhook(request, env, ctx) {
   if (!env.POLAR_WEBHOOK_SECRET) {
     // Fail CLOSED: an endpoint that accepts unsigned webhooks would let anyone mint subscriptions.
     console.log("[webhook] POLAR_WEBHOOK_SECRET not set — refusing");
@@ -1121,11 +1205,20 @@ async function polarWebhook(request, env) {
       // No period end (a one-off order): trust it for 35 days; renewals extend it.
       const activeUntil = periodEnd || Date.now() + 35 * 24 * 60 * 60 * 1000;
       const prevTier = resolved.tier || (old && old.tier);
+      const newTier = planTier(data, env, prevTier);
       await grantPlan(env, resolved.sub, {
         subscriptionId: subscriptionId || (old && old.subscriptionId) || null,
         customerId: resolved.custId || (old && old.customerId) || null,
-        activeUntil, eventAt, tier: planTier(data, env, prevTier),
+        activeUntil, eventAt, tier: newTier,
       });
+      // A new plan, or a step up from Pro to Max: send the welcome email (once per subscription and tier; renewals send none).
+      if (!oldLive || (newTier === "max" && old && old.tier !== "max")) {
+        const to = extractEmail(data) || extractEmail(isSub ? null : data.subscription) || String(resolved.email || "").trim().toLowerCase();
+        const name = String((data.customer && data.customer.name) || "").trim();
+        const job = sendWelcomeEmail(env, { sub: resolved.sub, tier: newTier, subscriptionId: subscriptionId || (old && old.subscriptionId) || "", to, name,
+          back: !!(old && old.subscriptionId && old.subscriptionId === subscriptionId) });
+        if (ctx && ctx.waitUntil) ctx.waitUntil(job); else await job;
+      }
       // Remember the Polar customer so later events (renewal, revocation) that carry no ref still resolve.
       if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
       // Consume the single-use ref.

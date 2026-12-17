@@ -112,6 +112,7 @@ The **Manage subscription** button (Settings → Plan & billing) opens Polar's b
    | `POLAR_PRODUCT_MAX_YEARLY` | the Max Yearly product ID |
    | `POLAR_ORG_ID` | your Organization ID (optional) |
    | `COMP_ACCOUNTS` | testers who get a plan for free (see Part 4b) |
+   | `RESEND_API_KEY` or `BREVO_API_KEY`, and `EMAIL_FROM` | the welcome email (see Part 4c; the key is a **Secret**) |
 
    If an old `POLAR_CHECKOUT_URL` is there, you can leave it. It's only used for a plan that has no link of its own.
 
@@ -133,6 +134,41 @@ you@gmail.com, friend@gmail.com, tester@gmail.com:pro
 - It takes effect at once, on all their devices: their app picks it up the next time it opens. No payment, webhook or Polar setup is needed, so testing works before subscriptions are live.
 - To take it away, remove the address and **Save and deploy**.
 - Max upgrades don't apply to these accounts: the worker tells a free Pro tester to contact support. Change `:pro` to nothing to give them Max.
+
+## Part 4c. Welcome email when someone subscribes
+
+When someone subscribes to Pro or Max, or moves up from Pro to Max, the worker emails them a welcome that lists everything they can now do. It has a **Start learning** button that opens the app.
+
+- Each purchase gets **one** email, even though Polar sends several events for it.
+- Renewals send no email.
+- Fixing a card after a failed renewal doesn't send another one.
+- Testers in `COMP_ACCOUNTS` get no email, because they never pay.
+
+It needs one email service. Choose **one** of these:
+
+**Option A: Resend (best if you own a domain, e.g. chalkline.app)**
+1. Sign up at **resend.com**.
+2. Open **Domains**, then **Add Domain**. Add the DNS records it shows at your domain provider, and wait for **Verified**.
+3. Open **API Keys** and tap **Create API Key** (Sending access). Copy it.
+4. In the worker, add the **Secret** `RESEND_API_KEY` with that key.
+5. Add the **Text** variable `EMAIL_FROM`, for example `Chalkline <hello@chalkline.app>`. The address must use your verified domain.
+
+**Option B: Brevo (works without a domain, using one email address you own)**
+1. Sign up at **brevo.com**.
+2. Open **Senders, Domains & Dedicated IPs**, then **Senders**, then **Add a sender**. Add your address (e.g. your Gmail) and click the link Brevo emails you.
+3. Open **SMTP & API**, then **API Keys**, then **Generate a new API key**. Copy it.
+4. In the worker, add the **Secret** `BREVO_API_KEY` with that key.
+5. Add the **Text** variable `EMAIL_FROM`, for example `Chalkline <you@gmail.com>`, using the address you verified.
+
+Mail sent through a service "from" a Gmail address is more likely to land in spam than mail from your own domain. If you get a domain later, switch to Resend.
+
+Optional:
+- `EMAIL_REPLY_TO`: where replies go, e.g. your own inbox.
+- `APP_URL`: the address the button opens. It defaults to `https://tarlio02.github.io/chalklinev1/`.
+
+The email goes to the address the student paid with in Polar. For a Pro to Max upgrade, it goes to their Google sign-in email.
+
+If neither key or `EMAIL_FROM` is set, no email is sent and everything else works as before. If the email service is down, the worker tries again on the next event from Polar for that purchase. To check what happened, look in Cloudflare, **Workers & Pages**, **api**, **Logs** for lines starting with `[welcome]`.
 
 ## Part 5. Supabase: check the table exists
 
