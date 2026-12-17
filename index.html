@@ -794,6 +794,30 @@
   .st-r-trail{ font-size:13px; color:#6B7280; flex-shrink:0; white-space:nowrap; }
   .st-r-chev{ color:#93C5FD; font-size:20px; line-height:1; flex-shrink:0; }
   .st-badge{ font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:700; padding:3px 9px; border-radius:999px; background:#F2F3F5; color:#1D4ED8; margin-right:2px; }
+  /* ---- Settings: usage for the plan ---- */
+  .st-usage{ padding:14px 14px 12px; }
+  .st-u-head{ display:flex; align-items:center; gap:13px; }
+  .st-u-plan{ flex-shrink:0; font-size:12px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; padding:5px 11px; border-radius:999px; background:#F2F3F5; color:#4F5561; }
+  .st-u-plan.pro{ background:linear-gradient(135deg,#3B82F6,#1D4ED8); color:#fff; }
+  .st-u-plan.max{ background:linear-gradient(135deg,#F59E0B,#EF4444 60%,#EC4899); color:#fff; }
+  .st-u-list{ margin-top:12px; display:flex; flex-direction:column; gap:4px; }
+  .st-u-row{ display:block; width:100%; text-align:left; border:none; background:none; font-family:inherit; color:inherit; padding:7px 4px; border-radius:10px; box-sizing:border-box; }
+  button.st-u-row{ cursor:pointer; }
+  button.st-u-row:hover{ background:#F8F9FA; }
+  .st-u-top{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; font-size:13.5px; }
+  .st-u-name{ color:#1D2330; font-weight:600; min-width:0; }
+  .st-u-val{ color:#4F5561; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .st-u-bar{ height:8px; border-radius:999px; background:#EEF2F8; overflow:hidden; margin-top:6px; }
+  .st-u-bar i{ display:block; height:100%; border-radius:999px; background:linear-gradient(90deg,#60A5FA,#2563EB); transition:width .6s cubic-bezier(.3,.9,.3,1); }
+  .st-u-row.near .st-u-bar i{ background:linear-gradient(90deg,#FBBF24,#F59E0B); }
+  .st-u-row.full .st-u-bar i{ background:linear-gradient(90deg,#F87171,#DC2626); }
+  .st-u-row.full .st-u-val{ color:#B91C1C; font-weight:700; }
+  .st-u-row.inf .st-u-bar i{ background:repeating-linear-gradient(135deg,#BFDBFE 0 8px,#DBEAFE 8px 16px); }
+  .st-u-row.inf .st-u-val{ color:#1D4ED8; font-weight:700; }
+  .st-u-hint{ font-size:12px; color:#8A909C; margin-top:4px; }
+  .st-u-row.full .st-u-hint{ color:#B91C1C; }
+  .st-u-foot{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:10px; padding-top:10px; border-top:1px solid #EDEEF1; font-size:12.5px; color:#6B7280; }
+  .st-u-foot button{ font-family:inherit; font-size:13px; font-weight:700; padding:8px 14px; border-radius:999px; border:none; cursor:pointer; color:#fff; background:linear-gradient(135deg,#3B82F6,#1D4ED8); }
   .st-replay{ font-family:inherit; font-size:13px; font-weight:600; padding:7px 14px; border-radius:999px; border:1px solid #3B82F6; background:#F5F6F8; color:#1D2330; cursor:pointer; }
   .st-replay:hover{ background:#BFDBFE; }
   .st-replay:focus-visible{ outline:none; box-shadow:0 0 0 2px rgba(46,125,190,0.55); }
@@ -5921,6 +5945,70 @@ function mkSettingsGroup(title, cardClass){
   col.appendChild(t); col.appendChild(card);
   return { col, card };
 }
+// Settings: where the student is on their plan today (each allowance with a meter), and what the plan gives
+function mkUsagePanel(){
+  const box = document.createElement('div'); box.className = 'st-usage'; box.id = 'st-usage';
+  const draw = cs => {
+    const t = clLimits.tier(), L = PLAN_LIMITS[t], U = clLimits.used();
+    const planName = t === 'max' ? 'Max' : t === 'pro' ? 'Pro' : 'Free';
+    box.textContent = '';
+    const head = document.createElement('div'); head.className = 'st-u-head';
+    const ic = document.createElement('div'); ic.className = 'st-r-ic'; ic.textContent = '📈'; ic.setAttribute('aria-hidden', 'true');
+    const hb = document.createElement('div'); hb.className = 'st-r-body';
+    const lab = document.createElement('div'); lab.className = 'st-r-label'; lab.textContent = 'Usage & credits';
+    const sub = document.createElement('div'); sub.className = 'st-r-sub';
+    sub.textContent = t === 'max' ? "You're on Max: no limits on anything." : "You're on the " + planName + ' plan. Daily allowances reset in ' + lmUntilMidnight() + ', at midnight.';
+    hb.appendChild(lab); hb.appendChild(sub);
+    const badge = document.createElement('span'); badge.className = 'st-u-plan ' + t; badge.textContent = planName + ' plan';
+    head.appendChild(ic); head.appendChild(hb); head.appendChild(badge);
+    box.appendChild(head);
+    const list = document.createElement('div'); list.className = 'st-u-list'; box.appendChild(list);
+    const rows = [
+      { k:'lesson',  name:'⏱️ Lesson time today',            used:U.lessonSec, lim:L.lessonSec, fmt:v => lmFmtMin(v), daily:true },
+      { k:'quiz',    name:'🧠 AI quizzes & exam papers today', used:U.quiz,      lim:L.quiz,      fmt:v => String(Math.round(v)), daily:true },
+      { k:'cards',   name:'🃏 AI flashcard decks today',       used:U.cards,     lim:L.cards,     fmt:v => String(Math.round(v)), daily:true },
+      { k:'courses', name:'📚 Courses',                        used:cs ? cs.known.size : null, lim:L.courses, fmt:v => String(v) },
+      { k:'catalog', name:'🗂️ Courses from the catalogue',     used:cs ? cs.cat.size : null,   lim:L.catalog, fmt:v => String(v) },
+      { k:'pen',     name:'🖊️ ASMR pen sound',                 on:L.penSound },
+    ];
+    rows.forEach(r => {
+      let val, pct, state = '', hint = '';
+      if(r.k === 'pen'){ val = r.on ? 'Included' : 'Pro and Max'; pct = r.on ? 1 : 0; state = r.on ? 'inf' : ''; if(!r.on) hint = 'Tap to see what it adds'; }
+      else if(r.used === null){ val = '…'; pct = 0; }
+      else if(r.lim === Infinity){ val = 'Unlimited'; pct = 1; state = 'inf'; hint = r.daily ? r.fmt(r.used) + ' used today' : r.fmt(r.used) + ' added'; }
+      else{
+        const u = Math.min(r.used, r.lim); pct = r.lim ? u / r.lim : 1;
+        val = r.fmt(u) + ' of ' + r.fmt(r.lim);
+        if(pct >= 1){ state = 'full'; hint = r.daily ? 'Used up · back in ' + lmUntilMidnight() : 'Limit reached · tap to see more room'; }
+        else{ if(pct >= 0.8) state = 'near'; hint = r.daily ? (r.k === 'lesson' ? lmFmtMin(r.lim - r.used) + ' left today' : (r.lim - Math.round(r.used)) + ' left today') : (r.lim - r.used) + ' more on ' + planName; }
+      }
+      const tap = state === 'full' || (r.k === 'pen' && !r.on);
+      const row = document.createElement(tap ? 'button' : 'div'); if(tap) row.type = 'button';
+      row.className = 'st-u-row' + (state ? ' ' + state : ''); row.dataset.k = r.k;
+      const top = document.createElement('div'); top.className = 'st-u-top';
+      const n = document.createElement('span'); n.className = 'st-u-name'; n.textContent = r.name;
+      const v = document.createElement('span'); v.className = 'st-u-val'; v.textContent = val;
+      top.appendChild(n); top.appendChild(v); row.appendChild(top);
+      const bar = document.createElement('div'); bar.className = 'st-u-bar'; const bi = document.createElement('i'); bi.style.width = Math.round(pct * 100) + '%'; bar.appendChild(bi); row.appendChild(bar);
+      if(hint){ const h = document.createElement('div'); h.className = 'st-u-hint'; h.textContent = hint; row.appendChild(h); }
+      if(tap) row.addEventListener('click', () => openPaywall(r.k));
+      list.appendChild(row);
+    });
+    if(t !== 'max'){
+      const foot = document.createElement('div'); foot.className = 'st-u-foot';
+      const tx = document.createElement('span');
+      tx.textContent = t === 'pro' ? 'Max removes the 3-hour daily lesson limit.' : 'Pro: 3 hours of lessons a day, unlimited quizzes, flashcards and courses.';
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = t === 'pro' ? 'Go unlimited with Max' : 'See Pro plans';
+      b.addEventListener('click', () => openPaywall('default'));
+      foot.appendChild(tx); foot.appendChild(b); box.appendChild(foot);
+    }
+  };
+  let cs = null;
+  draw(null);
+  clLimits._courseState().then(st => { cs = st; if(box.isConnected || !box.parentNode) draw(cs); }).catch(() => {});
+  try{ clLimits.freshen(true).then(() => { if(box.isConnected) draw(cs); }); }catch(e){}
+  return box;
+}
 function renderSettingsModal(){
   const body = document.getElementById('settings-modal-body');
   body.textContent = '';
@@ -6008,7 +6096,7 @@ function renderSettingsModal(){
 
   // Plan & usage
   const planGroup = mkSettingsGroup('Plan & usage');
-  planGroup.card.appendChild(mkSettingsRow({ icon:'📈', label:'Usage & credits', sub: countShellCourses(shellUser.sub) + ' courses so far · ' + clLimits.summary() }));
+  planGroup.card.appendChild(mkUsagePanel());
   planGroup.card.appendChild(mkSettingsRow({ icon:'⚡', label:'Activity' }));
   planGroup.card.appendChild(mkSettingsRow({
     icon:'💳', label:'Plan & billing', trail: planLabel(), chevron:true,
