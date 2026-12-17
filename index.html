@@ -34701,7 +34701,31 @@ html:root{--sage:#3B82F6!important;--emerald:#2563EB!important}
   html .main-area .page-head .back-link{margin-top:0!important}
   html .main-area .wrap>.back-link{margin-left:36px!important}
   html #dash-course-view>.cv-head{padding-left:28px!important;margin-top:0!important}
-}</style></body>
+}</style><style>.katex{font-size:1.06em}.katex-display{margin:.5em 0;overflow-x:auto;overflow-y:hidden;padding:2px 0}</style><script>
+/* LaTeX maths in quizzes and exams: \( ... \) inline and \[ ... \] displayed, drawn by KaTeX. KaTeX loads only when a
+   page first shows maths; then every new question, option, hint, explanation or marking note is drawn as it appears. */
+(function(){
+  var K='https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/', state=0, queued=false;
+  var HAS=/\\\(|\\\[/;
+  function load(){
+    if(state) return; state=1;
+    var l=document.createElement('link'); l.rel='stylesheet'; l.href=K+'katex.min.css'; document.head.appendChild(l);
+    var a=document.createElement('script'); a.src=K+'katex.min.js';
+    a.onload=function(){ var b=document.createElement('script'); b.src=K+'contrib/auto-render.min.js'; b.onload=function(){ state=2; run(); }; document.head.appendChild(b); };
+    document.head.appendChild(a);
+  }
+  function run(){
+    queued=false; if(!document.body || !HAS.test(document.body.textContent||'')) return;
+    if(state<2){ load(); return; }
+    try{ window.renderMathInElement(document.body, { delimiters:[{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],
+      ignoredTags:['script','noscript','style','textarea','pre','code','option','input'], ignoredClasses:['katex','no-math'], throwOnError:false }); }catch(e){}
+  }
+  function soon(){ if(!queued){ queued=true; requestAnimationFrame(run); } }
+  window.clMath=soon;
+  function go(){ soon(); try{ new MutationObserver(soon).observe(document.body, { childList:true, subtree:true, characterData:true }); }catch(e){} }
+  if(document.body) go(); else document.addEventListener('DOMContentLoaded', go);
+})();
+<\/script></body>
 </html>
 </script>
 
@@ -42241,7 +42265,7 @@ function buildQuizSystemPrompt(qType, n, part, parts){
   const partNote = parts > 1
     ? `\n\nThis is part ${part} of ${parts} of one larger quiz, written in parallel with the other parts. Spread across the whole subject and avoid the most obvious questions: concentrate on the ${part === 1 ? 'first' : part === parts ? 'last' : 'middle'} portion of the material or topic list, so the parts do not overlap.`
     : '';
-  return `You are Chalkline's quiz generator. Given study material and/or a topic, write a quiz at genuine university level: precise, unambiguous, testing real understanding (concepts, application, calculation, interpretation) rather than trivia.\n\nProduce exactly ${n} questions. Base them on the study material when material is given. If only a bare topic is given, draw on solid general knowledge of that subject at course level. Keep each question concise.${partNote}\n\nQuestion types and counts:\n${spec.join('\n')}\n\nInterleave the types rather than grouping them. Write maths in plain text (x^2, sqrt(x), mean = sum / n), with no LaTeX and no markdown.\n\nReturn ONLY a JSON object, no markdown fences, no prose outside the JSON, in this shape: {"questions":[ ... ]}`;
+  return `You are Chalkline's quiz generator. Given study material and/or a topic, write a quiz at genuine university level: precise, unambiguous, testing real understanding (concepts, application, calculation, interpretation) rather than trivia.\n\nProduce exactly ${n} questions. Base them on the study material when material is given. If only a bare topic is given, draw on solid general knowledge of that subject at course level. Keep each question concise.${partNote}\n\nQuestion types and counts:\n${spec.join('\n')}\n\nInterleave the types rather than grouping them. Write ALL maths in LaTeX: inline as \\( ... \\), for example \\( x^2 + \\frac{1}{2} \\), and a long formula on its own as \\[ ... \\]. Inside the JSON strings every backslash is doubled (\\\\frac, \\\\( ). Use LaTeX only for maths (symbols, formulas, calculations), never for ordinary words, and no markdown. Never use $ signs for maths ($ means money).\n\nReturn ONLY a JSON object, no markdown fences, no prose outside the JSON, in this shape: {"questions":[ ... ]}`;
 }
 
 function stripFencesQZ(t){
@@ -42261,16 +42285,26 @@ function salvageJsonQZ(t){
   for(let tries = 0; tries < 60; tries++){
     const e = body.lastIndexOf('}'); if(e < 0) return null;
     body = body.slice(0, e + 1);
-    try{ return { questions: JSON.parse(body + ']') }; }catch(_){ body = body.slice(0, e); }
+    try{ return { questions: jsonQZ(body + ']') }; }catch(_){ body = body.slice(0, e); }
   }
   return null;
 }
+// LaTeX inside JSON: a lone backslash (\sqrt, \( ...) is not a JSON escape, so it is doubled before parsing; a command whose
+// letter happens to be a JSON escape (\frac, \times, \beta, \nu, \rho) is put back inside the maths after parsing.
+function texSafeQZ(t){ return String(t).replace(/\\(\\|["\/bfnrt]|u[0-9a-fA-F]{4})|\\/g, (m, g) => g ? m : '\\\\'); }
+function texFixQZ(o){
+  const CTRL = { '\f':'\\f', '\t':'\\t', '\b':'\\b', '\r':'\\r', '\n':'\\n' };
+  const fix = v => typeof v === 'string' && /\\[(\[]/.test(v) ? v.replace(/\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]/g, m => m.replace(/[\f\t\b\r\n]/g, c => CTRL[c])) : v;
+  const walk = x => { if(Array.isArray(x)) return x.map(walk); if(x && typeof x === 'object'){ Object.keys(x).forEach(k => { x[k] = walk(x[k]); }); return x; } return fix(x); };
+  return walk(o);
+}
+function jsonQZ(t){ try{ return texFixQZ(JSON.parse(t)); }catch(e){} return texFixQZ(JSON.parse(texSafeQZ(t))); }
 function parseObjQZ(raw){
   if(!raw) return null;
   const t = stripFencesQZ(raw);
-  try{ return JSON.parse(t); }catch(e){}
+  try{ return jsonQZ(t); }catch(e){}
   const x = extractJsonObjectQZ(t);
-  if(x){ try{ return JSON.parse(x); }catch(e){} }
+  if(x){ try{ return jsonQZ(x); }catch(e){} }
   return null;
 }
 function cfetch(u, o){ return fetch(u, o).then(function(r){ if(r.status === 402){ try{ parent.postMessage({ showPaywall:true, reason:'limit' }, '*'); }catch(e){} } return r; }); }
@@ -43060,7 +43094,7 @@ function ppWrittenPrompt(kind, n, noFig){
   const what = kind === 'B'
     ? 'structured short-answer questions worth 3 to 6 marks each (where natural, use parts (a) and (b) on separate lines)'
     : 'extended-response questions worth 8 to 15 marks each (analyse, evaluate, derive, solve a multi-step problem or discuss)';
-  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. Test real understanding at genuine university level. Plain text only, using real Unicode symbols (², √, ≤), never LaTeX. Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":4,"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks.' + (noFig ? ' Do not include a figure field.' : ' FIGURES (mandatory): EVERY question must have a figure, so add a "figure" field to ALL of them and refer to it in the question as Figure 1. Pick the kind that suits the subject (data tables, graphs, experiments, circuits, anatomy, geometry, financial tables); where the subject has no natural data, use a labelled concept map, flowchart, timeline, process diagram or a comparison or case-data table. Never put the answer in the figure. Keep each SVG compact (under about 2000 characters). ' + PP_FIG_RULES);
+  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. Test real understanding at genuine university level. Plain text, with ALL maths in LaTeX: inline as \\( ... \\) and a long formula on its own as \\[ ... \\], with every backslash doubled inside the JSON strings (\\\\frac). LaTeX only for maths, never for ordinary words; never $ signs for maths ($ means money). Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":4,"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks.' + (noFig ? ' Do not include a figure field.' : ' FIGURES (mandatory): EVERY question must have a figure, so add a "figure" field to ALL of them and refer to it in the question as Figure 1. Pick the kind that suits the subject (data tables, graphs, experiments, circuits, anatomy, geometry, financial tables); where the subject has no natural data, use a labelled concept map, flowchart, timeline, process diagram or a comparison or case-data table. Never put the answer in the figure. Keep each SVG compact (under about 2000 characters). ' + PP_FIG_RULES);
 }
 async function ppGenWritten(kind, n, userMsg){
   if(!n) return [];
@@ -43679,7 +43713,31 @@ html:root{--sage:#3B82F6!important;--emerald:#2563EB!important}
   html .main-area .page-head .back-link{margin-top:0!important}
   html .main-area .wrap>.back-link{margin-left:36px!important}
   html #dash-course-view>.cv-head{padding-left:28px!important;margin-top:0!important}
-}</style></body>
+}</style><style>.katex{font-size:1.06em}.katex-display{margin:.5em 0;overflow-x:auto;overflow-y:hidden;padding:2px 0}</style><script>
+/* LaTeX maths in quizzes and exams: \( ... \) inline and \[ ... \] displayed, drawn by KaTeX. KaTeX loads only when a
+   page first shows maths; then every new question, option, hint, explanation or marking note is drawn as it appears. */
+(function(){
+  var K='https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/', state=0, queued=false;
+  var HAS=/\\\(|\\\[/;
+  function load(){
+    if(state) return; state=1;
+    var l=document.createElement('link'); l.rel='stylesheet'; l.href=K+'katex.min.css'; document.head.appendChild(l);
+    var a=document.createElement('script'); a.src=K+'katex.min.js';
+    a.onload=function(){ var b=document.createElement('script'); b.src=K+'contrib/auto-render.min.js'; b.onload=function(){ state=2; run(); }; document.head.appendChild(b); };
+    document.head.appendChild(a);
+  }
+  function run(){
+    queued=false; if(!document.body || !HAS.test(document.body.textContent||'')) return;
+    if(state<2){ load(); return; }
+    try{ window.renderMathInElement(document.body, { delimiters:[{left:'\\[',right:'\\]',display:true},{left:'\\(',right:'\\)',display:false}],
+      ignoredTags:['script','noscript','style','textarea','pre','code','option','input'], ignoredClasses:['katex','no-math'], throwOnError:false }); }catch(e){}
+  }
+  function soon(){ if(!queued){ queued=true; requestAnimationFrame(run); } }
+  window.clMath=soon;
+  function go(){ soon(); try{ new MutationObserver(soon).observe(document.body, { childList:true, subtree:true, characterData:true }); }catch(e){} }
+  if(document.body) go(); else document.addEventListener('DOMContentLoaded', go);
+})();
+<\/script></body>
 </html>
 </script>
 
