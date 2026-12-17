@@ -10,11 +10,10 @@
  * Routes:
  *   POST /deepinfra     -> forwards body to DeepInfra's chat/completions endpoint. Models are fixed here,
  *                          never chosen by the browser:
- *                            { purpose:"tutor_hard" } -> XiaomiMiMo/MiMo-V2.6-Pro (rare: hard tutor turns only)
  *                            { purpose:"diagram" }    -> anthropic/claude-haiku-4-5 (Claude Haiku 4.5: diagrams, graphs, charts,
  *                                                        tables and flow charts ONLY; finished ones are kept in a shared library)
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1214 (incl. the tutor)
- *                          Tutor calls (purpose "tutor" or "tutor_hard") never think, for speed.
+ *                          Tutor calls (purpose "tutor"; older pages may still send "tutor_hard", treated the same) never think, for speed.
  *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
  *   POST /image/edit    -> PrunaAI P-Image-Edit correction of a wrong diagram (replaces the library copy)
  *   POST /kokoro-tts    -> Kokoro-82M voice on DeepInfra; { text } -> audio/mpeg, or { text, words:true } -> JSON with word timestamps
@@ -58,7 +57,6 @@
  *   3b. DEEPINFRA_MODEL (optional): the main model for everything except the Live Tutor. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1214.
  *   3b2. DEEPINFRA_TUTOR_MODEL (optional): the Live Tutor's main model. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1214.
  *   3a. DEEPINFRA_DIAGRAM_MODEL (optional): the diagram model. Defaults to anthropic/claude-haiku-4-5.
- *   3b'. DEEPINFRA_HARD_MODEL (optional): model for hard tutor turns only. Defaults to XiaomiMiMo/MiMo-V2.6-Pro.
  *   3b''. DEEPINFRA_TUTOR_THINKING (optional): "off" (default, fastest: tutor calls answer without a thinking
  *       phase) or "on" (let the model think as it otherwise would).
  *   3c. DEEPINFRA_REASONING_EFFORT (optional): "none" (default, fastest), "low", "medium", "high",
@@ -115,12 +113,8 @@ const ALLOWED_ORIGINS = [
 // can't ask for a different (more expensive) model. Override with the
 // DEEPINFRA_MODEL worker variable if you ever want to switch.
 const DEEPINFRA_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
-// The Live Tutor's main model (every tutor turn that is not marked hard). Override with DEEPINFRA_TUTOR_MODEL.
+// The Live Tutor's model (every tutor turn). Override with DEEPINFRA_TUTOR_MODEL.
 const DEEPINFRA_TUTOR_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
-// The stronger model, used RARELY: only when the page marks a tutor turn as hard with
-// { purpose: "tutor_hard" } (a retry after DeepSeek got the maths or the board commands wrong,
-// or a proof/derivation). That is the only choice the browser gets. Override with DEEPINFRA_HARD_MODEL.
-const DEEPINFRA_HARD_MODEL = "XiaomiMiMo/MiMo-V2.6-Pro";
 // The diagram model: the whiteboard sends { purpose: "diagram" } ONLY to have a diagram, graph, chart, table or flow chart
 // drawn (never for teaching). Override with DEEPINFRA_DIAGRAM_MODEL.
 const DEEPINFRA_DIAGRAM_MODEL = "anthropic/claude-haiku-4-5";
@@ -130,14 +124,8 @@ const NO_THINK = {
   deepseek: [{ reasoning_effort: "none" }, {}],
   // Gemini 3 models cannot always switch thinking fully off: "minimal" is their lowest level
   gemini: [{ reasoning_effort: "none" }, { reasoning_effort: "minimal" }, { reasoning_effort: "low" }, {}],
-  mimo: [
-    { thinking: { type: "disabled" }, chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "none" },
-    { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "none" },
-    { reasoning_effort: "none" },
-    {},
-  ],
 };
-const noThinkPick = { deepseek: 0, mimo: 0, gemini: 0 };   // the first variant DeepInfra accepted (kept while this worker instance lives)
+const noThinkPick = { deepseek: 0, gemini: 0 };   // the first variant DeepInfra accepted (kept while this worker instance lives)
 
 function corsHeaders(origin) {
   const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -295,11 +283,8 @@ export default {
         }
         const purpose = parsedBody && parsedBody.purpose;
         if (purpose === "diagram") return diagramCall(parsedBody, env, headers, ctx);
-        const isHard = purpose === "tutor_hard";
-        const isTutor = purpose === "tutor" || isHard;
-        const model = isHard
-          ? (env.DEEPINFRA_HARD_MODEL || DEEPINFRA_HARD_MODEL)
-          : isTutor ? (env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL)
+        const isTutor = purpose === "tutor" || purpose === "tutor_hard";   // "tutor_hard" from older pages: same model now
+        const model = isTutor ? (env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL)
           : (env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL);
         const payload = { ...parsedBody, model };
         delete payload.purpose;   // ours, not DeepInfra's
@@ -324,18 +309,16 @@ export default {
           body: JSON.stringify(p),
         });
 
-        // TUTOR: thinking is switched OFF for every tutor call (DeepSeek and the rare MiMo turns),
+        // TUTOR: thinking is switched OFF for every tutor call,
         // whatever the page asked for, so the whiteboard answers fast. The depth of the explanation
         // comes from the tutor's own instructions, and the whole max_tokens budget goes to the answer.
         // Set DEEPINFRA_TUTOR_THINKING to "on" to let them think again.
-        // DeepInfra doesn't document which switch MiMo listens to, so the worker tries the known
-        // ones (Xiaomi's own `thinking`, the chat-template flag, reasoning_effort) and drops any
-        // DeepInfra rejects, remembering what worked so later calls go straight through.
+        // If DeepInfra rejects a no-thinking setting the worker tries the next one, remembering what worked.
         if (isTutor && String(env.DEEPINFRA_TUTOR_THINKING || "off").toLowerCase() !== "on") {
           delete payload.reasoning_effort;
           delete payload.thinking;
           delete payload.chat_template_kwargs;
-          const fam = /mimo/i.test(model) ? "mimo" : /gemini/i.test(model) ? "gemini" : "deepseek";
+          const fam = /gemini/i.test(model) ? "gemini" : "deepseek";
           const variants = NO_THINK[fam];
           let resp, text = "";
           for (let i = Math.min(noThinkPick[fam], variants.length - 1); i < variants.length; i++) {
