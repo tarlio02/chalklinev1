@@ -8340,9 +8340,9 @@ body{background:#FFFFFF !important}
     </div>
 
     <nav class="sidebar-nav">
-      <a href="#" class="active" onclick="parent.postMessage({nav:'home'},'*');closeSidebar();return false;"><span class="ic">🏠</span>Dashboard</a>
-      <a href="#" id="mc-side-btn" onclick="closeSidebar();focusCourses();return false;"><span class="ic">📚</span>My courses</a>
-      <a href="#" id="op-side-btn" onclick="closeSidebar();opOpen();return false;"><span class="ic">📊</span>Overall progress</a>
+      <a href="#" class="active" onclick="parent.postMessage({nav:'home'},'*');sbAutoClose();return false;"><span class="ic">🏠</span>Dashboard</a>
+      <a href="#" id="mc-side-btn" onclick="sbAutoClose();focusCourses();return false;"><span class="ic">📚</span>My courses</a>
+      <a href="#" id="op-side-btn" onclick="sbAutoClose();opOpen();return false;"><span class="ic">📊</span>Overall progress</a>
     </nav>
 
     <!-- empty spacer: keeps Settings pinned to the bottom of the sidebar (Assistant sits under Dashboard) -->
@@ -8501,6 +8501,8 @@ html:root{background:#FFFFFF!important}
 /* sidebar: blue active item */
 .sidebar-nav a.active{background:#EFF6FF!important;color:#1D4ED8!important;font-weight:700!important;box-shadow:inset 3px 0 0 #2563EB!important;border-color:#DBEAFE!important}
 @media (max-width:1100px){.db-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.db-grid{grid-template-columns:minmax(0,1fr)}}
+/* docked sidebar on a tablet: the page is narrow, so the search goes under the title as on a phone */
+@media (min-width:768px) and (max-width:1180px){html.sb-dock .app-shell:not(.sidebar-closed) #dash-list-view .db-top{flex-wrap:wrap;gap:10px}html.sb-dock .app-shell:not(.sidebar-closed) .db-search{order:3;width:100%;flex:1 1 100%}html.sb-dock .app-shell:not(.sidebar-closed) .db-hi{flex:1}}
 @media (max-width:640px){
   #dash-list-view .db-top{flex-wrap:wrap;gap:10px}
   .db-stat .l{padding-right:38px}
@@ -9182,10 +9184,11 @@ html:root{background:#FFFFFF!important}
   const sbScrim = document.getElementById('sidebar-scrim');
   function closeSidebar(){ shell.classList.add('sidebar-closed'); document.body.classList.add('sb-closed'); }
   function openSidebar(){ shell.classList.remove('sidebar-closed'); document.body.classList.remove('sb-closed'); }
+  window.sbAutoClose = function(){ if(!document.documentElement.classList.contains('sb-dock')) closeSidebar(); };   // a docked sidebar (bigger screens) stays open
   // The shell's Install / offer buttons float above this page: tell it when the menu or a pop-up covers the page, so they hide under it.
   (function(){
     let was = null, q = 0;
-    const covered = () => !shell.classList.contains('sidebar-closed') && innerWidth <= 900
+    const covered = () => !shell.classList.contains('sidebar-closed') && innerWidth <= 900 && !document.documentElement.classList.contains('sb-dock')
       || !!document.querySelector('.modal-overlay.open, [id$="-modal"].open, [id$="-overlay"].open, #fcp-dlg, #fc-overlay, #fcn-making, #qn-modal.open');
     const send = () => { q = 0; const c = covered(); if(c === was) return; was = c; try{ parent.postMessage({ homeCovered:c }, '*'); }catch(e){} };
     const soon = () => { if(!q) q = requestAnimationFrame(send); };
@@ -43838,23 +43841,20 @@ const CL_LOGO_FULL_LG = 'data:image/webp;base64,UklGRsgKAQBXRUJQVlA4WAoAAAAQAAAA
 // ASMR PEN SOUND: writing with a stylus on any page (whiteboard, notes, exam answers) sounds like a pen on paper. Synthesised live,
 // so it follows the pen exactly: paper-grain noise whose loudness and brightness follow the stroke speed and pressure, a soft
 // tap when the pen lands, the tiny catch of the nib where a stroke turns back, and a quick fade the moment the pen stops.
-// SIDEBAR DOCK: on bigger screens (1024px wide and up) every page's sidebar stays open beside the page, and the page is laid out in the
-// space next to it, so nothing is ever covered; on smaller screens it is the slide-over menu as before
-const SB_DOCK = '<style id="sb-dock">@media (min-width:1024px){html.sb-dock .app-shell .sidebar{transform:none!important;box-shadow:none!important}' +
-  'html.sb-dock .app-shell .main-area{margin-left:var(--sb-dock-w,252px)!important;transition:none!important}html.sb-dock .app-shell .sidebar-scrim{display:none!important}' +
-  'html.sb-dock .sidebar-toggle{display:none!important}}</style><script>(' + function(){
-  var WIDE = 1024, mq = window.matchMedia('(min-width:' + WIDE + 'px)');
-  function sync(){ var shell = document.querySelector('.app-shell'), sb = shell && shell.querySelector('.sidebar'); if(!sb) return;
+// SIDEBAR DOCK: on bigger screens (768px wide and up, an iPad either way round) every page's sidebar starts open BESIDE the page, and the
+// page is laid out in the space next to it, so nothing is covered. The menu button still slides it away (the page then takes the full
+// width) and brings it back. On phones it is the slide-over menu as before.
+const SB_DOCK = '<style id="sb-dock">@media (min-width:768px){html.sb-dock .app-shell:not(.sidebar-closed) .main-area{margin-left:var(--sb-dock-w,252px)!important}' +
+  'html.sb-dock .app-shell .main-area{transition:margin-left .38s cubic-bezier(.22,.9,.32,1.1)!important}html.sb-dock .app-shell:not(.sidebar-closed) .sidebar{box-shadow:none!important}' +
+  'html.sb-dock .app-shell .sidebar-scrim{display:none!important}}</style><script>(' + function(){
+  var mq = window.matchMedia('(min-width:768px)');
+  function setOpen(shell, open){ shell.classList.toggle('sidebar-closed', !open); document.body.classList.toggle('sb-closed', !open); }
+  function sync(first){ var shell = document.querySelector('.app-shell'), sb = shell && shell.querySelector('.sidebar'); if(!sb) return;
     var wide = mq.matches; document.documentElement.classList.toggle('sb-dock', wide);
-    if(wide){ document.documentElement.style.setProperty('--sb-dock-w', (sb.offsetWidth || 252) + 'px');
-      if(shell.classList.contains('sidebar-closed')) shell.classList.remove('sidebar-closed');
-      if(document.body.classList.contains('sb-closed')) document.body.classList.remove('sb-closed'); }
-    else if(sync.was && !shell.classList.contains('sidebar-closed')){ shell.classList.add('sidebar-closed'); document.body.classList.add('sb-closed'); }
+    if(wide) document.documentElement.style.setProperty('--sb-dock-w', (sb.offsetWidth || 252) + 'px');
+    if(first === true || wide !== sync.was) setOpen(shell, wide);   /* opens on a big screen, closes on a phone; the menu button decides after that */
     sync.was = wide; }
-  function start(){ sync(); var shell = document.querySelector('.app-shell'); if(!shell) return;
-    new MutationObserver(function(){ if(mq.matches && (shell.classList.contains('sidebar-closed') || document.body.classList.contains('sb-closed'))) sync(); })
-      .observe(shell, { attributes:true, attributeFilter:['class'] });
-    new MutationObserver(function(){ if(mq.matches && document.body.classList.contains('sb-closed')) sync(); }).observe(document.body, { attributes:true, attributeFilter:['class'] });
+  function start(){ sync(true); setTimeout(function(){ sync(true); }, 0);   /* the page closes it while it loads: open it again once */
     if(mq.addEventListener) mq.addEventListener('change', sync); else mq.addListener(sync); }
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 }.toString() + ')();</scr' + 'ipt>';
