@@ -15753,7 +15753,7 @@ function layNode(n,fs,c,o){
     case"fn":return row([txt(n.v,fs,c),.18*fs],fs);
     case"big":return bigOp(n.v,fs,c);
     case"op":return txt(n.v,fs,c);
-    case"text":{const ws=String(n.v).split(/\s+/).filter(Boolean),p=[];ws.forEach((w,k)=>{if(k)p.push(.3*fs);p.push(txt(w,fs,c));});return row(p,fs);}
+    case"text":{const v=String(n.v),ws=v.split(/\s+/).filter(Boolean),p=[];const phrase=ws.length>1||/[a-z]{3,}/i.test(v);const ed=n.edge||0;if(ws.length&&!(ed&1)&&(/^\s/.test(v)||phrase&&/^[A-Za-z]/.test(v.trim())))p.push(.3*fs);ws.forEach((w,k)=>{if(k)p.push(.3*fs);p.push(txt(w,fs,c));});if(ws.length&&!(ed&2)&&(/\s$/.test(v)||phrase&&/[A-Za-z:,]$/.test(v.trim())))p.push(.3*fs);return row(p,fs);}
     case"frac":{
       const N=layRow(n.n,sm,c,o),D=layRow(n.d,sm,c,o),pad=.16*fs,w=Math.max(N.w,D.w)+2*pad,ax=-.3*fs,gap=.14*fs;
       const ny=ax-gap-N.d,dy=ax+gap+D.a;
@@ -15807,7 +15807,7 @@ function layRow(ns,fs,c,o){
       const l=n.rel?(first?0:.32):(unary?0:.26),r=n.rel?.32:(unary?0:.26);
       p.push(l*fs,txt(n.v,fs,c),r*fs);prevOp=true;return;}
     if(n.t==="sp"){p.push(layNode(n,fs,c,o));return;}
-    p.push(layNode(n,fs,c,o));
+    p.push(layNode(n.t==="text"?Object.assign({},n,{edge:(k===0?1:0)|(k===ns.length-1?2:0)}):n,fs,c,o));
     if(n.t==="txt"&&(n.v===","||n.v===";"))p.push(.2*fs);
     prevOp=n.t==="txt"&&/^[(\[,;{|]$/.test(n.v);
   });
@@ -21515,7 +21515,17 @@ function splitRoadmaps(plan){(plan.steps||[]).forEach(st=>{if(!Array.isArray(st.
 // (a TRY IT card), so the student can read it while working it out.
 const MATH_OPS=/^(add_equation|add_chart|add_plot|add_numberline|add_table)$/;
 const MATH_Q=/[=+×÷*\/^%√]|\b(calculate|compute|solve|work out|how (much|many|long|far|fast)|what is the (value|answer|total|result)|value of|find|simplif\w*|equation|formula|expand|factori[sz]e|differentiate|integrate|derivative|integral|percent|percentage|ratio|average|mean|probability|sum|product|difference|quotient|area|volume|perimeter|gradient|slope)\b/i;
+/* SPOKEN MATHS BACK TO SYMBOLS: the voice says "5x plus 4 equals 2x minus 8"; a question written on the board shows 5x + 4 = 2x − 8 */
+function spokenMath(q){let t=" "+String(q)+" ";const NW="zero|one|two|three|four|five|six|seven|eight|nine|ten";
+  const tok="−?(?:\\d*[a-z]?\\([^()]*\\)|\\d+(?:\\.\\d+)?[a-z]?|[a-z]|√\\d+)";
+  const ops=[["is equal to","="],["equals","="],["plus","+"],["minus","−"],["times","×"],["multiplied by","×"],["divided by","÷"],["over","/"]];
+  t=t.replace(new RegExp("\\b(\\d+[a-z]?|[a-z]) squared\\b","gi"),"$1²").replace(new RegExp("\\b(\\d+[a-z]?|[a-z]) cubed\\b","gi"),"$1³");
+  t=t.replace(/\bnegative (?=\d)/gi,"−").replace(/\bthe square root of (?=\d|[a-z]\b)/gi,"√");
+  for(let k=0;k<4;k++)ops.forEach(([w,sy])=>{t=t.replace(new RegExp("(^|[\\s(])("+tok+"[²³]?) "+w+" ("+tok+"[²³]?)(?=[\\s,.;:?!)]|$)","gi"),(m,a,l,r)=>{
+    if(!/\d/.test(l+r)&&!(l.length===1&&r.length===1))return m;return a+l+(sy==="/"?"/":" "+sy+" ")+r;});});
+  return t.trim();}
 function questionsOnBoard(plan){let n=0;
+  (plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_callout"&&c.kind==="check"){if(Array.isArray(c.lines))c.lines=c.lines.map(x=>typeof x==="string"?spokenMath(x):x);else if(typeof c.text==="string")c.text=spokenMath(c.text);}}));
   const mathTurn=(plan.steps||[]).some(st=>(st.commands||[]).some(c=>c&&MATH_OPS.test(String(c.op||""))));
   (plan.steps||[]).forEach((st,i)=>{if(n>=2||!Array.isArray(st.commands))return;
     const say=String(st.say||"").replace(/\s+/g," ").trim(),qs=say.match(/[^.!?]*\?/g);if(!qs)return;
@@ -21524,7 +21534,7 @@ function questionsOnBoard(plan){let n=0;
     const cs=st.commands;if(cs.some(c=>c&&(c.op==="add_quiz"||c.op==="add_callout"&&c.kind==="check")))return;
     const low=q.toLowerCase().slice(0,40);if(cs.some(c=>c&&JSON.stringify([c.text,c.lines,c.title]).toLowerCase().indexOf(low)>=0))return;
     const card=cs.findIndex(c=>c&&/^add_(quiz|replies)$/.test(String(c.op||"")));const at=card>=0?card:cs.length;
-    cs.splice(at,0,{op:"add_callout",id:"askq_"+uid().slice(0,6),kind:"check",lines:[q.charAt(0).toUpperCase()+q.slice(1)]});n++;});}
+    cs.splice(at,0,{op:"add_callout",id:"askq_"+uid().slice(0,6),kind:"check",lines:[(x=>x.charAt(0).toUpperCase()+x.slice(1))(spokenMath(q))]});n++;});}
 function markCardRows(plan){splitRoadmaps(plan);try{questionsOnBoard(plan);}catch(e){console.warn("questions on board",e);}const seq=[];(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&!QUIET_OPS.test(String(c.op||"")))seq.push(c);}));
   for(let i=0;i<seq.length;i++){const c=seq[i];if(!c||c.op!=="add_note")continue;
     const ok=x=>x&&x.op==="add_note"&&isCardLines(toLines(Array.isArray(x.lines)?x.lines:x.text,12,200));
@@ -22778,7 +22788,7 @@ async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(
    photo of paper working). Done sends the working to the AI, which marks it; the box then extends with the tutor's own worked
    calculation written out neatly by hand, and both are kept on the board under the question. ===== */
 const workBox=(()=>{
-  let el=null,cv=null,cx=null,strokes=[],cur=null,penSeen=false,photo=null,qText="",qId="",H0=300,busy2=false,done=false,ink="#1e293b",erasing=false,nWork=0;
+  let el=null,cv=null,cx=null,strokes=[],cur=null,penSeen=false,penOnly=(()=>{try{return localStorage.getItem("wk_pen_only")==="1";}catch(e){return false;}})(),photo=null,qText="",qId="",H0=300,busy2=false,done=false,ink="#1e293b",erasing=false,nWork=0;
   const CSS=`#wkbox{position:fixed;z-index:60;left:50%;transform:translateX(-50%);width:min(860px,calc(100vw - 24px));max-height:calc(100vh - 150px);display:flex;flex-direction:column;
     background:#fffdf7;border:1.5px solid #e7d9b0;border-radius:20px;box-shadow:0 24px 60px -18px rgba(30,41,59,.45),0 2px 6px rgba(30,41,59,.08);overflow:hidden;animation:wkIn .28s cubic-bezier(.2,.8,.3,1.1)}
   @keyframes wkIn{from{opacity:0;transform:translate(-50%,24px) scale(.97)}to{opacity:1;transform:translate(-50%,0)}}
@@ -22797,6 +22807,8 @@ const workBox=(()=>{
   #wkbox .wk-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
   #wkbox .wk-pad{position:relative;background-color:#fffdf7;background-image:linear-gradient(#efe6cc 1px,transparent 1px);background-size:100% 34px}
   #wkbox canvas{display:block;width:100%;touch-action:none;cursor:crosshair}
+  #wkbox,#wkbox *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  body.wk-inking,body.wk-inking *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}
   #wkbox .wk-ph{position:absolute;left:0;top:0;width:100%;pointer-events:none}
   #wkbox .wk-hint{position:absolute;left:0;right:0;top:44%;text-align:center;font:18px ChalkHand,"Patrick Hand",cursive;color:#b8a77a;pointer-events:none}
   #wkbox .wk-more{display:block;margin:0 auto;border:none;background:none;color:#92400e;font:600 13px system-ui,sans-serif;padding:8px 14px;cursor:pointer}
@@ -22828,12 +22840,15 @@ const workBox=(()=>{
     for(let i=1;i<s.p.length;i++){const a=s.p[i-1],b=s.p[i];cx.lineWidth=s.er?22:1.2+2.4*(b[2]||.5);cx.beginPath();cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1]);cx.stroke();}
     if(s.p.length===1){cx.fillStyle=s.c;cx.beginPath();cx.arc(s.p[0][0],s.p[0][1],1.8,0,6.283);cx.fill();}cx.restore();}
   function pt(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*(cv.clientWidth/r.width),(e.clientY-r.top)*(cv.clientHeight/r.height),e.pressure>0?e.pressure:.5];}
+  function inking(on){try{document.body.classList.toggle("wk-inking",!!on);if(on){const sel=getSelection&&getSelection();if(sel&&sel.rangeCount)sel.removeAllRanges();}}catch(_){}}
+  document.addEventListener("selectstart",e=>{if(document.body.classList.contains("wk-inking"))e.preventDefault();},true);
   function down(e){if(done)return;if(e.pointerType==="pen"){penSeen=true;cv.style.touchAction="pan-y";}
-    if(e.pointerType==="touch"&&penSeen)return;   // once a stylus is used, a finger (or a resting palm) scrolls instead of writing
+    if(e.pointerType==="touch"&&(penSeen||penOnly))return;   /* stylus only: a finger never writes, it scrolls */
+    inking(true);   // once a stylus is used, a finger (or a resting palm) scrolls instead of writing
     e.preventDefault();try{cv.setPointerCapture(e.pointerId);}catch(_){}cur={c:ink,er:erasing,p:[pt(e)],id:e.pointerId};strokes.push(cur);redraw();}
   function move(e){if(!cur||e.pointerId!==cur.id)return;e.preventDefault();const es=e.getCoalescedEvents?e.getCoalescedEvents():[e];(es.length?es:[e]).forEach(x=>cur.p.push(pt(x)));
     const n=cur.p.length;if(n>1){cx.save();const dpr=cv.width/(cv.clientWidth||1);cx.setTransform(dpr,0,0,dpr,0,0);drawStroke({c:cur.c,er:cur.er,p:cur.p.slice(Math.max(0,n-es.length-1))});cx.restore();}}
-  function up(e){if(cur&&e.pointerId===cur.id)cur=null;}
+  function up(e){if(cur&&e.pointerId===cur.id){cur=null;setTimeout(()=>{if(!cur)inking(false);},400);}}
   function tool(k){el.querySelectorAll("[data-ink]").forEach(b=>b.classList.toggle("on",!erasing&&b.dataset.ink===ink));el.querySelector("[data-k=er]").classList.toggle("on",erasing);}
   function loadPhoto(file){if(!file)return;const u=URL.createObjectURL(file),im=new Image();im.onload=()=>{const k=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement("canvas");c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
       const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);photo={src:c.toDataURL("image/jpeg",.88),width:c.width,height:c.height};size();};
@@ -22868,10 +22883,10 @@ const workBox=(()=>{
     'If you cannot read most of it, set "legible":false. Never use LaTeX.';
   const SOLVE_SYS="You are a meticulous maths examiner. Solve the question exactly and carefully. Work every step, check the arithmetic twice, and keep full precision until the final rounding. Use the lesson context to know which formula or method the course uses. Reply with ONLY JSON:\n"+
     '{"steps":["one line of working each, written in LaTeX exactly as a maths textbook typesets it (\\\\frac{}{}, ^{}, _{}, \\\\sqrt{}, \\\\times, \\\\approx, \\\\pi, \\\\text{} for words), no $ signs and no \\\\begin environments, every number substituted, 3 to 10 lines, each short enough to fit one line"],"answer":"the final answer in plain text with units (for reading aloud and checking)","answer_tex":"the same final answer in LaTeX","value":the final answer as a plain number (null if it is not a number),"equivalent":[other numbers that mean the same answer, e.g. 5.77 for 0.0577 as a percent, or 1.0577 for one plus r]}\n'+
-    "Inside JSON every LaTeX backslash must be doubled (\\\\frac).";
+    "Inside JSON every LaTeX backslash must be doubled (\\\\frac). If the question only asks for a first move or an intermediate form (what does the equation become), solve it to the end in the steps and put the fully solved value in equivalent too, because a student who correctly goes on to the final answer is right.";
   const JUDGE_SYS="You are a fair, encouraging maths teacher marking ONE student's working (picture attached; a transcript is given too). You are given the correct solution and a CHECK of their final answer done by exact arithmetic. The CHECK is always right about the answer: trust it over your own reading. Reply with ONLY JSON:\n"+
     '{"verdict":"correct|partly|incorrect|unclear","feedback":"1 or 2 short, kind sentences to the student: what they did right, and if anything went wrong, the exact line and what it should have been","error_line":"the first wrong line of their working, or empty"}\n'+
-    "Rules: correct = right final answer and a sound method. partly = right method with a slip, a right answer reached by an unsound or missing method, or right but unrounded / missing units. incorrect = wrong method, or a wrong answer from a wrong idea. If CHECK says the answer is WRONG, the verdict can never be correct. Speak to the student as 'you'.";
+    "Rules: correct = right final answer and a sound method. partly = right method with a slip, a right answer reached by an unsound or missing method, or right but unrounded / missing units. incorrect = wrong method, or a wrong answer from a wrong idea. If CHECK says the answer is WRONG, the verdict can never be correct. Speak to the student as 'you'. Their steps do NOT have to match the correct solution: combining two moves in one line, doing them in another order, skipping steps done in their head or going straight to the answer is fine and never a mistake. A line is wrong ONLY if it does not follow mathematically from the line before it (check it: e.g. 5x + 4 = 2x - 8 to 3x = -8 - 4 is RIGHT, both 2x and 4 were moved). Never write 'line N should be' just because the solution wrote that step differently. If the question asked for an intermediate step (the first move, what the equation becomes) and they went further with correct maths, that is correct.";
   const JUDGE_GZ=" Write the feedback as Emma, a fun Gen Z tutor talking to a friend: one natural Gen Z expression (for example no cap, lowkey, ate, valid, the maths is mathing, so close, we are not cooked), whole words, no emojis, never mean. The correction itself (which line, what it should be) stays exact and clear.";
   const GZ=()=>tutorId==="emma";
   // every number in a piece of text, with what it could mean: 5.8% -> 5.8 and 0.058; 3/4 -> 0.75; 1,000 -> 1000; 2.1×10^3 -> 2100
@@ -22902,7 +22917,7 @@ const workBox=(()=>{
     const readP=retry(()=>aiCall(visionBody(READ_SYS,"The question was: "+qText+"\nWrite down exactly what the student wrote.",snap.url,1400),t=>{const o=jsonOf(t);if(!Array.isArray(o.lines))throw new Error("no lines");return o;}),3);
     const solveP=retry(a=>aiCall(a<2?{purpose:"tutor",max_tokens:3000,temperature:0,reasoning_effort:"medium",messages:[{role:"system",content:SOLVE_SYS},{role:"user",content:ctxt+"QUESTION: "+qText}]}
         :{purpose:"diagram",model:DIAGRAM_MODEL,max_tokens:2000,temperature:0,messages:[{role:"system",content:SOLVE_SYS},{role:"user",content:ctxt+"QUESTION: "+qText}]},
-      t=>{const o=jsonOf(t);if(!Array.isArray(o.steps)||!o.steps.length||!String(o.answer||"").trim())throw new Error("no solution");o.steps=o.steps.map(x=>unCtl(x).replace(/\$+/g,"").replace(/^\\\[|\\\]$/g,"").trim()).filter(Boolean).slice(0,12);if(o.answer_tex)o.answer_tex=unCtl(o.answer_tex).replace(/\$+/g,"").trim();return o;}),3);
+      t=>{const o=jsonOf(t);if(!Array.isArray(o.steps)||!o.steps.length||!String(o.answer||"").trim())throw new Error("no solution");o.steps=o.steps.map(x=>unCtl(x).replace(/\$+/g,"").replace(/^\\\[|\\\]$/g,"").replace(/\\(text|mathrm|textbf)\{([^{}]*)\}/g,(m,c,x)=>{x=x.trim();return x?"\\"+c+"{ "+x+" }":"";}).trim()).filter(Boolean).slice(0,12);if(o.answer_tex)o.answer_tex=unCtl(o.answer_tex).replace(/\$+/g,"").trim();return o;}),3);
     let rd,sv;
     try{[rd,sv]=await Promise.all([readP,solveP]);}
     catch(e){console.warn("working box: marking failed",e);fail("Hmm, I couldn't see your working properly just now, so I haven't marked it. Tap Done to try again.");return;}
@@ -22951,7 +22966,7 @@ const workBox=(()=>{
       '<div class="wk-tools"><button type="button" class="wk-ink on" data-ink="#1e293b" style="background:#1e293b" aria-label="Black pen"></button><button type="button" class="wk-ink" data-ink="#1d4ed8" style="background:#1d4ed8" aria-label="Blue pen"></button><button type="button" class="wk-ink" data-ink="#dc2626" style="background:#dc2626" aria-label="Red pen"></button>'+
       '<button type="button" class="wk-b" data-k="er">🧽<span class="t">Eraser</span></button><button type="button" class="wk-b" data-k="undo">↶<span class="t">Undo</span></button><button type="button" class="wk-b" data-k="clr">🗑<span class="t">Clear</span></button>'+
       '<button type="button" class="wk-b" data-k="cam">📷<span class="t">Camera</span></button><button type="button" class="wk-b" data-k="up">⬆️<span class="t">Upload</span></button>'+
-      '<span class="wk-sp"></span><span class="wk-status" style="font:12px system-ui;color:#b45309"></span><button type="button" class="wk-b wk-keep" data-k="big" title="Bigger box">⤢<span class="t">Bigger</span></button><button type="button" class="wk-b wk-done">Done ✓</button></div>'+
+      '<span class="wk-sp"></span><span class="wk-status" style="font:12px system-ui;color:#b45309"></span><button type="button" class="wk-b wk-keep" data-k="pen" title="Only the stylus writes; fingers scroll">✍️<span class="t">Stylus only</span></button><button type="button" class="wk-b wk-keep" data-k="big" title="Bigger box">⤢<span class="t">Bigger</span></button><button type="button" class="wk-b wk-done">Done ✓</button></div>'+
       '<div class="wk-body"><div class="wk-pad"><img class="wk-ph" alt="Your photo"><canvas></canvas><div class="wk-hint">Work it out here with your stylus ✍️</div></div><button type="button" class="wk-more">＋ More space</button></div>'+
       '<input type="file" accept="image/*" capture="environment" hidden data-in="cam"><input type="file" accept="image/*" hidden data-in="up">';
     el.querySelector(".wk-q").textContent=q;document.body.appendChild(el);
@@ -22963,12 +22978,19 @@ const workBox=(()=>{
     B("er").onclick=()=>{erasing=!erasing;tool();};B("undo").onclick=()=>{strokes.pop();redraw();};B("clr").onclick=()=>{strokes=[];photo=null;size();};
     B("cam").onclick=()=>{const i=el.querySelector('[data-in="cam"]');i.value="";i.click();};B("up").onclick=()=>{const i=el.querySelector('[data-in="up"]');i.value="";i.click();};
     el.querySelectorAll("input[type=file]").forEach(i=>i.onchange=()=>loadPhoto(i.files&&i.files[0]));
+    const penBtn=()=>{B("pen").classList.toggle("on",penOnly);B("pen").setAttribute("aria-pressed",penOnly?"true":"false");if(cv)cv.style.touchAction=penOnly||penSeen?"pan-y":"none";};penBtn();
+    B("pen").onclick=()=>{penOnly=!penOnly;try{localStorage.setItem("wk_pen_only",penOnly?"1":"0");}catch(e){}penBtn();note(penOnly?"Stylus only: fingers scroll":"");};
+    /* iOS starts a text selection (or a callout) from a long press even when the pointer event is cancelled: a stylus touch on the pad never does */
+    const isPenT=e=>{const t=e.touches&&e.touches[0];return t&&t.touchType==="stylus";};
+    cv.addEventListener("touchstart",e=>{if(isPenT(e)||!(penOnly||penSeen))e.preventDefault();},{passive:false});
+    cv.addEventListener("touchmove",e=>{if(cur)e.preventDefault();},{passive:false});
+    el.addEventListener("selectstart",e=>e.preventDefault());el.addEventListener("contextmenu",e=>{if(e.target===cv)e.preventDefault();});
     B("big").onclick=()=>{const big=el.classList.toggle("big");el.style.maxHeight=big?"calc(100vh - 110px)":"";H0=big?Math.round(innerHeight*.6):Math.min(360,Math.round(innerHeight*.34));B("big").querySelector(".t").textContent=big?"Smaller":"Bigger";size();};
     el.querySelector(".wk-more").onclick=()=>{H0+=260;size();el.querySelector(".wk-body").scrollTop+=200;};
     el.querySelector(".wk-done").onclick=finish;
     place();size();addEventListener("resize",onRs);}
   function onRs(){place();const keep=strokes;size();strokes=keep;redraw();}
-  function close(){if(!el)return;removeEventListener("resize",onRs);el.remove();el=null;cv=null;cx=null;}
+  function close(){if(!el)return;inking(false);removeEventListener("resize",onRs);el.remove();el=null;cv=null;cx=null;}
   // after a tutor turn: a TRY IT question that is a calculation gets a working box
   function offer(plan){try{let q="",id="";(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_callout"&&c.kind==="check"){const t=(Array.isArray(c.lines)?c.lines:[c.text||""]).join(" ").replace(/\s+/g," ").trim();if(t){q=t;id=c.id||"";}}}));
       if(q&&isCalc(deTeX(q)))open(deTeX(q),id);}catch(e){console.warn("working box",e);}}
@@ -25581,7 +25603,7 @@ function memFallback(plan){
   if(!mem.topic)mem.topic=mclip(heads[0]||course||"",120);
 }
 /* What is written on this board right now (titles and headings, top to bottom), read from the board itself. */
-window.__wbOrg={localTurn:c=>localTurn(c),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api};   // read by the Contents panel
+window.__wbOrg={workBox:()=>workBox,localTurn:c=>localTurn(c),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api};   // read by the Contents panel
 function boardRecap(){
   try{const a=[...specs().values()].filter(c=>(c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y)).sort((x,y)=>x.y-y.y);
     const seen=new Set(),out=[];a.forEach(c=>{const t=mclip(c.text,80);if(t&&!seen.has(t)){seen.add(t);out.push(t);}});
