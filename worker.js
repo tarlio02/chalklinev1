@@ -65,7 +65,11 @@
  *   9. wrangler secret put AZURE_SPEECH_REGION   (e.g. "eastus" — no quotes when prompted)
  *  13b. wrangler secret put POLAR_ORG_ID         (Polar dashboard -> Settings -> your Organization ID; needed for /subscription/verify)
  *  13c. wrangler secret put POLAR_WEBHOOK_SECRET (Polar dashboard -> Webhooks -> your endpoint's secret; needed for /polar/webhook)
- *  13d. wrangler secret put POLAR_CHECKOUT_URL   (your Polar checkout link; needed for /checkout/start)
+ *  13d. Checkout links, one per plan (Polar -> Products -> Checkout Links), as worker variables:
+ *        POLAR_CHECKOUT_PRO_WEEKLY, POLAR_CHECKOUT_PRO_MONTHLY, POLAR_CHECKOUT_PRO_YEARLY,
+ *        POLAR_CHECKOUT_MAX_WEEKLY, POLAR_CHECKOUT_MAX_MONTHLY, POLAR_CHECKOUT_MAX_YEARLY
+ *        (POLAR_CHECKOUT_URL is used for any plan without its own link). POLAR_MAX_PRODUCT_IDS: the three Max
+ *        product ids, comma-separated, so the webhook knows which payments are Max.
  *  13e. VOICE INPUT: POST /stt uses openai/whisper-large-v3-turbo on DeepInfra (same DEEPINFRA_API_KEY). Optional var STT_MODEL.
  *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). New pictures come only from PrunaAI/p-image ($0.005 each);
  *      Library pictures are free.
@@ -838,7 +842,13 @@ async function verifyPolarSignature(rawBody, headers, secret) {
 async function checkoutStart(request, env, headers) {
   const { error, sub, body } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
-  if (!env.POLAR_CHECKOUT_URL) {
+  // Six plans: tier "pro" | "max", cycle "weekly" | "monthly" | "yearly". Each has its own Polar checkout link,
+  // set as POLAR_CHECKOUT_PRO_WEEKLY, POLAR_CHECKOUT_MAX_YEARLY and so on. POLAR_CHECKOUT_URL is the fallback.
+  const tier = String((body && body.tier) || "pro").toLowerCase() === "max" ? "max" : "pro";
+  const cycleIn = String((body && body.plan) || "monthly").toLowerCase();
+  const cycle = ["weekly", "monthly", "yearly"].includes(cycleIn) ? cycleIn : "monthly";
+  const link = env["POLAR_CHECKOUT_" + tier.toUpperCase() + "_" + cycle.toUpperCase()] || env.POLAR_CHECKOUT_URL;
+  if (!link) {
     return json({ error: { message: "Checkout isn't configured on the server yet." } }, 500, headers);
   }
   const email = String((body && body.email) || "").trim().slice(0, 254);
@@ -846,9 +856,9 @@ async function checkoutStart(request, env, headers) {
   // Random, unguessable, single-use reference. Not derived from the Google id.
   const refBytes = crypto.getRandomValues(new Uint8Array(24));
   const ref = Array.from(refBytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  await sbPut(env, REF_PREFIX + ref, JSON.stringify({ sub, email, t: Date.now() }), REF_TTL_SEC);
+  await sbPut(env, REF_PREFIX + ref, JSON.stringify({ sub, email, tier, cycle, t: Date.now() }), REF_TTL_SEC);
 
-  const u = new URL(env.POLAR_CHECKOUT_URL);
+  const u = new URL(link);
   u.searchParams.set("reference_id", ref);
   if (email) u.searchParams.set("customer_email", email);
   return json({ url: u.toString() }, 200, headers);
@@ -886,15 +896,27 @@ async function resolveAccount(data, env) {
     if (!raw) continue;
     try {
       const rec = JSON.parse(raw);
-      if (rec && rec.sub) return { sub: String(rec.sub), how: "ref", ref, custId };
+      if (rec && rec.sub) return { sub: String(rec.sub), how: "ref", ref, custId, tier: rec.tier };
     } catch (e) { /* ignore corrupt record */ }
   }
   return null;
 }
 
+// Which tier a Polar event paid for: the product id listed in POLAR_MAX_PRODUCT_IDS (comma-separated) is Max,
+// any other product is Pro. Without that list, a product whose name contains "Max" is Max, then the tier chosen at checkout.
+function planTier(data, env, fallback) {
+  const pid = String((data && (data.product_id || (data.product && data.product.id))) || "");
+  const maxIds = String(env.POLAR_MAX_PRODUCT_IDS || "").split(",").map(x => x.trim()).filter(Boolean);
+  if (pid && maxIds.length) return maxIds.includes(pid) ? "max" : "pro";
+  const name = String((data && data.product && data.product.name) || "");
+  if (name) return /\bmax\b/i.test(name) ? "max" : "pro";
+  return fallback === "max" ? "max" : "pro";
+}
+
 async function grantPlan(env, sub, info) {
   await sbPut(env, PLAN_PREFIX + sub, JSON.stringify({
     source: "polar-webhook",
+    tier: info.tier || "pro",
     subscriptionId: info.subscriptionId || null,
     activeUntil: info.activeUntil,
     checkedAt: Date.now(),
@@ -940,7 +962,9 @@ async function polarWebhook(request, env) {
       const periodEnd = data.current_period_end ? Date.parse(data.current_period_end) : null;
       // No period end (e.g. one-off order): trust for 35 days; renewals extend it.
       const activeUntil = periodEnd || Date.now() + 35 * 24 * 60 * 60 * 1000;
-      await grantPlan(env, resolved.sub, { subscriptionId: data.id, activeUntil });
+      let prevTier = resolved.tier;
+      if (!prevTier) { try { const old = JSON.parse(await sbGet(env, PLAN_PREFIX + resolved.sub) || "null"); prevTier = old && old.tier; } catch (e) {} }
+      await grantPlan(env, resolved.sub, { subscriptionId: data.id, activeUntil, tier: planTier(data, env, prevTier) });
       // Remember the Polar customer so later events (renewal, revocation) that carry no ref still resolve.
       if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
       // Consume the single-use ref.
@@ -1079,7 +1103,7 @@ async function getPlanForSub(sub, env) {
     // unreachable / error: fall through and trust the cached plan for the grace period
   }
   const ok = !!(plan.activeUntil && Date.now() < plan.activeUntil + PLAN_GRACE_MS);
-  return ok ? { subscriber: true, activeUntil: plan.activeUntil } : { subscriber: false };
+  return ok ? { subscriber: true, activeUntil: plan.activeUntil, tier: plan.tier === "max" ? "max" : "pro" } : { subscriber: false };
 }
 
 // POST /subscription/status  { idToken }  ->  { active, activeUntil }
@@ -1089,7 +1113,7 @@ async function subscriptionStatus(request, env, headers) {
   const { error, sub } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
   const plan = await getPlanForSub(sub, env);
-  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null }, 200, headers);
+  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free" }, 200, headers);
 }
 
 function bearerToken(request) {
@@ -1173,6 +1197,7 @@ async function gateAiRequest(request, env, path, headers) {
   const perDay = await bumpCounter(env, sub + "::d", 24 * 60 * 60);
 
   if (plan.subscriber) {
+    if (plan.tier === "max") return {};   // Max: no daily cap
     if (perDay > FREE_LIMITS.SUBSCRIBER_CALLS_PER_DAY) {
       return deny(429, "Daily usage limit reached. It resets within 24 hours.", { code: "daily_cap" });
     }
