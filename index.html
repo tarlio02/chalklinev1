@@ -25711,8 +25711,28 @@ const xs=()=>({elements:live().filter(e=>!e.isDeleted&&!isPage(e)),appState:{exp
 $("pngb").onclick=async()=>dl(await L.exportToBlob(Object.assign(xs(),{mimeType:"image/png"})),"chalkline-board.png");
 $("svgb").onclick=async()=>dl(new Blob([(await L.exportToSvg(xs())).outerHTML],{type:"image/svg+xml"}),"chalkline-board.svg");
 $("eqb").onclick=()=>{const l=prompt("LaTeX, e.g. E=mc^2");if(l)localTurn([{op:"add_equation",id:"eq-"+uid(),latex:l}]);};
-$("exp").onclick=async()=>{const cv=await L.exportToCanvas({elements:live().filter(e=>!e.isDeleted&&!isPage(e)),appState:{exportBackground:true,viewBackgroundColor:"#ffffff"},files:api.getFiles()});
-  const J=window.jspdf.jsPDF,w=cv.width,hh=cv.height,d=new J({orientation:w>hh?"l":"p",unit:"px",format:[w,hh]});d.addImage(cv.toDataURL("image/png"),"PNG",0,0,w,hh);d.save("chalkline-board.pdf");};
+/* Export PDF: the board is cut into A4 pages at gaps between lines of writing, each page a compressed picture with the Chalkline logo on top */
+$("exp").onclick=async()=>{const btn=$("exp"),was=btn.textContent;if(btn.dataset.busy)return;btn.dataset.busy="1";btn.textContent="📄 Making PDF…";
+  try{const els=live().filter(e=>!e.isDeleted&&!isPage(e));if(!els.length){alert("The board is empty, so there is nothing to export yet.");return;}
+    const J=window.jspdf&&window.jspdf.jsPDF?window.jspdf.jsPDF:await window.clPdf.load(),files=api.getFiles();
+    const bb=L.getCommonBounds(els),P=16,x0=bb[0]-P,y0=bb[1]-P,W=bb[2]-bb[0]+P*2,H=bb[3]-bb[1]+P*2;
+    const land=H<W*0.62,PW=land?841.89:595.28,PH=land?595.28:841.89,MX=28,TOP=58,BOT=PH-34,CW=PW-MX*2,CH=BOT-TOP;
+    const bandH=W*CH/CW,spans=els.map(e=>{const b=L.getCommonBounds([e]);return[b[1]-3,b[3]+3];}).filter(r=>r[1]-r[0]<bandH*0.5);
+    const free=y=>!spans.some(r=>y>r[0]&&y<r[1]);
+    const cuts=[y0];let top=y0;
+    while(top+bandH<y0+H){let c=top+bandH,best=null;for(let t=c;t>top+bandH*0.55;t-=3){if(free(t)){best=t;break;}}c=best==null?c:best;cuts.push(c);top=c;}
+    cuts.push(y0+H);
+    const s=Math.min(2,1240/W),doc=new J({orientation:land?"l":"p",unit:"pt",format:"a4",compress:true}),app={exportBackground:true,viewBackgroundColor:"#ffffff"};
+    for(let i=0;i<cuts.length-1;i++){
+      const fy=cuts[i],fh=Math.max(1,cuts[i+1]-fy),fr={id:"cl-pdf-band",type:"frame",x:x0,y:fy,width:W,height:fh,angle:0,isDeleted:false,strokeColor:"transparent",backgroundColor:"transparent",fillStyle:"solid",strokeWidth:0,strokeStyle:"solid",roughness:0,opacity:100,groupIds:[],frameId:null,roundness:null,seed:1,version:1,versionNonce:1,boundElements:null,updated:1,link:null,locked:false,name:null};
+      const cv=await L.exportToCanvas({elements:els,appState:app,files,exportingFrame:fr,getDimensions:(w,h)=>({width:Math.max(1,Math.round(w*s)),height:Math.max(1,Math.round(h*s)),scale:s})});
+      if(i)doc.addPage();
+      const ih=fh*CW/W;doc.addImage(cv.toDataURL("image/jpeg",0.74),"JPEG",MX,TOP,CW,ih,undefined,"FAST");cv.width=cv.height=1;}
+    let nm="";try{nm=(idx().find(b=>b.id===boardId)||{}).name||"";}catch(e){}
+    await window.clPdf.brand(doc,(course&&course!=="Unsorted"?course+" · ":"")+(nm||"Whiteboard"));
+    doc.save(window.clPdf.text((nm||"chalkline-board")).replace(/[\\/:*?"<>|]+/g," ").trim()+".pdf");}
+  catch(e){console.error(e);alert("The PDF could not be made. Check your connection and try again.");}
+  finally{btn.textContent=was;delete btn.dataset.busy;}};
 $("menubtn").onclick=()=>{const m=$("menu");m.style.display=m.style.display=="flex"?"none":"flex";if(m.style.display=="flex"&&window.closeDrawPop)window.closeDrawPop();};
 $("tr").onclick=()=>{const m=$("log");m.style.display=m.style.display=="block"?"none":"block";};
 /* ===== Exit Lesson shows a wrap-up first: time, topics, quiz or notes ===== */
@@ -26029,7 +26049,7 @@ function mount(){
   if(madeNew){lessonLink=null;soloPlan=null;turns=[];LOG.length=0;logRender();mem=newMem();if(madeNew.pl){lessonLink={planId:madeNew.planId,lessonId:madeNew.lessonId,fresh:true};lessonSrc=null;linkBoardToLesson(boardId);}course=madeNew.course||wantCourse;}
   else fixCourse(pendingNav&&pendingNav.course);
   ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{
-    excalidrawAPI:a=>{api=a;refreshBoards();applyTools();homeSoon();loadFiles(r);whenLoaded(r,()=>{const nv=applyNav(true);if(nv!=="new")applyVp(true);let sw=false;if(!nv&&wantCourse)sw=switchToCourse(wantCourse);if(nv==="new")saveNow();if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e))||turns.length>0||!!(mem&&mem.n>0);if(nv==="new")setTimeout(()=>greetOrStart(true),1400);else if(!nv&&!had&&!sw&&!pendRestore)setTimeout(lessonLink&&!lessonLink.fresh?welcomeBack:greetOrStart,1400);else if(nv==="open"||pendRestore||(had&&((lessonLink&&!lessonLink.fresh)||(!lessonLink&&((mem&&mem.n>0)||turns.length)))))setTimeout(welcomeBack,1400);
+    excalidrawAPI:a=>{api=a;window.__clBoardApi=a;refreshBoards();applyTools();homeSoon();loadFiles(r);whenLoaded(r,()=>{const nv=applyNav(true);if(nv!=="new")applyVp(true);let sw=false;if(!nv&&wantCourse)sw=switchToCourse(wantCourse);if(nv==="new")saveNow();if(!greeted){greeted=true;const had=live().some(e=>!e.isDeleted&&!isPage(e))||turns.length>0||!!(mem&&mem.n>0);if(nv==="new")setTimeout(()=>greetOrStart(true),1400);else if(!nv&&!had&&!sw&&!pendRestore)setTimeout(lessonLink&&!lessonLink.fresh?welcomeBack:greetOrStart,1400);else if(nv==="open"||pendRestore||(had&&((lessonLink&&!lessonLink.fresh)||(!lessonLink&&((mem&&mem.n>0)||turns.length)))))setTimeout(welcomeBack,1400);
       if(nv){const bid=boardId;[250,700].forEach(ms=>setTimeout(()=>{try{if(!api||boardId!==bid)return;const want=normalizeBoard(rec(bid).elements),cnt=l=>l.filter(e=>!e.isDeleted&&!isPage(e)).length;if(cnt(live())!==cnt(want))api.updateScene({elements:want});}catch(e){}},ms));}}});},
     initialData:{elements:normalizeBoard(r.elements),scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},
     onChange:onChange,UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
@@ -31212,58 +31232,17 @@ document.getElementById('btn-copy').addEventListener('click', ()=>{
   navigator.clipboard.writeText(text).then(()=> setStatus('notes copied')).catch(()=> setStatus('copy failed'));
 });
 
-document.getElementById('btn-download').addEventListener('click', ()=>{
+document.getElementById('btn-download').addEventListener('click', async ()=>{
+  const btn = document.getElementById('btn-download'), was = btn.textContent;
+  btn.textContent = 'Making PDF…'; btn.disabled = true;
   try{
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({unit:'pt', format:'a4'});
-    const margin = 48;
-    const maxWidth = 595 - margin*2;
-    let y = margin;
-    doc.setFont('helvetica','bold'); doc.setFontSize(16);
-    doc.text(outputTitle.textContent, margin, y); y += 26;
-
-    const nodes = summaryPanel.children.length ? Array.from(summaryPanel.children) : [summaryPanel];
-    nodes.forEach(node=>{
-      const tag = node.tagName ? node.tagName.toLowerCase() : 'p';
-      if(tag === 'nav' || tag === 'figure' || (node.classList && node.classList.contains('nd-plot'))) return;   // contents list, diagrams and graphs are on screen only
-      if(node.classList && node.classList.contains('nd-tw')){
-        doc.setFont('helvetica','normal'); doc.setFontSize(10);
-        node.querySelectorAll('tr').forEach((tr, ri)=>{
-          doc.setFont('helvetica', ri === 0 ? 'bold' : 'normal');
-          const lines = doc.splitTextToSize(Array.from(tr.children).map(c => c.textContent.trim()).join('  |  '), maxWidth);
-          if(y + lines.length*13 > 780){ doc.addPage(); y = margin; }
-          doc.text(lines, margin, y); y += lines.length*13 + 3;
-        });
-        y += 8; return;
-      }
-      if(tag === 'h3'){
-        doc.setFont('helvetica','bold'); doc.setFontSize(13);
-        if(y > 760){ doc.addPage(); y = margin; }
-        y += 10;
-        const lines = doc.splitTextToSize(node.textContent, maxWidth);
-        doc.text(lines, margin, y); y += lines.length*16 + 4;
-      } else if(tag === 'ul'){
-        doc.setFont('helvetica','normal'); doc.setFontSize(11);
-        Array.from(node.children).forEach(li=>{
-          const lines = doc.splitTextToSize('•  ' + li.textContent, maxWidth);
-          if(y + lines.length*14 > 780){ doc.addPage(); y = margin; }
-          doc.text(lines, margin, y); y += lines.length*14 + 2;
-        });
-        y += 6;
-      } else {
-        doc.setFont('helvetica','normal'); doc.setFontSize(11);
-        const lines = doc.splitTextToSize(node.textContent, maxWidth);
-        if(y + lines.length*14 > 780){ doc.addPage(); y = margin; }
-        doc.text(lines, margin, y); y += lines.length*14 + 8;
-      }
-    });
-
-    doc.save((pdfFileName ? pdfFileName.replace(/\.pdf$/i,'') : 'summary') + ' - summary.pdf');
+    const name = (pdfFileName ? pdfFileName.replace(/\.pdf$/i,'') : 'notes') + ' - AI notes';
+    await window.clPdf.notes(summaryPanel, outputTitle.textContent, name);
     setStatus('pdf downloaded');
   } catch(err){
     console.error('PDF export failed:', err);
-    setStatus('pdf export failed — see console');
-  }
+    setStatus('pdf export failed, check your connection and try again');
+  } finally { btn.textContent = was; btn.disabled = false; }
 });
 <\/script>
 
@@ -32911,7 +32890,7 @@ button{font:inherit;cursor:pointer}
 <header class="top">
   <button type="button" class="back" id="back">← AI Notes</button>
   <div class="crumb" id="crumb">Your AI note</div>
-  <button type="button" class="btn" id="print" hidden>Print / PDF</button>
+  <button type="button" class="btn" id="print" hidden>Download PDF</button>
 </header>
 <div class="page">
   <section class="hero" id="hero" hidden>
@@ -33197,7 +33176,12 @@ function state(title, text, btn, fn){
 }
 function goBack(){ parent.postMessage(shownSubject && shownSubject !== 'Unsorted' ? { nav:'summary-history', presetSubject: shownSubject } : { nav:'summary-history' }, '*'); }
 $('back').onclick = goBack;
-$('print').onclick = () => { try{ window.print(); }catch(e){} };
+$('print').onclick = async () => {
+  const b = $('print'), was = b.textContent; b.textContent = 'Making PDF…'; b.disabled = true;
+  try{ const t = $('h-title').textContent || 'AI notes'; await window.clPdf.notes($('note'), t, t + ' - AI notes', { sub:[$('h-course').textContent, $('h-meta').textContent].filter(Boolean).join(' · ') }); }
+  catch(e){ console.error(e); try{ window.print(); }catch(e2){} }
+  finally{ b.textContent = was; b.disabled = false; }
+};
 
 async function openNote(id){
   if(!id) return;
@@ -43889,12 +43873,284 @@ const NEW_QUIZ_KIT = '<script>(' + function(){
     setTimeout(function(){ try{ $('qn-topic').focus({ preventScroll:true }); }catch(e){} }, 60);
   };
 }.toString() + ')();</scr' + 'ipt>';
+// PDF export for every page: the Chalkline logo on each page, AI notes as real text with their boxes, tables, diagrams and graphs
+window.__CL_LOGO = CL_LOGO_ICON_SM;
+const CL_PDF_KIT = '<script>(' + function(){
+  if(window.clPdf) return;
+  var JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  var jsP = null, logoP = null;
+  function loadJsPdf(){
+    if(window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+    if(!jsP) jsP = new Promise(function(ok, no){ var s = document.createElement('script'); s.src = JSPDF_URL;
+      s.onload = function(){ window.jspdf && window.jspdf.jsPDF ? ok(window.jspdf.jsPDF) : no(new Error('PDF library unavailable')); };
+      s.onerror = function(){ jsP = null; no(new Error('PDF library unavailable')); }; document.head.appendChild(s); });
+    return jsP;
+  }
+  function imgToData(src, maxW, type, q, bg){
+    return new Promise(function(ok){
+      var im = new Image();
+      im.onload = function(){ try{
+        var w = im.naturalWidth || im.width || 300, h = im.naturalHeight || im.height || 150, s = Math.min(1, maxW / w);
+        var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+        var x = c.getContext('2d'); if(bg){ x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height); } x.drawImage(im, 0, 0, c.width, c.height);
+        ok({ data:c.toDataURL(type || 'image/png', q || 0.85), w:c.width, h:c.height });
+      }catch(e){ ok(null); } };
+      im.onerror = function(){ ok(null); };
+      im.src = src;
+    });
+  }
+  function logo(){
+    if(!logoP){ var src = ''; try{ src = parent.__CL_LOGO || window.__CL_LOGO || ''; }catch(e){}
+      logoP = src ? imgToData(src, 96, 'image/png') : Promise.resolve(null); }
+    return logoP;
+  }
+  // plain Latin-1 text for the built-in PDF fonts: symbols become words, emoji are dropped
+  var MAP = { '→':'->', '←':'<-', '↔':'<->', '⇒':'=>', '⇐':'<=', '⇔':'<=>', '↑':'up', '↓':'down', '≤':'<=', '≥':'>=', '≠':'!=', '≈':'~', '≡':'===',
+    '√':'sqrt', 'π':'pi', 'Σ':'Sum', 'Δ':'Delta', 'δ':'delta', 'θ':'theta', 'α':'alpha', 'β':'beta', 'γ':'gamma', 'λ':'lambda', 'μ':'µ', 'Ω':'Ohm', 'ω':'omega',
+    'φ':'phi', 'σ':'sigma', 'ρ':'rho', 'τ':'tau', 'ε':'epsilon', '∞':'infinity', '−':'-', '–':'-', '—':'-', '‘':"'", '’':"'", '“':'"', '”':'"', '…':'...',
+    '•':'-', '∴':'so', '∝':'is proportional to', '∫':'integral of', '∂':'d', '∈':'in', '∉':'not in', '∪':'union', '∩':'intersection', '⊂':'subset of',
+    '⁰':'^0', '⁴':'^4', '⁵':'^5', '⁶':'^6', '⁷':'^7', '⁸':'^8', '⁹':'^9', 'ⁿ':'^n', '⁻':'^-', '⁺':'^+', '₀':'0', '₁':'1', '₂':'2', '₃':'3', '₄':'4', '₅':'5', '₆':'6', '₇':'7', '₈':'8', '₉':'9',
+    '\u00a0':' ', '\u2009':' ', '\u200b':'', '✓':'(yes)', '✔':'(yes)', '✗':'(no)', '✘':'(no)', '★':'*', '□':'[ ]', '■':'#', '▲':'^', '▼':'v', '€':'EUR', '£':'£' };
+  function txt(s){
+    s = String(s == null ? '' : s).replace(/[\u0080-\uffff]/g, function(c){ return MAP[c] != null ? MAP[c] : c; });
+    s = s.replace(/[\ud800-\udfff]/g, '').replace(/[\u0100-\uffff]/g, '');
+    return s;
+  }
+  // the Chalkline logo and name at the top of every page, page numbers at the bottom
+  async function brand(doc, title){
+    var L = await logo(), n = doc.getNumberOfPages();
+    for(var i = 1; i <= n; i++){
+      doc.setPage(i);
+      var W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+      if(L) doc.addImage(L.data, 'PNG', 28, 16, 22, 22, 'cllogo', 'FAST');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(29, 78, 216);
+      doc.text('Chalkline', L ? 56 : 28, 31.5);
+      if(title){ doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(107, 114, 128);
+        var t = txt(title); while(t.length > 4 && doc.getTextWidth(t) > W - 200) t = t.slice(0, -2); if(t !== txt(title)) t = t.replace(/\s*\S?$/, '') + '...';
+        doc.text(t, W - 28, 31.5, { align:'right' }); }
+      doc.setDrawColor(219, 234, 254); doc.setLineWidth(1.2); doc.line(28, 46, W - 28, 46);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(148, 155, 168);
+      doc.text('Made with Chalkline', 28, H - 18);
+      doc.text('Page ' + i + ' of ' + n, W - 28, H - 18, { align:'right' });
+    }
+    doc.setTextColor(29, 35, 48);
+  }
+  // an <svg> on the page as a compressed picture for the PDF (null if the browser will not draw it)
+  async function svgImage(svg, maxW){
+    try{
+      if(!svg || svg.querySelector('foreignObject')) return null;
+      var c = svg.cloneNode(true), r = svg.getBoundingClientRect(), vb = svg.viewBox && svg.viewBox.baseVal;
+      var w = (vb && vb.width) || r.width || 600, h = (vb && vb.height) || r.height || 300;
+      c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', w); c.setAttribute('height', h);
+      c.removeAttribute('style');
+      var css = '';
+      svg.querySelectorAll('style').forEach(function(st){ css += st.textContent; });
+      var src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
+      var k = Math.min(2, (maxW || 1400) / w);
+      var big = await new Promise(function(ok){ var im = new Image(); im.onload = function(){ ok(im); }; im.onerror = function(){ ok(null); }; im.src = src; });
+      if(!big) return null;
+      var cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+      var x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(big, 0, 0, cv.width, cv.height);
+      return { data:cv.toDataURL('image/jpeg', 0.86), w:w, h:h };
+    }catch(e){ return null; }
+  }
+
+  // ---- AI notes as a real PDF: selectable text, every section, boxes, tables, diagrams and graphs ----
+  async function notes(box, title, fileName, opts){
+    var J = await loadJsPdf();
+    var doc = new J({ unit:'pt', format:'a4', compress:true });
+    var PW = 595.28, PH = 841.89, M = 44, TOP = 66, BOT = PH - 40, CW = PW - M * 2;
+    var y = TOP, INK = [29, 35, 48];
+    function newPage(){ doc.addPage(); y = TOP; }
+    function need(h){ if(y + h > BOT){ newPage(); return true; } return false; }
+    function font(st, size){ doc.setFont(st.mono ? 'courier' : 'helvetica', st.b && st.i ? 'bolditalic' : st.b ? 'bold' : st.i ? 'italic' : 'normal'); doc.setFontSize(size); }
+    // inline content -> styled runs
+    function runs(node, st, out){
+      Array.from(node.childNodes).forEach(function(c){
+        if(c.nodeType === 3){ out.push({ t:c.nodeValue, s:st }); return; }
+        if(c.nodeType !== 1) return;
+        var tg = c.tagName;
+        if(tg === 'BR'){ out.push({ br:true }); return; }
+        if(/^(UL|OL|TABLE|FIGURE|PRE|DIV|H2|H3|H4|BLOCKQUOTE|NAV)$/.test(tg) && c.classList && !c.classList.contains('katex')) return;
+        if(c.classList && c.classList.contains('katex')){ var a = c.querySelector('annotation'); out.push({ t:a ? a.textContent : c.textContent, s:st }); return; }
+        var s2 = { b:st.b || tg === 'STRONG' || tg === 'B' || tg === 'TH', i:st.i || tg === 'EM' || tg === 'I', mono:st.mono || tg === 'CODE', c:st.c };
+        if(tg === 'SUP'){ var v = c.textContent; out.push({ t:(v === '2' ? '²' : v === '3' ? '³' : v === '1' ? '¹' : '^' + v), s:st }); return; }
+        runs(c, s2, out);
+      });
+      return out;
+    }
+    // lay out runs into lines of words; draw them if asked; returns the height used
+    function flow(rs, x, w, size, lh, draw, color){
+      var words = [];
+      rs.forEach(function(r){ if(r.br){ words.push({ br:true }); return; }
+        txt(r.t).replace(/\s+/g, ' ').split(/(\s)/).forEach(function(p){ if(p === '') return; words.push({ t:p, s:r.s }); }); });
+      var lines = [[]], lw = 0;
+      words.forEach(function(wd){
+        if(wd.br){ lines.push([]); lw = 0; return; }
+        if(wd.t === ' '){ if(lines[lines.length - 1].length) { font(wd.s, size); var sw = doc.getTextWidth(' '); lines[lines.length - 1].push({ t:' ', s:wd.s, w:sw }); lw += sw; } return; }
+        font(wd.s, size); var ww = doc.getTextWidth(wd.t);
+        if(lw + ww > w && lines[lines.length - 1].length){
+          var ln = lines[lines.length - 1]; while(ln.length && ln[ln.length - 1].t === ' '){ lw -= ln.pop().w; }
+          lines.push([]); lw = 0;
+        }
+        while(ww > w && wd.t.length > 1){   // a very long word: split it
+          var k = wd.t.length; while(k > 1 && doc.getTextWidth(wd.t.slice(0, k)) > w) k--;
+          lines[lines.length - 1].push({ t:wd.t.slice(0, k), s:wd.s, w:doc.getTextWidth(wd.t.slice(0, k)) }); lines.push([]); lw = 0;
+          wd = { t:wd.t.slice(k), s:wd.s }; ww = doc.getTextWidth(wd.t);
+        }
+        lines[lines.length - 1].push({ t:wd.t, s:wd.s, w:ww }); lw += ww;
+      });
+      while(lines.length && !lines[lines.length - 1].length) lines.pop();
+      if(!draw) return lines.length * lh;
+      lines.forEach(function(ln){
+        if(need(lh) && draw.onBreak) draw.onBreak();
+        var xx = x;
+        if(draw.bar){ doc.setFillColor.apply(doc, draw.bar); doc.rect(M + (draw.indent || 0), y - 2, 3, lh, 'F'); }
+        ln.forEach(function(p){ font(p.s, size); doc.setTextColor.apply(doc, p.s.c || color || INK); doc.text(p.t, xx, y + size * 0.82); xx += p.w; });
+        y += lh;
+      });
+      return lines.length * lh;
+    }
+    var BOXES = { 'nd-key':['Key idea', [255, 251, 235], [253, 230, 138], [146, 64, 14]], 'nd-def':['Definition', [236, 254, 255], [165, 243, 252], [14, 116, 144]],
+      'nd-formula':['Formula', [238, 242, 255], [199, 210, 254], [67, 56, 202]], 'nd-example':['Example', [250, 245, 255], [233, 213, 255], [107, 33, 168]],
+      'nd-warn':['Common mistake', [254, 242, 242], [254, 202, 202], [185, 28, 28]] };
+    // render a list of block nodes at indent ind and width w; dry = measure only (returns height)
+    async function blocks(nodes, ind, w, dry, ctx){
+      var start = y, h = 0, inl = [];
+      async function flushInline(){
+        var rs = []; inl.forEach(function(n){ if(n.nodeType === 3) rs.push({ t:n.nodeValue, s:{} }); else runs({ childNodes:[n] }, {}, rs); }); inl = [];
+        if(!rs.some(function(r){ return r.br || (r.t && r.t.trim()); })) return;
+        h += dry ? flow(rs, M + ind, w, 10.5, 15, null) + 5 : (flow(rs, M + ind, w, 10.5, 15, ctx || {}) + (y += 5, 5));
+      }
+      for(var i = 0; i < nodes.length; i++){
+        var n = nodes[i];
+        if(n.nodeType === 3 || (n.nodeType === 1 && /^(STRONG|B|EM|I|SPAN|SUB|SUP|CODE|BR|A|U)$/.test(n.tagName) && !(n.classList && n.classList.contains('katex-display')))){ inl.push(n); continue; }
+        await flushInline();
+        if(n.nodeType !== 1) continue;
+        h += await block(n, ind, w, dry, ctx);
+      }
+      await flushInline();
+      return dry ? h : y - start;
+    }
+    async function block(n, ind, w, dry, ctx){
+      var tg = n.tagName, cls = n.classList || { contains:function(){ return false; } }, x = M + ind;
+      if(tg === 'NAV' || cls.contains('nd-cap') && n.parentNode && n.parentNode.classList && n.parentNode.classList.contains('nd-fig')) return 0;
+      if(tg === 'H2' || tg === 'H3' || tg === 'H4'){
+        var size = tg === 'H2' ? 17 : tg === 'H3' ? 14 : 12, lh = size * 1.3, rs = runs(n, { b:true }, []), gap = tg === 'H4' ? 8 : 14;
+        var hh = flow(rs, x, w, size, lh, null) + gap + (tg === 'H3' ? 8 : 4);
+        if(dry) return hh;
+        if(y + hh + 40 > BOT) newPage(); else y += gap;
+        flow(rs, x, w, size, lh, ctx || {}, tg === 'H4' ? [30, 58, 138] : INK);
+        if(tg === 'H3'){ doc.setDrawColor(219, 234, 254); doc.setLineWidth(2.2); doc.line(x, y + 1, x + w, y + 1); y += 8; } else y += 4;
+        return hh;
+      }
+      if(tg === 'P' || tg === 'FIGCAPTION') return await blocks(Array.from(n.childNodes), ind, w, dry, ctx);
+      if(tg === 'UL' || tg === 'OL'){
+        var items = Array.from(n.children).filter(function(c){ return c.tagName === 'LI'; }), tot = 0;
+        for(var k = 0; k < items.length; k++){
+          var li = items[k], mark = tg === 'OL' ? (k + 1) + '.' : '';
+          if(!dry){
+            var lineTop = y; if(y + 15 > BOT){ newPage(); lineTop = y; }
+            doc.setTextColor.apply(doc, INK);
+            if(mark){ font({ b:true }, 10.5); doc.text(mark, x + 2, y + 10.5 * 0.82); }
+            else { doc.setFillColor(59, 130, 246); doc.circle(x + 5, y + 6.2, 1.9, 'F'); }
+          }
+          tot += await blocks(Array.from(li.childNodes), ind + 16, w - 16, dry, ctx);
+        }
+        if(!dry) y += 3;
+        return tot + 3;
+      }
+      if(tg === 'DIV' && Object.keys(BOXES).some(function(c){ return cls.contains(c); })){
+        var B = BOXES[Object.keys(BOXES).filter(function(c){ return cls.contains(c); })[0]], pad = 10, inner = w - pad * 2 - 4;
+        var mh = 16 + await blocks(Array.from(n.childNodes), ind + pad + 4, inner, true) + pad;
+        if(dry) return mh + 8;
+        y += 4;
+        if(mh > BOT - y && mh <= BOT - TOP) newPage();
+        var fits = mh <= BOT - y;
+        if(fits){ doc.setFillColor.apply(doc, B[1]); doc.setDrawColor.apply(doc, B[2]); doc.setLineWidth(0.8); doc.roundedRect(x, y, w, mh, 6, 6, 'FD'); }
+        var top0 = y; y += pad - 2;
+        font({ b:true }, 8); doc.setTextColor.apply(doc, B[3]); doc.text(B[0].toUpperCase(), x + pad + 4, y + 7); y += 12;
+        await blocks(Array.from(n.childNodes), ind + pad + 4, inner, false, fits ? ctx : { bar:B[2], indent:ind });
+        y = fits ? top0 + mh + 6 : y + 6;
+        return mh + 10;
+      }
+      if(tg === 'DIV' && cls.contains('nd-tw') || tg === 'TABLE'){
+        var t = tg === 'TABLE' ? n : n.querySelector('table'); if(!t) return 0;
+        return table(t, ind, w, dry);
+      }
+      if(tg === 'FIGURE' || (tg === 'DIV' && cls.contains('nd-plot'))){
+        var svg = n.querySelector('svg'), img = svg ? await svgImage(svg, 1400) : null;
+        var cap = cls.contains('nd-plot') ? n.querySelector('.nd-cap') : null;
+        if(!img){   // could not draw it: its text instead
+          var alt = n.querySelector('ul,ol');
+          if(alt) return await block(alt, ind, w, dry, ctx);
+          var src = n.getAttribute('data-src');
+          return src ? await blocks([document.createTextNode('Diagram: ' + src.split('\n').slice(1).join('; '))], ind, w, dry, ctx) : 0;
+        }
+        var iw = Math.min(w, img.w * 0.75), ih = img.h * iw / img.w;
+        if(ih > BOT - TOP - 20){ ih = BOT - TOP - 20; iw = img.w * ih / img.h; }
+        var capH = cap ? 16 : 0;
+        if(dry) return ih + 16 + capH;
+        if(y + ih + 8 > BOT) newPage();
+        y += 6; doc.addImage(img.data, 'JPEG', x + (w - iw) / 2, y, iw, ih, undefined, 'FAST'); y += ih + 6;
+        if(cap){ font({}, 9); doc.setTextColor(100, 116, 139); doc.text(txt(cap.textContent).replace(/#/g, '').trim(), x + w / 2, y + 8, { align:'center' }); y += capH; }
+        return ih + 12 + capH;
+      }
+      if(tg === 'PRE'){
+        var lines = txt(n.textContent).split('\n'), ph = lines.length * 12 + 10;
+        if(dry) return ph;
+        y += 3; lines.forEach(function(l){ need(12); font({ mono:true }, 9); doc.setTextColor.apply(doc, INK); doc.text(l.slice(0, 95), x + 6, y + 9); y += 12; }); y += 7;
+        return ph;
+      }
+      if(tg === 'HR'){ if(!dry){ need(12); doc.setDrawColor(226, 232, 240); doc.setLineWidth(1); doc.line(x, y + 5, x + w, y + 5); y += 12; } return 12; }
+      if(tg === 'BLOCKQUOTE') return await blocks(Array.from(n.childNodes), ind + 10, w - 10, dry, dry ? ctx : { bar:[203, 213, 225], indent:ind });
+      return await blocks(Array.from(n.childNodes), ind, w, dry, ctx);   // any other wrapper
+    }
+    function table(t, ind, w, dry){
+      var x = M + ind, rows = Array.from(t.querySelectorAll('tr')).map(function(tr){ return Array.from(tr.children); }).filter(function(r){ return r.length; });
+      if(!rows.length) return 0;
+      var nc = Math.max.apply(null, rows.map(function(r){ return r.length; })), size = nc > 4 ? 8.5 : 9.5, lh = size * 1.32, pad = 5;
+      var len = []; for(var c = 0; c < nc; c++) len.push(Math.max.apply(null, rows.map(function(r){ return r[c] ? Math.min(60, txt(r[c].textContent).trim().length) : 1; })) + 6);
+      var sum = len.reduce(function(a, b){ return a + b; }, 0), cw = len.map(function(l){ return w * l / sum; });
+      var head = rows[0].some(function(c){ return c.tagName === 'TH'; }) || !!t.querySelector('thead');
+      function rowH(r, hd){ var m = 0; r.forEach(function(cell, c){ m = Math.max(m, flow(runs(cell, { b:hd }, []), 0, cw[c] - pad * 2, size, lh, null)); }); return m + pad * 2; }
+      var hs = rows.map(function(r, i){ return rowH(r, head && i === 0); });
+      if(dry) return hs.reduce(function(a, b){ return a + b; }, 0) + 14;
+      y += 6;
+      function drawRow(r, i){
+        var h = hs[i], hd = head && i === 0, xx = x, y0 = y;
+        if(hd){ doc.setFillColor(239, 246, 255); doc.rect(x, y0, w, h, 'F'); } else if(i % 2 === 0){ doc.setFillColor(248, 250, 252); doc.rect(x, y0, w, h, 'F'); }
+        r.forEach(function(cell, c){ y = y0 + pad; flow(runs(cell, { b:hd }, []), xx + pad, cw[c] - pad * 2, size, lh, {}, hd ? [30, 58, 138] : INK); xx += cw[c]; });
+        doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.6); doc.rect(x, y0, w, h);
+        xx = x; for(var c = 0; c < nc - 1; c++){ xx += cw[c]; doc.line(xx, y0, xx, y0 + h); }
+        y = y0 + h;
+      }
+      rows.forEach(function(r, i){
+        if(y + hs[i] > BOT){ newPage(); if(head && i > 0) drawRow(rows[0], 0); }
+        drawRow(r, i);
+      });
+      y += 10;
+      return 0;
+    }
+    // title
+    font({ b:true }, 20); doc.setTextColor.apply(doc, INK);
+    var tl = doc.splitTextToSize(txt(title || 'AI Notes'), CW); doc.text(tl, M, y + 18); y += tl.length * 24 + 4;
+    if(opts && opts.sub){ font({}, 10); doc.setTextColor(107, 114, 128); doc.text(txt(opts.sub), M, y + 8); y += 18; }
+    y += 6;
+    await blocks(Array.from(box.childNodes), 0, CW, false);
+    await brand(doc, title);
+    doc.save(txt(fileName || 'notes').replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf');
+    return doc;
+  }
+  window.clPdf = { load:loadJsPdf, brand:brand, notes:notes, text:txt, logo:logo, svgImage:svgImage };
+}.toString() + ')();</scr' + 'ipt>';
+
 function unwrap(id){
   return document.getElementById(id).textContent
     .replace(/<\\\/script/gi, '</script')
     .split('%%CL_ICON_SM%%').join(CL_LOGO_ICON_SM)
     .split('%%CL_FULL_LG%%').join(CL_LOGO_FULL_LG)
-    .replace(/<head>/i, () => '<head>' + PAGE_AUTH_SHIM + PEN_SFX + NEW_QUIZ_KIT);
+    .replace(/<head>/i, () => '<head>' + PAGE_AUTH_SHIM + PEN_SFX + NEW_QUIZ_KIT + CL_PDF_KIT);
 }
 const frames = {
   home: document.getElementById('frame-home'),
