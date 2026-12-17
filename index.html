@@ -768,6 +768,8 @@
     display:inline-block; margin-top:9px; font-family:'JetBrains Mono', monospace; font-size:11.5px; font-weight:600;
     padding:4px 11px; border-radius:999px; background:#F2F3F5; color:#1D4ED8; border:1px solid #93C5FD;
   }
+  .st-plan-pill.pro{ background:linear-gradient(135deg,#3B82F6,#1D4ED8); color:#fff; border-color:transparent; }
+  .st-plan-pill.max{ background:linear-gradient(135deg,#F59E0B,#EF4444 60%,#EC4899); color:#fff; border-color:transparent; }
 
   .st-stack{ display:flex; flex-direction:column; gap:20px; padding:20px 20px 24px; }
   .st-col-title{ font-size:13px; font-weight:600; color:#525864; margin:0 0 8px 6px; }
@@ -3257,6 +3259,7 @@ function refreshUpgradeUi(){
   if(card) card.classList.toggle('is-pro', pro && card.dataset.upsell !== '1');
   const pn = document.getElementById('paywall-plan-name'); if(pn) pn.textContent = 'Chalkline ' + planLabel();
   const tm = document.getElementById('paywall-to-max'); if(tm) tm.style.display = planLabel() === 'Pro' ? '' : 'none';   // Pro can move up to Max any time
+  try{ const hw = frames.home && frames.home.contentWindow; if(hw && typeof hw.__clPlanChanged === 'function') hw.__clPlanChanged(); }catch(e){}   // the account's plan badge
 }
 
 // Asks the worker which plan this account is on. The worker's /subscription/* routes take the Supabase
@@ -6059,8 +6062,8 @@ function renderSettingsModal(){
     id.appendChild(emailEl);
   }
   const pill = document.createElement('div');
-  pill.className = 'st-plan-pill';
-  pill.textContent = planLabel() + ' plan';
+  pill.className = 'st-plan-pill ' + planLabel().toLowerCase();
+  pill.textContent = (planLabel() === 'Max' ? '👑 ' : planLabel() === 'Pro' ? '⚡ ' : '') + planLabel() + ' plan';
   id.appendChild(pill);
   top.appendChild(avatar);
   top.appendChild(id);
@@ -6484,6 +6487,9 @@ body{
   color:#fff; font-size:13px; font-weight:600; font-family:'Source Serif 4', serif;
 }
 .sidebar-account .acc-name{ font-size:13px; font-weight:600; color:var(--ink); line-height:1.2; }
+.sidebar-account .acc-plan{ display:inline-block; vertical-align:1px; margin-left:6px; font-size:9.5px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; padding:2px 7px; border-radius:999px; background:#EEF0F3; color:#5B6270; font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif; }
+.sidebar-account .acc-plan.pro{ background:linear-gradient(135deg,#3B82F6,#1D4ED8); color:#fff; }
+.sidebar-account .acc-plan.max{ background:linear-gradient(135deg,#F59E0B,#EF4444 60%,#EC4899); color:#fff; }
 .sidebar-account .acc-sub{ font-size:10.5px; color:rgba(29,35,48,0.55); font-family:'JetBrains Mono', monospace; }
 
 .sidebar-nav{ display:flex; flex-direction:column; gap:2px; }
@@ -9087,6 +9093,18 @@ html:root{background:#FFFFFF!important}
   // the top-right chip in the shell was removed.
   const QUICK_SUBJ = 'Quick space';   // the subject every Quick start item is saved under (never shown as a course)
   let homeShellUser = null;
+  // the plan badge beside the account name (Free / Pro / Max), kept up to date by the shell when the plan changes
+  function paintHomePlanBadge(){
+    const nameEl = document.getElementById('home-sidebar-name'); if(!nameEl) return;
+    let b = document.getElementById('home-sidebar-plan');
+    if(!homeShellUser){ if(b) b.remove(); return; }
+    let t = 'free'; try{ t = parent.clLimits.tier(); }catch(e){}
+    if(!b){ b = document.createElement('span'); b.id = 'home-sidebar-plan'; }
+    if(b.parentNode !== nameEl) nameEl.appendChild(b);
+    b.className = 'acc-plan ' + t;
+    b.textContent = t === 'max' ? '👑 Max' : t === 'pro' ? '⚡ Pro' : 'Free';
+  }
+  window.__clPlanChanged = paintHomePlanBadge;
   function renderHomeSidebarAccount(){
     const avatarEl = document.getElementById('home-sidebar-avatar');
     const nameEl = document.getElementById('home-sidebar-name');
@@ -9100,6 +9118,7 @@ html:root{background:#FFFFFF!important}
       }
       nameEl.textContent = fullName;
       subEl.textContent = 'signed in';
+      paintHomePlanBadge();
       document.getElementById('home-sidebar-account').style.cursor = 'default';
     } else {
       avatarEl.outerHTML = `<span class="avatar" id="home-sidebar-avatar">👤</span>`;
