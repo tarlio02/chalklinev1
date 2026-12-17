@@ -34700,8 +34700,9 @@ html.cll-slim .page-head .head-actions{justify-content:flex-end!important;flex-w
     <div class="menu-sec">Scroll pages</div>
     <button type="button" class="menu-opt" data-scroll="v" role="menuitemradio" aria-checked="true" onclick="setScrollDirN('v')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M7 9l5-5 5 5M7 15l5 5 5-5"/></svg>Vertical<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></button>
     <button type="button" class="menu-opt" data-scroll="h" role="menuitemradio" aria-checked="false" onclick="setScrollDirN('h')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>Horizontal<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></button>
-    <div class="menu-sec">Sound</div>
+    <div class="menu-sec">Sound &amp; input</div>
     <button type="button" class="menu-opt" id="pen-sound-opt" role="menuitemcheckbox" aria-checked="true" onclick="togglePenSoundN()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span id="pen-sound-txt">Pen writing sound: on</span></button>
+    <button type="button" class="menu-opt" id="finger-draw-opt" role="menuitemcheckbox" aria-checked="false" onclick="toggleFingerDrawN()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 10V4.5a1.5 1.5 0 0 1 3 0V10"/><path d="M15 10V6.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3.6 13.6a1.5 1.5 0 0 1 2.5-1.7L9 15"/></svg><span id="finger-draw-txt">Draw with finger: off</span></button>
     </div>
 
   </div>
@@ -35999,10 +36000,15 @@ let lastPenActivityN = 0, strokeRectN = null;   // last pen down/up time (to kee
 // with a stylus. Resets whenever the mode is toggled, so finger drawing comes
 // back after Type -> Draw.
 let penSeenN = false;
+// DRAW WITH FINGER (notes settings): a finger writes like a stylus (and makes the pen sound) instead of scrolling
+let fingerDrawN = (()=>{ try{ return localStorage.getItem('chalkline:fingerDraw') === 'on'; }catch(e){ return false; } })();
+window.__fingerSfx = () => fingerDrawN && inputModeN === 'draw';
+function paintFingerDrawN(){ const b = document.getElementById('finger-draw-opt'), t = document.getElementById('finger-draw-txt'); if(b) b.setAttribute('aria-checked', fingerDrawN ? 'true' : 'false'); if(t) t.textContent = 'Draw with finger: ' + (fingerDrawN ? 'on' : 'off'); }
+function toggleFingerDrawN(){ fingerDrawN = !fingerDrawN; try{ localStorage.setItem('chalkline:fingerDraw', fingerDrawN ? 'on' : 'off'); }catch(e){} paintFingerDrawN(); }
 onCanvasN('pointerdown', (e)=>{
   if(inputModeN !== 'draw') return;
   if(canvasEl !== e.currentTarget && e.currentTarget._v){ const ix = viewsN.indexOf(e.currentTarget._v); if(ix >= 0) setCurN(ix); }   // the page you touch becomes the active one
-  if(e.pointerType === 'touch'){ touchScrollStartN(e); e.preventDefault(); return; }   // fingers only scroll
+  if(e.pointerType === 'touch' && !fingerDrawN){ touchScrollStartN(e); e.preventDefault(); return; }   // fingers only scroll (unless Draw with finger is on)
   // Palm rejection only applies to the specific case it's for: a resting
   // palm (pointerType 'touch') landing while an actual pen stroke is in
   // progress. A fresh 'pen' contact always takes over and resets the path,
@@ -36016,7 +36022,7 @@ onCanvasN('pointerdown', (e)=>{
   if(e.pointerType === 'pen') penSeenN = true;
   // Touch never takes over a stroke in progress (that's what made lines jump
   // to a second contact), and is ignored entirely once a pen has been used.
-  if(e.pointerType === 'touch' && (penSeenN || drawingActiveN)){ e.preventDefault(); return; }
+  if(e.pointerType === 'touch' && ((penSeenN && !fingerDrawN) || drawingActiveN)){ e.preventDefault(); return; }
   try{ const sel = window.getSelection(); if(sel && sel.rangeCount) sel.removeAllRanges(); }catch(err){}
   try{ if(document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); }catch(err){}
   drawingActiveN = true; lastPenActivityN = performance.now(); strokeRectN = null;
@@ -37337,7 +37343,7 @@ function toggleSettingsN(force){
   const m = document.getElementById('settings-menu'), b = document.getElementById('settings-btn');
   const open = force === undefined ? !m.classList.contains('open') : force;
   m.classList.toggle('open', open); b.classList.toggle('open', open);
-  if(open){ toggleTrayN(false); hideTextColorN(); toggleAttachN(false); paintPenSoundN(); }
+  if(open){ toggleTrayN(false); hideTextColorN(); toggleAttachN(false); paintPenSoundN(); paintFingerDrawN(); }
 }
 document.getElementById('editor-view').addEventListener('pointerdown', (e)=>{
   const m = document.getElementById('settings-menu');
@@ -41923,7 +41929,7 @@ const PEN_SFX = '<script>(' + function(){
     }catch(e){ return false; }
     return true;
   }
-  function writing(e){ if(e.pointerType !== 'pen') return false; var t = e.target; return !!(t && (t.tagName === 'CANVAS' || (t.closest && t.closest('.excalidraw')))); }
+  function writing(e){ if(e.pointerType !== 'pen' && !(e.pointerType === 'touch' && window.__fingerSfx && window.__fingerSfx())) return false; var t = e.target; return !!(t && (t.tagName === 'CANVAS' || (t.closest && t.closest('.excalidraw')))); }
   addEventListener('pointerdown', function(e){
     try{ off = localStorage.getItem('chalkline:penSound') === 'off'; }catch(_){}   // one setting for every page, changed anywhere
     if(off || !writing(e) || !ensure()) return;
