@@ -11781,13 +11781,12 @@ function addRevisionLessons(lessons){
 function catUnits(s){
   const u = [];
   s.topics.forEach((t, ci) => {
-    const g = []; for(let k = 0; k < t.subs.length; k += 2) g.push(t.subs.slice(k, k + 2));
-    if(g.length > 1 && g[g.length - 1].length === 1){ const last = g.pop(); g[g.length - 1] = g[g.length - 1].concat(last); }
+    const g = t.subs.map(x => [x]);   // one short lesson per subtopic
     g.forEach((subs, gi) => u.push({ ci, t, part:gi + 1, parts:g.length, subs }));
   });
   return u;
 }
-/* One lesson per 2 subtopics (never a whole chapter at once), each knowing its exact scope and its neighbours; cur = first lesson date, advanced weekday by weekday. */
+/* One short lesson per subtopic (each chapter is split into several lessons), each knowing its exact scope and its neighbours; cur = first lesson date, advanced weekday by weekday. */
 function catMakeLessons(s, sys, cur){
   const U = catUnits(s), cap = x => x.charAt(0).toUpperCase() + x.slice(1);
   const ttl = x => x.t.title + (x.parts > 1 ? ': ' + x.subs.join(' & ') : '');
@@ -11866,6 +11865,39 @@ async function catSeedPlan(s, name){
   try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
   try{ ccRefreshPlanned(); }catch(e){}
 }
+/* Courses added before lessons were one subtopic each: every lesson not started yet that covers several subtopics is split
+   into one short lesson per subtopic. Started, finished or linked lessons are left exactly as they are (their boards point
+   at them). Revision quizzes are rebuilt for the new list unless one was already used; untouched lessons are re-dated. */
+function catSplitPlan(plan, s, sys){
+  const cap = x => x.charAt(0).toUpperCase() + x.slice(1), all = plan.lessons || [];
+  const touched = l => (l.status && l.status !== 'todo') || l.boardId || (l.covered || []).length || l.outlined;
+  const revKeep = all.some(l => l.type === 'revision' && touched(l));
+  let split = false; const out = [];
+  all.forEach(l => {
+    if(l.type === 'revision'){ if(revKeep) out.push(l); return; }
+    const sc = l.scope, subs = sc && Array.isArray(sc.subs) ? sc.subs : null;
+    if(!subs || subs.length < 2 || touched(l)){ out.push(l); return; }
+    const t = s.topics[(sc.chapter || 0) - 1], all2 = t ? t.subs : subs;
+    split = true;
+    subs.forEach((x, k) => {
+      const id = l.id + 's' + (k + 1), part = Math.max(0, all2.indexOf(x)) + 1, ct = sc.chapterTitle || l.title;
+      out.push({ id, n:0, title:ct + (all2.length > 1 ? ': ' + x : ''),
+        summary:'Chapter ' + sc.chapter + ' of ' + sc.of + ' (' + ct + ')' + (all2.length > 1 ? ', part ' + part + ' of ' + all2.length : '') + ' in the ' + sys.label + ' ' + s.name + ' syllabus. This lesson covers: ' + x + '.',
+        scope:Object.assign({}, sc, { part, parts:all2.length, subs:[x] }),
+        objectives:[{ id:id + 'o1', text:cap(x) }], sources:(l.sources || []).slice(), minutes:30, date:null, time:l.time || '18:00',
+        status:'todo', covered:[], boardId:null, doneAt:null });
+    });
+  });
+  if(!split) return false;
+  let lessons = revKeep ? out : addRevisionLessons(out);
+  lessons.forEach((l, i) => { l.n = i + 1; });
+  const core = lessons.filter(l => l.type !== 'revision'), ref = l => l ? { title:l.title, subs:((l.scope && l.scope.subs) || []).slice() } : null;
+  core.forEach((l, i) => { if(l.scope && !l.scope.revision){ l.scope.prev = ref(core[i - 1]); l.scope.next = ref(core[i + 1]); } });
+  const cur = new Date(); cur.setHours(0, 0, 0, 0); cur.setDate(cur.getDate() + 1);
+  lessons.forEach(l => { if(touched(l)) return; while(cur.getDay() === 0 || cur.getDay() === 6) cur.setDate(cur.getDate() + 1); l.date = catYmd(cur); cur.setDate(cur.getDate() + 1); });
+  plan.lessons = lessons;
+  return true;
+}
 async function catUpgradePlans(){
   try{
     const sub = homeShellUser && homeShellUser.sub; if(!sub || !window.storage) return;
@@ -11874,16 +11906,16 @@ async function catUpgradePlans(){
     const ls = await window.storage.list('plan:' + sub + ':', false);
     for(const key of ((ls && ls.keys) || [])){
       let plan; try{ const r = await window.storage.get(key, false); plan = JSON.parse(r.value); }catch(e){ continue; }
-      if(!plan || plan.kind !== 'catalog' || plan.catV >= 3 || !plan.catalog) continue;
+      if(!plan || plan.kind !== 'catalog' || plan.catV >= 4 || !plan.catalog) continue;
       const s = CATALOG.find(x => x.sys === plan.catalog.system && x.name === plan.catalog.subject); if(!s) continue;
       const sys = catSysById[s.sys], core = (plan.lessons || []).filter(l => l.type !== 'revision');
       if((plan.lessons || []).every(l => l.status === 'todo' && !l.outlined && !(l.covered || []).length && !l.boardId)){
         const c0 = new Date(); c0.setHours(0, 0, 0, 0); c0.setDate(c0.getDate() + 1);
-        plan.settings = Object.assign({}, plan.settings, { startDate:catYmd(c0) }); plan.lessons = catMakeLessons(s, sys, c0); plan.catV = 3;
+        plan.settings = Object.assign({}, plan.settings, { startDate:catYmd(c0) }); plan.lessons = catMakeLessons(s, sys, c0); plan.catV = 4;
         try{ await window.storage.set(key, JSON.stringify(plan), false); changed = true; }catch(e){}
         continue;
       }
-      core.forEach(l => {
+      if(!(plan.catV >= 3)) core.forEach(l => {
         const t = s.topics.find(x => x.title === l.title); if(!t) return; const k = s.topics.indexOf(t), pv = s.topics[k - 1], nx = s.topics[k + 1];
         l.scope = { system:sys.label, subject:s.name, desc:s.desc, chapter:k + 1, of:s.topics.length, chapterTitle:t.title, part:1, parts:1, subs:t.subs.slice(), chapterSubs:t.subs.slice(), prev:pv ? { title:pv.title, subs:pv.subs.slice() } : null, next:nx ? { title:nx.title, subs:nx.subs.slice() } : null };
         if(l.status === 'todo' && !l.outlined && !(l.covered || []).length){
@@ -11892,11 +11924,12 @@ async function catUpgradePlans(){
           l.minutes = Math.max(30, Math.min(90, t.subs.length * 12 + 15));
         }
       });
-      (plan.lessons || []).filter(l => l.type === 'revision').forEach(l => {
+      if(!(plan.catV >= 3)) (plan.lessons || []).filter(l => l.type === 'revision').forEach(l => {
         const m = /(?:chapters|lessons) (\d+)(?:\u2013(\d+))?/.exec(l.title || ''), g = m ? core.slice(+m[1] - 1, +(m[2] || m[1])) : core;
         l.scope = { revision:true, chapters:g.map(c => ({ title:c.title, subs:(c.scope && c.scope.subs) || [] })) };
       });
-      plan.catV = 3;
+      catSplitPlan(plan, s, sys);
+      plan.catV = 4;
       try{ await window.storage.set(key, JSON.stringify(plan), false); changed = true; }catch(e){}
     }
     if(changed){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} try{ ccRefreshPlanned(); }catch(e){} }
