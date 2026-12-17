@@ -21489,6 +21489,9 @@ const workBox=(()=>{
   #wkbox .wk-yours{font:15px system-ui,sans-serif;color:#64748b;margin:0 0 6px}#wkbox .wk-yours b{font:20px ChalkHand,"Patrick Hand",cursive;color:#1e293b;font-weight:400}#wkbox .wk-yours i{font-style:normal;font-weight:800;margin-left:4px}#wkbox .wk-yours i.y{color:#16a34a}#wkbox .wk-yours i.n{color:#dc2626}
   #wkbox .wk-fb{font:18px/1.4 ChalkHand,"Patrick Hand",cursive;color:#334155;margin:0 0 10px}
   #wkbox .wk-sh{font:700 11px system-ui,sans-serif;letter-spacing:.06em;color:#64748b;margin:12px 0 6px}
+  #wkbox .wk-ln .katex-display,#wkbox .wk-ans .katex-display{margin:.18em 0;text-align:left}#wkbox .wk-ln .katex-display>.katex,#wkbox .wk-ans .katex-display>.katex{text-align:left}
+  #wkbox .wk-ln .katex{font-size:1.08em;color:#1d4ed8}#wkbox .wk-ans .katex{color:#15803d}#wkbox .wk-ans{display:inline-flex!important;align-items:center;gap:10px}#wkbox .wk-ans .katex-display{display:inline-block;margin:0}
+  #wkbox .wk-ln{overflow-x:auto;overflow-y:hidden}
   #wkbox .wk-ln{font:21px/1.55 ChalkHand,"Patrick Hand",cursive;color:#1d4ed8;white-space:pre-wrap;clip-path:inset(0 100% 0 0);animation:wkWrite var(--d,.9s) steps(28,end) forwards}
   #wkbox .wk-ans{display:inline-block;margin-top:8px;border:2px solid #15803d;border-radius:10px;padding:4px 12px;font:22px/1.4 ChalkHand,"Patrick Hand",cursive;color:#15803d;clip-path:inset(0 100% 0 0);animation:wkWrite .9s steps(20,end) forwards}
   @keyframes wkWrite{to{clip-path:inset(0 0 0 0)}}
@@ -21535,7 +21538,11 @@ const workBox=(()=>{
      2 SOLVE  a reasoning model solves the question on its own (with the board's equations for context), at the same time
      3 COMPARE the board's own code compares the student's final number with the correct one (rounding, %, fractions)
      4 JUDGE  the vision model looks again, with the facts from 3, and judges the method; the code has the last word on the answer */
-  const jsonOf=t=>{const m=String(t).match(/\{[\s\S]*\}/);if(!m)throw new Error("no JSON");return JSON.parse(m[0]);};
+  const jsonOf=t=>{const m=String(t).match(/\{[\s\S]*\}/);if(!m)throw new Error("no JSON");
+    // LaTeX inside JSON: a backslash that is not a JSON escape (\sqrt, \underline) is doubled, so it survives parsing
+    return JSON.parse(m[0].replace(/\\\\|\\u(?![0-9a-fA-F]{4})|\\(?![\\\/"bfnrtu])/g,x=>x==="\\\\"?x:"\\"+x));};
+  // \frac, \beta, \neq, \times, \right sent with ONE backslash become control characters when the JSON is read: put them back
+  const unCtl=x=>String(x).replace(/\f/g,"\\f").replace(/\x08/g,"\\b").replace(/\t/g,"\\t").replace(/\r/g,"\\r").replace(/\n/g,"\\n");
   function aiCall(body,validate){return viaProvider("DeepInfra","/deepinfra",body,d=>d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content,validate);}
   function visionBody(sys,text,url,max){return{purpose:"diagram",model:DIAGRAM_MODEL,max_tokens:max,temperature:0,vision:true,messages:[{role:"system",content:sys},{role:"user",content:[{type:"text",text},{type:"image_url",image_url:{url}}]}]};}
   async function retry(f,n){let e;for(let a=0;a<n;a++){try{return await f(a);}catch(x){e=x;if(/HTTP 4(0[0-9]|1[0-9]|2[0-8])\b/.test(String(x&&x.message))&&!/HTTP 408/.test(String(x&&x.message)))break;await sleep(700*(a+1));}}throw e;}
@@ -21543,8 +21550,8 @@ const workBox=(()=>{
     '{"legible":true,"lines":["each line of their working, in order, plain text with Unicode maths"],"final":"their final answer exactly as written (the last result, a boxed or underlined value, or what follows \'=\' on the last line); empty if they did not reach one"}\n'+
     'If you cannot read most of it, set "legible":false. Never use LaTeX.';
   const SOLVE_SYS="You are a meticulous maths examiner. Solve the question exactly and carefully. Work every step, check the arithmetic twice, and keep full precision until the final rounding. Use the lesson context to know which formula or method the course uses. Reply with ONLY JSON:\n"+
-    '{"steps":["one short line of working each (under 60 characters), plain text with Unicode maths (×, ÷, −, ², √, π, ≈), every number substituted, 3 to 10 lines"],"answer":"the final answer as a student should write it, with units","value":the final answer as a plain number (null if it is not a number),"equivalent":[other numbers that mean the same answer, e.g. 5.77 for 0.0577 as a percent, or 1.0577 for one plus r]}\n'+
-    "Never use LaTeX.";
+    '{"steps":["one line of working each, written in LaTeX exactly as a maths textbook typesets it (\\\\frac{}{}, ^{}, _{}, \\\\sqrt{}, \\\\times, \\\\approx, \\\\pi, \\\\text{} for words), no $ signs and no \\\\begin environments, every number substituted, 3 to 10 lines, each short enough to fit one line"],"answer":"the final answer in plain text with units (for reading aloud and checking)","answer_tex":"the same final answer in LaTeX","value":the final answer as a plain number (null if it is not a number),"equivalent":[other numbers that mean the same answer, e.g. 5.77 for 0.0577 as a percent, or 1.0577 for one plus r]}\n'+
+    "Inside JSON every LaTeX backslash must be doubled (\\\\frac).";
   const JUDGE_SYS="You are a fair, encouraging maths teacher marking ONE student's working (picture attached; a transcript is given too). You are given the correct solution and a CHECK of their final answer done by exact arithmetic. The CHECK is always right about the answer: trust it over your own reading. Reply with ONLY JSON:\n"+
     '{"verdict":"correct|partly|incorrect|unclear","feedback":"1 or 2 short, kind sentences to the student: what they did right, and if anything went wrong, the exact line and what it should have been","error_line":"the first wrong line of their working, or empty"}\n'+
     "Rules: correct = right final answer and a sound method. partly = right method with a slip, a right answer reached by an unsound or missing method, or right but unrounded / missing units. incorrect = wrong method, or a wrong answer from a wrong idea. If CHECK says the answer is WRONG, the verdict can never be correct. Speak to the student as 'you'.";
@@ -21576,7 +21583,7 @@ const workBox=(()=>{
     const readP=retry(()=>aiCall(visionBody(READ_SYS,"The question was: "+qText+"\nWrite down exactly what the student wrote.",snap.url,1400),t=>{const o=jsonOf(t);if(!Array.isArray(o.lines))throw new Error("no lines");return o;}),3);
     const solveP=retry(a=>aiCall(a<2?{purpose:"tutor_hard",max_tokens:3000,temperature:0,reasoning_effort:"medium",messages:[{role:"system",content:SOLVE_SYS},{role:"user",content:ctxt+"QUESTION: "+qText}]}
         :{purpose:"diagram",model:DIAGRAM_MODEL,max_tokens:2000,temperature:0,messages:[{role:"system",content:SOLVE_SYS},{role:"user",content:ctxt+"QUESTION: "+qText}]},
-      t=>{const o=jsonOf(t);if(!Array.isArray(o.steps)||!o.steps.length||!String(o.answer||"").trim())throw new Error("no solution");o.steps=o.steps.map(x=>String(x).replace(/\$+/g,"").trim()).filter(Boolean).slice(0,12);return o;}),3);
+      t=>{const o=jsonOf(t);if(!Array.isArray(o.steps)||!o.steps.length||!String(o.answer||"").trim())throw new Error("no solution");o.steps=o.steps.map(x=>unCtl(x).replace(/\$+/g,"").replace(/^\\\[|\\\]$/g,"").trim()).filter(Boolean).slice(0,12);if(o.answer_tex)o.answer_tex=unCtl(o.answer_tex).replace(/\$+/g,"").trim();return o;}),3);
     let rd,sv;
     try{[rd,sv]=await Promise.all([readP,solveP]);}
     catch(e){console.warn("working box: marking failed",e);fail("Hmm, I couldn't see your working properly just now, so I haven't marked it. Tap Done to try again.");return;}
@@ -21594,25 +21601,28 @@ const workBox=(()=>{
     else if(match===true&&verdict!=="correct"&&verdict!=="partly"){verdict=verdict==="incorrect"?"partly":"correct";fbk=verdict==="correct"?"That's right, nice work!":"Your final answer is right! Have a look at my working below to tighten up your method.";}
     if(!/^(correct|partly|incorrect|unclear)$/.test(verdict))verdict="unclear";
     if(!fbk)fbk=verdict==="correct"?"That's right, nice work!":verdict==="unclear"?"I couldn't read all of your working. Try writing a bit bigger, or add a photo.":"Not quite: compare your answer with my working below.";
-    const r={read:(rd.lines||[]).join("\n"),verdict,feedback:fbk,steps:sv.steps,answer:sv.answer,yours:stuFinal,match};
+    const r={read:(rd.lines||[]).join("\n"),verdict,feedback:fbk,steps:sv.steps,answer:sv.answer,answerTex:sv.answer_tex||"",yours:stuFinal,match};
     done=true;busy2=false;el.classList.add("marked");el.querySelector(".wk-done").style.display="none";el.querySelectorAll(".wk-tools .wk-b:not(.wk-keep)").forEach(b=>b.disabled=true);
     const v=verdictUI(String(r.verdict||"").toLowerCase()),fb=String(r.feedback||"").trim(),ans=String(r.answer||"").trim();
     sol.innerHTML='<div class="wk-verdict '+v[0]+'">'+v[1]+'</div>'+(r.yours?'<div class="wk-yours"><span>Your answer:</span> <b></b> <i></i></div>':"")+(fb?'<p class="wk-fb"></p>':"")+'<div class="wk-sh">'+(tutorName()+"'S WORKING").toUpperCase()+'</div>';
     if(fb)sol.querySelector(".wk-fb").textContent=fb;
     if(r.yours){sol.querySelector(".wk-yours b").textContent=r.yours;sol.querySelector(".wk-yours i").textContent=r.match===true?"✓":r.match===false?"✗":"";sol.querySelector(".wk-yours i").className=r.match===true?"y":r.match===false?"n":"";}
-    const lines=r.steps;for(let i=0;i<lines.length;i++){const d=document.createElement("div");d.className="wk-ln";d.textContent=lines[i];d.style.setProperty("--d",Math.max(.5,Math.min(1.6,lines[i].length/28))+"s");sol.appendChild(d);sol.scrollIntoView({behavior:"smooth",block:"end"});await sleep(Math.max(500,Math.min(1600,lines[i].length/28*1000))+120);}
-    if(ans){const a=document.createElement("div");a.className="wk-ans";a.textContent="Answer: "+ans;sol.appendChild(a);sol.scrollIntoView({behavior:"smooth",block:"end"});}
+    const lines=r.steps,tex=x=>{try{if(window.katex)return katex.renderToString(cleanTeX(x),{throwOnError:false,displayMode:true,output:"html"});}catch(e){}return null;};
+    for(let i=0;i<lines.length;i++){const d=document.createElement("div");d.className="wk-ln";const h=tex(lines[i]);if(h)d.innerHTML=h;else d.textContent=deTeX(lines[i]);d.style.setProperty("--d",Math.max(.5,Math.min(1.6,lines[i].length/28))+"s");sol.appendChild(d);sol.scrollIntoView({behavior:"smooth",block:"end"});await sleep(Math.max(500,Math.min(1600,lines[i].length/28*1000))+120);}
+    if(ans){const a=document.createElement("div");a.className="wk-ans";const h=r.answerTex?tex(r.answerTex):null;if(h)a.innerHTML='<span>Answer:</span>'+h;else a.textContent="Answer: "+ans;sol.appendChild(a);sol.scrollIntoView({behavior:"smooth",block:"end"});}
     // the conversation and the tutor's memory know what happened, so the lesson carries on from it
     const said=(fb+(ans?" The answer is "+ans+".":"")).trim();
-    try{logAdd("you","[My working for: "+qText.slice(0,160)+"]\n"+String(r.read||"").slice(0,600));logAdd("tutor",said);if(mem&&Array.isArray(mem.log)){mem.log.push(["you","My working: "+String(r.read||"").slice(0,300)],["tutor",said.slice(0,700)]);mem.log=mem.log.slice(-20);}}catch(e){}
+    try{logAdd("you","[My working for: "+qText.slice(0,160)+"]\n"+String(r.read||"").slice(0,600));logAdd("tutor",said+(lines.length?"\nWorking: "+lines.map(l=>deTeX(l)).join("; ").slice(0,500):""));if(mem&&Array.isArray(mem.log)){mem.log.push(["you","My working: "+String(r.read||"").slice(0,300)],["tutor",said.slice(0,700)]);mem.log=mem.log.slice(-20);}}catch(e){}
     try{if(fb)say(fb);}catch(e){}
     // keep it on the board, under the question: the student's working, then the tutor's worked solution
     try{const fid="wk"+uid()+uid();api.addFiles([{id:fid,dataURL:snap.url,mimeType:"image/jpeg",created:Date.now()}]);
       let W=Math.min(480,snap.w),Hh=Math.round(W*snap.h/snap.w);if(Hh>520){Hh=520;W=Math.round(Hh*snap.w/snap.h);}W=Math.max(200,W);Hh=Math.max(120,Hh);
       const id="wk_"+(++nWork)+"_"+uid().slice(0,4),cmds=[{op:"add_drawing",id,title:"✏️ My working",w:W,h:Hh,__work:1,items:[{t:"picture",name:"working",fileId:fid,x:0,y:0,w:W,h:Hh}]}];
       if(qId&&specs().has(qId))cmds[0].below=qId;
-      cmds.push({op:"add_note",id:id+"_s",lines:[tutorName()+"'s working:"].concat(lines).slice(0,13),below:id});
-      cmds.push({op:"add_callout",id:id+"_a",kind:"answer",lines:[(ans?"Answer: "+ans:v[1])].concat(fb?[fb]:[]),below:id+"_s"});
+      cmds.push({op:"add_subheading",id:id+"_h",text:tutorName()+"'s working",below:id});let prev=id+"_h";
+      lines.slice(0,10).forEach((l,k)=>{const nid=id+"_e"+k;let fits=false;try{fits=!!eqFit({kind:"equation",latex:cleanTeX(l),tag:"",note:""});}catch(e){}
+        cmds.push(fits?{op:"add_equation",id:nid,latex:l,below:prev}:{op:"add_note",id:nid,lines:[deTeX(l)],below:prev});prev=nid;});
+      cmds.push({op:"add_callout",id:id+"_a",kind:"answer",lines:[(ans?"Answer: "+ans:v[1])].concat(fb?[fb]:[]),below:prev});
       await localTurn(cmds);saveNow();}catch(e){console.warn("working box: could not put it on the board",e);}}
   function tutorName(){try{return (typeof tutorId!=="undefined"&&tutorId==="ben")?"Ben":"Emma";}catch(e){return "Emma";}}
   function open(q,id){close();qText=q;qId=id||"";strokes=[];cur=null;penSeen=false;photo=null;done=false;busy2=false;H0=Math.min(360,Math.round(innerHeight*.34));
