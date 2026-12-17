@@ -3260,6 +3260,7 @@ function refreshUpgradeUi(){
   const pn = document.getElementById('paywall-plan-name'); if(pn) pn.textContent = 'Chalkline ' + planLabel();
   const tm = document.getElementById('paywall-to-max'); if(tm) tm.style.display = planLabel() === 'Pro' ? '' : 'none';   // Pro can move up to Max any time
   try{ const hw = frames.home && frames.home.contentWindow; if(hw && typeof hw.__clPlanChanged === 'function') hw.__clPlanChanged(); }catch(e){}   // the account's plan badge
+  if(typeof checkPlanWelcome === 'function') checkPlanWelcome();
 }
 
 // Asks the worker which plan this account is on. The worker's /subscription/* routes take the Supabase
@@ -3498,11 +3499,68 @@ function openLimitMoment(reason){
   try{ $('lm-card').focus({ preventScroll:true }); }catch(e){}
   return true;
 }
-function closeLimitMoment(){ clearInterval(lmTimer); document.getElementById('limit-moment').classList.remove('open'); const b = document.querySelector('#limit-moment .lm-burst'); if(b) b.innerHTML = ''; }
+// ---- welcome to the plan: shown once when the account moves up to Pro or Max (bought, upgraded or given) ----
+function openPlanWelcome(tier, back){
+  const $ = id => document.getElementById(id), name = tier === 'max' ? 'Max' : 'Pro';
+  const lessonPerk = tier === 'max' ? '♾️ Unlimited lesson time with Emma, every day' : '⏱️ ' + lmLong(PLAN_LIMITS.pro.lessonSec) + ' of lessons with Emma every day';
+  const perks = [lessonPerk, '🧠 Unlimited AI quizzes and exam papers', '🃏 Unlimited AI flashcard decks', '📚 As many courses as you like, plus the whole course catalogue', '🖊️ The ASMR pen sound (switch it on or off in Settings)'];
+  lmReason = 'welcome';
+  $('lm-emoji').textContent = tier === 'max' ? '👑' : '⚡';
+  $('lm-kicker').textContent = (back ? 'Welcome back to ' : 'Welcome to ') + name;
+  $('lm-title').textContent = "You're on Chalkline " + name + '! 🎉';
+  $('lm-sub').textContent = tier === 'max' ? 'Every limit is gone: study as much as you like, every day. Here is everything you can do now.' : 'Your study limits just got a lot bigger. Here is everything you can do now.';
+  $('lm-emma-say').textContent = tier === 'max' ? "No limits at all? This is going to be fun. Where shall we start? 🚀" : "Yay! Now we've got loads more time together. Where shall we start? 🎉";
+  try{ paywallEmma(); const src = $('paywall-emma').getAttribute('src'); const im = $('lm-emma-img'); if(src){ im.src = src; im.classList.add('on'); } }catch(e){}
+  $('lm-meter').style.display = 'none'; $('lm-reset').style.display = 'none'; clearInterval(lmTimer);
+  const cmp = $('lm-compare'); cmp.innerHTML = '';
+  ['free', 'pro', 'max'].forEach(k => {
+    const col = document.createElement('div'); col.className = 'lm-col' + (k === tier ? ' go' : '');
+    const sm = document.createElement('small'); sm.textContent = k === 'free' ? 'Free' : k === 'pro' ? 'Pro' : 'Max';
+    const v = document.createElement('b'); v.textContent = k === 'free' ? lmFmtMin(PLAN_LIMITS.free.lessonSec) : k === 'pro' ? lmFmtMin(PLAN_LIMITS.pro.lessonSec) : 'Unlimited';
+    const e = document.createElement('em'); e.textContent = k === tier ? 'YOUR PLAN' : '';
+    col.appendChild(sm); col.appendChild(v); col.appendChild(e); cmp.appendChild(col);
+  });
+  $('lm-unlock-head').textContent = 'What you can do now';
+  const ul = $('lm-perks'); ul.innerHTML = '';
+  perks.forEach((t, i) => { const li = document.createElement('li'); li.textContent = t; if(i === 0) li.className = 'key'; ul.appendChild(li); });
+  $('lm-cta').textContent = 'Start learning';
+  $('lm-later').textContent = '';
+  $('lm-later').style.display = 'none';
+  $('lm-still').textContent = 'Manage your plan any time in Settings, Plan & billing.';
+  try{ closePaywall(); }catch(e){}
+  try{ closeSettingsModal(); }catch(e){}
+  $('limit-moment').classList.add('open');
+  $('lm-card').scrollTop = 0;
+  lmConfetti();
+  try{ $('lm-card').focus({ preventScroll:true }); }catch(e){}
+}
+// Called whenever the plan may have changed: welcomes the account the first time it is seen on a higher plan.
+function checkPlanWelcome(){
+  try{
+    if(!shellUser || !shellUser.sub || !window.clLimits) return;
+    const sub = String(shellUser.sub), key = 'chalkline_plan_seen:' + sub, rank = { free:0, pro:1, max:2 };
+    const t = clLimits.tier(), seen = localStorage.getItem(key);
+    if(seen === t) return;
+    localStorage.setItem(key, t);
+    const bestKey = 'chalkline_plan_best:' + sub, best = localStorage.getItem(bestKey) || 'free';   // highest plan this device has seen for the account
+    if(rank[t] > (rank[best] || 0)) localStorage.setItem(bestKey, t);
+    let pending = 0; try{ pending = parseInt(localStorage.getItem('chalkline_checkout_pending') || '0', 10) || 0; }catch(e){}
+    const recent = Date.now() - pending < 24 * 3600 * 1000;
+    // first time this device sees the account: only welcome right after a checkout from here (otherwise it is an old plan)
+    if(seen === null && !recent) return;
+    if(rank[t] > rank[seen || 'free']){
+      const wk = 'chalkline_welcomed:' + sub + ':' + t, back = !!localStorage.getItem(wk) || rank[t] <= (rank[best] || 0);
+      localStorage.setItem(wk, String(Date.now()));
+      localStorage.removeItem('chalkline_checkout_pending');
+      openPlanWelcome(t, back);
+    }
+  }catch(e){ console.warn('welcome', e); }
+}
+function closeLimitMoment(){ clearInterval(lmTimer); const lt = document.getElementById('lm-later'); if(lt) lt.style.display = ''; document.getElementById('limit-moment').classList.remove('open'); const b = document.querySelector('#limit-moment .lm-burst'); if(b) b.innerHTML = ''; }
 function limitMomentOpen(){ const el = document.getElementById('limit-moment'); return !!(el && el.classList.contains('open')); }
 document.getElementById('lm-close').addEventListener('click', closeLimitMoment);
 document.getElementById('lm-later').addEventListener('click', closeLimitMoment);
-document.getElementById('lm-cta').addEventListener('click', () => { const r = lmReason; closeLimitMoment(); lmBypass = true; try{ openPaywall(r); }finally{ lmBypass = false; } });
+document.getElementById('lm-cta').addEventListener('click', () => { const r = lmReason; closeLimitMoment(); if(r === 'welcome') return; lmBypass = true; try{ openPaywall(r); }finally{ lmBypass = false; } });
 document.getElementById('limit-moment').addEventListener('click', e => { if(e.target.id === 'limit-moment') closeLimitMoment(); });
 document.addEventListener('keydown', e => { if(e.key === 'Escape' && limitMomentOpen()) closeLimitMoment(); });
 // A page's 402 from the worker only says "limit": name the limit from today's counts, so it gets its own moment.
@@ -3604,6 +3662,7 @@ async function startCheckout(){
     if(!r.ok || !j || !j.url){
       throw new Error((j && j.error && j.error.message) || 'Checkout is unavailable right now. Please try again shortly.');
     }
+    try{ localStorage.setItem('chalkline_checkout_pending', String(Date.now())); }catch(e){}   // so the plan welcome shows when it lands
     if(tab && !tab.closed){ tab.location.href = j.url; } else { window.location.href = j.url; }
     cta.textContent = 'Finish checkout in the new tab…';
     msg.style.color = '#6B7280';
