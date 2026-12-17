@@ -20964,7 +20964,7 @@ const SUPS={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","
 function deTeX(s){
   s=NUMFIX(s==null?"":s);if(!/[\\$^{}]/.test(s))return s;
   for(let k=0;k<3;k++)s=s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,"$1/$2");
-  s=s.replace(/\\sqrt\s*\{([^{}]*)\}/g,"√($1)").replace(/\\text\w*\s*\{([^{}]*)\}/g,"$1").replace(/\^\{?([0-9n+\-]+)\}?/g,(m,a)=>a.split("").map(x=>SUPS[x]||x).join(""));
+  s=s.replace(/\\sqrt\s*\{([^{}]*)\}/g,"√($1)").replace(/\\text\w*\s*\{([^{}]*)\}/g," $1 ").replace(/\s+([,.;:!?)])/g,"$1").replace(/\(\s+/g,"(").replace(/\^\{?([0-9n+\-]+)\}?/g,(m,a)=>a.split("").map(x=>SUPS[x]||x).join(""));
   s=s.replace(/\\([A-Za-z]+)/g,(m,n)=>SYM[n]||REL[n]||BINC[n]||n).replace(/\\([%$&#_{}])/g,"$1").replace(/[${}]/g,"").replace(/\\[,;:! ]/g," ");
   return s.replace(/\s{2,}/g," ").trim();
 }
@@ -21559,6 +21559,15 @@ function noTryAfterCards(plan,S){
   const refs=c=>["id","target","of","right_of","below","after","from","to"].some(k=>{const v=c[k];return v!=null&&ids.has(String(typeof v==="object"&&v.id!=null?v.id:v));});
   (plan.steps||[]).forEach(st=>{if(Array.isArray(st.commands))st.commands=st.commands.filter(c=>c&&!drop.has(c)&&!refs(c));});
 }
+// THE STUDENT'S WORKING NEVER SITS ON TOP OF WHAT IS ABOVE IT: if the question above it grew (the tutor added to it while the
+// working was being pinned), the working and everything under it move down until there is a clear gap again
+function clearWork(S,ch){
+  const all=[...S.values()].filter(o=>o&&o.kind!=="edge"&&isFinite(o.x)&&isFinite(o.y)&&isFinite(o.h));
+  all.filter(o=>/^wk_\d/.test(String(o.id))&&o.kind==="drawing").forEach(w0=>{const w=S.get(w0.id);if(!w)return;
+    let bot=-1e9;[...S.values()].forEach(o=>{if(!o||o.kind==="edge"||o.id===w.id||/^wk_\d/.test(String(o.id))||isFloat(o)||!isFinite(o.y)||!isFinite(o.h))return;
+      if(o.y<w.y&&o.x<w.x+w.w&&w.x<o.x+o.w)bot=Math.max(bot,o.y+o.h);});
+    const need=bot+Math.max(gapOf(w)[0],GY);if(bot<=-1e9||w.y>=need-1)return;
+    const dy=need-w.y,y0=w.y;S.forEach((o,k)=>{if(o.kind!=="edge"&&isFinite(o.y)&&o.y>=y0-1&&(k===w.id||o.y+0>=y0)){S.set(k,Object.assign({},o,{y:o.y+dy}));ch.add(k);}});});}
 function settleCards(S,ch){
   const col=Math.round(TW*HS),all=[...S.values()].filter(o=>o&&o.kind!=="edge"&&isFinite(o.x)&&isFinite(o.y)),runs=[];let cur=[];
   all.forEach(o=>{if(o.card&&!isFloat(o))cur.push(o);else if(o.kind!=="rule"||!cur.length){if(cur.length>1)runs.push(cur);cur=[];}});
@@ -21588,7 +21597,7 @@ function runTurn(plan){
   S.forEach((s,k)=>{if(s.hl||s.ring||s.ptr||s.ptrXY||s.ptrBox||s.ptrLines){S.set(k,Object.assign({},s,{hl:false,ring:null,ptr:null,ptrXY:null,ptrBox:null,ptrLines:null,ptrTgt:null}));off.add(k);}});
   plan.steps.forEach((st,i)=>{const ch=new Set(),del=new Set(),tc=new Set();PT=[];
     (st.commands||[]).forEach(c=>{try{op(c,S,ch,del,tc);}catch(e){errs.push((c&&c.op||"?")+" "+(c&&c.id||"")+": "+e.message);}});
-    try{settleCards(S,ch);}catch(e){console.warn("card rows",e);}
+    try{settleCards(S,ch);}catch(e){console.warn("card rows",e);}try{clearWork(S,ch);}catch(e){console.warn("working gap",e);}
     const touched=new Set([...ch,...tc]);if(i===0)off.forEach(k=>{if(S.has(k))ch.add(k);});const snap=new Map();ch.forEach(k=>{if(S.has(k))snap.set(k,Object.assign({},S.get(k)));});per.push({changed:ch,deleted:del,touched,ptrs:PT,snap});});
   return{S,per,errs};
 }
@@ -22788,7 +22797,7 @@ async function localTurn(cmds){const plan={steps:[{commands:cmds}]},res=runTurn(
    photo of paper working). Done sends the working to the AI, which marks it; the box then extends with the tutor's own worked
    calculation written out neatly by hand, and both are kept on the board under the question. ===== */
 const workBox=(()=>{
-  let el=null,cv=null,cx=null,strokes=[],cur=null,penSeen=false,penOnly=(()=>{try{return localStorage.getItem("wk_pen_only")==="1";}catch(e){return false;}})(),photo=null,qText="",qId="",H0=300,busy2=false,done=false,ink="#1e293b",erasing=false,nWork=0;
+  let tries=0,last=null,placed=false,el=null,cv=null,cx=null,strokes=[],cur=null,penSeen=false,penOnly=(()=>{try{return localStorage.getItem("wk_pen_only")==="1";}catch(e){return false;}})(),photo=null,qText="",qId="",H0=300,busy2=false,done=false,ink="#1e293b",erasing=false,nWork=0;
   const CSS=`#wkbox{position:fixed;z-index:60;left:50%;transform:translateX(-50%);width:min(860px,calc(100vw - 24px));max-height:calc(100vh - 150px);display:flex;flex-direction:column;
     background:#fffdf7;border:1.5px solid #e7d9b0;border-radius:20px;box-shadow:0 24px 60px -18px rgba(30,41,59,.45),0 2px 6px rgba(30,41,59,.08);overflow:hidden;animation:wkIn .28s cubic-bezier(.2,.8,.3,1.1)}
   @keyframes wkIn{from{opacity:0;transform:translate(-50%,24px) scale(.97)}to{opacity:1;transform:translate(-50%,0)}}
@@ -22816,6 +22825,7 @@ const workBox=(()=>{
   #wkbox .wk-verdict{display:inline-flex;align-items:center;gap:8px;font:700 13px system-ui,sans-serif;border-radius:999px;padding:7px 12px;margin-bottom:8px}
   #wkbox .wk-verdict.ok{background:#dcfce7;color:#15803d}#wkbox .wk-verdict.part{background:#fef3c7;color:#b45309}#wkbox .wk-verdict.no{background:#fee2e2;color:#b91c1c}#wkbox .wk-verdict.un{background:#e0f2fe;color:#0369a1}
   #wkbox .wk-yours{font:15px system-ui,sans-serif;color:#64748b;margin:0 0 6px}#wkbox .wk-yours b{font:20px ChalkHand,"Patrick Hand",cursive;color:#1e293b;font-weight:400}#wkbox .wk-yours i{font-style:normal;font-weight:800;margin-left:4px}#wkbox .wk-yours i.y{color:#16a34a}#wkbox .wk-yours i.n{color:#dc2626}
+  #wkbox .wk-next{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}#wkbox .wk-fix{background:#1e293b;color:#fff;border-color:#1e293b}
   #wkbox .wk-fb{font:18px/1.4 ChalkHand,"Patrick Hand",cursive;color:#334155;margin:0 0 10px}
   #wkbox .wk-sh{font:700 11px system-ui,sans-serif;letter-spacing:.06em;color:#64748b;margin:12px 0 6px}
   #wkbox .wk-ln .katex-display,#wkbox .wk-ans .katex-display{margin:.18em 0;text-align:left}#wkbox .wk-ln .katex-display>.katex,#wkbox .wk-ans .katex-display>.katex{text-align:left}
@@ -22885,7 +22895,7 @@ const workBox=(()=>{
     '{"steps":["one line of working each, written in LaTeX exactly as a maths textbook typesets it (\\\\frac{}{}, ^{}, _{}, \\\\sqrt{}, \\\\times, \\\\approx, \\\\pi, \\\\text{} for words), no $ signs and no \\\\begin environments, every number substituted, 3 to 10 lines, each short enough to fit one line"],"answer":"the final answer in plain text with units (for reading aloud and checking)","answer_tex":"the same final answer in LaTeX","value":the final answer as a plain number (null if it is not a number),"equivalent":[other numbers that mean the same answer, e.g. 5.77 for 0.0577 as a percent, or 1.0577 for one plus r]}\n'+
     "Inside JSON every LaTeX backslash must be doubled (\\\\frac). If the question only asks for a first move or an intermediate form (what does the equation become), solve it to the end in the steps and put the fully solved value in equivalent too, because a student who correctly goes on to the final answer is right.";
   const JUDGE_SYS="You are a fair, encouraging maths teacher marking ONE student's working (picture attached; a transcript is given too). You are given the correct solution and a CHECK of their final answer done by exact arithmetic. The CHECK is always right about the answer: trust it over your own reading. Reply with ONLY JSON:\n"+
-    '{"verdict":"correct|partly|incorrect|unclear","feedback":"1 or 2 short, kind sentences to the student: what they did right, and if anything went wrong, the exact line and what it should have been","error_line":"the first wrong line of their working, or empty"}\n'+
+    '{"verdict":"correct|partly|incorrect|unclear","feedback":"1 or 2 short, kind sentences to the student: what they did right, and if anything went wrong, the exact line and what it should have been","error_line":"the first wrong line of their working, or empty","hint":"ONLY when the verdict is not correct: 1 or 2 short sentences that EXPLAIN, like a teacher, what to look at again (which line, which rule or idea, a question that makes them spot it) WITHOUT giving the corrected line, any number from the correct working or the final answer, so they can fix it themselves"}\n'+
     "Rules: correct = right final answer and a sound method. partly = right method with a slip, a right answer reached by an unsound or missing method, or right but unrounded / missing units. incorrect = wrong method, or a wrong answer from a wrong idea. If CHECK says the answer is WRONG, the verdict can never be correct. Speak to the student as 'you'. Their steps do NOT have to match the correct solution: combining two moves in one line, doing them in another order, skipping steps done in their head or going straight to the answer is fine and never a mistake. A line is wrong ONLY if it does not follow mathematically from the line before it (check it: e.g. 5x + 4 = 2x - 8 to 3x = -8 - 4 is RIGHT, both 2x and 4 were moved). Never write 'line N should be' just because the solution wrote that step differently. If the question asked for an intermediate step (the first move, what the equation becomes) and they went further with correct maths, that is correct.";
   const JUDGE_GZ=" Write the feedback as Emma, a fun Gen Z tutor talking to a friend: one natural Gen Z expression (for example no cap, lowkey, ate, valid, the maths is mathing, so close, we are not cooked), whole words, no emojis, never mean. The correction itself (which line, what it should be) stays exact and clear.";
   const GZ=()=>tutorId==="emma";
@@ -22906,7 +22916,7 @@ const workBox=(()=>{
     return S.some(s=>C.some(c=>ok(s,c)));}
   function verdictUI(v){const g=tutorId==="emma";return v==="correct"?["ok",g?"✅ You ate that!":"✅ Spot on!"]:v==="partly"?["part",g?"🟡 So close, fr":"🟡 Nearly there"]:v==="incorrect"?["no",g?"❌ Not quite, bestie":"❌ Not quite"]:["un",g?"🔍 Can't read all of it":"🔍 I couldn't read all of it"];}
   async function finish(){if(busy2||done)return;const snap=await snapshot();if(!snap){note("Write your working first, or add a photo of it.");return;}
-    busy2=true;note("");el.querySelector(".wk-done").disabled=true;
+    busy2=true;note("");el.querySelector(".wk-done").disabled=true;el.querySelectorAll(".wk-sol").forEach(x=>x.remove());
     const sol=document.createElement("div");sol.className="wk-sol";sol.innerHTML='<div class="wk-wait"><i></i><i></i><i></i><span>Checking your working…</span></div>';el.querySelector(".wk-body").appendChild(sol);sol.scrollIntoView({behavior:"smooth",block:"nearest"});
     const stage=t=>{const w=sol.querySelector(".wk-wait span");if(w)w.textContent=t;};
     const fail=t=>{sol.innerHTML='<div class="wk-fb"></div>';sol.querySelector(".wk-fb").textContent=t;busy2=false;el.querySelector(".wk-done").disabled=false;};
@@ -22935,12 +22945,31 @@ const workBox=(()=>{
     else if(match===true&&verdict!=="correct"&&verdict!=="partly"){verdict=verdict==="incorrect"?"partly":"correct";fbk=verdict==="correct"?(GZ()?"No cap, that's right! You ate that.":"That's right, nice work!"):(GZ()?"Final answer is valid! Lowkey check my working below to level up your method.":"Your final answer is right! Have a look at my working below to tighten up your method.");}
     if(!/^(correct|partly|incorrect|unclear)$/.test(verdict))verdict="unclear";
     if(!fbk)fbk=verdict==="correct"?(GZ()?"No cap, that's right! You ate that.":"That's right, nice work!"):verdict==="unclear"?(GZ()?"Okay so I couldn't read all of your working. Try writing a bit bigger, or add a photo.":"I couldn't read all of your working. Try writing a bit bigger, or add a photo."):(GZ()?"Not quite, but we are not cooked: compare your answer with my working below.":"Not quite: compare your answer with my working below.");
-    const r={read:(rd.lines||[]).join("\n"),verdict,feedback:fbk,steps:sv.steps,answer:sv.answer,answerTex:sv.answer_tex||"",yours:stuFinal,match};
-    done=true;busy2=false;el.classList.add("marked");el.querySelector(".wk-done").style.display="none";el.querySelectorAll(".wk-tools .wk-b:not(.wk-keep)").forEach(b=>b.disabled=true);
-    const v=verdictUI(String(r.verdict||"").toLowerCase()),fb=String(r.feedback||"").trim(),ans=String(r.answer||"").trim();
+    const hint=String(jd&&jd.hint||"").trim();
+    const r={read:(rd.lines||[]).join("\n"),verdict,feedback:fbk,hint,steps:sv.steps,answer:sv.answer,answerTex:sv.answer_tex||"",yours:stuFinal,match};
+    busy2=false;tries++;last={r,snap,sol};
+    // right answer: the worked solution is shown and everything goes on the board. Not right yet: NO answer is given away; the tutor
+    // explains what to look at, the box stays open with the student's own working in it to fix, and Check again marks it afresh
+    if(verdict==="correct"||match===true){await reveal();return;}
+    const v=verdictUI(verdict),tip=verdict==="unclear"?fbk:(hint||(GZ()?"Not quite yet, but we are not cooked. Go back through each line and check that every move does the same thing to both sides.":"Not quite yet. Go back through each line and check that every move does the same thing to both sides."));
+    sol.innerHTML='<div class="wk-verdict '+v[0]+'">'+v[1]+'</div>'+(r.yours?'<div class="wk-yours"><span>Your answer:</span> <b></b> <i></i></div>':"")+'<p class="wk-fb"></p>'+
+      '<div class="wk-next"><button type="button" class="wk-b wk-fix">✏️ Fix my working</button><button type="button" class="wk-b wk-show">🔓 Show me the answer</button></div>';
+    sol.querySelector(".wk-fb").textContent=tip;last.tip=tip;
+    if(r.yours){sol.querySelector(".wk-yours b").textContent=r.yours;sol.querySelector(".wk-yours i").textContent=r.match===false?"✗":"";sol.querySelector(".wk-yours i").className=r.match===false?"n":"";}
+    sol.querySelector(".wk-fix").onclick=()=>{try{el.querySelector(".wk-pad").scrollIntoView({behavior:"smooth",block:"start"});}catch(e){}note(GZ()?"Fix it up, then tap Check again":"Change your working, then tap Check again");};
+    sol.querySelector(".wk-show").onclick=()=>{if(!busy2)reveal();};
+    const dn=el.querySelector(".wk-done");dn.disabled=false;dn.textContent="Check again ✓";
+    sol.scrollIntoView({behavior:"smooth",block:"nearest"});
+    try{logAdd("you","[My working for: "+qText.slice(0,160)+"]\n"+String(r.read||"").slice(0,600));logAdd("tutor",tip+" (The answer was not given; the student is fixing their working.)");if(mem&&Array.isArray(mem.log)){mem.log.push(["you","My working: "+String(r.read||"").slice(0,300)],["tutor",tip.slice(0,500)]);mem.log=mem.log.slice(-20);}}catch(e){}
+    try{say(tip);}catch(e){}}
+  // the worked solution, in the box and on the board, under the student's latest working
+  async function reveal(){if(!last||done)return;const {r,snap,sol}=last;
+    done=true;busy2=false;el&&el.classList.add("marked");if(el){el.querySelector(".wk-done").style.display="none";el.querySelectorAll(".wk-tools .wk-b:not(.wk-keep)").forEach(b=>b.disabled=true);}
+    const v=verdictUI(String(r.verdict||"").toLowerCase()),fb=r.verdict==="correct"||r.match===true?String(r.feedback||"").trim():(GZ()?"No stress, here's how it goes. Compare it with your working.":"Here's how it goes. Compare it with your working."),ans=String(r.answer||"").trim();
     sol.innerHTML='<div class="wk-verdict '+v[0]+'">'+v[1]+'</div>'+(r.yours?'<div class="wk-yours"><span>Your answer:</span> <b></b> <i></i></div>':"")+(fb?'<p class="wk-fb"></p>':"")+'<div class="wk-sh">'+(tutorName()+"'S WORKING").toUpperCase()+'</div>';
     if(fb)sol.querySelector(".wk-fb").textContent=fb;
     if(r.yours){sol.querySelector(".wk-yours b").textContent=r.yours;sol.querySelector(".wk-yours i").textContent=r.match===true?"✓":r.match===false?"✗":"";sol.querySelector(".wk-yours i").className=r.match===true?"y":r.match===false?"n":"";}
+    placed=true;
     const lines=r.steps,tex=x=>{try{if(window.katex)return katex.renderToString(cleanTeX(x),{throwOnError:false,displayMode:true,output:"html"});}catch(e){}return null;};
     for(let i=0;i<lines.length;i++){const d=document.createElement("div");d.className="wk-ln";const h=tex(lines[i]);if(h)d.innerHTML=h;else d.textContent=deTeX(lines[i]);d.style.setProperty("--d",Math.max(.5,Math.min(1.6,lines[i].length/28))+"s");sol.appendChild(d);sol.scrollIntoView({behavior:"smooth",block:"end"});await sleep(Math.max(500,Math.min(1600,lines[i].length/28*1000))+120);}
     if(ans){const a=document.createElement("div");a.className="wk-ans";const h=r.answerTex?tex(r.answerTex):null;if(h)a.innerHTML='<span>Answer:</span>'+h;else a.textContent="Answer: "+ans;sol.appendChild(a);sol.scrollIntoView({behavior:"smooth",block:"end"});}
@@ -22949,17 +22978,21 @@ const workBox=(()=>{
     try{logAdd("you","[My working for: "+qText.slice(0,160)+"]\n"+String(r.read||"").slice(0,600));logAdd("tutor",said+(lines.length?"\nWorking: "+lines.map(l=>deTeX(l)).join("; ").slice(0,500):""));if(mem&&Array.isArray(mem.log)){mem.log.push(["you","My working: "+String(r.read||"").slice(0,300)],["tutor",said.slice(0,700)]);mem.log=mem.log.slice(-20);}}catch(e){}
     try{if(fb)say(fb);}catch(e){}
     // keep it on the board, under the question: the student's working, then the tutor's worked solution
-    try{const fid="wk"+uid()+uid();api.addFiles([{id:fid,dataURL:snap.url,mimeType:"image/jpeg",created:Date.now()}]);
-      let W=Math.min(480,snap.w),Hh=Math.round(W*snap.h/snap.w);if(Hh>520){Hh=520;W=Math.round(Hh*snap.w/snap.h);}W=Math.max(200,W);Hh=Math.max(120,Hh);
-      const id="wk_"+(++nWork)+"_"+uid().slice(0,4),cmds=[{op:"add_drawing",id,title:"✏️ My working",w:W,h:Hh,__work:1,items:[{t:"picture",name:"working",fileId:fid,x:0,y:0,w:W,h:Hh}]}];
-      if(qId&&specs().has(qId))cmds[0].below=qId;
-      cmds.push({op:"add_subheading",id:id+"_h",text:tutorName()+"'s working",below:id});let prev=id+"_h";
-      lines.slice(0,10).forEach((l,k)=>{const nid=id+"_e"+k;let fits=false;try{fits=!!eqFit({kind:"equation",latex:cleanTeX(l),tag:"",note:""});}catch(e){}
+    try{await pin(snap,{lines,ans,head:v[1],fb});}catch(e){console.warn("working box: could not put it on the board",e);}}
+  // the student's latest working on the board as a picture; with sol, the tutor's worked solution and the answer under it,
+  // without it (closed before the answer was shown) only the tutor's hint, so nothing is given away
+  async function pin(snap,sol,tip){const fid="wk"+uid()+uid();api.addFiles([{id:fid,dataURL:snap.url,mimeType:"image/jpeg",created:Date.now()}]);
+    let W=Math.min(480,snap.w),Hh=Math.round(W*snap.h/snap.w);if(Hh>520){Hh=520;W=Math.round(Hh*snap.w/snap.h);}W=Math.max(200,W);Hh=Math.max(120,Hh);
+    const id="wk_"+(++nWork)+"_"+uid().slice(0,4),cmds=[{op:"add_drawing",id,title:"✏️ My working",w:W,h:Hh,__work:1,items:[{t:"picture",name:"working",fileId:fid,x:0,y:0,w:W,h:Hh}]}];
+    if(qId&&specs().has(qId))cmds[0].below=qId;
+    if(sol){cmds.push({op:"add_subheading",id:id+"_h",text:tutorName()+"'s working",below:id});let prev=id+"_h";
+      sol.lines.slice(0,10).forEach((l,k)=>{const nid=id+"_e"+k;let fits=false;try{fits=!!eqFit({kind:"equation",latex:cleanTeX(l),tag:"",note:""});}catch(e){}
         cmds.push(fits?{op:"add_equation",id:nid,latex:l,below:prev}:{op:"add_note",id:nid,lines:[deTeX(l)],below:prev});prev=nid;});
-      cmds.push({op:"add_callout",id:id+"_a",kind:"answer",lines:[(ans?"Answer: "+ans:v[1])].concat(fb?[fb]:[]),below:prev});
-      await localTurn(cmds);saveNow();}catch(e){console.warn("working box: could not put it on the board",e);}}
+      cmds.push({op:"add_callout",id:id+"_a",kind:"answer",lines:[(sol.ans?"Answer: "+sol.ans:sol.head)].concat(sol.fb?[sol.fb]:[]),below:prev});}
+    else if(tip)cmds.push({op:"add_note",id:id+"_t",lines:["💡 "+tip],below:id});
+    await localTurn(cmds);saveNow();}
   function tutorName(){return "Emma";}
-  function open(q,id){close();qText=q;qId=id||"";strokes=[];cur=null;penSeen=false;photo=null;done=false;busy2=false;H0=Math.min(360,Math.round(innerHeight*.34));
+  function open(q,id){close();qText=q;qId=id||"";tries=0;last=null;placed=false;strokes=[];cur=null;penSeen=false;photo=null;done=false;busy2=false;H0=Math.min(360,Math.round(innerHeight*.34));
     if(!document.getElementById("wkcss"))document.head.appendChild(Object.assign(document.createElement("style"),{id:"wkcss",textContent:CSS}));
     el=document.createElement("div");el.id="wkbox";el.setAttribute("role","dialog");el.setAttribute("aria-label","Your working");
     el.innerHTML='<div class="wk-hd"><span class="wk-tag">YOUR WORKING</span><div class="wk-q"></div><button type="button" class="wk-x" aria-label="Close">✕</button></div>'+
@@ -22990,7 +23023,7 @@ const workBox=(()=>{
     el.querySelector(".wk-done").onclick=finish;
     place();size();addEventListener("resize",onRs);}
   function onRs(){place();const keep=strokes;size();strokes=keep;redraw();}
-  function close(){if(!el)return;inking(false);removeEventListener("resize",onRs);el.remove();el=null;cv=null;cx=null;}
+  function close(){if(!el)return;inking(false);if(last&&!placed&&!done){placed=true;const L=last;pin(L.snap,null,L.tip||"").catch(e=>console.warn("working box: pin",e));}removeEventListener("resize",onRs);el.remove();el=null;cv=null;cx=null;}
   // after a tutor turn: a TRY IT question that is a calculation gets a working box
   function offer(plan){try{let q="",id="";(plan.steps||[]).forEach(st=>(st.commands||[]).forEach(c=>{if(c&&c.op==="add_callout"&&c.kind==="check"){const t=(Array.isArray(c.lines)?c.lines:[c.text||""]).join(" ").replace(/\s+/g," ").trim();if(t){q=t;id=c.id||"";}}}));
       if(q&&isCalc(deTeX(q)))open(deTeX(q),id);}catch(e){console.warn("working box",e);}}
