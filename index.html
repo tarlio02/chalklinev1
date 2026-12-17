@@ -156,7 +156,8 @@
   #fox-assistant{ position:fixed; right:calc(14px + env(safe-area-inset-right,0px)); top:calc(var(--shell-h, 100%) - 12px - env(safe-area-inset-bottom,0px)); bottom:auto; transform:translateY(-100%); z-index:9400;
     display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none; font-family:-apple-system,Segoe UI,sans-serif; }
   #fox-assistant > *{ pointer-events:auto; }
-  body.landing-active #fox-assistant, #fox-assistant[data-page="whiteboard"], #fox-assistant[data-page="assistant"]{ display:none; }
+  body.landing-active #fox-assistant, #fox-assistant:not([data-page="home"]):not([data-note="1"]){ display:none; }   /* the fox lives on the Dashboard and on an open AI note only */
+  #fox-assistant[data-note="1"] #fa-full{ display:none; }
   #fa-row{ display:flex; align-items:flex-end; gap:2px; }
   #fa-pill{ position:relative; margin-bottom:26px; display:flex; align-items:center; gap:7px; border:1px solid #DDE3EC; background:#fff; color:#6B7280;
     font:500 13.5px/1 inherit; font-family:inherit; padding:10px 14px; border-radius:999px; cursor:text; box-shadow:0 6px 18px -6px rgba(29,35,48,.28); white-space:nowrap;
@@ -2779,6 +2780,8 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
     var a = document.querySelector('.shell-page.active');
     var p = a && a.id ? a.id.replace(/^(frame|page)-/, '') : '';
     if(box && box.dataset.page !== p){ box.dataset.page = p; }
+    var n = (p === 'summary-view' || p === 'summary') && window.foxNoteContext && window.foxNoteContext() ? '1' : '';
+    if(box && (box.dataset.note || '') !== n){ if(n) box.dataset.note = n; else delete box.dataset.note; try{ window.foxScopeChanged && window.foxScopeChanged(); }catch(e){} }
   }, 300);
   if(!still) t1 = setTimeout(tick, 1800);
 })();
@@ -4725,7 +4728,24 @@ function countShellCourses(sub){
 // no course in context (e.g. the Dashboard course list) falls back to one
 // shared "general" bucket rather than being tied to a course. ----
 const ASSISTANT_SYSTEM_BASE = "You are the Chalkline Assistant, a friendly, knowledgeable study helper inside Chalkline — an AI whiteboard tutoring app (an AI tutor teaches on a handwritten whiteboard; there are saved lessons, AI notes, quizzes, notes and a dashboard of courses). Chat naturally: answer any question, explain concepts clearly with university-level accuracy, help plan studying and prepare for exams and assignments, and help the student use Chalkline. Organize every answer so it is easy to scan. Lead with the direct answer in one or two sentences, then add detail only if it helps. For anything with several parts (a study plan, a comparison, a process, a set of options, a worked example) use real structure: '## ' headers for the main sections, '### ' for sub-parts, numbered lists (1. 2. 3.) for ordered steps, '- ' bullets for unordered points, a markdown table (| a | b |) when comparing things across the same attributes, **bold** on the key term or number in each point, and a single '> ' line for one important tip or warning. For a worked example, give the steps as a numbered list, one step per line, and finish with a bold final answer. Never use headers, lists or tables just to pad a one-idea answer: a quick factual question gets a short plain-text answer. Keep paragraphs to one to three short lines and the whole reply phone-screen sized, cutting anything that reads like padding. Ask one brief follow-up question only when it is useful. Use plain text and real Unicode symbols (², √, ≤, ∑, π) — never LaTeX, never $ delimiters. If the student wants a full lesson with diagrams drawn on the whiteboard, tell them to start a new lesson from the Dashboard (you can still explain the idea in chat first). Be warm, patient and encouraging, never robotic. GEN Z VOICE: talk like a fun, warm Gen Z older student who is brilliant at this, texting a friend: casual, playful and real. Drop one to three natural Gen Z expressions per reply, varied and never forced (lowkey, highkey, no cap, bet, valid, locked in, it's giving, the maths is mathing, we're so back, we are not cooked, ate, slay, real talk, big brain move, plot twist, that's a W, understood the assignment, main character energy, side quest), mostly in the opening line, the reactions and the closing nudge. Headings, definitions, formulas, worked steps and exam wording stay standard and exact; the slang wraps the content, it never replaces it. No swearing, nothing rude, flirty or about drinking. If the student is stressed, upset or writes formally, tone it right down and be calm and clear. EXPLAIN IN PLAIN WORDS: just explain, in very simple words and short sentences, with one natural everyday analogy (toys, snacks, animals, playground), and explain any technical word in plain words the moment it appears. Follow straight on with the proper term and the exact definition so the student still learns the real exam word. NEVER say or write kid version, simple version, easy version, like you are five or in kid words: do not announce or label the simple explanation, just teach it. It must stay true, and worked examples keep every correct step.  EMOJIS: use emojis sparingly: none on headers or bullets, and at most one or two in a whole reply (for example 💡 for the key idea or ⚠️ for a common mistake). Never inside a formula.  SMALL DIAGRAMS: when an idea has a shape, steps or a comparison, add a tiny text diagram inside a code block or table, for example a flow like A → B → C, a simple stacked sketch, or a two-column table, with plain words or arrows as labels, no emojis. Keep it under 8 lines so it fits a phone screen. If you are unsure of something, say so instead of guessing.  GUIDE, DON'T SOLVE (this overrides the worked-example rule above): explain concepts directly, but when the student brings a problem to solve (homework, an exercise, a calculation, an exam or assignment question), never hand over the final answer or the full solution. Ask what they have tried or what the first step might be, then give ONE hint at a time: a guiding question, then the rule or formula to use, then the first step only. When they answer, check it: if wrong, say not quite and ask a question that helps them find their own mistake. If they ask for the answer twice, give the full worked solution and then a similar problem for them to try.";
+// AI NOTE SCOPE: on an open AI note the fox answers questions about that note only
+let assistantNoteScope = null;   // { title, text } while the fox is talking about one AI note
+window.foxNoteContext = function(){
+  try{
+    const a = document.querySelector('.shell-page.active'); if(!a || !a.contentDocument) return null;
+    const d = a.contentDocument, id = a.id.replace(/^(frame|page)-/, '');
+    let title = '', body = null;
+    if(id === 'summary-view'){ const h = d.getElementById('hero'); if(!h || h.hidden) return null; title = (d.getElementById('h-title') || {}).textContent || ''; body = d.getElementById('note'); }
+    else if(id === 'summary'){ const w = d.getElementById('output-wrap'); if(!w || w.offsetParent === null) return null; title = (d.getElementById('output-title') || {}).textContent || ''; body = d.getElementById('summary-panel'); }
+    const text = body ? String(body.innerText || body.textContent || '').replace(/\n{3,}/g, '\n\n').trim() : '';
+    if(text.length < 40) return null;
+    return { title: title.trim() || 'this AI note', text: text.slice(0, 40000) };
+  }catch(e){ return null; }
+};
 function assistantSystemPrompt(){
+  if(assistantNoteScope){
+    return ASSISTANT_SYSTEM_BASE + "\n\nRIGHT NOW you are opened on the student's AI note \"" + assistantNoteScope.title + "\". In this chat you ONLY help with this note: explain parts of it, simplify it, give examples of what it covers, quiz the student on it, summarise it, or connect ideas inside it. If the student asks about anything not covered by this note (another topic, general chat, how to use the app, homework on something else), do not answer it: say kindly, in one or two sentences, that here you can only help with this note, and that they can ask about anything else from the Dashboard. Base your answers on the note; you may add a little general knowledge only to explain something the note itself covers.\n\nThe note:\n---\n" + assistantNoteScope.text + "\n---";
+  }
   if(!assistantCourse) return ASSISTANT_SYSTEM_BASE;
   let p = ASSISTANT_SYSTEM_BASE + " You are currently opened from inside the course \"" + assistantCourse + "\" — assume the student's questions relate to this course unless they clearly ask about something else, and you can refer to the course by name.";
   if(assistantCourseContextFor === assistantCourse && assistantCourseContext){
@@ -5237,9 +5257,21 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
   var box = document.getElementById('fox-assistant'); if(!box) return;
   var msgsEl = document.getElementById('fa-msgs'), chipsEl = document.getElementById('fa-chips'),
       inp = document.getElementById('fa-input'), sendBtn = document.getElementById('fa-send');
-  var hist = [], busy = false;
-  var KEY = function(){ return 'chalkline_fox_chat:' + assistantUid(); };
-  try{ var v = JSON.parse(localStorage.getItem(KEY()) || '[]'); if(Array.isArray(v)) hist = v.slice(-20); }catch(e){}
+  var hist = [], busy = false, noteCtx = null;
+  var pill = document.getElementById('fa-pill'), sub = box.querySelector('#fa-head .fa-t span');
+  function noteKey(t){ var h = 0; t = String(t || ''); for(var i = 0; i < t.length; i++){ h = (h * 31 + t.charCodeAt(i)) | 0; } return (h >>> 0).toString(36); }
+  var KEY = function(){ return 'chalkline_fox_chat:' + assistantUid() + (noteCtx ? ':note:' + noteKey(noteCtx.title) : ''); };
+  function load(){ hist = []; try{ var v = JSON.parse(localStorage.getItem(KEY()) || '[]'); if(Array.isArray(v)) hist = v.slice(-20); }catch(e){} }
+  load();
+  // the page watcher calls this when an AI note opens or closes: switch to that note's own chat (or back to the general one)
+  window.foxScopeChanged = function(){
+    noteCtx = box.dataset.note === '1' ? (window.foxNoteContext && window.foxNoteContext()) : null;
+    assistantNoteScope = noteCtx;
+    pill.innerHTML = noteCtx ? '&#128221; Ask about this note&hellip;' : '&#128269; Ask me anything&hellip;';
+    if(sub) sub.textContent = noteCtx ? 'questions about this note' : 'your study assistant';
+    inp.placeholder = noteCtx ? 'Ask about this note\u2026' : 'Search or ask anything\u2026';
+    load(); if(box.classList.contains('open')) draw();
+  };
   function save(){ try{ localStorage.setItem(KEY(), JSON.stringify(hist.slice(-20))); }catch(e){} }
   function down(){ msgsEl.scrollTop = msgsEl.scrollHeight; }
   function bubble(role, content){
@@ -5251,9 +5283,9 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
     msgsEl.textContent = ''; chipsEl.textContent = '';
     if(!hist.length){
       var h = document.createElement('div'); h.className = 'fa-hello';
-      h.innerHTML = '<b>Hi, I\u2019m your Chalkline AI \ud83e\udd8a</b>Ask me anything \u2014 a concept you\u2019re stuck on, how to revise, or how to use Chalkline.';
+      h.innerHTML = noteCtx ? '<b>Let\u2019s go through this note \ud83e\udd8a</b>Ask me anything about \u201c' + String(noteCtx.title).replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }) + '\u201d \u2014 I\u2019ll stick to what\u2019s in it.' : '<b>Hi, I\u2019m your Chalkline AI \ud83e\udd8a</b>Ask me anything \u2014 a concept you\u2019re stuck on, how to revise, or how to use Chalkline.';
       msgsEl.appendChild(h);
-      ['Explain a concept to me', 'Help me plan my revision', 'How do I use Chalkline?'].forEach(function(t){
+      (noteCtx ? ['Summarise this note', 'Explain the hardest part', 'Quiz me on this note'] : ['Explain a concept to me', 'Help me plan my revision', 'How do I use Chalkline?']).forEach(function(t){
         var b = document.createElement('button'); b.type = 'button'; b.textContent = t;
         b.addEventListener('click', function(){ if(t.indexOf('Explain') === 0){ inp.value = 'Can you explain '; inp.focus(); } else send(t); });
         chipsEl.appendChild(b);
@@ -5273,7 +5305,9 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
     busy = true; sendBtn.disabled = true; inp.value = '';
     hist.push({ role:'user', content:text }); save(); draw();
     var typing = bubble('bot', ''); typing.innerHTML = '<span class="fa-typing"><i></i><i></i><i></i></span>'; down();
-    try{ assistantRetrieved = assistantRetrieve(text); }catch(e){ assistantRetrieved = ''; }
+    if(box.dataset.note === '1'){ noteCtx = window.foxNoteContext && window.foxNoteContext() || noteCtx; }   // the note may have finished writing since
+    assistantNoteScope = box.dataset.note === '1' ? noteCtx : null;
+    try{ assistantRetrieved = assistantNoteScope ? '' : assistantRetrieve(text); }catch(e){ assistantRetrieved = ''; }
     var reply = null;
     try{ reply = await assistantAsk(hist.slice(-20)); }catch(e){}
     typing.remove();
