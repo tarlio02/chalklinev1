@@ -2853,7 +2853,7 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
       </div>
     </div>
     <div id="paywall-pro-state">
-      <p style="font-size:17px;margin:0 0 16px">You’re on <strong>Chalkline Pro</strong>. Thank you for supporting the app! 💜</p>
+      <p style="font-size:17px;margin:0 0 16px">You’re on <strong id="paywall-plan-name">Chalkline Pro</strong>. Thank you for supporting the app! 💜</p>
       <button type="button" id="paywall-manage">Manage subscription</button>
     </div>
   </div>
@@ -3094,10 +3094,15 @@ function toggleShellAccountMenu(forceOpen){
 // user a personal link so the Polar webhook can tell which account paid.
 const PAYWALL_CONFIG = {
   portalUrl: '',                          // optional: Polar customer-portal link for "Manage subscription"
-  // [label, Free, Pro, Max]  (1 = included, 0 = not included, 'ltd' = included with usage limits)
+  // [label, Free, Pro, Max]  (1 = included, 0 = not included, 'ltd' = included with usage limits, other text = shown as written)
+  // Keep these rows in step with PLAN_LIMITS below.
   features: [
-    ['AI whiteboard lessons',            0, 1, 1],
-    ['PDF summaries and quizzes',        0, 1, 1],
+    ['AI whiteboard lessons a day',      '10 min', '3 hrs', 1],
+    ['AI quizzes and exam papers',       '1/day', 1, 1],
+    ['AI flashcard decks',               '1/day', 1, 1],
+    ['Courses',                          '3', 1, 1],
+    ['Courses from the catalogue',       '2', 1, 1],
+    ['ASMR pen sound',                   0, 1, 1],
     ['Cloud sync across all devices',    0, 1, 1],
     ['Priority speed on tutor and Assistant', 0, 1, 1],
     ['No usage limits',                  0, 0, 1],
@@ -3123,6 +3128,10 @@ const PAYWALL_REASONS = {
   default:  'Get the full Chalkline experience, with no limits on how much you can learn.',
   limit:    "You've reached the limit on the Free plan. Upgrade to keep learning without interruption.",
   lesson:   'Free lessons are used up for now. Pro gives you unlimited lessons with your AI tutor.',
+  cards:    'Pro unlocks unlimited AI flashcards.',
+  pen:      'The ASMR pen sound is part of Pro and Max.',
+  courses:  'Pro lets you add as many courses as you like.',
+  catalog:  'Pro lets you add as many catalogue courses as you like.',
   summary:  'Pro unlocks unlimited AI notes from PDFs, so you can digest every chapter and past paper.',
   quiz:     'Pro unlocks unlimited quizzes so you can practise until it sticks.',
   sync:     'Cloud sync across your devices is part of Pro.',
@@ -3144,7 +3153,8 @@ function refreshUpgradeUi(){
   if(g) g.style.display = pro ? 'none' : '';
   document.body.classList.toggle('gift-hidden', pro);
   const card = document.getElementById('paywall-card');
-  if(card) card.classList.toggle('is-pro', pro);
+  if(card) card.classList.toggle('is-pro', pro && card.dataset.upsell !== '1');
+  const pn = document.getElementById('paywall-plan-name'); if(pn) pn.textContent = 'Chalkline ' + planLabel();
 }
 
 // Asks the worker which plan this account is on. The worker's /subscription/* routes take the Supabase
@@ -3183,7 +3193,9 @@ function paywallRender(){
   const tb = document.getElementById('paywall-tiers');
   if(tb){
     tb.innerHTML = '';
+    const upsellMax = document.getElementById('paywall-card').dataset.upsell === '1';
     Object.keys(PAYWALL_TIERS).forEach(k => {
+      if(upsellMax && k !== 'max') return;   // already on Pro: only Max is on offer
       const t = document.createElement('button');
       t.type = 'button'; t.className = 'pw-tier' + (k === paywallTier ? ' on' : '');
       t.setAttribute('role','tab'); t.setAttribute('aria-selected', k === paywallTier ? 'true' : 'false');
@@ -3229,6 +3241,8 @@ function paywallEmma(){
   }catch(e){}
 }
 function openPaywall(reason){
+  // a page's own "AI limit" notice right after a plan-limit paywall opened: keep the more precise message on screen
+  if(reason === 'limit' && document.getElementById('paywall-overlay').classList.contains('open')) return;
   toggleShellAccountMenu(false);
   closeSettingsModal();
   const ul = document.getElementById('paywall-features');
@@ -3240,12 +3254,17 @@ function openPaywall(reason){
       const c = document.createElement('span');
       if(v === 1){ c.className = 'pw-yes'; c.textContent = '✓'; }
       else if(v === 'ltd'){ c.className = 'pw-ltd'; c.textContent = 'LTD'; }
+      else if(typeof v === 'string'){ c.className = 'pw-ltd'; c.textContent = v; }
       else { c.className = 'pw-no'; }
       row.appendChild(c);
     });
     ul.appendChild(row);
   });
-  document.getElementById('paywall-reason').textContent = PAYWALL_REASONS[reason] || PAYWALL_REASONS.default;
+  // A limit reached on Pro (the 3 hours of lessons a day) offers Max, not the Pro the student already has.
+  const pwCard = document.getElementById('paywall-card'), upsell = !!(window.clLimits && clLimits.tier() === 'pro' && clLimits.isLimitReason(reason));
+  pwCard.dataset.upsell = upsell ? '1' : '';
+  if(upsell) paywallTier = 'max';
+  document.getElementById('paywall-reason').textContent = (window.clLimits && clLimits.reasonText(reason)) || PAYWALL_REASONS[reason] || PAYWALL_REASONS.default;
   document.getElementById('paywall-msg').textContent = '';
   const cta = document.getElementById('paywall-cta'); cta.disabled = false; delete cta.dataset.busy;
   paywallRender();
@@ -3320,6 +3339,210 @@ setTimeout(()=>{ refreshUpgradeUi(); if(shellUser) refreshPlan(); }, 800);
 // Any page (tutor, summaries, quizzes...) can trigger the paywall with
 //   parent.postMessage({ showPaywall:true, reason:'lesson' }, '*')
 window.showPaywall = openPaywall;
+
+// ---- Plan limits -----------------------------------------------------------------------------------------
+// What each plan includes (keep PAYWALL_CONFIG.features in step):
+//   Free: 10 minutes of whiteboard lessons a day (all lessons together), 1 AI quiz or exam paper a day, 1 AI flashcard
+//         generation a day, no pen sound, at most 3 courses, of which at most 2 come from the course catalogue.
+//   Pro:  3 hours of lessons a day; quizzes, flashcards, courses and the pen sound without limit.
+//   Max:  no limits at all.
+// A day ends at local midnight. Each device counts its own use and the totals are summed across devices: the counts travel
+// in the synced "chalkline:progress:usage:<sub>" record ({ day, dev:{ <device>:{ l:lesson seconds, q:quizzes, c:card runs } } }),
+// merged by keeping each device's highest count, so a day used up on the iPad is used up on the laptop too.
+// Courses already saved are never taken away: the limits only stop NEW ones.
+const PLAN_LIMITS = {
+  free: { lessonSec:600,      quiz:1,        cards:1,        penSound:false, courses:3,        catalog:2 },
+  pro:  { lessonSec:3 * 3600, quiz:Infinity, cards:Infinity, penSound:true,  courses:Infinity, catalog:Infinity },
+  max:  { lessonSec:Infinity, quiz:Infinity, cards:Infinity, penSound:true,  courses:Infinity, catalog:Infinity },
+};
+window.clLimits = (function(){
+  const F = { lessonSec:'l', quiz:'q', cards:'c' };
+  const REASON = { lessonSec:'lesson', quiz:'quiz', cards:'cards' };
+  const LIMIT_REASONS = ['lesson', 'quiz', 'cards', 'pen', 'courses', 'catalog'];
+  const QUICK = 'Quick space';
+  const pad = n => (n < 10 ? '0' : '') + n;
+  const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  const subOf = () => (shellUser && shellUser.sub) ? String(shellUser.sub) : 'guest';
+  const num = v => (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0;
+  const readJSON = k => { try{ return JSON.parse(localStorage.getItem(k) || 'null'); }catch(e){ return null; } };
+  const usageKey = sub => 'chalkline:progress:usage:' + sub;      // synced, every device
+  const mineKey = sub => 'chalkline_usage_dev:' + sub;             // this device only (never synced)
+  const catKey = sub => 'chalkline:catcourses:' + sub;             // names of the courses added from the catalogue (synced)
+  let dev = null;
+  function devId(){
+    if(dev) return dev;
+    try{ dev = localStorage.getItem('chalkline_device_id'); if(!dev){ dev = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); localStorage.setItem('chalkline_device_id', dev); } }
+    catch(e){ dev = 'd0'; }
+    return dev;
+  }
+  function tier(){
+    const s = readWorkerSession(), p = s && s.plan ? String(s.plan).toLowerCase() : '';
+    return p === 'max' ? 'max' : isProPlan() ? 'pro' : 'free';
+  }
+  const limits = () => PLAN_LIMITS[tier()];
+  // this device's counts for today, never lower than what the synced record already holds for this device
+  function mine(sub){
+    const t = today(), o = readJSON(mineKey(sub)), m = (o && o.day === t) ? { day:t, l:num(o.l), q:num(o.q), c:num(o.c) } : { day:t, l:0, q:0, c:0 };
+    const s = readJSON(usageKey(sub)), e = s && s.day === t && s.dev && typeof s.dev === 'object' ? s.dev[devId()] : null;
+    if(e && typeof e === 'object'){ m.l = Math.max(m.l, num(e.l)); m.q = Math.max(m.q, num(e.q)); m.c = Math.max(m.c, num(e.c)); }
+    return m;
+  }
+  function used(){
+    const sub = subOf(), t = today(), me = devId(), m = mine(sub), s = readJSON(usageKey(sub));
+    const tot = { l:m.l, q:m.q, c:m.c };
+    if(s && s.day === t && s.dev && typeof s.dev === 'object'){
+      Object.keys(s.dev).forEach(id => { const e = s.dev[id]; if(id === me || !e || typeof e !== 'object') return; tot.l += num(e.l); tot.q += num(e.q); tot.c += num(e.c); });
+    }
+    return { lessonSec:tot.l, quiz:tot.q, cards:tot.c };
+  }
+  function left(kind){ const L = limits()[kind]; return L === Infinity ? Infinity : Math.max(0, L - (used()[kind] || 0)); }
+  function add(kind, n){
+    const f = F[kind]; if(!f || !(n > 0)) return;
+    const sub = subOf(), m = mine(sub);
+    m[f] = m[f] + n;
+    try{ localStorage.setItem(mineKey(sub), JSON.stringify(m)); }catch(e){}
+    let s = readJSON(usageKey(sub));
+    if(!s || typeof s !== 'object' || s.day !== m.day || !s.dev || typeof s.dev !== 'object'){
+      if(s && typeof s.day === 'string' && s.day > m.day) return;   // another device has already moved on to tomorrow (time zones)
+      s = { day:m.day, dev:{} };
+    }
+    s.dev[devId()] = { l:Math.round(m.l), q:m.q, c:m.c };
+    try{ localStorage.setItem(usageKey(sub), JSON.stringify(s)); }catch(e){}
+    if(kind !== 'lessonSec' && shellUser){ try{ scheduleSync(300); }catch(e){} }   // lesson seconds go up with the regular sync
+  }
+  // fetch the cloud copy of the usage record now (another device may have used today's allowance a moment ago)
+  let freshAt = 0;
+  async function freshen(force){
+    if(!shellUser || !shellUser.sub) return;
+    if(!force && Date.now() - freshAt < 60000) return;
+    freshAt = Date.now();
+    try{
+      const key = usageKey(shellUser.sub);
+      const got = await Promise.race([ workerStorage('get', { key }), new Promise(r => setTimeout(() => r(null), 4000)) ]);
+      let v = got && got.value; if(typeof v !== 'string') return;
+      if(v.indexOf(GZ_PREFIX) === 0) v = await gunzipFromB64(v);
+      JSON.parse(v);
+      const here = localStorage.getItem(key);
+      const merged = here ? mergeProgress(key, here, v) : v;
+      if(merged !== here) localStorage.setItem(key, merged);
+    }catch(e){}
+  }
+  async function planCheck(){ if(shellUser){ try{ await refreshPlan(); }catch(e){} } }
+  function paywall(reason){ try{ openPaywall(reason); }catch(e){ console.warn('paywall', e); } }
+  // For the AI features: true = go ahead. Out of today's allowance: opens the paywall and answers false.
+  async function gate(kind){
+    if(!F[kind]) return true;
+    if(left(kind) === Infinity) return true;
+    await freshen(true);
+    if(left(kind) > 0) return true;
+    await planCheck();                 // bought a plan on another device, or this device has not asked yet
+    if(left(kind) > 0) return true;
+    paywall(REASON[kind]);
+    return false;
+  }
+  // The same, without waiting: used where the answer is needed at once (a tutor turn starting).
+  function check(kind, openWall){
+    if(left(kind) > 0) return true;
+    if(openWall !== false){ paywall(REASON[kind]); planCheck(); }
+    return false;
+  }
+  function allows(feature){ return !!limits()[feature]; }
+  // ---- courses ----
+  async function readAny(k){
+    const v = localStorage.getItem(k); if(v !== null) return v;
+    try{ return await clOv.get(k); }catch(e){ return null; }
+  }
+  async function courseState(){
+    const sub = subOf(), NS = 'chalkline:', known = new Set(), catNames = new Set();
+    const addName = n => { if(typeof n === 'string' && n.trim()) known.add(n); };
+    try{ (JSON.parse(localStorage.getItem(NS + 'courses:' + sub) || '[]') || []).forEach(addName); }catch(e){}
+    const pre = ['session', 'summary', 'quiz', 'notes'].map(k => NS + k + ':' + sub + ':'), plPre = NS + 'plan:' + sub + ':';
+    const keys = new Set();
+    for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k) keys.add(k); }
+    try{ for(const k of await clOv.keys()) keys.add(k); }catch(e){}
+    for(const k of keys){
+      const isItem = pre.some(p => k.indexOf(p) === 0), isPlan = k.indexOf(plPre) === 0;
+      if(!isItem && !isPlan) continue;
+      try{
+        const o = JSON.parse(await readAny(k));
+        if(!o || typeof o !== 'object') continue;
+        if(isItem) addName(o.subject || 'Unsorted');                       // the Dashboard counts courses exactly this way
+        else if(o.kind === 'catalog' && typeof o.subject === 'string') catNames.add(o.subject);
+      }catch(e){}
+    }
+    try{ (JSON.parse(localStorage.getItem(catKey(sub)) || '[]') || []).forEach(n => { if(typeof n === 'string') catNames.add(n); }); }catch(e){}
+    known.delete('Unsorted'); known.delete(QUICK);
+    const cat = new Set(Array.from(catNames).filter(n => known.has(n)));
+    return { known, cat };
+  }
+  // name = the course about to be used; catalog = it comes from the course catalogue. true = allowed.
+  async function courseOK(name, opts){
+    name = String(name || '').trim();
+    if(!name || name === 'Unsorted' || name === QUICK) return true;
+    const isCat = !!(opts && opts.catalog);
+    const why = st => {
+      const L = limits();
+      if(isCat && !st.cat.has(name) && st.cat.size >= L.catalog) return 'catalog';
+      if(!st.known.has(name) && st.known.size >= L.courses) return 'courses';
+      return '';
+    };
+    if(limits().courses === Infinity && limits().catalog === Infinity) return true;
+    let st = await courseState(), w = why(st);
+    if(w){ await planCheck(); w = why(st); }
+    if(w){ paywall(w); return false; }
+    return true;
+  }
+  function markCatalog(name){
+    name = String(name || '').trim(); if(!name || !shellUser) return;
+    const k = catKey(shellUser.sub);
+    let list = []; try{ list = JSON.parse(localStorage.getItem(k) || '[]') || []; }catch(e){}
+    if(!Array.isArray(list)) list = [];
+    if(list.indexOf(name) >= 0) return;
+    list.push(name);
+    try{ localStorage.setItem(k, JSON.stringify(list)); scheduleSync(300); }catch(e){}
+  }
+  // ---- paywall wording ----
+  const mins = s => { const m = Math.ceil(s / 60); return m >= 60 && m % 60 === 0 ? (m / 60) + (m === 60 ? ' hour' : ' hours') : m + ' minute' + (m === 1 ? '' : 's'); };
+  function reasonText(reason){
+    const t = tier();
+    if(reason === 'lesson') return t === 'pro'
+      ? "You've used today's " + mins(PLAN_LIMITS.pro.lessonSec) + " of lessons on Pro. Max gives you unlimited lessons, or carry on tomorrow."
+      : "You've used today's " + mins(PLAN_LIMITS.free.lessonSec) + " of free lessons. Pro gives you " + mins(PLAN_LIMITS.pro.lessonSec) + " of lessons a day, and Max has no limit. Your free minutes come back at midnight.";
+    if(reason === 'quiz') return "The Free plan includes 1 AI quiz or exam paper a day, and today's is used. Pro gives you unlimited quizzes and exam papers.";
+    if(reason === 'cards') return "The Free plan includes 1 AI flashcard deck a day, and today's is used. Pro gives you unlimited AI flashcards.";
+    if(reason === 'pen') return 'The ASMR pen sound is part of Pro and Max.';
+    if(reason === 'courses') return 'The Free plan holds up to ' + PLAN_LIMITS.free.courses + ' courses. Pro lets you add as many courses as you like.';
+    if(reason === 'catalog') return 'The Free plan includes up to ' + PLAN_LIMITS.free.catalog + ' courses from the course catalogue. Pro lets you add as many as you like.';
+    return '';
+  }
+  // one line for Settings: what is left today
+  function summary(){
+    const t = tier(); if(t === 'max') return 'Max: no limits';
+    const u = used(), L = PLAN_LIMITS[t], bits = [];
+    const lm = Math.max(0, Math.floor((L.lessonSec - u.lessonSec) / 60));
+    bits.push((lm >= 60 ? Math.floor(lm / 60) + ' h ' + (lm % 60) + ' min' : lm + ' min') + ' of lessons left today');
+    if(L.quiz !== Infinity) bits.push(Math.max(0, L.quiz - u.quiz) + ' AI quiz left');
+    if(L.cards !== Infinity) bits.push(Math.max(0, L.cards - u.cards) + ' AI flashcard deck left');
+    return bits.join(' · ');
+  }
+  // ---- lesson clock: runs while the whiteboard is on screen and its lesson is live (the page says when) ----
+  let lastTick = Date.now();
+  setInterval(() => {
+    const now = Date.now(), dt = Math.min(15, Math.max(0, (now - lastTick) / 1000)); lastTick = now;
+    try{
+      if(document.visibilityState !== 'visible' || typeof current === 'undefined' || current !== 'whiteboard') return;
+      const w = frames.whiteboard && frames.whiteboard.contentWindow;
+      if(!w || typeof w.__lessonActive !== 'function' || !w.__lessonActive()) return;
+      if(left('lessonSec') === Infinity) return;
+      const before = left('lessonSec');
+      add('lessonSec', dt);
+      freshen(false);
+      if(before > 0 && left('lessonSec') <= 0 && typeof w.__lessonTimeUp === 'function') w.__lessonTimeUp();
+    }catch(e){}
+  }, 5000);
+  return { tier, limits, used, left, add, gate, check, allows, courseOK, markCatalog, reasonText, summary, freshen, paywall,
+    isLimitReason: r => LIMIT_REASONS.indexOf(r) >= 0, _courseState: courseState };
+})();
 
 document.getElementById('shell-account-btn').addEventListener('click', (e)=>{
   e.stopPropagation();
@@ -3673,7 +3896,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone|solve|activity|chap|lesson-meta|pins|prefs|wb:intake|wb:last):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|catcourses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|plan|material|tourdone|solve|activity|chap|lesson-meta|pins|prefs|wb:intake|wb:last):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review|usage):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -3730,7 +3953,7 @@ function prefsApply(sub){     // the bundle (maybe just downloaded) -> this devi
   PREF_KEYS.forEach(n => { const v = b.v[n]; if(typeof v === 'string' && localStorage.getItem(n) !== v){ try{ localStorage.setItem(n, v); ch = true; }catch(e){} } });
   return ch;
 }
-const isCoursesKey = k => k.indexOf('chalkline:courses:') === 0;
+const isCoursesKey = k => k.indexOf('chalkline:courses:') === 0 || k.indexOf('chalkline:catcourses:') === 0;
 // Progress data changed on two devices: merge instead of letting one overwrite the other.
 const isProgressKey = k => k.indexOf('chalkline:progress:') === 0;
 function mergeProgress(key, a, b){
@@ -3739,6 +3962,16 @@ function mergeProgress(key, a, b){
       return String(Math.max(parseInt(a,10) || 0, parseInt(b,10) || 0));
     }
     const A = JSON.parse(a), B = JSON.parse(b);
+    if(key.indexOf('chalkline:progress:usage:') === 0){
+      // today's plan usage, per device: the later day wins outright; on the same day each device keeps its highest count
+      const okA = A && typeof A === 'object' && typeof A.day === 'string', okB = B && typeof B === 'object' && typeof B.day === 'string';
+      if(!okA || !okB) return okA ? a : b;
+      if(A.day !== B.day) return A.day > B.day ? a : b;
+      const n = v => (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0, dev = {};
+      [A.dev, B.dev].forEach(d => { if(!d || typeof d !== 'object') return; Object.keys(d).forEach(id => { const e = d[id]; if(!e || typeof e !== 'object') return;
+        const o = dev[id] || { l:0, q:0, c:0 }; dev[id] = { l:Math.max(o.l, n(e.l)), q:Math.max(o.q, n(e.q)), c:Math.max(o.c, n(e.c)) }; }); });
+      return JSON.stringify({ day:A.day, dev });
+    }
     if(key.indexOf('chalkline:progress:daily:') === 0){
       const out = {};
       new Set(Object.keys(A || {}).concat(Object.keys(B || {}))).forEach(dk => {
@@ -3956,6 +4189,7 @@ async function newerHere(key, local, cloud, sub, meta, cloudKeys){
   const scene = 'chalkline:scene:' + sub + ':';
   try{
     if(key.indexOf('chalkline:plan:' + sub + ':') === 0) return (JSON.parse(local).updatedAt || 0) > (JSON.parse(cloud).updatedAt || 0) ? local : null;
+    if(key === 'chalkline:progress:usage:' + sub){ const merged = mergeProgress(key, local, cloud); return merged === cloud ? null : merged; }   // never lose today's use counted here before the first sync
     if(key.indexOf(scene) !== 0) return null;
     if(key === scene + 'index'){
       if(meta[key] && meta[key].h === fnv(local)) return null;
@@ -5449,12 +5683,13 @@ function renderSettingsModal(){
   }
   prof.card.appendChild(mkSettingsRow({ icon:'🌐', label:'Language', trail:'English' }));
   {
-    const isOn = () => { try{ return localStorage.getItem('chalkline:penSound') !== 'off'; }catch(e){ return true; } };
+    const penOK = () => clLimits.allows('penSound');   // Pro and Max only
+    const isOn = () => { if(!penOK()) return false; try{ return localStorage.getItem('chalkline:penSound') !== 'off'; }catch(e){ return true; } };
     const sw = document.createElement('span'); sw.className = 'st-switch'; sw.setAttribute('role', 'switch');
     const paint = () => { const on = isOn(); sw.classList.toggle('on', on); sw.setAttribute('aria-checked', on ? 'true' : 'false'); };
     paint();
-    prof.card.appendChild(mkSettingsRow({ icon:'✏️', label:'Pen writing sound', sub:'A soft pen-on-paper sound when you write with a stylus', trail:sw,
-      onClick: ()=>{ try{ localStorage.setItem('chalkline:penSound', isOn() ? 'off' : 'on'); }catch(e){} paint(); } }));
+    prof.card.appendChild(mkSettingsRow({ icon:'✏️', label:'Pen writing sound', sub: penOK() ? 'A soft pen-on-paper sound when you write with a stylus' : 'ASMR pen-on-paper sound, part of Pro and Max', trail:sw,
+      onClick: ()=>{ if(!penOK()){ openPaywall('pen'); return; } try{ localStorage.setItem('chalkline:penSound', isOn() ? 'off' : 'on'); }catch(e){} paint(); } }));
   }
   const pushInfo = (()=>{ try{ return window.clPush.summary(); }catch(e){ return { notifications:'', study:'' }; } })();
   prof.card.appendChild(mkSettingsRow({ icon:'🔔', label:'Notifications', trail: pushInfo.notifications, chevron:true,
@@ -5465,7 +5700,7 @@ function renderSettingsModal(){
 
   // Plan & usage
   const planGroup = mkSettingsGroup('Plan & usage');
-  planGroup.card.appendChild(mkSettingsRow({ icon:'📈', label:'Usage & credits', sub: countShellCourses(shellUser.sub) + ' courses so far' }));
+  planGroup.card.appendChild(mkSettingsRow({ icon:'📈', label:'Usage & credits', sub: countShellCourses(shellUser.sub) + ' courses so far · ' + clLimits.summary() }));
   planGroup.card.appendChild(mkSettingsRow({ icon:'⚡', label:'Activity' }));
   planGroup.card.appendChild(mkSettingsRow({
     icon:'💳', label:'Plan & billing', trail: planLabel(), chevron:true,
@@ -9463,17 +9698,25 @@ html:root{background:#FFFFFF!important}
     }
     return out;
   }
+  // PLAN LIMITS: the Free plan makes 1 AI flashcard deck a day (one tap of "Make cards with AI", or one topic / file / lesson run);
+  // Pro and Max: no limit. Checked before the AI is asked; counted once only when the AI really sent cards back.
+  async function shCardsGate(){ try{ const L = parent !== window && parent.clLimits; return L ? await L.gate('cards') : true; }catch(e){ return true; } }
+  function shCardsUsed(){ try{ const L = parent !== window && parent.clLimits; if(L) L.add('cards', 1); }catch(e){} }
   async function shGenerate(course, btn){
-    btn.disabled = true; btn.textContent = 'Reading your material…';
+    if(btn.disabled) return;
+    const label0 = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Checking…';
+    if(!(await shCardsGate())){ btn.disabled = false; btn.textContent = label0; return; }
+    btn.textContent = 'Reading your material…';
     const srcs = await shGatherNewSources(course);
     if(!srcs.length){ btn.textContent = 'Nothing new to turn into cards'; setTimeout(() => { if(window.__fcpRefresh) window.__fcpRefresh('Nothing new to turn into cards yet.'); else renderStudyHub(course); }, 2200); return; }
-    let added = 0;
+    let added = 0, gotCards = false;
     for(const s of srcs.slice(0, 6)){
       btn.textContent = 'Making cards… (' + (srcs.indexOf(s) + 1) + '/' + Math.min(srcs.length, 6) + ')';
       const reply = await shAsk('Write 6 to 10 flashcards from this study material' + (s.title ? ' titled "' + s.title + '"' : '') + '. Each card tests ONE fact, definition, or idea; questions must make sense without the material. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 25 words.\n\nMATERIAL:\n' + s.text);
       let arr = null;
       try{ const m = reply && reply.match(/\[[\s\S]*\]/); arr = m && JSON.parse(m[0]); }catch(e){}
-      if(!Array.isArray(arr)) continue; let dk = null;
+      if(!Array.isArray(arr)) continue; let dk = null; gotCards = true;
       const seen = new Set(shData.cards.filter(c => c.course === course).map(c => c.q.toLowerCase().trim()));
       arr.forEach(x => {
         if(!x || !x.q || !x.a) return; const q = String(x.q).trim(); if(seen.has(q.toLowerCase())) return; seen.add(q.toLowerCase());
@@ -9482,6 +9725,7 @@ html:root{background:#FFFFFF!important}
       });
       shData.done.push(s.id);
     }
+    if(gotCards) shCardsUsed();
     await shSave();
     const gmsg = added ? ('Added ' + added + ' cards') : 'Could not make cards just now — try again';
     if(window.__fcpRefresh) window.__fcpRefresh(gmsg); else renderStudyHub(course, gmsg);
@@ -9578,6 +9822,8 @@ html:root{background:#FFFFFF!important}
     return added;
   }
   async function shMakeFromInput(course, topic, file, want, setLabel, deckId, lesson){
+    setLabel('Checking…');
+    if(!(await shCardsGate())) throw new Error("Today's free AI flashcard deck is used. Upgrade to Pro for unlimited flashcards, or make more tomorrow.");
     let text = '';
     if(lesson) text = String(lesson.text || '').replace(/[ \t]+/g, ' ').trim();   // ONE lesson: the cards come only from it
     if(file){
@@ -9598,6 +9844,7 @@ html:root{background:#FFFFFF!important}
         : 'Write about ' + per + ' accurate study flashcards on the topic: "' + topic + '" (university level, within the context of the course "' + course + '"). Each card tests ONE fact, definition, formula, or idea and must make sense on its own. Reply with ONLY a JSON array like [{"q":"...","a":"..."}]. Keep answers under 30 words.';
       const arr = shParseCards(await shAsk(prompt)); if(!arr) continue; anyReply = true; added += shAddCards(course, arr, srcId, deckId);
     }
+    if(anyReply) shCardsUsed();
     if(!anyReply) throw new Error('Could not make cards just now. Check your connection and try again.');
     await shSave();
     if(window.__fcpRefresh) window.__fcpRefresh(added ? 'Added ' + added + ' card' + (added === 1 ? '' : 's') + (topic ? ' on ' + topic : '') : 'Those cards were already in your deck');
@@ -10986,10 +11233,15 @@ html:root{background:#FFFFFF!important}
   function closeAddCourseModal(){ addCourseModal.classList.remove('open'); }
   window.closeAddCourseModal = closeAddCourseModal;
 
+  // PLAN LIMITS: the Free plan holds 3 courses, at most 2 of them from the course catalogue (Pro and Max: no limit).
+  // Only a NEW course is checked; a course that already exists can always be used.
+  async function courseGateHome(name, catalog){ try{ const L = parent !== window && parent.clLimits; return L ? await L.courseOK(name, { catalog:!!catalog }) : true; }catch(e){ return true; } }
+  window.courseGateHome = courseGateHome;
   async function confirmNewCourse(opts){
     const catReq = opts && opts.catalog ? opts : null;
     const name = (catReq ? catReq.name : newCourseInput.value).trim();
     if(!name) return;
+    if(!(await courseGateHome(name, !!catReq))){ closeAddCourseModal(); return; }
     const names = await loadCourseNames();
     // "First course" = the account had no real courses AND no saved content at all before this one.
     const prior = Object.keys(currentCourseStats || {}).filter(n => n !== 'Unsorted');
@@ -11001,6 +11253,7 @@ html:root{background:#FFFFFF!important}
     const isNew = !names.includes(name);
     if(isNew) names.push(name);
     await saveCourseNames(names);
+    if(catReq){ try{ parent.clLimits.markCatalog(name); }catch(e){} }
     if(catReq && catReq.after){ try{ await catReq.after(name); }catch(err){ console.warn('Catalog plan could not be saved:', err); } }
     closeAddCourseModal();
     await loadCourses();
@@ -12562,6 +12815,7 @@ dcRender();
     async function doMove(course){
       course = String(course || '').trim(); if(!course || !moving) return;
       if(course === Q || course === 'Unsorted'){ alert('Pick another name for the course.'); return; }
+      if(!(await courseGateHome(course, false))){ window.qkMoveClose(); return; }
       const it = moving; window.qkMoveClose();
       try{ await moveTo(it, course); }catch(e){ console.error('Add to course failed', e); alert('Could not add it to the course. Please try again.'); }
       if(solveCur && solveCur.key === it.key) window.qkSolveClose();
@@ -13843,6 +14097,7 @@ async function inBuild(){
   const ta=$("in-ta");if(ta)IN.topic=ta.value;
   let note=IN.topic.trim();
   if(!IN.files.length&&note.length<3)return;
+  if(!lessonGate(true))return;
   const gen=++IN.gen,bid=boardId,t0=Date.now(),depthAsked=IN.depth;
   let kind=IN.files.length?(IN.files.every(f=>f.kind==="image")?"photo":"doc"):"topic";
   IN.view="build";IN.timers.forEach(clearTimeout);IN.timers=[];
@@ -13971,6 +14226,7 @@ function prepNorm(o,l){
 }
 async function prepBuild(){
   if(!IN.open||!IN.plan)return;
+  if(!lessonGate(true))return;
   const o=prepNeeded();if(!o){inClose();return startPlanLessonNow();}
   const l=o.lesson,p=o.plan,gen=++IN.gen,bid=boardId,t0=Date.now();
   IN.view="build";IN.timers.forEach(clearTimeout);IN.timers=[];
@@ -22499,8 +22755,9 @@ function tutorStat(t){   // called by stat(): the mic button says "Tap to interr
 function userSend(){if(busy&&$("q").value.trim())interruptTurn();ask();}   // typing and sending while the tutor talks cuts her off
 /* talk over the tutor (optional): the microphone listens while she speaks, and a real voice (well above the speaker echo that
    the browser cancels) stops her and starts the recording at once. Works best with headphones. */
-function penSndOn(){try{return localStorage.getItem("chalkline:penSound")!=="off";}catch(e){return true;}}
-function penSndLabel(){const b=$("pensb");if(b)b.textContent="✏️ Pen sound: "+(penSndOn()?"on":"off");}
+function penSndAllowed(){try{const L=parent!==window&&parent.clLimits;return L?L.allows("penSound"):true;}catch(e){return true;}}
+function penSndOn(){if(!penSndAllowed())return false;try{return localStorage.getItem("chalkline:penSound")!=="off";}catch(e){return true;}}
+function penSndLabel(){const b=$("pensb");if(b)b.textContent="✏️ Pen sound: "+(penSndAllowed()?(penSndOn()?"on":"off"):"Pro 🔒");}
 function brgLabel(){const b=$("bargeb");if(b)b.textContent="🗣 Talk over tutor: "+(brg?"on":"off");}
 function brgStop(){const g=brg;brg=null;if(g){clearInterval(g.iv);try{g.stream.getTracks().forEach(t=>t.stop());}catch(e){}try{g.ctx.close();}catch(e){}}brgLabel();}
 function brgArm(){if(brgArmed||!brgOn||brg)return;brgArmed=true;   // a saved "on" needs one tap on the page before the browser lets the microphone start
@@ -22622,7 +22879,7 @@ async function recStart(pre,live){
   try{mr.start(250);}catch(e){recClean(r);vRec=null;micState("idle");say("The microphone couldn't start. Tap to talk and try again.");return;}
   stat("listening");requestAnimationFrame(tick);
 }
-penSndLabel();try{const mm=$("menu");new MutationObserver(penSndLabel).observe(mm,{attributes:true,attributeFilter:["style","class"]});}catch(e){}$("pensb").onclick=()=>{try{localStorage.setItem("chalkline:penSound",penSndOn()?"off":"on");}catch(e){}penSndLabel();};
+penSndLabel();try{const mm=$("menu");new MutationObserver(penSndLabel).observe(mm,{attributes:true,attributeFilter:["style","class"]});}catch(e){}$("pensb").onclick=()=>{if(!penSndAllowed()){try{parent.clLimits.paywall("pen");}catch(e){}return;}try{localStorage.setItem("chalkline:penSound",penSndOn()?"off":"on");}catch(e){}penSndLabel();};
 $("bargeb").onclick=async()=>{try{$("menu").style.display="none";}catch(e){}
   if(brgOn||brg){brgOn=false;try{localStorage.setItem("chalkline:wb:barge","0");}catch(e){}brgStop();return;}
   brgOn=true;const ok=await brgStart(false);
@@ -22796,6 +23053,8 @@ const authH=()=>{const h={"Content-Type":"application/json"};try{const x=JSON.pa
 // If it still fails, the error says what DeepInfra said, so nothing is hidden behind a generic message.
 function errText(d,raw){const e=d&&(d.error!==undefined?d.error:d.message);const m=e&&typeof e==="object"?(e.message||JSON.stringify(e)):e;return String(m||raw||"empty response").replace(/\s+/g," ").slice(0,300);}
 async function viaProvider(name,path,body,pick,validate){
+  if(!lessonGate(false))throw new Error(name+" HTTP 402: today's lesson time is used up");
+  wbLastAI=Date.now();
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);let r,raw="",d=null;
   try{r=await fetch(WORKER_URL+path,{method:"POST",headers:authH(),body:JSON.stringify(body),signal:ac.signal});raw=await r.text();}
   catch(e){throw new Error(name+": "+(e&&e.name==="AbortError"?"timed out after 90s":"network error ("+((e&&e.message)||e)+")"));}
@@ -23448,6 +23707,8 @@ async function streamTutor(prompt,vis,onStep0){
     messages:[{role:"system",content:SYS+lessonSys()+tutorSys()},{role:"user",content:hasImg?[{type:"text",text:txt}].concat(vis.urls.map(u=>({type:"image_url",image_url:{url:u}}))):txt}]};
   if(hasImg)body.vision=true;
   const th=noneOK?"none":THINK;if(th&&thinkOK)body.reasoning_effort=th;
+  if(!lessonGate(false))throw new Error("stream HTTP 402: today's lesson time is used up");
+  wbLastAI=Date.now();
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),90000);
   let r;try{r=await fetch(WORKER_URL+"/deepinfra",{method:"POST",headers:authH(),body:JSON.stringify(body),signal:ac.signal});}catch(e){clearTimeout(to);throw new Error("stream: network error ("+((e&&e.message)||e)+")");}
   if(!r.ok){clearTimeout(to);let m="";try{m=(await r.text()).slice(0,200);}catch(e){}const er=new Error("stream HTTP "+r.status+": "+m);er.code=r.status;throw er;}
@@ -24359,6 +24620,17 @@ async function boardShots(){
   return{urls:imgs.map(i=>i.url),note};
 }
 let autoNext=false,viaAuto=false;
+/* ===== PLAN LIMITS: lesson minutes (Free 10 a day, Pro 3 hours, Max no limit, all lessons together). The shell keeps the allowance and runs
+   the clock while this page says a lesson is live (__lessonActive: the tutor is working, it worked in the last 3 minutes, or the student is
+   working on the board within 15 minutes of it). A tutor turn or a new lesson only starts with time left; calls made by a turn that is
+   already running are let through, so the turn in progress always finishes. ===== */
+let limGrace=0,wbLastInput=0,wbLastAI=0;
+["pointerdown","keydown","wheel"].forEach(t=>addEventListener(t,()=>{wbLastInput=Date.now();},true));
+addEventListener("pointermove",e=>{if(e.buttons||e.pointerType==="pen")wbLastInput=Date.now();},true);
+function lessonLeft(){try{const L=parent!==window&&parent.clLimits;return L?L.left("lessonSec"):Infinity;}catch(e){return Infinity;}}
+function lessonGate(strict){if(lessonLeft()>0){limGrace=Date.now()+300000;return true;}if(!strict&&(busy||Date.now()<limGrace))return true;try{parent.clLimits.check("lessonSec");}catch(e){}return false;}
+window.__lessonActive=()=>{const n=Date.now();if(busy)wbLastAI=n;if(!api||!boardId)return false;return busy||n-wbLastAI<180000||(n-wbLastAI<900000&&n-wbLastInput<60000);};
+window.__lessonTimeUp=()=>{const go=()=>{if(busy){setTimeout(go,1500);return;}if(lessonLeft()<=0)lessonGate(true);};go();};
 async function ask(){
   // a turn that is still playing without holding the board (the greeting): finish it at once, silently, so two turns never
   // talk over each other or fight over the board (its last redraw used to wipe out the new answer)
@@ -24366,6 +24638,7 @@ async function ask(){
   const ep=epoch;
   if(!busy&&api&&$("q").value.trim()&&!/^I have written my working for/.test($("q").value)){const ex=wsTidy();if(ex)$("q").value=$("q").value.trim()+ex;}
   const q=$("q").value.trim();if(!q||busy||!api){voiceQ=false;return;}
+  if(!lessonGate(true)){voiceQ=false;return;}   /* today's lesson time is used up: the paywall is open, the question stays in the box */
   const spoken=voiceQ;voiceQ=false;
   const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();try{workBox.close();}catch(e){}busy=true;pendQ=q.slice(0,2000);$("q").value="";stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}
   try{
@@ -28580,6 +28853,8 @@ async function onCreate(){
   if(S.busy) return;
   const f = readNew(), err = validateNew(f);
   if(err){ showProg(err, null, true); return; }
+  try{ const L = parent !== window && parent.clLimits; if(L && !(await L.courseOK(f.subject))) return; }catch(e){}   /* plan limits: a new course needs room on the plan */
+  if(S.busy) return;
   S.busy = true; $('np-go').disabled = true; startLoader();
   try{
     await ensureCourse(f.subject);
@@ -29785,9 +30060,15 @@ function loadSummarySession(item){
 }
 
 document.getElementById('btn-summary-signin').addEventListener('click', ()=>{ parent.postMessage({ requestLogin:true }, '*'); });
+// PLAN LIMITS: the Free plan holds 3 courses; typing a NEW course name here needs room on the plan.
+async function courseGateSM(name){ try{ const L = parent !== window && parent.clLimits; return L ? await L.courseOK(name) : true; }catch(e){ return true; } }
+let subjectBeforeSM = '';
+summarySubjectInput.addEventListener('focus', ()=>{ subjectBeforeSM = currentSummarySubject(); });
 // Course typed (or changed) AFTER the summary was made: re-save it under that course.
-summarySubjectInput.addEventListener('change', ()=>{
-  if(outputWrap.classList.contains('show') && summaryPanel.innerHTML.trim()) persistSummarySession(ndSource(summaryPanel));
+summarySubjectInput.addEventListener('change', async ()=>{
+  if(!(outputWrap.classList.contains('show') && summaryPanel.innerHTML.trim())) return;
+  if(!(await courseGateSM(currentSummarySubject()))){ summarySubjectInput.value = subjectBeforeSM; return; }
+  persistSummarySession(ndSource(summaryPanel));
 });
 document.getElementById('btn-new-summary-session').addEventListener('click', ()=>{
   resetSummaryViewState();
@@ -30257,6 +30538,7 @@ btnSummarize.addEventListener('click', async ()=>{
   else if(srcKind === 'photo'){ srcText = photoText(); if(!srcText){ setStatus('add a photo with readable text first'); return; } const nOk = photoItems.filter(p => p.text).length; pdfFileName = 'Photo notes ' + new Date().toLocaleDateString(undefined, { day:'numeric', month:'short' }) + ' (' + nOk + ' photo' + (nOk === 1 ? '' : 's') + ')'; }
   else if(!pdfText){ setStatus('upload a pdf first'); return; }
   if(!currentSummarySubject()){ setStatus('choose a course first: notes are saved inside their course'); summarySubjectInput.focus(); return; }
+  if(!(await courseGateSM(currentSummarySubject()))){ setStatus('pick one of your courses: a new course needs room on your plan'); return; }
   const mode = document.getElementById('length-select').value;
   btnSummarize.disabled = true;
   setStatus('');
@@ -38095,9 +38377,10 @@ function applyPaperAllN(){
   saveCurrentNoteN();
 }
 syncScrollMenuN();
-function penSoundOnN(){ try{ return localStorage.getItem('chalkline:penSound') !== 'off'; }catch(e){ return true; } }
-function paintPenSoundN(){ const on = penSoundOnN(), b = document.getElementById('pen-sound-opt'), t = document.getElementById('pen-sound-txt'); if(b) b.setAttribute('aria-checked', on ? 'true' : 'false'); if(t) t.textContent = 'Pen writing sound: ' + (on ? 'on' : 'off'); }
-function togglePenSoundN(){ try{ localStorage.setItem('chalkline:penSound', penSoundOnN() ? 'off' : 'on'); }catch(e){} paintPenSoundN(); }
+function penSoundAllowedN(){ try{ const L = parent !== window && parent.clLimits; return L ? L.allows('penSound') : true; }catch(e){ return true; } }   /* Pro and Max only */
+function penSoundOnN(){ if(!penSoundAllowedN()) return false; try{ return localStorage.getItem('chalkline:penSound') !== 'off'; }catch(e){ return true; } }
+function paintPenSoundN(){ const ok = penSoundAllowedN(), on = penSoundOnN(), b = document.getElementById('pen-sound-opt'), t = document.getElementById('pen-sound-txt'); if(b) b.setAttribute('aria-checked', on ? 'true' : 'false'); if(t) t.textContent = 'Pen writing sound: ' + (ok ? (on ? 'on' : 'off') : 'Pro 🔒'); }
+function togglePenSoundN(){ if(!penSoundAllowedN()){ try{ parent.clLimits.paywall('pen'); }catch(e){} return; } try{ localStorage.setItem('chalkline:penSound', penSoundOnN() ? 'off' : 'on'); }catch(e){} paintPenSoundN(); }
 function toggleSettingsN(force){
   const m = document.getElementById('settings-menu'), b = document.getElementById('settings-btn');
   const open = force === undefined ? !m.classList.contains('open') : force;
@@ -41455,7 +41738,19 @@ async function retakeQuiz(){
   if(!lastGenParams) { backToSetup(); return; }
   await runGeneration(lastGenParams);
 }
+// PLAN LIMITS: the Free plan makes 1 AI quiz or exam paper a day (Pro and Max: no limit). Checked before the AI is asked; one is
+// counted only once a quiz has really been made, so a failed attempt costs nothing.
+async function quizGateQZ(){ try{ const L = parent !== window && parent.clLimits; return L ? await L.gate('quiz') : true; }catch(e){ return true; } }
+function quizUsedQZ(){ try{ const L = parent !== window && parent.clLimits; if(L) L.add('quiz', 1); }catch(e){} }
+let quizGenBusyQZ = false;
 async function runGeneration(params){
+  if(quizGenBusyQZ) return;   // a second tap while the allowance is being checked
+  quizGenBusyQZ = true;
+  let ok = false;
+  try{ ok = await quizGateQZ(); }finally{ quizGenBusyQZ = false; }
+  if(ok) await runGenerationQZ(params);
+}
+async function runGenerationQZ(params){
   flushRecordQZ();
   showScreen('qz-loading');
   startLoadingAnimation();
@@ -41478,6 +41773,7 @@ async function runGeneration(params){
     showScreen('qz-error');
     return;
   }
+  quizUsedQZ();
   currentSubject = params.subject || null;
   currentTopic = params.topic || '';
   currentQuestions = qs.map(shuffleOptionsQZ);
@@ -42142,6 +42438,13 @@ async function ppHaikuFigures(secs, userMsg){
 // what a quick-start quiz is made from: what was asked for, else the lesson it came from, the file, the typed topic, or everything covered
 function quickSrcQZ(qk){ if(qk.src) return qk.src; if(qk.file) return 'upload'; if(qk.lesson) return 'lesson'; if(qk.topic) return 'topic'; return 'all'; }
 async function startPaperPP(qk, subj){
+  if(quizGenBusyQZ) return;   // a second tap while the allowance is being checked
+  quizGenBusyQZ = true;
+  let ok = false;
+  try{ ok = await quizGateQZ(); }finally{ quizGenBusyQZ = false; }
+  if(ok) await startPaperRunPP(qk, subj);
+}
+async function startPaperRunPP(qk, subj){
   scopedSubject = subj || qk.subject || null; currentQuestions = [];
   const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = backLabelQZ(scopedSubject);
   showScreen('qz-loading');
@@ -42182,6 +42485,7 @@ async function startPaperPP(qk, subj){
     PP = { id:uid(), title:(params.topic || scopedSubject || 'Exam') + ' · Exam paper', subject:scopedSubject, topic:params.topic, diff:params.diff, minutes:plan === PP_PLAN[qk.minutes] ? qk.minutes : 60, sections:secs, ans:{}, res:null, got:0, name:'', state:'cover', endsAt:null };
   }catch(e){ clearInterval(lt); console.warn('Exam paper failed', e); showScreen('qz-error'); return; }
   clearInterval(lt);
+  quizUsedQZ();
   ppTabs = {}; ppSave(false); showScreen('qz-paper'); ppRender(); window.scrollTo(0, 0);
 }
 
@@ -42667,6 +42971,8 @@ const CL_LOGO_FULL_LG = 'data:image/webp;base64,UklGRsgKAQBXRUJQVlA4WAoAAAAQAAAA
 const PEN_SFX = '<script>(' + function(){
   if(window.__penSfx) return; window.__penSfx = 1;
   var off = false; try{ off = localStorage.getItem('chalkline:penSound') === 'off'; }catch(e){}
+  // the pen sound is part of Pro and Max: on the Free plan it stays silent whatever the setting says
+  function planOK(){ try{ var L = window.parent && window.parent.clLimits; return L ? L.allows('penSound') : true; }catch(e){ return true; } }
   // THE SOUND, made the way paper makes it: graphite catching paper fibres. An audio-thread processor fires tiny "grains"
   // (2 to 8 ms clicks of bright noise) at a rate set by how far the pen travels, one grain for every ~0.8 px, plus a faint
   // friction bed. No movement means no grains, so the sound starts, stops and changes texture exactly with the stroke.
@@ -42754,7 +43060,7 @@ const PEN_SFX = '<script>(' + function(){
   function writing(e){ if(e.pointerType !== 'pen' && !(e.pointerType === 'touch' && window.__fingerSfx && window.__fingerSfx())) return false; var t = e.target; return !!(t && (t.tagName === 'CANVAS' || (t.closest && t.closest('.excalidraw')))); }
   addEventListener('pointerdown', function(e){
     try{ off = localStorage.getItem('chalkline:penSound') === 'off'; }catch(_){}   // one setting for every page, changed anywhere
-    if(off || !writing(e) || !ensure()) return;
+    if(off || !writing(e) || !planOK() || !ensure()) return;
     if(ctx.state !== 'running') try{ ctx.resume(); }catch(_){}
     active = e.pointerId; last = { x:e.clientX, y:e.clientY, t:e.timeStamp, dx:0, dy:0 };
     syn.tick(ctx.currentTime, 0.16 * (0.5 + (e.pressure || 0.5)));
@@ -42775,7 +43081,7 @@ const PEN_SFX = '<script>(' + function(){
   addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
   window.__penDbg = function(){ var n = syn && syn.node; return { state: ctx && ctx.state, ready: !!n, rate: n ? Math.round(n.parameters.get('rate').value) : null, g: n ? +n.parameters.get('amp').value.toFixed(3) : null, active: active }; };
   // load the sound engine as the pen hovers or first touches anything, so the very first stroke is not silent while it loads
-  addEventListener('pointerover', function(e){ if(!off && e.pointerType === 'pen' && !syn) ensure(); }, true);
+  addEventListener('pointerover', function(e){ if(!off && e.pointerType === 'pen' && !syn && planOK()) ensure(); }, true);
   window.clPenSound = function(on){ off = !on; try{ localStorage.setItem('chalkline:penSound', on ? 'on' : 'off'); }catch(e){} };
 } + ')();<\/script>';
 const PAGE_AUTH_SHIM = '<script>(' + function(W){
