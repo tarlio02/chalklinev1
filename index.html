@@ -41880,20 +41880,24 @@ const PEN_SFX = '<script>(' + function(){
   // (2 to 8 ms clicks of bright noise) at a rate set by how far the pen travels, one grain for every ~0.8 px, plus a faint
   // friction bed. No movement means no grains, so the sound starts, stops and changes texture exactly with the stroke.
   var WORKLET = 'class P extends AudioWorkletProcessor{static get parameterDescriptors(){return[{name:"rate",defaultValue:0,minValue:0,maxValue:6000,automationRate:"a-rate"},{name:"amp",defaultValue:0,minValue:0,maxValue:2,automationRate:"a-rate"}]}' +
-    'constructor(){super();this.g=[];this.lp=0;this.prev=0;this.acc=0;}' +
-    'process(i,o,p){var out=o[0][0],R=p.rate,A=p.amp,sr=sampleRate,g=this.g;for(var n=0;n<out.length;n++){var r=R.length>1?R[n]:R[0],a=A.length>1?A[n]:A[0];' +
-    'this.acc+=r/sr;while(this.acc>=1){this.acc-=1;if(g.length<40)g.push({t:0,L:Math.floor(sr*(0.002+Math.random()*0.006)),a:a*(0.3+0.7*Math.random())});}' +
-    'if(r>0&&Math.random()<r/sr*0.15&&g.length<40)g.push({t:0,L:Math.floor(sr*0.0015),a:a*1.4*Math.random()});' +
-    'var w=Math.random()*2-1,v=w-this.prev;this.prev=w;var s=0;for(var k=g.length-1;k>=0;k--){var q=g[k],e=q.t<q.L*0.12?q.t/(q.L*0.12):Math.exp(-5*(q.t/q.L));s+=v*e*q.a;if(++q.t>=q.L)g.splice(k,1);}' +
-    'this.lp+=(w-this.lp)*0.35;out[n]=s*0.55+this.lp*a*Math.min(1,r/400)*0.2;}return true;}}registerProcessor("cl-pen-paper",P);';
+    'constructor(){super();this.g=[];this.lp=0;this.prev=0;this.acc=0;this.ss=0;this.st=0;this.sc=0;}' +
+    'process(i,o,p){var out=o[0][0],R=p.rate,A=p.amp,sr=sampleRate,g=this.g,M=Math;for(var n=0;n<out.length;n++){var r=R.length>1?R[n]:R[0],a=A.length>1?A[n]:A[0];' +
+    /* stick-slip: the tip grabs and lets go of the paper 25 to 170 times a second, faster as the pen speeds up. That
+       irregular stutter is what makes a pen sound rough rather than like a smooth hiss. */
+    'if(--this.sc<=0){var f=25+140*M.min(1,r/1500);this.sc=M.floor(sr/(f*(0.6+0.8*M.random())));var c=M.random()<0.22;this.st=c?1.2+0.7*M.random():0.05+0.5*M.random();' +
+    'if(c&&r>0&&g.length<40)g.push({t:0,L:M.floor(sr*(0.004+0.006*M.random())),a:a*(0.9+0.8*M.random())});}this.ss+=(this.st-this.ss)*0.03;' +
+    'this.acc+=r/sr;while(this.acc>=1){this.acc-=1;if(g.length<40){var z=M.random();g.push({t:0,L:M.floor(sr*(0.003+M.random()*0.009)),a:a*(0.2+0.8*z*M.sqrt(z))});}}' +
+    'if(r>0&&M.random()<r/sr*0.3&&g.length<40)g.push({t:0,L:M.floor(sr*(0.001+0.0015*M.random())),a:a*1.8*M.random()});' +
+    'var w=M.random()*2-1,v=w-this.prev;this.prev=w;var x=0.55*w+0.45*v,s=0;for(var k=g.length-1;k>=0;k--){var q=g[k],e=q.t<q.L*0.1?q.t/(q.L*0.1):M.exp(-4*(q.t/q.L));s+=x*e*q.a;if(++q.t>=q.L)g.splice(k,1);}' +
+    'this.lp+=(w-this.lp)*0.18;out[n]=(s*0.5+this.lp*a*M.min(1,r/400)*0.32)*this.ss;}return true;}}registerProcessor("cl-pen-paper",P);';
   function Synth(ctx, out){
     this.ctx = ctx; this.out = out; this.tk = 0; this.node = null; this.ready = null;
-    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 600;
-    var bp = ctx.createBiquadFilter(); bp.type = 'peaking'; bp.frequency.value = 3800; bp.Q.value = 0.8; bp.gain.value = 6;
-    var sh = ctx.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 7000; sh.gain.value = -3;
-    var lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 11000;
-    var body = ctx.createBiquadFilter(); body.type = 'lowpass'; body.frequency.value = 500;
-    var bg = ctx.createGain(); bg.gain.value = 0.5;
+    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
+    var bp = ctx.createBiquadFilter(); bp.type = 'peaking'; bp.frequency.value = 2200; bp.Q.value = 1.1; bp.gain.value = 7;
+    var sh = ctx.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 4500; sh.gain.value = -9;
+    var lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 7500;
+    var body = ctx.createBiquadFilter(); body.type = 'lowpass'; body.frequency.value = 700;
+    var bg = ctx.createGain(); bg.gain.value = 0.75;
     hp.connect(bp); bp.connect(sh); sh.connect(lo); lo.connect(out); body.connect(bg); bg.connect(out);
     this.inp = hp; this.body = body; this.bp = bp;
     var self = this;
@@ -41935,7 +41939,7 @@ const PEN_SFX = '<script>(' + function(){
     this.node.parameters.get('rate').setTargetAtTime(rate, t, 0.006);
     this.node.parameters.get('amp').setTargetAtTime(P * (0.72 + 0.28 * Math.sqrt(sp)), t, 0.008);
     // up-and-down strokes ring a little brighter than sideways ones, and faster strokes are brighter still
-    this.bp.frequency.setTargetAtTime(2800 + 1800 * sp + 800 * Math.abs(Math.sin(ang || 0)), t, 0.012);
+    this.bp.frequency.setTargetAtTime(1700 + 1300 * sp + 600 * Math.abs(Math.sin(ang || 0)), t, 0.012);
   };
   Synth.prototype.stop = function(t){ if(!this.node) return; this.node.parameters.get('rate').setTargetAtTime(0, t, 0.005); this.node.parameters.get('amp').setTargetAtTime(0, t, 0.02); };
   // a tiny dry click: the nib landing, or catching as the stroke turns back
