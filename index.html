@@ -19415,14 +19415,50 @@ function wsRect(sp){try{const d=sp.data;lay(sp);const w=d.__ws;if(!w)return null
 function wsInk(sp){const r=wsRect(sp);if(!r)return[];return live().filter(e=>{if(e.isDeleted||chalk(e)||isPage(e))return false;
   const x1=e.x,y1=e.y,x2=e.x+(e.width||0),y2=e.y+(e.height||0);return x2>=r[0]&&x1<=r[2]&&y2>=r[1]&&y1<=r[3];});}
 function wsSend(sp,quiet){const d=sp.data;setQuiz(sp.id,{sent:true,err:""});window.__workRect=wsRect(sp);
-  const m="I have written my working for \""+deTeX(d.q).slice(0,200)+"\" in the writing box on the board (the last picture is a close-up of my handwriting). Please read it carefully and mark it step by step: say which steps are right and where the first mistake is and why. If it is not right yet, do NOT show the full correct working: explain the idea behind that step more deeply and give me a new writing box to try again; show the full working only once I have got it, or after my second real attempt. If it IS right, write the full correct working neatly on the board beside mine, every small step on its own line and explained, with the answer boxed.";
+  const ty=String(d.typed||"").trim(),how=(ty?" I typed: \""+ty.slice(0,1500)+"\".":"")+(d.photo&&d.photo.fileId?" I also added a photo of my working on paper (it is in the close-up).":"");
+  const m="I have written my working for \""+deTeX(d.q).slice(0,200)+"\" in the writing box on the board (the last picture is a close-up of my handwriting)."+how+" Please read it carefully and mark it step by step: say which steps are right and where the first mistake is and why. If it is not right yet, do NOT show the full correct working: explain the idea behind that step more deeply and give me a new writing box to try again; show the full working only once I have got it, or after my second real attempt. If it IS right, write the full correct working neatly on the board beside mine, every small step on its own line and explained, with the answer boxed.";
   if(quiet)return m;const box=$("q"),draft=box.value;box.value=m;ask();box.value=draft;return m;}
 // before every new turn: a writing box the student never used is rubbed out (the tutor writes on in that space); one they wrote in but did not send goes along with their message
 function wsTidy(){let extra="";try{const S=specs(),gone=[];
   [...S.values()].filter(v=>v.kind==="quiz"&&v.data&&v.data.type==="draw"&&!v.data.sent).forEach(sp=>{
-    if(wsInk(sp).length){extra=" "+wsSend(sp,true);}else gone.push(sp.id);});
+    if(wsInk(sp).length||String(sp.data.typed||"").trim()||(sp.data.photo&&sp.data.photo.fileId)){extra=" "+wsSend(sp,true);}else gone.push(sp.id);});
   if(gone.length){gone.forEach(id=>S.delete(id));api.updateScene({elements:live().map(e=>{const c=chalk(e);return c&&gone.indexOf(c.id)>=0?kill(e):e;}),commitToHistory:true});try{saveNow();}catch(e){}}
 }catch(e){console.warn("writing box tidy",e);}return extra;}
+// WRITING BOX TOOLS: type the working, add a photo (camera or upload) of working done on paper, or make the box taller
+function wsTool(id,k){
+  const sp=specs().get(id);if(!sp)return;const d=sp.data;
+  if(k==="M"){setQuiz(id,{space:Math.min(2400,(d.space||360)+240),err:""});return;}
+  if(k==="C"||k==="U"){const i=document.createElement("input");i.type="file";i.accept="image/*";if(k==="C")i.setAttribute("capture","environment");
+    i.style.display="none";document.body.appendChild(i);
+    i.onchange=()=>{const f=i.files&&i.files[0];i.remove();if(f)wsPhoto(id,f);};i.click();setTimeout(()=>{try{if(!i.files||!i.files.length)i.remove();}catch(e){}},120000);return;}
+  if(k==="T"){let m=$("wstype");
+    if(!m){m=document.createElement("div");m.id="wstype";
+      m.innerHTML='<div class="wst-card"><div class="wst-hd">Type your working</div><div class="wst-q"></div><textarea rows="7" placeholder="One step per line, e.g.\n5x + 1 = 2x + 7\n3x = 6\nx = 2"></textarea><div class="wst-row"><button type="button" class="wst-c">Cancel</button><button type="button" class="wst-ok">Save</button></div></div>';
+      document.body.appendChild(m);
+      const st=document.createElement("style");st.textContent='#wstype{position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.35);display:none;align-items:center;justify-content:center;padding:16px}'+
+        '#wstype .wst-card{background:#fff;border-radius:16px;box-shadow:0 20px 50px rgba(15,23,42,.3);width:min(560px,100%);padding:16px;box-sizing:border-box;font-family:system-ui,sans-serif}'+
+        '#wstype .wst-hd{font:700 16px system-ui;color:#1d4ed8;margin-bottom:4px}#wstype .wst-q{font-size:13px;color:#64748b;margin-bottom:10px}'+
+        '#wstype textarea{width:100%;box-sizing:border-box;border:2px solid #bfdbfe;border-radius:10px;padding:10px;font:16px/1.5 ui-monospace,Menlo,monospace;resize:vertical;outline:0}#wstype textarea:focus{border-color:#2563eb}'+
+        '#wstype .wst-row{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}#wstype button{border:0;border-radius:999px;padding:9px 18px;font:600 14px system-ui;cursor:pointer}'+
+        '#wstype .wst-c{background:#f1f5f9;color:#334155}#wstype .wst-ok{background:#2563eb;color:#fff}';
+      document.head.appendChild(st);
+      const ta=m.querySelector("textarea");["keydown","keyup","keypress","input"].forEach(t=>ta.addEventListener(t,e=>e.stopPropagation()));
+      m.querySelector(".wst-c").onclick=()=>{m.style.display="none";};
+      m.querySelector(".wst-ok").onclick=()=>{const q=m.dataset.id;m.style.display="none";if(q)setQuiz(q,{typed:ta.value.replace(/\s+$/,"").slice(0,3000),err:""});};
+      m.addEventListener("pointerdown",e=>{if(e.target===m)m.style.display="none";});}
+    m.dataset.id=id;m.querySelector(".wst-q").textContent=deTeX(d.q).slice(0,200);const ta=m.querySelector("textarea");ta.value=d.typed||"";
+    m.style.display="flex";setTimeout(()=>{try{ta.focus();}catch(e){}},30);}
+}
+function wsPhoto(id,file){
+  const u=URL.createObjectURL(file),im=new Image();
+  im.onload=()=>{try{const k=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement("canvas");
+      c.width=Math.max(1,Math.round(im.naturalWidth*k));c.height=Math.max(1,Math.round(im.naturalHeight*k));c.getContext("2d").drawImage(im,0,0,c.width,c.height);
+      const url=c.toDataURL("image/jpeg",.85),fid="ws"+uid()+uid();
+      api.addFiles([{id:fid,dataURL:url,mimeType:"image/jpeg",created:Date.now()}]);
+      setQuiz(id,{photo:{fileId:fid,w:c.width,h:c.height},err:""});}catch(e){console.warn("writing box photo",e);setQuiz(id,{err:"That photo could not be added. Try another one."});}
+    URL.revokeObjectURL(u);};
+  im.onerror=()=>{URL.revokeObjectURL(u);setQuiz(id,{err:"That file is not a picture I can read."});};
+  im.src=u;}
 // ON-SCREEN KEYBOARD: it slides OVER the board (the board keeps its size and place); only the ask bar and the typing panel
 // rise to sit just above it. Any scrolling the browser does to "make room" is undone.
 (function(){
@@ -19505,11 +19541,23 @@ function layQuiz2(d){
     if(!done)putLbl(lblBox("✎",22,"#2563eb"),P+RW-16,y+20,"right").forEach(t=>it.push(t));
     y+=h+GAP;
   }else if(T==="draw"){
-    const h=d.space||360;d.__ws=[P,y,RW,h];   // where the writing box sits inside the card (used to find the student's ink)
+    const h=d.space||360,y0=y;
     it.push({k:"r",x:P,y,w:RW,h,c:done?"#cbd5e1":"#60a5fa",bg:"#ffffff",sw:2.5,dash:1});
     for(let k=1;k*48<h-10;k++)it.push({k:"l",pts:[[P+14,y+k*48],[P+RW-14,y+k*48]],c:"#eef2f7",w:1.2});   // faint ruled lines to write on
     if(!done)putLbl(lblBox("✍️ write your working here (stylus or finger, with Write on)",15,"#94a3b8"),P+12,y+16,"left").forEach(t=>it.push(t));
-    y+=h+GAP;
+    y+=h+8;
+    // other ways to answer, like the working box: type it, take a photo of paper working, upload one, or get more room
+    {const T4=[["wsT",d.typed?"⌨️ Edit typing":"⌨️ Type"],["wsC","📷 Camera"],["wsU","⬆️ Upload"],["wsM","＋ More space"]],g=8,cw=(RW-g*3)/4,ch=40;   // kept (greyed) once sent, so the card does not change size
+      T4.forEach((b,i)=>{const x=P+i*(cw+g);it.push(Object.assign({k:"r",x,y,w:cw,h:ch,c:done?"#e2e8f0":"#bfdbfe",bg:done?"#f8fafc":"#eff6ff",sw:2},done?{}:{opt:b[0]}));putLbl(lblBox(b[1],15,done?"#94a3b8":"#1d4ed8"),x+cw/2,y+ch/2,"center").forEach(t=>it.push(t));});
+      y+=ch+8;}
+    if(d.typed){const b=stack(String(d.typed).split("\n").map(l=>qzWrap(l.trim()?l:" ",20,INK,RW-36)),6),th=Math.ceil(b.a+b.d)+44;
+      it.push(Object.assign({k:"r",x:P,y,w:RW,h:th,c:"#93c5fd",bg:"#ffffff",sw:2},done?{}:{opt:"wsT"}));
+      putLbl(lblBox("TYPED WORKING",13,"#64748b"),P+14,y+14,"left").forEach(t=>it.push(t));
+      mv(b.it,P+16,y+30+b.a).forEach(t=>it.push(t));y+=th+8;}
+    if(d.photo&&d.photo.fileId){let pw=Math.min(RW,d.photo.w||RW),ph=Math.round(pw*(d.photo.h||1)/(d.photo.w||1));if(ph>820){pw=Math.round(pw*820/ph);ph=820;}
+      it.push({k:"img",fileId:d.photo.fileId,x:P,y,w:pw,h:ph});y+=ph+8;}
+    d.__ws=[P,y0,RW,y-y0];   // where the writing box (and anything typed or photographed) sits inside the card: used to find the student's ink
+    y+=GAP-8;
   }else if(T==="order"){
     d.cur.forEach((ix,k)=>{const sel=d.selPos===k&&!done,b=qzWrap(d.items[ix],fo,INK,RW-112),h=Math.max(BH,Math.ceil(b.a+b.d)+24),cy=y+h/2;
       box(P,y,RW,h,"it"+k,d.solved?"right":null,sel);badge(P+12,cy,String(k+1),sel?"#1d4ed8":"#2563eb",sel?"#2563eb":null);
@@ -19564,11 +19612,19 @@ function quizOrigin(sp){const it=lay(sp).it;
 function setQuiz(id,patch){
   const S=specs(),old=S.get(id);if(!old||old.kind!=="quiz")return null;
   const o=quizOrigin(old),data=Object.assign({},old.data,patch),sp=Object.assign({},old,{x:o.x,y:o.y,data,label:quizLabel(data),hl:false,ring:null,ptr:null,ptrXY:null});
-  S.set(id,sp);api.updateScene({elements:live().map(e=>{const c=chalk(e);return c&&c.id===id?kill(e):e;}).concat(build(sp,S)),commitToHistory:true});
+  // a writing box made bigger (more space, typed working, a photo) pushes everything below the card down by the same amount
+  let dy=0,bot=0;if(data.type==="draw"&&("space" in patch||"typed" in patch||"photo" in patch)){try{const d2=sz(sp);bot=o.y+(old.h||0);dy=(old.h?d2[1]-old.h:0);sp.w=d2[0];sp.h=d2[1];}catch(e){}}
+  S.set(id,sp);
+  let els=live().map(e=>{const c=chalk(e);return c&&c.id===id?kill(e):e;});
+  if(dy>1){const moved=new Set();els=els.map(e=>{if(e.isDeleted||isPage(e))return e;const c=chalk(e);if(c&&c.id===id)return e;
+      if(e.y<bot-2)return e;if(c&&c.id)moved.add(c.id);const ne=Object.assign({},e,{y:e.y+dy});if(c&&!c.ref&&isFinite(c.y))ne.customData=Object.assign({},e.customData,{chalk:Object.assign({},c,{y:c.y+dy})});return ne;});
+    moved.forEach(k=>{const v=S.get(k);if(v&&isFinite(v.y))S.set(k,Object.assign({},v,{y:v.y+dy}));});}
+  api.updateScene({elements:els.concat(build(sp,S)),commitToHistory:true});
   try{saveNow();}catch(e){}return sp;}
 function quizAct(hit){
   const sp=hit.sp,d=sp.data,o=hit.opt;
   if(o==="inp"&&!(d.solved||d.revealed||d.checking||d.sent)){openQuizInput(sp.id);return;}   // typing an answer never has to wait for the tutor to finish talking
+  if(typeof o==="string"&&/^ws[TCUM]$/.test(o)&&!(d.solved||d.revealed||d.checking||d.sent)){wsTool(sp.id,o[2]);return;}
   if(busy){pendingPick={id:sp.id,opt:o};stat("got your tap, using it when I finish");armPickWatch();return;}
   if(typeof o==="string"&&/^h\d$/.test(o)){quizHelp(sp,+o.slice(1));return;}
   if(d.solved||d.revealed||d.checking||d.sent)return;
@@ -19668,7 +19724,7 @@ function openQuizInput(id){
 async function submitQuiz(id){
   let sp=specs().get(id);if(!sp)return;const d=sp.data;if(d.checking||d.solved||d.revealed)return;
   const ans=qzAnswer(d);if(ans==null){setQuiz(id,{err:d.type==="match"?"Match every item on the left first.":d.type==="hotspot"?"Tap a part on the board first.":"Choose or type an answer first."});return;}
-  if(d.type==="draw"){if(!wsInk(sp).length){setQuiz(id,{err:"Write your working in the box first (with a stylus, or your finger with Write on), then tap Done."});return;}wsSend(sp);return;}
+  if(d.type==="draw"){if(!wsInk(sp).length&&!String(d.typed||"").trim()&&!(d.photo&&d.photo.fileId)){setQuiz(id,{err:"Write, type or photograph your working first, then tap Done."});return;}wsSend(sp);return;}
   if(d.type==="open"){const txt=String(ans).slice(0,600);setQuiz(id,{sent:true,err:""});
     const box=$("q"),draft=box.value;box.value="My written answer to \""+deTeX(d.q).slice(0,200)+"\": "+txt+" (please mark it: say what is right and what is missing or wrong. If it is not right yet, do NOT give the model answer: explain the missing idea more deeply and give me a new card to try again; give the model answer only once I have got it, or after my second real attempt. If it IS right, write the full model answer on the board, point by point, so I can copy it into my notes)";ask();box.value=draft;return;}
   setQuiz(id,{checking:true,err:""});stat("checking your answer");
