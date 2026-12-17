@@ -352,6 +352,7 @@
   #paywall-pro-state{ display:none; text-align:center; padding:56px 28px 44px; }
   #paywall-card.is-pro #paywall-pro-state{ display:block; }
   #paywall-card.is-pro #paywall-buy{ display:none; }
+  #paywall-card[data-billfix="1"] #paywall-plans, #paywall-card[data-billfix="1"] #paywall-tiers, #paywall-card[data-billfix="1"] #paywall-note{ display:none; }
   @media (max-width:760px){
     #paywall-card{ max-width:460px; border-radius:24px; }
     #paywall-buy{ grid-template-columns:1fr; min-height:0; }
@@ -2856,6 +2857,8 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
       <p style="font-size:17px;margin:0 0 16px">You’re on <strong id="paywall-plan-name">Chalkline Pro</strong>. Thank you for supporting the app! 💜</p>
       <button type="button" id="paywall-to-max" style="display:none;margin:0 0 12px;padding:12px 22px;border:none;border-radius:999px;font-weight:800;font-size:15px;color:#fff;background:linear-gradient(100deg,#2563EB,#1D4ED8);cursor:pointer">Upgrade to Max: no limits</button><br>
       <button type="button" id="paywall-manage">Manage subscription</button>
+      <p id="paywall-manage-msg" role="alert" style="margin:14px 0 0;font-size:14px"></p>
+      <p style="margin:10px 0 0;font-size:13px;color:#6B7280">Update your card, see receipts or cancel. Your plan renews automatically; if a payment fails you move to Free until it's paid.</p>
     </div>
   </div>
 </div>
@@ -3162,6 +3165,9 @@ function refreshUpgradeUi(){
 // Asks the worker which plan this account is on. The worker's /subscription/* routes take the Supabase
 // access token as "idToken" in the JSON body (same as /storage/*). Any failure leaves the plan unchanged.
 let planRefreshing = null;
+// Why a paid plan ended, from the worker: { reason:'payment_failed'|'ended', tier:'Pro'|'Max', at } or null.
+// 'payment_failed' = a renewal didn't go through; Polar keeps retrying the card and the plan comes back once it's paid.
+let planLapse = null;
 async function refreshPlan(){
   if(planRefreshing) return planRefreshing;
   planRefreshing = (async () => {
@@ -3174,14 +3180,27 @@ async function refreshPlan(){
       });
       if(!r.ok) return;
       const j = await r.json();
-      const plan = (j && j.active === true) ? (j.tier === 'max' ? 'max' : 'pro') : 'free';   // worker: { active, activeUntil, tier }
+      const plan = (j && j.active === true) ? (j.tier === 'max' ? 'max' : 'pro') : 'free';   // worker: { active, activeUntil, tier, lapsed }
       const s1 = readWorkerSession();
       if(!s1) return;
+      const wasPaid = isProPlan();
       const next = plan;
       if(s1.plan !== next){
         localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, s1, { plan: next })));
       }
+      planLapse = (plan === 'free' && j && (j.lapsed === 'payment_failed' || j.lapsed === 'ended'))
+        ? { reason: j.lapsed, tier: j.lapsedTier === 'max' ? 'Max' : 'Pro', at: Number(j.lapsedAt) || 0 } : null;
+      if(!planLapse){ const pc = document.getElementById('paywall-card'); if(pc && pc.dataset.billfix){ pc.dataset.billfix = ''; paywallRender(); } }
       refreshUpgradeUi();
+      // Tell the student once per lapse: always when a renewal payment failed, and when a plan they had here has ended.
+      if(planLapse){
+        const seenKey = 'chalkline_lapse_seen:' + (shellUser && shellUser.sub || '');
+        const tag = planLapse.reason + ':' + planLapse.at;
+        if(localStorage.getItem(seenKey) !== tag && (planLapse.reason === 'payment_failed' || wasPaid)){
+          localStorage.setItem(seenKey, tag);
+          setTimeout(()=>{ if(!document.getElementById('paywall-overlay').classList.contains('open')) openPaywall(planLapse && planLapse.reason === 'payment_failed' ? 'payment' : 'ended'); }, 0);
+        }
+      }
     }catch(err){ console.warn('Plan refresh failed:', (err && err.message) || err); }
     finally{ planRefreshing = null; }
   })();
@@ -3227,7 +3246,7 @@ function paywallRender(){
   });
   const c = PAYWALL_PLANS[paywallCycle];
   const cta = document.getElementById('paywall-cta');
-  if(!cta.dataset.busy) cta.textContent = c.cta;
+  if(!cta.dataset.busy) cta.textContent = document.getElementById('paywall-card').dataset.billfix === '1' ? 'Update payment method' : c.cta;
   document.getElementById('paywall-note').textContent = c.note;
 }
 let _emmaSrc = null;
@@ -3266,8 +3285,16 @@ function openPaywall(reason){
   const pwCard = document.getElementById('paywall-card'), upsell = !!(window.clLimits && clLimits.tier() === 'pro' && clLimits.isLimitReason(reason));
   pwCard.dataset.upsell = upsell ? '1' : '';
   if(upsell) paywallTier = 'max';
-  document.getElementById('paywall-reason').textContent = (window.clLimits && clLimits.reasonText(reason)) || PAYWALL_REASONS[reason] || PAYWALL_REASONS.default;
+  // A renewal payment failed: the only useful step is fixing the card (buying again would make a second subscription).
+  if(planLapse && planLapse.reason === 'payment_failed' && !isProPlan()) reason = 'payment';
+  pwCard.dataset.billfix = reason === 'payment' ? '1' : '';
+  if(reason === 'ended' && planLapse) paywallTier = planLapse.tier === 'Max' ? 'max' : 'pro';
+  const lapseText = reason === 'payment'
+    ? "Your Chalkline " + ((planLapse && planLapse.tier) || 'Pro') + " renewal payment didn't go through, so you're on the Free plan for now. Update your card and your plan comes back by itself; Polar will also try the card again."
+    : reason === 'ended' ? "Your Chalkline " + ((planLapse && planLapse.tier) || 'Pro') + " subscription has ended, so you're back on the Free plan. You can subscribe again any time." : '';
+  document.getElementById('paywall-reason').textContent = lapseText || (window.clLimits && clLimits.reasonText(reason)) || PAYWALL_REASONS[reason] || PAYWALL_REASONS.default;
   document.getElementById('paywall-msg').textContent = '';
+  document.getElementById('paywall-manage-msg').textContent = '';
   const cta = document.getElementById('paywall-cta'); cta.disabled = false; delete cta.dataset.busy;
   paywallRender();
   paywallEmma();
@@ -3278,6 +3305,7 @@ function openPaywall(reason){
 }
 function closePaywall(){ document.getElementById('paywall-overlay').classList.remove('open'); }
 async function startCheckout(){
+  if(document.getElementById('paywall-card').dataset.billfix === '1') return openBillingPortal();
   const msg = document.getElementById('paywall-msg');
   const cta = document.getElementById('paywall-cta');
   msg.style.color = '#B4442F'; msg.textContent = '';
@@ -3308,6 +3336,16 @@ async function startCheckout(){
       msg.style.color = '#15803D'; msg.textContent = "You're on Chalkline Max now. Enjoy unlimited everything! 🎉";
       return;
     }
+    if(!r.ok && j && j.error && j.error.code === 'payment_failed'){   // a subscription is waiting on a card update: fix that instead
+      try{ if(tab) tab.close(); }catch(e2){}
+      await refreshPlan();
+      if(!planLapse) planLapse = { reason:'payment_failed', tier: paywallTier === 'max' ? 'Max' : 'Pro', at: 0 };
+      document.getElementById('paywall-card').dataset.billfix = '1';
+      cta.disabled = false; delete cta.dataset.busy;
+      paywallRender();
+      document.getElementById('paywall-reason').textContent = j.error.message;
+      return;
+    }
     if(!r.ok || !j || !j.url){
       throw new Error((j && j.error && j.error.message) || 'Checkout is unavailable right now. Please try again shortly.');
     }
@@ -3329,6 +3367,33 @@ async function startCheckout(){
     msg.textContent = (err && err.message) || 'Something went wrong. Please try again.';
   }
 }
+// Opens Polar's billing page for this account (update card, receipts, cancel) through the worker's /billing/portal,
+// which hands back a private signed-in link. Falls back to PAYWALL_CONFIG.portalUrl if the worker can't make one.
+async function openBillingPortal(){
+  const card = document.getElementById('paywall-card');
+  const msg = card.classList.contains('is-pro') ? document.getElementById('paywall-manage-msg') : document.getElementById('paywall-msg');
+  msg.style.color = '#B4442F'; msg.textContent = '';
+  if(!shellUser){ closePaywall(); if(typeof openStartModal === 'function') openStartModal(true); return; }
+  let tab = null;
+  try{ tab = window.open('', '_blank'); }catch(err){}   // open inside the tap so the browser doesn't block it
+  try{
+    if(!(await ensureFreshToken())) throw new Error('Please sign in again to manage billing.');
+    const s0 = readWorkerSession();
+    const r = await fetch(WORKER_URL + '/billing/portal', {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ idToken: s0.token, returnUrl: location.href.split('#')[0] }),
+    });
+    const j = await r.json().catch(()=>null);
+    const url = (r.ok && j && j.url) || PAYWALL_CONFIG.portalUrl;
+    if(!url) throw new Error((j && j.error && j.error.message) || 'Billing is unavailable right now. Please try again shortly.');
+    if(tab && !tab.closed){ tab.location.href = url; } else { window.location.href = url; }
+    msg.style.color = '#6B7280';
+    msg.textContent = "Billing opened in a new tab. Come back here when you're done; your plan updates by itself.";
+  }catch(err){
+    try{ if(tab) tab.close(); }catch(e2){}
+    msg.textContent = (err && err.message) || 'Something went wrong. Please try again.';
+  }
+}
 function handleUpgradeClick(){ openPaywall('default'); }
 
 document.getElementById('shell-upgrade-btn').addEventListener('click', (e)=>{ e.stopPropagation(); handleUpgradeClick(); });
@@ -3342,10 +3407,7 @@ document.getElementById('paywall-to-max').addEventListener('click', ()=>{
   document.getElementById('paywall-msg').textContent = '';
   paywallRender(); refreshUpgradeUi();
 });
-document.getElementById('paywall-manage').addEventListener('click', ()=>{
-  if(PAYWALL_CONFIG.portalUrl) window.open(PAYWALL_CONFIG.portalUrl, '_blank', 'noopener');
-  else document.getElementById('paywall-msg').textContent = 'Subscription management is not connected yet.';
-});
+document.getElementById('paywall-manage').addEventListener('click', openBillingPortal);
 document.addEventListener('keydown', (e)=>{ if(e.key === 'Escape' && document.getElementById('paywall-overlay').classList.contains('open')) closePaywall(); });
 // Coming back from the Polar checkout tab: re-check the plan, and celebrate if it flipped to Pro.
 document.addEventListener('visibilitychange', ()=>{
@@ -5722,7 +5784,8 @@ function renderSettingsModal(){
   planGroup.card.appendChild(mkSettingsRow({ icon:'⚡', label:'Activity' }));
   planGroup.card.appendChild(mkSettingsRow({
     icon:'💳', label:'Plan & billing', trail: planLabel(), chevron:true,
-    onClick: ()=>{ openPaywall('billing'); }
+    sub: (planLapse && planLapse.reason === 'payment_failed') ? "⚠️ Your last payment didn't go through: tap to update your card" : undefined,
+    onClick: ()=>{ openPaywall((planLapse && planLapse.reason === 'payment_failed') ? 'payment' : 'billing'); }
   }));
   planGroup.card.appendChild(mkSettingsRow({
     icon:'🔗', label:'Compare plans', chevron:true,

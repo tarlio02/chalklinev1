@@ -47,7 +47,8 @@ This is how Polar tells the worker that someone paid, renewed or cancelled.
 2. Fill it in like this:
    - **URL:** `https://api.takundamambudzi02.workers.dev/polar/webhook`
    - **Format:** **Raw**.
-   - **Events:** tick `order.paid`, `subscription.created`, `subscription.active`, `subscription.updated`, `subscription.canceled` and `subscription.revoked`.
+   - **Events:** tick `order.paid`, `subscription.created`, `subscription.active`, `subscription.updated`, `subscription.canceled`, `subscription.uncanceled`, `subscription.past_due`, `subscription.paused`, `subscription.resumed` and `subscription.revoked`.
+   - Already made the webhook? Open it, tick the ones that are missing (`subscription.past_due` matters most) and save.
 3. Save, then copy the endpoint's **secret** into Notes.
 4. Open **Settings → General** and copy your **Organization ID** into Notes too. It's only used if you ever hand out license keys.
 
@@ -59,8 +60,23 @@ When someone on Pro picks Max, the worker switches their existing subscription o
 2. Tap **New token**.
    - Give it a name like `chalkline worker`.
    - Choose no expiry, or a long one. When it expires, upgrades stop until you make a new one.
-   - Tick the scope **`subscriptions:write`**. It's the only one needed.
+   - Tick two scopes: **`subscriptions:write`** (for Pro → Max) and **`customer_sessions:write`** (for the **Manage subscription** button, see Part 3c).
 3. Copy the token into Notes. Polar shows it only once.
+   - Already made the token without `customer_sessions:write`? Make a new one with both scopes and replace `POLAR_ACCESS_TOKEN` in Cloudflare.
+
+## Part 3c. How renewals and failed payments work
+
+Nothing to switch on in Polar: every subscription **renews automatically** at the end of each week, month or year until the student cancels. The worker follows along:
+
+| What happens | What the student gets |
+|---|---|
+| Renewal paid | The plan carries on to the end of the new period. |
+| Renewal payment **fails** | **Free plan straight away.** The app shows "Your renewal payment didn't go through" with an **Update payment method** button. Buying again is blocked, so they can't end up with two subscriptions. |
+| Polar retries the card and it works, or they put in a new card | The plan comes back by itself, usually within seconds. |
+| Polar gives up retrying | The subscription ends; they stay on Free and can subscribe again any time. |
+| They cancel | They keep the plan until the end of the period they paid for, then move to Free. |
+
+The **Manage subscription** button (Settings → Plan & billing) opens Polar's billing page for that student, where they update their card, see receipts or cancel. It needs the `customer_sessions:write` scope from Part 3b. If you'd rather not give the token that scope, add the Text variable `POLAR_PORTAL_URL` with your public portal page, `https://polar.sh/<your-org>/portal`; students then sign in there with their email.
 
 
 ## Part 4. Cloudflare: put everything into the worker
@@ -101,6 +117,9 @@ When someone on Pro picks Max, the worker switches their existing subscription o
 
    Optional, for the Pro → Max switch:
    - `POLAR_PRORATION`: leave it out to charge the price difference straight away. Set it to `prorate` to add the difference to their next bill instead.
+
+   Optional, only if the access token doesn't have `customer_sessions:write` (Part 3c):
+   - `POLAR_PORTAL_URL`: your public billing page, `https://polar.sh/<your-org>/portal`.
 
 ## Part 4b. Testers: give accounts a plan for free
 
@@ -146,7 +165,8 @@ create table chalkline_kv (
 5. **Test Pro → Max:** while still in the sandbox, add a **Text** variable `POLAR_API_BASE` with the value `https://sandbox-api.polar.sh`, and use a **sandbox** access token and sandbox Max product IDs.
    - Buy a Pro plan with the test card.
    - In the app, open **Settings → Plan & billing → Upgrade to Max**, pick a cycle and tap **Unlock**. The app should say "You're on Chalkline Max now", and in Polar the same subscription should now show the Max product.
-6. When it works, swap the Cloudflare values back to the **live** links, live webhook secret, live access token and live Max product IDs, and **delete `POLAR_API_BASE`**.
+6. **Test a failed renewal** (optional; it takes a week): buy a **Pro Weekly** plan in the sandbox with Stripe's test card `4000 0000 0000 0341`, which is accepted at checkout but every later charge fails. When the week is up, the app should switch to Free and show the "payment didn't go through" message. Tap **Update payment method**, put in `4242 4242 4242 4242`, and Pro should come back. In the sandbox you can also open the subscription in Polar and revoke it: the app should go to Free.
+7. When it works, swap the Cloudflare values back to the **live** links, live webhook secret, live access token and live Max product IDs, and **delete `POLAR_API_BASE`**.
 
 ## Part 7. Switching on protection and limits (after the test works)
 

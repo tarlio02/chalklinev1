@@ -77,6 +77,11 @@
  *        subscriptions:write scope), POLAR_PRODUCT_MAX_WEEKLY, POLAR_PRODUCT_MAX_MONTHLY, POLAR_PRODUCT_MAX_YEARLY (the Max
  *        product ids), POLAR_API_BASE only while testing in the sandbox (https://sandbox-api.polar.sh), POLAR_PRORATION
  *        optional ("invoice", the default, charges the difference now; "prorate" adds it to the next bill).
+ *  13d3. RENEWALS: Polar renews subscriptions by itself. A renewal that fails (subscription.past_due) drops the account to
+ *        Free at once and the app asks the student to update their card; a later successful retry brings the plan back.
+ *        Tick subscription.past_due, .uncanceled, .paused and .resumed on the webhook too. POST /billing/portal opens
+ *        Polar's billing page for the student: add the customer_sessions:write scope to POLAR_ACCESS_TOKEN (or set
+ *        POLAR_PORTAL_URL, your public https://polar.sh/<org>/portal page, as a fallback).
  *  13e. VOICE INPUT: POST /stt uses openai/whisper-large-v3-turbo on DeepInfra (same DEEPINFRA_API_KEY). Optional var STT_MODEL.
  *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). New pictures come only from PrunaAI/p-image ($0.005 each);
  *      Library pictures are free.
@@ -193,6 +198,9 @@ export default {
       }
       if (url.pathname === "/checkout/start") {
         return await checkoutStart(request, env, headers);
+      }
+      if (url.pathname === "/billing/portal") {
+        return await billingPortal(request, env, headers);
       }
 
       // Account-backed content storage (lessons, summaries, quizzes, notes).
@@ -864,6 +872,10 @@ async function checkoutStart(request, env, headers) {
     }
     return await upgradeToMax(env, sub, cycle, current, headers);
   }
+  if (current.lapsed === "payment_failed") {
+    // Their subscription still exists (Polar is retrying the card): a new checkout would make a second one.
+    return json({ error: { message: "Your last " + (current.lapsedTier === "max" ? "Max" : "Pro") + " payment didn't go through. Tap Update payment method to fix your card and your plan comes back by itself; there's no need to buy it again.", code: "payment_failed" } }, 409, headers);
+  }
   const link = env["POLAR_CHECKOUT_" + tier.toUpperCase() + "_" + cycle.toUpperCase()] || env.POLAR_CHECKOUT_URL;
   if (!link) {
     return json({ error: { message: "Checkout isn't configured on the server yet." } }, 500, headers);
@@ -914,16 +926,66 @@ async function upgradeToMax(env, sub, cycle, current, headers) {
   }
   if (!resp.ok) {
     console.log("[upgrade] Polar refused", resp.status, JSON.stringify(data).slice(0, 300));
-    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update your payment method in your Polar receipt email, then try again."
+    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update it under Settings, Plan & billing, Manage subscription, then try again."
       : resp.status === 403 ? "This subscription is cancelled or not active, so it can't be upgraded. Once it ends you can subscribe to Max."
       : resp.status === 409 ? "Your subscription is already being changed. Give it a minute and check again."
       : "The upgrade didn't go through. Please try again in a moment.";
     return json({ error: { message: msg, code: "upgrade_failed" } }, resp.status === 402 ? 402 : 409, headers);
   }
   const periodEnd = data && data.current_period_end ? Date.parse(data.current_period_end) : null;
-  await grantPlan(env, sub, { subscriptionId: (data && data.id) || rec.subscriptionId, activeUntil: periodEnd || rec.activeUntil, tier: planTier(data || {}, env, "max") });
+  await grantPlan(env, sub, { subscriptionId: (data && data.id) || rec.subscriptionId, customerId: (data && data.customer_id) || rec.customerId,
+    activeUntil: periodEnd || rec.activeUntil, eventAt: rec.eventAt, tier: planTier(data || {}, env, "max") });
   console.log("[upgrade] pro -> max", cycle, proration);
   return json({ upgraded: true, tier: "max" }, 200, headers);
+}
+
+// POST /billing/portal  { idToken, returnUrl? }  ->  { url }
+// A private, signed-in link to Polar's customer portal, where the student updates their card (after a failed renewal),
+// sees receipts or cancels. Polar's "create customer session" call (POST /v1/customer-sessions/) needs POLAR_ACCESS_TOKEN
+// to have the customer_sessions:write scope. Without the token, POLAR_PORTAL_URL (your public portal page,
+// https://polar.sh/<your-org>/portal, where they sign in with their email) is used instead.
+async function billingPortal(request, env, headers) {
+  const { error, sub, email, body } = await readAuthedBodyLite(request, env, headers);
+  if (error) return error;
+  if (compTier(env, sub, email)) {
+    return json({ error: { message: "Your plan was given to you for free, so there's no billing to manage.", code: "comp" } }, 409, headers);
+  }
+  const fallback = String(env.POLAR_PORTAL_URL || "").trim();
+  let rec = null;
+  if (env.SUPABASE_SERVICE_ROLE_KEY) { try { rec = JSON.parse((await sbGet(env, PLAN_PREFIX + sub)) || "null"); } catch (e) {} }
+  if (!rec || !(rec.customerId || rec.subscriptionId)) {
+    if (fallback) return json({ url: fallback }, 200, headers);
+    return json({ error: { message: "There's no Chalkline subscription on this account yet.", code: "no_subscription" } }, 404, headers);
+  }
+  if (!env.POLAR_ACCESS_TOKEN) {
+    if (fallback) return json({ url: fallback }, 200, headers);
+    return json({ error: { message: "Billing management isn't connected yet. Use the link in your Polar receipt email.", code: "portal_unavailable" } }, 503, headers);
+  }
+  const base = String(env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "");
+  const auth = { "Content-Type": "application/json", "Authorization": "Bearer " + env.POLAR_ACCESS_TOKEN };
+  try {
+    let customerId = rec.customerId || null;
+    if (!customerId) {
+      const r = await fetch(base + "/v1/subscriptions/" + encodeURIComponent(rec.subscriptionId), { headers: auth });
+      const d = r.ok ? await r.json().catch(() => null) : null;
+      customerId = d && d.customer_id;
+      if (customerId) { rec.customerId = customerId; await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(rec)); }
+    }
+    if (!customerId) throw new Error("no customer id");
+    const ask = { customer_id: customerId };
+    const want = String((body && body.returnUrl) || "");
+    if (want) { try { if (ALLOWED_ORIGINS.includes(new URL(want).origin)) ask.return_url = want; } catch (e) {} }
+    const r = await fetch(base + "/v1/customer-sessions/", { method: "POST", headers: auth, body: JSON.stringify(ask) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.customer_portal_url) {
+      console.log("[portal] Polar refused", r.status, JSON.stringify(d).slice(0, 300));
+      throw new Error("refused");
+    }
+    return json({ url: d.customer_portal_url }, 200, headers);
+  } catch (e) {
+    if (fallback) return json({ url: fallback }, 200, headers);
+    return json({ error: { message: "Couldn't open billing right now. Try again in a moment, or use the link in your Polar receipt email." } }, 502, headers);
+  }
 }
 
 // Pulls every place a reference id might appear in a Polar payload.
@@ -981,10 +1043,19 @@ async function grantPlan(env, sub, info) {
     source: "polar-webhook",
     tier: info.tier || "pro",
     subscriptionId: info.subscriptionId || null,
+    customerId: info.customerId || null,
     activeUntil: info.activeUntil,
+    eventAt: info.eventAt || 0,
     checkedAt: Date.now(),
   }));
 }
+
+// Polar subscription states: "active" and "trialing" are paid up; "past_due" means a renewal payment failed (Polar is
+// retrying it); "unpaid" (retries ran out), "canceled", "incomplete_expired" and "paused" mean it has stopped.
+const SUB_PAID = new Set(["active", "trialing"]);
+const SUB_LAPSED = new Set(["past_due", "unpaid", "canceled", "incomplete_expired", "paused"]);
+// A failed payment Polar has neither recovered nor ended after this long is treated as over (in case a webhook was missed).
+const PAYMENT_FAILED_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
 // Entry point for POST /polar/webhook
 async function polarWebhook(request, env) {
@@ -1012,32 +1083,67 @@ async function polarWebhook(request, env) {
 
   const resolved = await resolveAccount(data, env);
 
-  // Events that GRANT access.
-  const GRANT = new Set(["subscription.created", "subscription.active", "subscription.updated", "order.paid"]);
-  // Events that END access. NOTE: subscription.canceled means "will cancel at period end" — the
-  // customer has paid through the period, so we do NOT revoke on it (Polar's docs say the same).
-  const REVOKE = new Set(["subscription.revoked"]);
+  // RENEWALS AND FAILED PAYMENTS. Polar renews every subscription by itself at the end of each period and tells us here:
+  //   - renewal paid      -> subscription.updated / .cycled / .active (status "active") and order.paid: the plan runs on to
+  //                          the new current_period_end.
+  //   - renewal FAILED    -> subscription.past_due (and .updated with status "past_due"): the student drops to FREE at once.
+  //                          Polar keeps retrying the card; if a retry works, or they put in a new card, the subscription
+  //                          turns "active" again and the plan comes back by itself.
+  //   - retries run out, or the subscription ends -> subscription.revoked (status "unpaid" or "canceled"): FREE.
+  //   - cancelled "at period end" -> subscription.canceled with status still "active": they keep the plan until the period
+  //                          they paid for is over, then subscription.revoked ends it.
+  const isSub = type.startsWith("subscription.");
+  const status = String(data.status || "");
+  const eventAt = Date.parse(String(evt.timestamp || "")) || Date.parse(String(data.modified_at || "")) || Date.now();
+  const subscriptionId = isSub ? (data.id || null) : (data.subscription_id || (data.subscription && data.subscription.id) || null);
+  let action = null, reason = null;
+  if (type === "order.paid") action = "grant";
+  else if (isSub && type === "subscription.past_due") { action = "lapse"; reason = "payment_failed"; }
+  else if (isSub && type === "subscription.revoked") { action = "lapse"; reason = status === "past_due" ? "payment_failed" : "ended"; }
+  else if (isSub && SUB_PAID.has(status)) action = "grant";
+  else if (isSub && SUB_LAPSED.has(status)) { action = "lapse"; reason = status === "past_due" ? "payment_failed" : "ended"; }
+  // anything else ("incomplete": the first payment is still going through, checkout.*, refunds...) changes nothing
 
-  if (GRANT.has(type) && resolved) {
-    const status = String(data.status || "");
-    const isActiveish = status === "active" || status === "trialing" || type === "order.paid";
-    if (isActiveish) {
-      const periodEnd = data.current_period_end ? Date.parse(data.current_period_end) : null;
-      // No period end (e.g. one-off order): trust for 35 days; renewals extend it.
+  if (action && resolved) {
+    let old = null;
+    try { old = JSON.parse((await sbGet(env, PLAN_PREFIX + resolved.sub)) || "null"); } catch (e) {}
+    const sameSub = !!(old && old.subscriptionId && subscriptionId && old.subscriptionId === subscriptionId);
+    const oldLive = !!(old && old.activeUntil && !old.lapsed && Date.now() < old.activeUntil + PLAN_GRACE_MS);
+    if (sameSub && old.eventAt && eventAt < old.eventAt) {
+      // Polar can deliver out of order (a retried delivery): never let an older event undo a newer one.
+      console.log("[webhook] skipped older event", type);
+    } else if (action === "lapse" && oldLive && old.subscriptionId && subscriptionId && !sameSub) {
+      // An OLD subscription ending must not take away a newer one the student pays for now.
+      console.log("[webhook] ignored end of an older subscription", type);
+    } else if (action === "grant") {
+      const subObj = isSub ? data : (data.subscription || null);
+      const periodEnd = subObj && subObj.current_period_end ? Date.parse(subObj.current_period_end) : null;
+      // No period end (a one-off order): trust it for 35 days; renewals extend it.
       const activeUntil = periodEnd || Date.now() + 35 * 24 * 60 * 60 * 1000;
-      let prevTier = resolved.tier;
-      if (!prevTier) { try { const old = JSON.parse(await sbGet(env, PLAN_PREFIX + resolved.sub) || "null"); prevTier = old && old.tier; } catch (e) {} }
-      await grantPlan(env, resolved.sub, { subscriptionId: data.id, activeUntil, tier: planTier(data, env, prevTier) });
+      const prevTier = resolved.tier || (old && old.tier);
+      await grantPlan(env, resolved.sub, {
+        subscriptionId: subscriptionId || (old && old.subscriptionId) || null,
+        customerId: resolved.custId || (old && old.customerId) || null,
+        activeUntil, eventAt, tier: planTier(data, env, prevTier),
+      });
       // Remember the Polar customer so later events (renewal, revocation) that carry no ref still resolve.
       if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
       // Consume the single-use ref.
       if (resolved.how === "ref") await sbDelete(env, REF_PREFIX + resolved.ref);
-      console.log("[webhook] granted plan", type, resolved.how);
+      console.log("[webhook] granted plan", type, status, resolved.how);
+    } else {
+      // Back to Free. The record stays (with activeUntil 0) so the app can say WHY: "payment_failed" -> "update your card".
+      await sbPut(env, PLAN_PREFIX + resolved.sub, JSON.stringify({
+        source: "polar-webhook",
+        tier: planTier(data, env, old && old.tier),
+        subscriptionId: subscriptionId || (old && old.subscriptionId) || null,
+        customerId: resolved.custId || (old && old.customerId) || null,
+        activeUntil: 0, lapsed: reason, lapsedAt: Date.now(), eventAt, checkedAt: Date.now(),
+      }));
+      if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
+      console.log("[webhook] plan ended", type, status, reason);
     }
-  } else if (REVOKE.has(type) && resolved) {
-    await sbDelete(env, PLAN_PREFIX + resolved.sub);
-    console.log("[webhook] revoked plan", type);
-  } else if (GRANT.has(type) && !resolved) {
+  } else if (action === "grant" && !resolved) {
     // Paid but we can't tell who. Not an error to Polar (a 4xx/5xx would make it retry
     // and eventually disable the endpoint); log it so it can be fixed by hand, and the
     // customer can still use the license-key fallback.
@@ -1180,6 +1286,11 @@ async function getPlanForSub(sub, env, email) {
 
   let plan;
   try { plan = JSON.parse(raw); } catch (e) { return { subscriber: false }; }
+  if (plan && plan.lapsed) {
+    // Ended by Polar (see polarWebhook). "payment_failed" = a renewal didn't go through and Polar is still retrying the card.
+    const pf = plan.lapsed === "payment_failed" && Date.now() - (plan.lapsedAt || 0) < PAYMENT_FAILED_MAX_MS;
+    return { subscriber: false, lapsed: pf ? "payment_failed" : "ended", lapsedTier: plan.tier === "max" ? "max" : "pro", lapsedAt: plan.lapsedAt || null };
+  }
   if (!plan || !plan.activeUntil) return { subscriber: false };
 
   // Two kinds of plan live here:
@@ -1211,7 +1322,8 @@ async function subscriptionStatus(request, env, headers) {
   const { error, sub, email } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
   const plan = await getPlanForSub(sub, env, email);
-  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp }, 200, headers);
+  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp,
+    lapsed: plan.lapsed || null, lapsedTier: plan.lapsedTier || null, lapsedAt: plan.lapsedAt || null }, 200, headers);
 }
 
 function bearerToken(request) {
