@@ -13,7 +13,7 @@
  *                            { purpose:"tutor_hard" } -> XiaomiMiMo/MiMo-V2.6-Pro (rare: hard tutor turns only)
  *                            { purpose:"diagram" }    -> anthropic/claude-haiku-4-5 (Claude Haiku 4.5: diagrams, graphs, charts,
  *                                                        tables and flow charts ONLY; finished ones are kept in a shared library)
- *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1017 (incl. the tutor)
+ *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1214 (incl. the tutor)
  *                          Tutor calls (purpose "tutor" or "tutor_hard") never think, for speed.
  *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
  *   POST /image/edit    -> PrunaAI P-Image-Edit correction of a wrong diagram (replaces the library copy)
@@ -55,8 +55,8 @@
  *   1. npm install -g wrangler
  *   2. wrangler login
  *   3. wrangler secret put DEEPINFRA_API_KEY     (paste your DeepInfra key; this powers the tutor and every other AI feature)
- *   3b. DEEPINFRA_MODEL (optional): the main model for everything except the Live Tutor. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
- *   3b2. DEEPINFRA_TUTOR_MODEL (optional): the Live Tutor's main model. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1017.
+ *   3b. DEEPINFRA_MODEL (optional): the main model for everything except the Live Tutor. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1214.
+ *   3b2. DEEPINFRA_TUTOR_MODEL (optional): the Live Tutor's main model. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1214.
  *   3a. DEEPINFRA_DIAGRAM_MODEL (optional): the diagram model. Defaults to anthropic/claude-haiku-4-5.
  *   3b'. DEEPINFRA_HARD_MODEL (optional): model for hard tutor turns only. Defaults to XiaomiMiMo/MiMo-V2.6-Pro.
  *   3b''. DEEPINFRA_TUTOR_THINKING (optional): "off" (default, fastest: tutor calls answer without a thinking
@@ -114,9 +114,9 @@ const ALLOWED_ORIGINS = [
 // The one text model the whole app uses. Fixed on the server so the browser
 // can't ask for a different (more expensive) model. Override with the
 // DEEPINFRA_MODEL worker variable if you ever want to switch.
-const DEEPINFRA_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+const DEEPINFRA_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 // The Live Tutor's main model (every tutor turn that is not marked hard). Override with DEEPINFRA_TUTOR_MODEL.
-const DEEPINFRA_TUTOR_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+const DEEPINFRA_TUTOR_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 // The stronger model, used RARELY: only when the page marks a tutor turn as hard with
 // { purpose: "tutor_hard" } (a retry after DeepSeek got the maths or the board commands wrong,
 // or a proof/derivation). That is the only choice the browser gets. Override with DEEPINFRA_HARD_MODEL.
