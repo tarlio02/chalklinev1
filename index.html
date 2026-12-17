@@ -10840,6 +10840,7 @@ html:root{background:#FFFFFF!important}
           const item = JSON.parse(rec.value);
           if((item.subject || 'Unsorted') === subject){
             await window.storage.delete(key, false);
+            for(const k2 of (result.keys || [])) if(k2.indexOf(key + ':') === 0) await window.storage.delete(k2, false);   // e.g. a material's saved PDF parts
             removed++;
           }
         } catch(e){ /* skip corrupt entry */ }
@@ -13763,13 +13764,57 @@ async function inBuild(){
 /* ---------- start teaching ---------- */
 function inStart(){
   const r=IN.res;if(!r||!api||!boardId)return;
-  const plan=inMakePlan(boardId,r.bp,r.src,r.note,r.depthAsked);
+  const plan=inMakePlan(boardId,r.bp,r.src,r.note,r.depthAsked),upl=IN.files.slice(),ubid=boardId;
   soloPlan=plan;lessonLink={planId:plan.id,lessonId:plan.lessons[0].id,fresh:false};lessonSrc=null;
   try{const bx=idx(),x=bx.find(b=>b.id===boardId);if(x){x.name=plan.title.slice(0,60);lset(K("index"),JSON.stringify(bx));}refreshBoards();}catch(e){}
   saveNow();cloudSoon(true);
   inClose();
   startPlanLesson();
+  keepSrcFiles(ubid,upl,plan);
 }
+/* ===== The student's own uploaded PDF / photos are kept with the lesson, so Contents can show them later on any device.
+   Stored as "...:img:src<i>" (IndexedDB, synced like board pictures), split into parts under the 5 MB cloud item limit. ===== */
+const SRC_PART=3000000;
+function fileToDataUrl(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result));r.onerror=()=>rej(r.error);r.readAsDataURL(f);});}
+async function keepSrcFiles(bid,files,plan){
+  const out=[];let i=0;
+  for(const f of files){
+    if(!f||!f.file)continue;
+    const pdf=/\.pdf$/i.test(f.name||"")||f.file.type==="application/pdf";
+    if(!pdf&&f.kind!=="image")continue;
+    try{
+      const data=pdf?await fileToDataUrl(f.file):await inPrepImage(f.file),n=Math.ceil(data.length/SRC_PART);
+      for(let j=0;j<n;j++)lset(K(bid,"img","src"+i+(j?"p"+j:"")),data.slice(j*SRC_PART,(j+1)*SRC_PART));
+      out.push({i,name:f.name||(pdf?"Document.pdf":"Photo"),kind:pdf?"pdf":"image",size:f.size||0,parts:n});i++;
+    }catch(e){console.warn("could not keep the uploaded file",e);}
+  }
+  if(!out.length)return;
+  plan.lessons[0].files=out;
+  if(boardId===bid&&soloPlan&&soloPlan.id===plan.id){soloPlan.lessons[0].files=out;saveNow();}
+  try{parent.postMessage({syncSoon:true},"*");}catch(e){}
+}
+async function srcFileData(f){   // f: {i,parts} from a board lesson, or {mat,parts} from a study-plan material
+  const keys=[];for(let j=0;j<(f.parts||1);j++)keys.push(f.mat?PK("material",f.mat+":f"+j):K(boardId,"img","src"+f.i+(j?"p"+j:"")));
+  const got=[];for(const k of keys){const v=OVC[k]!==undefined?OVC[k]:await rdKey(k);if(v==null)return null;got.push(v);}
+  return got.join("");
+}
+/* What the Contents panel shows: this lesson's plan, what has been covered, and the student's own material. */
+window.__wbCt={
+  info(){
+    if(!lessonLink)return null;const o=planLesson(lessonLink.planId,lessonLink.lessonId);if(!o)return null;
+    const p=o.plan,l=o.lesson,cov=new Set(l.covered||[]),tn=l.taughtN||{},subs=l.subtopics||{};
+    const objs=(l.objectives||[]).map(x=>{const parts=subs[x.id]||[],done=cov.has(x.id),t=done?parts.length:Math.min(parts.length,+tn[x.id]||0);
+      return {text:x.text,done,now:!done&&(l.checking===x.id||t>0),parts:parts.map((pt,k)=>({t:pt,done:k<t}))};});
+    const files=(l.files||[]).map(f=>({name:f.name,kind:f.kind,size:f.size,i:f.i,parts:f.parts}));
+    const mats=[];
+    (l.sources||[]).filter(x=>x&&x.materialId).forEach(x=>{if(!mats.some(m=>m.id===x.materialId))mats.push({id:x.materialId,from:x.from,to:x.to});});
+    return {title:l.title||p.title,summary:l.summary||"",solo:isSolo(p.id),planTitle:p.title,objs,done:objs.filter(x=>x.done).length,
+      others:isSolo(p.id)?[]:(p.lessons||[]).map(x=>({n:x.n,title:x.title,status:x.status,cur:x.id===l.id})),files,mats,srcText:l.srcText?String(l.srcText):"",srcTitle:l.srcTitle||""};
+  },
+  async mat(id){try{const raw=await rdKey(PK("material",id));return raw?JSON.parse(raw):null;}catch(e){return null;}},
+  data:srcFileData,
+  pdfLib:()=>inPdfLib()
+};
 
 /* ===== PRELOADED COURSE LESSONS: designed in advance, exactly like a solo lesson =====
    A lesson from a catalog course only knows its subtopic names and its chapter scope. Before it starts, the same lesson designer plans its parts,
@@ -24988,6 +25033,50 @@ window.chalkWB={localTurn,specs};
 #toc .ti.t-sub .tk{background:none;color:#2563EB;min-width:26px;height:18px;font-size:11px;justify-content:start}
 #toc .ti.t-sub.cur{color:#1D4ED8}
 #toc .te{padding:14px 8px;color:#64748B;font:13px/1.45 "DM Sans",system-ui,sans-serif}
+#toc.wide{width:min(620px,calc(100vw - 20px))}
+#toc .ttabs{display:flex;gap:4px;padding:2px;margin:0 0 8px;background:#F1F5F9;border-radius:11px}
+#toc .ttabs button{flex:1;border:0;background:none;border-radius:9px;padding:7px 6px;font:600 12.5px "DM Sans",system-ui,sans-serif;color:#475569;cursor:pointer;white-space:nowrap}
+#toc .ttabs button.on{background:#fff;color:#1D4ED8;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+#toc .ttabs i{font-style:normal;font-size:10.5px;background:#E2E8F0;color:#475569;border-radius:7px;padding:1px 5px;margin-left:2px}
+#toc .tpl{font:13.5px/1.4 "DM Sans",system-ui,sans-serif;color:#1E293B;padding:0 4px 6px}
+#toc .tpt{font-weight:700;font-size:15px;color:#0F172A}
+#toc .tps{color:#64748B;font-size:12.5px;margin-top:3px}
+#toc .tpb{display:flex;align-items:center;gap:8px;margin:10px 0 6px;font-size:12px;color:#475569;font-weight:600}
+#toc .tpbar{flex:1;height:7px;border-radius:4px;background:#E2E8F0;overflow:hidden}
+#toc .tpbar i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#22C55E,#16A34A)}
+#toc .tpg{margin-top:10px}
+#toc .tpgh{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#64748B;margin:0 0 4px}
+#toc .tpgh i{font-style:normal;background:#F1F5F9;border-radius:6px;padding:0 5px;margin-left:2px}
+#toc .tpgh.c-done{color:#15803D}#toc .tpgh.c-now{color:#1D4ED8}
+#toc .tpo{display:flex;gap:8px;padding:7px 6px;border-radius:10px}
+#toc .tpo+.tpo{border-top:1px solid #F1F5F9}
+#toc .tpi{flex:none;width:18px;height:18px;border-radius:50%;margin-top:1px;border:2px solid #CBD5E1;box-sizing:border-box;display:grid;place-items:center;font-size:11px;font-weight:800;color:#fff}
+#toc .tpo.c-done .tpi{background:#22C55E;border-color:#22C55E}#toc .tpo.c-done .tpi::after{content:"✓"}
+#toc .tpo.c-now .tpi{border-color:#2563EB;background:conic-gradient(#2563EB 0 50%,#fff 0)}
+#toc .tpo.c-done .tpx{color:#334155}
+#toc .tpo.c-todo .tpx{color:#475569}
+#toc .tpo ul{margin:4px 0 0;padding:0;list-style:none;font-size:12.5px;color:#64748B}
+#toc .tpo li{padding-left:16px;position:relative;margin:2px 0}
+#toc .tpo li::before{content:"○";position:absolute;left:0;color:#CBD5E1}
+#toc .tpo li.ok{color:#15803D}#toc .tpo li.ok::before{content:"✓";color:#22C55E;font-weight:700}
+#toc .tpl-l{display:flex;gap:8px;align-items:baseline;padding:5px 6px;border-radius:8px;color:#475569}
+#toc .tpl-l span{flex:none;min-width:20px;height:20px;border-radius:6px;background:#F1F5F9;display:grid;place-items:center;font-size:11px;font-weight:700}
+#toc .tpl-l.s-done span{background:#DCFCE7;color:#15803D}
+#toc .tpl-l.cur{background:#EFF6FF;color:#1D4ED8;font-weight:600}
+#toc .tpl-l em{font-style:normal;font-size:11px;color:#2563EB;margin-left:auto;white-space:nowrap}
+#toc .tfc{border:1px solid #E8EDF5;border-radius:12px;padding:10px;margin-bottom:10px}
+#toc .tfh{display:flex;align-items:center;gap:8px;font:13.5px "DM Sans",system-ui,sans-serif;color:#0F172A}
+#toc .tfh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toc .tfh small{color:#64748B;white-space:nowrap}
+#toc .tfk{flex:none;font:700 10px "DM Sans",system-ui,sans-serif;background:#FEE2E2;color:#B91C1C;border-radius:6px;padding:3px 6px}
+#toc .tfo{flex:none;border:1px solid #D7E0EE;background:#fff;border-radius:8px;padding:4px 9px;font:600 12px "DM Sans",system-ui,sans-serif;color:#1D4ED8;cursor:pointer}
+#toc .tfn{font:12px/1.4 "DM Sans",system-ui,sans-serif;color:#64748B;margin-top:6px}
+#toc .tfb{margin-top:8px}
+#toc .tfp{font:11.5px "DM Sans",system-ui,sans-serif;color:#64748B;margin-bottom:6px}
+#toc .tfpg{display:block;max-width:100%;height:auto;border:1px solid #E2E8F0;border-radius:6px;margin:0 auto 8px;box-shadow:0 2px 6px -3px rgba(15,23,42,.2)}
+#toc .tfimg{display:block;max-width:100%;border-radius:8px}
+#toc .tfl{font:700 11.5px "DM Sans",system-ui,sans-serif;color:#2563EB;margin:8px 0 2px}
+#toc .tft{font:13px/1.5 "Source Serif 4",Georgia,serif;color:#1E293B;margin:0 0 6px}
 /* menu in labelled groups */
 #menu>.mgl:not(#z1):not(#z2):not(#z3):not(#z4):not(#z5){display:block!important;flex:1 1 100%;font:700 11px "DM Sans",system-ui,sans-serif;color:#64748B;text-transform:uppercase;letter-spacing:.06em;margin:6px 2px -2px}
 #menu>.mgl:first-child{margin-top:0}
@@ -25007,20 +25096,76 @@ function heads(){
 }
 function clean(t){return String(t).replace(/\$+/g,"").replace(/\\[a-zA-Z]+/g,"").replace(/[{}]/g,"").replace(/\*\*|__/g,"").replace(/\s+/g," ").trim();}
 function viewTop(){try{var a=__wbOrg.api().getAppState(),c=__wbOrg.camOf(a);return -c.y+a.height*.25/c.z;}catch(e){return 0;}}
+var tab=null,ctSig="",fileBusy=0;
+function esc(x){return String(x==null?"":x).replace(/[<>&"]/g,function(m){return{"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[m];});}
+function ctInfo(){try{return window.__wbCt&&window.__wbCt.info();}catch(e){return null;}}
+function hasFile(I){return !!(I&&(I.files.length||I.mats.length||I.srcText));}
 function render(){
-  var t=$("toc"),h=heads(),top=viewTop(),cur=-1;
+  var t=$("toc"),I=ctInfo(),h=heads();
+  if(!I&&tab!=="board")tab="board";if(tab==="file"&&!hasFile(I))tab="plan";if(!tab)tab=I?"plan":"board";
+  var ns=h.filter(function(c){return c.lvl!=="title"&&c.lvl!=="sub"&&c.kind!=="title";}).length;
+  var html='<div class="th"><div><b>Contents</b>'+(I?'':'<small>'+(ns?ns+(ns==1?" section":" sections"):"")+'</small>')+'</div><button type="button" class="tx" aria-label="Close">✕</button></div>';
+  if(I)html+='<div class="ttabs" role="tablist"><button type="button" data-tab="plan"'+(tab==="plan"?' class="on"':'')+'>Lesson plan</button><button type="button" data-tab="board"'+(tab==="board"?' class="on"':'')+'>On the board'+(ns?' <i>'+ns+'</i>':'')+'</button>'+(hasFile(I)?'<button type="button" data-tab="file"'+(tab==="file"?' class="on"':'')+'>'+(I.files.some(function(f){return f.kind==="pdf";})||I.mats.length?"Your PDF":"Your material")+'</button>':'')+'</div>';
+  t.classList.toggle("wide",tab==="file");
+  if(tab==="plan"){html+=planHtml(I);t.innerHTML=html;t._h=[];ctSig=sigOf(I);return;}
+  if(tab==="file"){t.innerHTML=html+'<div class="tfile" id="tfile"><div class="te">Loading your material…</div></div>';t._h=[];showFiles(I);return;}
+  var top=viewTop(),cur=-1;
   h.forEach(function(c,i){if(c.y<=top)cur=i;});if(cur<0&&h.length)cur=0;
-  var n=0,ns=h.filter(function(c){return c.lvl!=="title"&&c.lvl!=="sub"&&c.kind!=="title";}).length,html='<div class="th"><div><b>Contents</b><small>'+(ns?ns+(ns==1?" section":" sections"):"")+'</small></div><button type="button" class="tx" aria-label="Close">✕</button></div>';
+  var n=0;
   if(!h.length)html+='<div class="te">Nothing here yet.</div>';
   h.forEach(function(c,i){var title=c.kind==="title"||c.lvl==="title",sub=c.lvl==="sub";if(!title&&!sub)n++;
     var k=c.num?String(c.num):(title?"★":sub?"•":String(n));
     var PC=[["#1d4ed8","#dbeafe"],["#0f766e","#ccfbf1"],["#7e22ce","#f3e8ff"],["#c2410c","#ffedd5"],["#15803d","#dcfce7"],["#be185d","#fce7f3"]],pc=c.hc!=null&&c.hc>=0?PC[c.hc%PC.length]:null,st=pc?(sub?' style="color:'+pc[0]+'"':' style="color:'+pc[0]+';background:'+pc[1]+'"'):"";
-    html+='<button type="button" class="ti'+(title?" t-title":"")+(sub?" t-sub":"")+(i===cur?" cur":"")+'" data-i="'+i+'"><span class="tk"'+st+'>'+k.replace(/[<>&]/g,"")+'</span><span>'+clean(c.text).replace(/[<>&]/g,function(m){return{"<":"&lt;",">":"&gt;","&":"&amp;"}[m];})+'</span></button>';});
+    html+='<button type="button" class="ti'+(title?" t-title":"")+(sub?" t-sub":"")+(i===cur?" cur":"")+'" data-i="'+i+'"><span class="tk"'+st+'>'+k.replace(/[<>&]/g,"")+'</span><span>'+esc(clean(c.text))+'</span></button>';});
   t.innerHTML=html;t._h=h;
   var on=t.querySelector(".ti.cur");if(on)on.scrollIntoView({block:"nearest"});
 }
+function sigOf(I){return I?JSON.stringify([I.done,I.objs.map(function(o){return [o.done,o.now,o.parts.filter(function(p){return p.done;}).length];}),I.others.map(function(x){return x.status;})]):"";}
+function planHtml(I){
+  var tot=I.objs.length,pct=tot?Math.round(I.done/tot*100):0,h='<div class="tpl">';
+  h+='<div class="tpt">'+esc(I.title)+'</div>'+(I.summary?'<div class="tps">'+esc(I.summary)+'</div>':'');
+  h+='<div class="tpb"><div class="tpbar"><i style="width:'+Math.max(pct,tot?3:0)+'%"></i></div><span>'+(tot?I.done+' of '+tot+' covered':'No objectives yet')+'</span></div>';
+  var grp=function(lbl,cls,list){if(!list.length)return "";var g='<div class="tpg"><div class="tpgh '+cls+'">'+lbl+' <i>'+list.length+'</i></div>';
+    list.forEach(function(o){g+='<div class="tpo '+cls+'"><span class="tpi"></span><div><div class="tpx">'+esc(o.text)+'</div>'+(o.parts.length?'<ul>'+o.parts.map(function(p){return '<li'+(p.done?' class="ok"':'')+'>'+esc(p.t)+'</li>';}).join('')+'</ul>':'')+'</div></div>';});return g+'</div>';};
+  h+=grp("Covered","c-done",I.objs.filter(function(o){return o.done;}))+grp("In progress","c-now",I.objs.filter(function(o){return o.now;}))+grp("Not covered yet","c-todo",I.objs.filter(function(o){return !o.done&&!o.now;}));
+  if(I.others.length>1){h+='<div class="tpg"><div class="tpgh">In this study plan: '+esc(I.planTitle)+'</div>';
+    I.others.forEach(function(x){h+='<div class="tpl-l'+(x.cur?' cur':'')+' s-'+esc(x.status||"todo")+'"><span>'+(x.status==="done"?"✓":x.n)+'</span>'+esc(x.title)+(x.cur?' <em>this lesson</em>':'')+'</div>';});h+='</div>';}
+  return h+'</div>';
+}
+function b64ToBytes(d){var b=atob(d.slice(d.indexOf(",")+1)),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+function kb(n){return n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";}
+async function showFiles(I){
+  var my=++fileBusy,box=$("tfile");if(!box)return;var C=window.__wbCt,items=[];
+  I.files.forEach(function(f){items.push({name:f.name,kind:f.kind,size:f.size,ref:{i:f.i,parts:f.parts}});});
+  for(var k=0;k<I.mats.length;k++){var src=I.mats[k],m=await C.mat(src.id);if(my!==fileBusy)return;if(!m)continue;
+    var ch=(m.chunks||[]).filter(function(c){return c.n>=(src.from||0)&&c.n<=(src.to||1e9);});
+    items.push({name:m.title||m.fileName||"Your material",kind:m.file?"pdf":"text",size:m.file?m.file.size:0,ref:m.file?{mat:m.id,parts:m.file.parts}:null,
+      note:ch.length?"This lesson uses: "+ch.map(function(c){return c.label;}).filter(Boolean).slice(0,6).join(", "):"",chunks:ch});}
+  if(!items.length&&I.srcText)items.push({name:I.srcTitle||"Your material",kind:"text",chunks:[{label:"",text:I.srcText}]});
+  if(!items.length){box.innerHTML='<div class="te">No material for this lesson.</div>';return;}
+  box.innerHTML=items.map(function(it,n){return '<div class="tfc"><div class="tfh"><span class="tfk">'+(it.kind==="pdf"?"PDF":it.kind==="image"?"Photo":"Text")+'</span><b>'+esc(it.name)+'</b>'+(it.size?'<small>'+kb(it.size)+'</small>':'')+'<button type="button" class="tfo" data-n="'+n+'" hidden>Open ↗</button></div>'+(it.note?'<div class="tfn">'+esc(it.note)+'</div>':'')+'<div class="tfb" data-n="'+n+'"></div></div>';}).join("");
+  for(var n=0;n<items.length;n++){
+    var it=items[n],body=box.querySelector('.tfb[data-n="'+n+'"]'),ob=box.querySelector('.tfo[data-n="'+n+'"]');
+    if(!it.ref){body.innerHTML=(it.chunks||[]).map(function(c){return (c.label?'<div class="tfl">'+esc(c.label)+'</div>':'')+'<p class="tft">'+esc(c.text).replace(/\n/g,"<br>")+'</p>';}).join("")||'<div class="te">No text.</div>';continue;}
+    body.innerHTML='<div class="te">Loading…</div>';
+    var data=null;try{data=await C.data(it.ref);}catch(e){}
+    if(my!==fileBusy)return;
+    if(!data){body.innerHTML='<div class="te">This file hasn\u2019t reached this device yet. It appears once it has synced from the device you uploaded it on.</div>';continue;}
+    (function(data,ob){ob.hidden=false;ob.onclick=function(){try{var u=URL.createObjectURL(new Blob([b64ToBytes(data)],{type:it.kind==="pdf"?"application/pdf":"image/jpeg"}));var w=window.open(u,"_blank");if(!w)location.href=u;}catch(e){}};})(data,ob);
+    if(it.kind==="image"){body.innerHTML='<img class="tfimg" alt="" src="'+data+'">';continue;}
+    try{var lib=await C.pdfLib(),pdf=await lib.getDocument({data:b64ToBytes(data)}).promise;if(my!==fileBusy)return;
+      body.innerHTML='<div class="tfp">'+pdf.numPages+(pdf.numPages===1?" page":" pages")+'</div>';
+      var W=Math.max(240,body.clientWidth||520),dpr=Math.min(2,window.devicePixelRatio||1),max=Math.min(pdf.numPages,80);
+      for(var pg=1;pg<=max;pg++){if(my!==fileBusy||$("toc").style.display!=="flex")return;
+        var page=await pdf.getPage(pg),v0=page.getViewport({scale:1}),sc=W/v0.width,vp=page.getViewport({scale:sc*dpr}),cv=document.createElement("canvas");
+        cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);cv.style.width=W+"px";cv.className="tfpg";body.appendChild(cv);
+        await page.render({canvasContext:cv.getContext("2d"),viewport:vp}).promise;}
+      if(pdf.numPages>max){var more=document.createElement("div");more.className="te";more.textContent="Showing the first "+max+" pages. Tap Open to read the rest.";body.appendChild(more);}
+    }catch(e){console.warn("contents: PDF view failed",e);body.innerHTML='<div class="te">Couldn\u2019t show the PDF here. Tap Open to view it.</div>';}
+  }
+}
 function count(){var b=$("tocb");if(!b)return;var n=heads().length;b.querySelector(".tn").textContent=n?String(n):"";}
-function open(v){var t=$("toc");if(v){try{$("menu").style.display="none";}catch(e){}render();}t.style.display=v?"flex":"none";$("tocb").classList.toggle("on",!!v);$("tocb").setAttribute("aria-expanded",v?"true":"false");}
+function open(v){var t=$("toc");if(v){try{$("menu").style.display="none";}catch(e){}tab=null;render();}else fileBusy++;t.style.display=v?"flex":"none";$("tocb").classList.toggle("on",!!v);$("tocb").setAttribute("aria-expanded",v?"true":"false");}
 window.openContentsWB=open;
 function jump(c){try{var O=__wbOrg,a=O.api().getAppState(),z=O.camOf(a).z;O.camTo({x:O.camOf(a).x,y:-(c.y-Math.max(24,a.height*.06)/z),z:z},450);}catch(e){}}
 function init(){
@@ -25030,6 +25175,7 @@ function init(){
   var r=$("topr");r.insertBefore(b,r.firstChild);
   b.onclick=function(){open($("toc").style.display!=="flex");};
   $("toc").addEventListener("click",function(e){var x=e.target.closest(".tx");if(x){open(false);return;}
+    var tb=e.target.closest("[data-tab]");if(tb){if(tb.dataset.tab!==tab){tab=tb.dataset.tab;fileBusy++;render();$("toc").scrollTop=0;}return;}
     var it=e.target.closest(".ti");if(!it)return;var c=($("toc")._h||[])[+it.dataset.i];if(!c)return;
     if(window.innerWidth<=760)open(false);else{[].forEach.call($("toc").querySelectorAll(".ti"),function(z){z.classList.toggle("cur",z===it);});}
     jump(c);});
@@ -25047,7 +25193,9 @@ function init(){
     if(m.style.display==="flex"&&!t.closest("#menu,#menubtn"))m.style.display="none";},true);
   // status only while the tutor is busy
   var s=$("stat");if(s){var f=function(){var v=(s.textContent||"").trim();s.classList.toggle("st-idle",!v||v==="idle"||v==="error");};f();new MutationObserver(f).observe(s,{childList:true,characterData:true,subtree:true});}
-  setInterval(function(){count();if($("toc").style.display==="flex"&&!$("toc").matches(":hover")){var h=heads();if(!$("toc")._h||h.length!==$("toc")._h.length)render();}},1500);
+  setInterval(function(){count();if($("toc").style.display!=="flex"||$("toc").matches(":hover"))return;
+    if(tab==="board"){var h=heads();if(!$("toc")._h||h.length!==$("toc")._h.length)render();}
+    else if(tab==="plan"&&sigOf(ctInfo())!==ctSig)render();},1500);
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 })();<\/script>
@@ -28289,6 +28437,14 @@ async function onCreate(){
     }
     if(!mat.chunks.length) throw new Error('There was no text to plan from.');
     if(f.src !== 'saved'){ showProg('Saving your material to your account…', 40); await saveMat(mat); }
+    if(f.src === 'pdf' && S.file){   // keep the PDF itself too, so the whiteboard's Contents can show it (in parts: the cloud takes up to 5 MB an item)
+      try{
+        const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => rej(fr.error); fr.readAsDataURL(S.file); });
+        const P = 3000000, n = Math.ceil(data.length / P);
+        for(let j = 0; j < n; j++) await store.set('material:' + sub + ':' + mat.id + ':f' + j, data.slice(j * P, (j + 1) * P));
+        mat.file = { name:S.file.name, size:S.file.size, parts:n }; await saveMat(mat);
+      }catch(e){ console.warn('could not keep the PDF file', e); }
+    }
     if(!f.title) f.title = mat.title;
     S.pending = { f, mat, replaceId:null };
     await runPlanStage(true);
@@ -28358,7 +28514,9 @@ async function onAct(act, t, ev){
       const m = S.mats.find(q => q.id === t.dataset.id); if(!m) break;
       const used = S.plans.filter(q => q.materialId === m.id).length;
       if(!confirm('Delete "' + m.title + '"?' + (used ? '\n\n' + used + ' plan(s) use it. The plans stay, but their lessons lose the source text.' : '') + '\n\nThis cannot be undone.')) break;
-      await store.del('material:' + sub + ':' + m.id); S.mats = S.mats.filter(q => q.id !== m.id); syncSoon();
+      await store.del('material:' + sub + ':' + m.id);
+      for(let j = 0; j < ((m.file && m.file.parts) || 0); j++) await store.del('material:' + sub + ':' + m.id + ':f' + j);
+      S.mats = S.mats.filter(q => q.id !== m.id); syncSoon();
       S.view = 'list'; S.tab = 'materials'; render(); break;
     }
     case 'planFromMat': S.src = 'saved'; S.pickMat = t.dataset.id; { const m = S.mats.find(q => q.id === t.dataset.id); if(m && !S.subject) S.subject = m.subject; } S.view = 'new'; S.pending = null; render(); break;
