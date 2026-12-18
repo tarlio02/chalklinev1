@@ -175,6 +175,24 @@
   #fa-panel{ display:none; flex-direction:column; width:min(370px, calc(100vw - 28px)); height:min(540px, calc(var(--shell-h, 100vh) - 150px)); background:#fff; border:1px solid #E5E7EB;
     border-radius:20px; box-shadow:0 24px 60px -18px rgba(29,35,48,.45); overflow:hidden; transform-origin:bottom right; }
   #fox-assistant.open #fa-panel{ display:flex; animation:faIn .22s ease-out; }
+  /* earlier chats: a small list down the left of the chat (always there when the chat is big, a slide-in list when it is small) */
+  #fa-panel{ position:relative; }
+  #fa-side{ position:absolute; left:0; top:var(--fa-hh,58px); bottom:0; width:168px; z-index:3; display:none; flex-direction:column; gap:6px; padding:10px 8px; box-sizing:border-box;
+    background:#F1F5F9; border-right:1px solid #E2E8F0; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  #fox-assistant.side #fa-side{ display:flex; }
+  #fox-assistant.side:not(.big) #fa-side{ box-shadow:8px 0 24px -12px rgba(15,23,42,.35); }
+  #fox-assistant.big.side #fa-msgs, #fox-assistant.big.side #fa-chips, #fox-assistant.big.side #fa-form{ margin-left:168px; }
+  #fa-side-new{ border:1px dashed #93C5FD; background:#fff; color:#1D4ED8; border-radius:10px; padding:8px 10px; font:700 12.5px -apple-system,'Segoe UI',sans-serif; cursor:pointer; text-align:left; }
+  #fa-side-list{ display:flex; flex-direction:column; gap:2px; }
+  .fa-ch{ display:flex; align-items:center; gap:4px; border:0; background:none; border-radius:9px; padding:7px 8px; text-align:left; cursor:pointer; color:#334155; font:500 12.5px/1.3 -apple-system,'Segoe UI',sans-serif; width:100%; }
+  .fa-ch span{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .fa-ch small{ display:block; font-size:10.5px; color:#94A3B8; }
+  .fa-ch:hover{ background:#E2E8F0; } .fa-ch.on{ background:#DBEAFE; color:#1D4ED8; font-weight:700; }
+  .fa-ch i{ font-style:normal; color:#94A3B8; font-size:12px; padding:0 3px; visibility:hidden; } .fa-ch:hover i, .fa-ch.on i{ visibility:visible; } .fa-ch i:hover{ color:#DC2626; }
+  .fa-side-empty{ font:12px -apple-system,'Segoe UI',sans-serif; color:#94A3B8; padding:4px 6px; }
+  #fox-assistant[data-note="1"] #fa-hist, #fox-assistant[data-note="1"] #fa-side{ display:none !important; }
+  #fox-assistant[data-note="1"] #fa-msgs, #fox-assistant[data-note="1"] #fa-chips, #fox-assistant[data-note="1"] #fa-form{ margin-left:0 !important; }
+  @media (max-width:640px){ #fox-assistant.big.side #fa-msgs, #fox-assistant.big.side #fa-chips, #fox-assistant.big.side #fa-form{ margin-left:0; } #fox-assistant.big.side #fa-side{ box-shadow:8px 0 24px -12px rgba(15,23,42,.35); } }
   #fox-assistant.big #fa-panel{ width:min(560px, calc(100vw - 28px)); height:min(760px, calc(var(--shell-h, 100vh) - 190px)); }
   /* "Chat" written under the fox, so it is clear what it does */
   #shell-fox::after{ content:'Chat'; position:absolute; left:50%; bottom:-15px; transform:translateX(-50%); padding:1px 9px; border-radius:999px; background:#fff; border:1px solid #DDE3EC;
@@ -2675,11 +2693,13 @@ body.gift-hidden.install-visible.account-chip-visible #fullscreen-toggle{ right:
 <div id="fox-assistant">
   <section id="fa-panel" role="dialog" aria-label="Chalkline AI assistant">
     <div id="fa-head">
+      <button type="button" id="fa-hist" title="Your chats" aria-label="Your chats">&#9776;</button>
       <div class="fa-t"><b>Chalkline AI</b><span>your study assistant</span></div>
-      <button type="button" id="fa-new" title="New chat" aria-label="New chat">&#8635;</button>
+      <button type="button" id="fa-new" title="New chat" aria-label="New chat">&#65291;</button>
       <button type="button" id="fa-full" title="Bigger chat" aria-label="Bigger chat">&#10530;</button>
       <button type="button" id="fa-close" title="Close" aria-label="Close">&#10005;</button>
     </div>
+    <aside id="fa-side" aria-label="Your chats"><button type="button" id="fa-side-new">&#65291; New chat</button><div id="fa-side-list"></div></aside>
     <div id="fa-msgs" aria-live="polite"></div>
     <div id="fa-chips"></div>
     <form id="fa-form" autocomplete="off">
@@ -5914,7 +5934,32 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
   var pill = document.getElementById('fa-pill'), sub = box.querySelector('#fa-head .fa-t span');
   function noteKey(t){ var h = 0; t = String(t || ''); for(var i = 0; i < t.length; i++){ h = (h * 31 + t.charCodeAt(i)) | 0; } return (h >>> 0).toString(36); }
   var KEY = function(){ return 'chalkline_fox_chat:' + assistantUid() + (noteCtx ? ':note:' + noteKey(noteCtx.title) : ''); };
-  function load(){ hist = []; try{ var v = JSON.parse(localStorage.getItem(KEY()) || '[]'); if(Array.isArray(v)) hist = v.slice(-20); }catch(e){} }
+  // the general chat keeps a list of chats (newest first); a note's chat stays one conversation
+  var chats = [], curId = '';
+  var CKEY = function(){ return 'chalkline_fox_chats:' + assistantUid(); };
+  function chatTitle(h){ var u = (h || []).find(function(m){ return m.role === 'user'; }); return u ? String(u.content).replace(/\s+/g, ' ').slice(0, 60) : 'New chat'; }
+  function load(){ hist = [];
+    if(noteCtx){ try{ var v = JSON.parse(localStorage.getItem(KEY()) || '[]'); if(Array.isArray(v)) hist = v.slice(-20); }catch(e){} return; }
+    chats = []; try{ var c = JSON.parse(localStorage.getItem(CKEY()) || '[]'); if(Array.isArray(c)) chats = c.filter(function(x){ return x && x.id && Array.isArray(x.hist); }); }catch(e){}
+    if(!chats.length){ var old = []; try{ old = JSON.parse(localStorage.getItem(KEY()) || '[]'); }catch(e){}   // the one chat kept before there was a list
+      chats = [{ id:'c' + Date.now().toString(36), at:Date.now(), hist:Array.isArray(old) ? old.slice(-20) : [] }]; }
+    var cur = chats.find(function(x){ return x.id === curId; }) || chats[0]; curId = cur.id; hist = cur.hist.slice(-20); }
+  function renderSide(){ var list = document.getElementById('fa-side-list'); if(!list) return; list.textContent = '';
+    var shown = chats.filter(function(x){ return x.hist.length || x.id === curId; });
+    if(!shown.length){ var e = document.createElement('div'); e.className = 'fa-side-empty'; e.textContent = 'No chats yet'; list.appendChild(e); return; }
+    shown.forEach(function(x){ var b = document.createElement('button'); b.type = 'button'; b.className = 'fa-ch' + (x.id === curId ? ' on' : '');
+      var t = document.createElement('span'); t.textContent = chatTitle(x.hist); var d = document.createElement('small');
+      try{ d.textContent = new Date(x.at || Date.now()).toLocaleDateString(undefined, { day:'numeric', month:'short' }); }catch(e){}
+      t.appendChild(d); b.appendChild(t);
+      var del = document.createElement('i'); del.textContent = '\u2715'; del.title = 'Delete this chat'; b.appendChild(del);
+      b.addEventListener('click', function(ev){ if(busy) return;
+        if(ev.target === del){ chats = chats.filter(function(y){ return y.id !== x.id; }); if(x.id === curId) curId = ''; persist(); load(); draw(); return; }
+        curId = x.id; load(); draw(); if(!box.classList.contains('big')) box.classList.remove('side'); });
+      list.appendChild(b); }); }
+  function persist(){ try{ localStorage.setItem(CKEY(), JSON.stringify(chats.slice(0, 30))); }catch(e){} }
+  function newChat(){ if(busy) return; if(noteCtx){ hist = []; save(); draw(); return; }
+    var cur = chats.find(function(x){ return x.id === curId; }); if(cur && !cur.hist.length){ draw(); return; }
+    var n = { id:'c' + Date.now().toString(36), at:Date.now(), hist:[] }; chats.unshift(n); curId = n.id; hist = []; persist(); draw(); }
   load();
   // the page watcher calls this when an AI note opens or closes: switch to that note's own chat (or back to the general one)
   window.foxScopeChanged = function(){
@@ -5925,7 +5970,9 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
     inp.placeholder = noteCtx ? 'Ask about this note\u2026' : 'Search or ask anything\u2026';
     load(); if(box.classList.contains('open')) draw();
   };
-  function save(){ try{ localStorage.setItem(KEY(), JSON.stringify(hist.slice(-20))); }catch(e){} }
+  function save(){ if(noteCtx){ try{ localStorage.setItem(KEY(), JSON.stringify(hist.slice(-20))); }catch(e){} return; }
+    var i = chats.findIndex(function(x){ return x.id === curId; }); var cur = i >= 0 ? chats.splice(i, 1)[0] : { id:curId || 'c' + Date.now().toString(36) };
+    cur.hist = hist.slice(-20); cur.at = Date.now(); curId = cur.id; chats.unshift(cur); persist(); renderSide(); }
   function down(){ msgsEl.scrollTop = msgsEl.scrollHeight; }
   function bubble(role, content){
     var d = document.createElement('div'); d.className = 'fa-msg ' + role;
@@ -5933,7 +5980,8 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
     msgsEl.appendChild(d); return d;
   }
   function draw(){
-    msgsEl.textContent = ''; chipsEl.textContent = '';
+    msgsEl.textContent = ''; chipsEl.textContent = ''; if(!noteCtx) renderSide();
+    try{ var hh = document.getElementById('fa-head').offsetHeight; if(hh) box.style.setProperty('--fa-hh', hh + 'px'); }catch(e){}
     if(!hist.length){
       var h = document.createElement('div'); h.className = 'fa-hello';
       h.innerHTML = noteCtx ? '<b>Let\u2019s go through this note \ud83e\udd8a</b>Ask me anything about \u201c' + String(noteCtx.title).replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }) + '\u201d \u2014 I\u2019ll stick to what\u2019s in it.' : '<b>Hi, I\u2019m your Chalkline AI \ud83e\udd8a</b>Ask me anything \u2014 a concept you\u2019re stuck on, how to revise, or how to use Chalkline.';
@@ -5975,9 +6023,11 @@ document.getElementById('assistant-input').addEventListener('input', (e) => { e.
   window.foxAssistantToggle = function(){ setOpen(!box.classList.contains('open')); };
   document.getElementById('fa-pill').addEventListener('click', function(){ setOpen(true); });
   document.getElementById('fa-close').addEventListener('click', function(){ setOpen(false); });
-  document.getElementById('fa-new').addEventListener('click', function(){ if(busy) return; hist = []; save(); draw(); inp.focus(); });
+  document.getElementById('fa-new').addEventListener('click', function(){ newChat(); inp.focus(); });
+  document.getElementById('fa-side-new').addEventListener('click', function(){ newChat(); if(!box.classList.contains('big')) box.classList.remove('side'); inp.focus(); });
+  document.getElementById('fa-hist').addEventListener('click', function(){ box.classList.toggle('side'); renderSide(); });
   // Expand makes the same chat card bigger (never a full-screen page on a tablet or computer); tap again to bring it back
-  document.getElementById('fa-full').addEventListener('click', function(){ const big = box.classList.toggle('big'); this.innerHTML = big ? '&#10529;' : '&#10530;';
+  document.getElementById('fa-full').addEventListener('click', function(){ const big = box.classList.toggle('big'); box.classList.toggle('side', big && innerWidth > 640); this.innerHTML = big ? '&#10529;' : '&#10530;';
     this.title = big ? 'Smaller chat' : 'Bigger chat'; this.setAttribute('aria-label', this.title); try{ msgsEl.scrollTop = msgsEl.scrollHeight; }catch(e){} try{ inp.focus(); }catch(e){} });
   document.getElementById('fa-form').addEventListener('submit', function(e){ e.preventDefault(); send(inp.value); });
   document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && box.classList.contains('open')) setOpen(false); });
