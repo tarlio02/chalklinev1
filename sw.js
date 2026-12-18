@@ -48,7 +48,7 @@ self.addEventListener('fetch', e => {
   if (req.mode === 'navigate' && url.origin === scope.origin) {
     const isApp = url.pathname === scope.pathname || url.pathname === scope.pathname + 'index.html';
     if (!isApp) return;
-    e.respondWith(fetch(req).then(r => save('./index.html', r))
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(r => save('./index.html', r))   // always ask the server for a newer version (cheap: unchanged pages answer 304)
       .catch(() => caches.match('./index.html')));
     return;
   }
