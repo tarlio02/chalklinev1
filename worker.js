@@ -1743,13 +1743,16 @@ async function sbContentGet(env, sub, key) {
   return rows.length ? rows[0].value : null;
 }
 
+// Returns when the row was saved (as /storage/list reports it), so the app knows it already holds this copy.
 async function sbContentPut(env, sub, key, value) {
-  const resp = await fetch(SB_CONTENT + "?on_conflict=sub,key", {
+  const resp = await fetch(SB_CONTENT + "?on_conflict=sub,key&select=updated_at", {
     method: "POST",
-    headers: { ...sbHeaders(env), Prefer: "resolution=merge-duplicates,return=minimal" },
+    headers: { ...sbHeaders(env), Prefer: "resolution=merge-duplicates,return=representation" },
     body: JSON.stringify([{ sub, key, value, updated_at: new Date().toISOString() }]),
   });
   if (!resp.ok) throw new Error("Supabase content put failed: " + resp.status + " " + (await resp.text()));
+  const rows = await resp.json().catch(() => null);
+  return (rows && rows[0] && rows[0].updated_at) || null;
 }
 
 // Returns true if a row was actually deleted.
@@ -1766,15 +1769,15 @@ async function sbContentDelete(env, sub, key) {
 
 // All of this account's keys that start with `prefix`. Filtered here rather
 // than with LIKE so "_" and "%" in a prefix can't act as wildcards.
-async function sbContentList(env, sub, prefix) {
+async function sbContentList(env, sub, prefix, stamps) {
   const out = [];
   const PAGE = 1000;
   for (let offset = 0; ; offset += PAGE) {
-    const url = SB_CONTENT + "?sub=eq." + enc(sub) + "&select=key&order=key.asc&limit=" + PAGE + "&offset=" + offset;
+    const url = SB_CONTENT + "?sub=eq." + enc(sub) + "&select=key" + (stamps ? ",updated_at" : "") + "&order=key.asc&limit=" + PAGE + "&offset=" + offset;
     const resp = await fetch(url, { headers: sbHeaders(env) });
     if (!resp.ok) throw new Error("Supabase content list failed: " + resp.status + " " + (await resp.text()));
     const rows = await resp.json();
-    for (const r of rows) if (r.key.startsWith(prefix)) out.push(r.key);
+    for (const r of rows) if (r.key.startsWith(prefix)) { out.push(r.key); if (stamps && r.updated_at) stamps[r.key] = r.updated_at; }
     if (rows.length < PAGE) break;
   }
   return out;
@@ -1835,8 +1838,8 @@ async function storageSet(request, env, headers) {
   const value = body.value == null ? "" : String(body.value);
   if (!key || key.length > MAX_STORAGE_KEY_LEN) return json({ error: { message: "Invalid key." } }, 400, headers);
   if (value.length > MAX_STORAGE_VALUE_BYTES) return json({ error: { message: "Value too large." } }, 400, headers);
-  await sbContentPut(env, sub, key, value);
-  return json({ key, value, shared: false }, 200, headers);
+  const t = await sbContentPut(env, sub, key, value);
+  return json({ key, t, shared: false }, 200, headers);   // the value is not sent back: the app already has it
 }
 
 async function storageDelete(request, env, headers) {
@@ -1854,12 +1857,16 @@ async function storageList(request, env, headers) {
   const { error, sub, body } = await readAuthedBody(request, env, headers);
   if (error) return error;
   const prefix = String(body.prefix || "");
+  // stamps: when each item was last saved, so the app only downloads the items that changed since its last sync
+  // (it used to download everything on every start, which used up the Supabase egress allowance).
+  const stamps = {};
   const [sbKeys, kvKeys] = await Promise.all([
-    sbContentList(env, sub, prefix),
+    sbContentList(env, sub, prefix, stamps),
     kvLegacyList(env, sub, prefix),
   ]);
   const keys = Array.from(new Set(sbKeys.concat(kvKeys))).sort();
-  return json({ keys, prefix, shared: false }, 200, headers);
+  for (const k of kvKeys) delete stamps[k];   // an item still in the old store has no reliable stamp: always downloaded
+  return json({ keys, stamps, prefix, shared: false }, 200, headers);
 }
 
 /* =====================================================================

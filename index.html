@@ -4673,15 +4673,22 @@ async function newerHere(key, local, cloud, sub, meta, cloudKeys){
   } catch(e){ return null; }
 }
 async function pullCloud(sub, authoritative){
-  const { keys } = await workerStorage('list', { prefix: '' });
-  const re = syncKeyRegex(sub), meta = loadSyncMeta(sub);
+  const { keys, stamps: stampsIn } = await workerStorage('list', { prefix: '' });
+  const re = syncKeyRegex(sub), meta = loadSyncMeta(sub), stamps = stampsIn || {};
   const cloudKeys = new Set((keys || []).filter(k => re.test(k)));
   window.__syncInfo = { total: (keys || []).length, matched: cloudKeys.size, sample: (keys || [])[0] || '', sub: String(sub) };
   // Safety: if the cloud has nothing at all for this account, this device's content
   // has never been uploaded — keep it (it gets pushed next) instead of wiping it.
   if(authoritative && cloudKeys.size === 0) authoritative = false;
   let changed = false;
-  const orderedKeys = Array.from(cloudKeys), isPri = k => /^chalkline:(?:courses|profile|progress|plan|tutorial|tourdone):/.test(k);
+  // Supabase egress: skip downloading an item when the cloud copy was last saved at the same moment as the copy this device
+  // synced before (stamp), and this device has not changed it since (hash). Pulling it would change nothing.
+  const fresh = new Set();
+  for(const k of cloudKeys){ const m = meta[k], t = stamps[k];
+    if(!t || !m || !m.t || m.t !== t || m.skip || !m.h || liveUploadBusy(k)) continue;
+    const here = await lsGet(k); if(here !== null && fnv(here) === m.h) fresh.add(k); }
+  const pulledH = new Map();
+  const orderedKeys = Array.from(cloudKeys).filter(k => !fresh.has(k)), isPri = k => /^chalkline:(?:courses|profile|progress|plan|tutorial|tourdone):/.test(k);
   const phases = authoritative ? [orderedKeys.filter(isPri), orderedKeys.filter(k => !isPri(k))] : [orderedKeys];
   for(let ph = 0; ph < phases.length; ph++){
   const prefetchedN = await parallelMapN(phases[ph], 12, key => workerStorage('get', { key }));
@@ -4700,6 +4707,7 @@ async function pullCloud(sub, authoritative){
       catch(err){ console.warn('Could not unpack cloud item', key, err); continue; }
     }
     const h = fnv(value);
+    pulledH.set(key, h);
     if(authoritative){                                    // first load after sign-in/startup: the cloud copy replaces this device's
       const here = await lsGet(key);
       const keep = here !== null && here !== value ? await newerHere(key, here, value, sub, meta, cloudKeys) : null;
@@ -4740,6 +4748,8 @@ async function pullCloud(sub, authoritative){
   }
   if(authoritative && ph === 0 && changed){ try{ broadcastAuthState(); }catch(e){} }   // dashboard fills in while the rest still downloads
   }
+  // Items now in step with the cloud copy just downloaded remember when that copy was saved, so the next start can skip them.
+  for(const [key, h] of pulledH){ const m = meta[key]; if(!m) continue; if(m.h === h && stamps[key]) m.t = stamps[key]; else delete m.t; }
   if(authoritative){
     // Supabase is the source of truth: anything on this device that isn't in the cloud is discarded.
     // Only drop items that were synced before and are now gone from the cloud (deleted on another
@@ -4804,15 +4814,16 @@ async function pushLocal(sub){
           }
         } catch(err){ if(err && err.message === 'session expired') throw err; }
       }
+      let res = null;
       try{
-        await workerStorage('set', { key: job.k, value: job.v });
+        res = await workerStorage('set', { key: job.k, value: job.v });
       } catch(err){
         if(err && err.message === 'session expired') throw err;
         // Too big / refused as plain text: retry once compressed before giving up.
         if(job.v.length < 30000 || typeof CompressionStream === 'undefined') throw err;
-        await workerStorage('set', { key: job.k, value: await gzipToB64(job.v) });
+        res = await workerStorage('set', { key: job.k, value: await gzipToB64(job.v) });
       }
-      meta[job.k] = { h: fnv(job.v) }; nmSaveBase(job.k, job.v);
+      meta[job.k] = { h: fnv(job.v) }; if(res && res.t) meta[job.k].t = res.t;   // saved at t: the next start need not download it nmSaveBase(job.k, job.v);
       if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true; else pushedData.k.push(job.k);
     } catch(e){
       if(e && e.message === 'session expired') throw e;    // stop the batch, don't mark as skip
@@ -5158,8 +5169,8 @@ async function pushOneKey(shortKey){
       if(v.length > 60000 && typeof CompressionStream !== 'undefined'){   // ink notes are big: compress before sending
         try{ const z = await gzipToB64(v); if(z.length < v.length * 0.9) payload = z; }catch(e){}
       }
-      await workerStorage('set', { key: full, value: payload });
-      const meta = loadSyncMeta(sub); meta[full] = { h: fnv(v) }; saveSyncMeta(sub, meta); nmSaveBase(full, v);
+      const res = await workerStorage('set', { key: full, value: payload });
+      const meta = loadSyncMeta(sub); meta[full] = { h: fnv(v) }; if(res && res.t) meta[full].t = res.t; saveSyncMeta(sub, meta); nmSaveBase(full, v);
       sendNotesPing();
       console.log('[live] pushed note (' + Math.round(v.length / 1024) + ' KB' + (payload !== v ? ', sent ' + Math.round(payload.length / 1024) + ' KB' : '') + ') in ' + Math.round(performance.now() - t0) + ' ms');
     } while(st.again);
