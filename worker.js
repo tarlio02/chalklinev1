@@ -120,6 +120,8 @@
 // static site to (GitHub Pages URL, a custom domain, localhost while
 // testing). Requests from any other origin are rejected.
 const ALLOWED_ORIGINS = [
+  "https://chalklinestudy.com",
+  "https://www.chalklinestudy.com",
   "https://tarlio02.github.io",
   "http://localhost:8000",
   "http://127.0.0.1:8000"
