@@ -6507,6 +6507,7 @@ window.addEventListener('message', (e)=>{
     return;
   }
   if(d.openSettings){ openSettingsModal(); }
+  if(d.clThemeSet && window.clTheme){ clTheme.set(d.clThemeSet); document.querySelectorAll('iframe.shell-page').forEach(f => { try{ f.contentWindow.postMessage({ clTheme:1 }, '*'); }catch(_){ } }); }
   if(d.showPaywall){ openPaywall(typeof d.reason === 'string' ? d.reason : 'default'); }
   if(d.openAssistant){ navTo('assistant', true, { course: d.course || null }); }
   if(typeof d.homeCovered === 'boolean') document.body.classList.toggle('home-covered', d.homeCovered);
@@ -44008,12 +44009,27 @@ const CL_LOGO_FULL_LG = 'data:image/webp;base64,UklGRsgKAQBXRUJQVlA4WAoAAAAQAAAA
 // DARK MODE inside each page: the shell's filter already darkens the page; here its pictures and video are turned back. The whiteboard's
 // paper is turned back too and uses the board's own dark theme instead (dark paper, light ink, photos in true colours) to their real colours. The page follows the same Auto / Light / Dark setting as the shell.
 const THEME_KIT = '<style id="cl-theme-kit">html.cl-dark img,html.cl-dark video,html.cl-dark picture,html.cl-dark iframe,html.cl-dark #surface,html.cl-dark #chalky,html.cl-dark .wbi,html.cl-dark .cl-keep{filter:invert(1) hue-rotate(180deg)}' +
-  'html.cl-dark .wbi image,html.cl-dark #chalky img,html.cl-dark #chalky .ckGirl{filter:none}html.cl-dark #surface{background:#202226!important;box-shadow:0 0 0 1px #4a5058!important}html.cl-dark #surface::after{background:linear-gradient(115deg,rgba(255,255,255,.035) 0 14%,transparent 14%)!important}html.cl-dark .sidebar-scrim,html.cl-dark .cx-modal .cx-scrim{background:rgba(225,228,234,.5)!important}</style><script>(' + function(){
+  'html.cl-dark .wbi image,html.cl-dark #chalky img,html.cl-dark #chalky .ckGirl{filter:none}html.cl-dark #surface{background:#202226!important;box-shadow:0 0 0 1px #4a5058!important}html.cl-dark #surface::after{background:linear-gradient(115deg,rgba(255,255,255,.035) 0 14%,transparent 14%)!important}html.cl-dark .sidebar-scrim,html.cl-dark .cx-modal .cx-scrim{background:rgba(225,228,234,.5)!important}.sb-theme{display:flex;gap:2px;padding:3px;margin:0 0 10px;border-radius:11px;background:rgba(29,35,48,.07)}.sb-theme button{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:4px;border:0;background:none;border-radius:8px;padding:6px 2px;font:600 12px/1.2 inherit;font-family:inherit;color:#5B6472;cursor:pointer;white-space:nowrap}.sb-theme button .sbt-i{font-size:12px;line-height:1}.sb-theme button.on{background:#fff;color:#1D4ED8;box-shadow:0 1px 3px rgba(15,23,42,.15)}.sb-theme button:not(.on):hover{background:rgba(29,35,48,.06)}</style><script>(' + function(){
   var K = 'chalkline_theme', mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
   function apply(){ var m = 'auto'; try{ m = localStorage.getItem(K) || 'auto'; }catch(e){}
     var d = m === 'dark' || (m !== 'light' && !!(mq && mq.matches)); document.documentElement.classList.toggle('cl-dark', d);
     var A = window.__clBoardApi; if(A) try{ if((A.getAppState().theme === 'dark') !== d) A.updateScene({ appState:{ theme: d ? 'dark' : 'light' } }); }catch(e){} }
   window.__clBoardTheme = apply;
+  // Light / Dark / Auto switch in the sidebar, just above Settings (every page's sidebar has the same footer)
+  function paintSeg(){ var m = 'auto'; try{ m = localStorage.getItem(K) || 'auto'; }catch(e){}
+    document.querySelectorAll('.sb-theme button').forEach(function(b){ var on = b.getAttribute('data-m') === m; b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }); }
+  function addSeg(){ document.querySelectorAll('.sidebar-footer').forEach(function(f){ if(f.querySelector('.sb-theme')) return;
+      var w = document.createElement('div'); w.className = 'sb-theme'; w.setAttribute('role', 'radiogroup'); w.setAttribute('aria-label', 'Appearance');
+      [['light','\u2600\uFE0F','Light'],['dark','\uD83C\uDF19','Dark'],['auto','<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 1.7a6.3 6.3 0 0 1 0 12.6z" fill="currentColor"/></svg>','Auto']].forEach(function(x){
+        var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-m', x[0]); b.setAttribute('role', 'radio'); b.title = x[0] === 'auto' ? 'Auto: follows your device' : x[2] + ' mode';
+        b.innerHTML = '<span class="sbt-i">' + x[1] + '</span>' + x[2];
+        b.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); try{ localStorage.setItem(K, x[0]); }catch(_){}
+          apply(); paintSeg(); try{ parent.postMessage({ clThemeSet: x[0] }, '*'); }catch(_){} });
+        w.appendChild(b); });
+      f.insertBefore(w, f.firstChild); }); paintSeg(); }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', addSeg); else addSeg();
+  addEventListener('storage', function(e){ if(e.key === K) paintSeg(); });
+  window.addEventListener('message', function(e){ if(e.data && e.data.clTheme) paintSeg(); });
   apply(); if(mq){ if(mq.addEventListener) mq.addEventListener('change', apply); else if(mq.addListener) mq.addListener(apply); }
   addEventListener('storage', function(e){ if(e.key === K) apply(); });
   window.addEventListener('message', function(e){ if(e.data && e.data.clTheme) apply(); });
