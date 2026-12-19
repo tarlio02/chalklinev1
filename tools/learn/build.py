@@ -88,8 +88,8 @@ gtag('js',new Date());gtag('config','G-001G07ZMMQ');</script>
 '''
 
 FOOT = '''<footer class="foot"><div><a class="brand" href="/"><img src="/icon-192.png" alt="" width="26" height="26"><span>Chalkline</span></a>
-<p>Your AI tutor on a live whiteboard. Any topic, drawn out step by step, plus quizzes, flashcards and notes from your PDFs.</p></div>
-<div class="fl"><a href="/learn/">All topics</a><a href="/">Open the app</a></div>
+<p>Your AI tutor on a live whiteboard. Any topic, drawn out step by step, plus quizzes, flashcards and handwritten notes.</p></div>
+<div class="fl"><a href="/learn/">All topics</a><a href="/">Open the app</a><a href="mailto:hello@chalklinestudy.com">Contact</a></div>
 <p class="credit">{credit}© {year} Chalkline</p></footer>
 </body>
 </html>
