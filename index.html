@@ -3556,7 +3556,7 @@ async function refreshPlan(){
       const next = plan;
       const creator = !!(j && j.creator);
       if(s1.plan !== next || !!s1.creator !== creator){
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, s1, { plan: next, creator })));
+        saveWorkerSession(Object.assign({}, s1, { plan: next, creator }));
         try{ const ww = frames.whiteboard && frames.whiteboard.contentWindow; if(ww && ww.__clRecUi) ww.__clRecUi(); }catch(e){}
       }
       planLapse = (plan === 'free' && j && (j.lapsed === 'payment_failed' || j.lapsed === 'ended'))
@@ -3912,7 +3912,7 @@ async function startCheckout(){
     if(r.ok && j && j.upgraded){   // Pro -> Max on the subscription already paid for: no second checkout
       try{ if(tab) tab.close(); }catch(e2){}
       await refreshPlan();
-      if(j.tier === 'max'){ const s1 = readWorkerSession(); if(s1 && s1.plan !== 'max'){ localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, s1, { plan:'max' }))); } }
+      if(j.tier === 'max'){ const s1 = readWorkerSession(); if(s1 && s1.plan !== 'max'){ saveWorkerSession(Object.assign({}, s1, { plan:'max' })); } }
       document.getElementById('paywall-card').dataset.upsell = '';
       refreshUpgradeUi();
       cta.disabled = false; delete cta.dataset.busy; cta.textContent = PAYWALL_PLANS[paywallCycle].cta;
@@ -4277,13 +4277,58 @@ try{
     if(event !== 'TOKEN_REFRESHED' || !session || !session.access_token) return;
     try{
       const cur = JSON.parse(localStorage.getItem('chalkline_session') || 'null');
-      if(cur) localStorage.setItem('chalkline_session', JSON.stringify(Object.assign({}, cur, { token: session.access_token, refresh: session.refresh_token || cur.refresh })));
+      if(cur) saveWorkerSession(Object.assign({}, cur, { token: session.access_token, refresh: session.refresh_token || cur.refresh }));
     }catch(e){}
   });
 }catch(e){}
 
+// SAVING THE LOGIN NEVER FAILS SILENTLY. Supabase refresh tokens are single-use: once a refresh succeeds, the old
+// token is spent. If the new one could not be written (browser storage full), the next renewal would send the spent
+// token, Supabase would treat that as a stolen token and revoke the login, and the person would be signed out.
+// So: write it; if storage is full, move big study data to IndexedDB (where it belongs anyway) and write again;
+// and keep an in-memory copy that this page uses until a write succeeds.
+let memWorkerSession = null;
+function saveWorkerSession(obj){
+  const json = JSON.stringify(obj);
+  try{ localStorage.setItem(SESSION_STORAGE_KEY, json); memWorkerSession = null; return true; }catch(e){}
+  memWorkerSession = obj;
+  (async () => {
+    try{
+      const re = /^chalkline:(?:session|summary|quiz|notes|material):/, keys = [];
+      for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k && re.test(k)) keys.push(k); }
+      for(const k of keys){ const v = localStorage.getItem(k); if(v !== null && await clOv.set(k, v) && (await clOv.get(k)) === v) localStorage.removeItem(k); }
+      if(memWorkerSession){ localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(memWorkerSession)); memWorkerSession = null; }
+    }catch(e){ console.warn('Could not save the login to storage yet (kept in memory):', e && e.message); }
+  })();
+  return false;
+}
 function readWorkerSession(){
+  if(memWorkerSession) return memWorkerSession;
   try{ return JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || 'null'); } catch(e){ return null; }
+}
+// RENEWING THE LOGIN: one direct request to Supabase with the refresh token saved here. (The Supabase library is not used
+// for this: it keeps its own remembered copy of the login and, when that copy has expired, renews IT first with its own
+// older token. With two windows of the app open, that older token was often already spent, and Supabase answers a spent
+// token by revoking the whole login, which signed the person out everywhere.)
+async function refreshViaSupabase(refreshToken){
+  const ctrl = new AbortController(), killer = setTimeout(() => ctrl.abort(), 15000);
+  let r;
+  try{
+    r = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  }catch(e){ throw new Error(e && e.name === 'AbortError' ? 'token refresh timed out' : 'token refresh: network error'); }
+  finally{ clearTimeout(killer); }
+  const j = await r.json().catch(() => null);
+  if(!r.ok){
+    const err = new Error((j && (j.msg || j.error_description || j.message || j.error)) || ('token refresh failed (' + r.status + ')'));
+    err.status = r.status >= 500 ? 0 : r.status; err.code = (j && (j.error_code || j.error)) || '';
+    throw err;
+  }
+  if(!j || !j.access_token) throw new Error('refresh failed');
+  return j;
 }
 // Supabase access tokens only last about an hour, so a session counts as alive
 // if it has a refresh token (we can mint a new access token) or the token
@@ -4326,17 +4371,12 @@ async function refreshWorkerSession(staleToken, margin){
       if(attempt) await new Promise(r => setTimeout(r, 600 * attempt));
       cur = readWorkerSession() || cur;
       try{
-        const { data, error } = await Promise.race([
-          supabaseClient.auth.refreshSession({ refresh_token: cur.refresh }),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('token refresh timed out')), 6000)),
-        ]);
-        if(error) throw error;
-        if(!data || !data.session) throw new Error('refresh failed');
+        const ns = await refreshViaSupabase(cur.refresh);
         const latest = readWorkerSession() || cur;
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, latest, {
-          token: data.session.access_token,
-          refresh: data.session.refresh_token || latest.refresh,
-        })));
+        saveWorkerSession(Object.assign({}, latest, {
+          token: ns.access_token,
+          refresh: ns.refresh_token || latest.refresh,
+        }));
         refreshHardFailAt = 0;
         hideReconnectBar();
         return true;
@@ -4368,7 +4408,7 @@ async function ensureFreshToken(opts){
   if(!s || !s.token) return false;
   const margin = opts.margin || 120e3;
   if(!opts.force && sessionExpMs(s) > Date.now() + margin) return true;
-  if(!s.refresh || !supabaseClient) return false;
+  if(!s.refresh) return false;
   if(!opts.force && document.visibilityState === 'hidden') return false;   // renew when the app is on screen, not while it may be frozen
   if(refreshHardFailAt && Date.now() - refreshHardFailAt < 30000) return false;   // don't hammer the server right after a refusal
   if(!tokenRefreshing){
@@ -4483,7 +4523,7 @@ async function exchangeCredential(credential){
   if(error) throw error;
   const token = data && data.session && data.session.access_token;
   if(!token) throw new Error('sign-in exchange failed (no session returned)');
-  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token, refresh: data.session.refresh_token, sub: shellUser && shellUser.sub }));
+  saveWorkerSession({ token, refresh: data.session.refresh_token, sub: shellUser && shellUser.sub });
   return { token };
 }
 
@@ -5591,12 +5631,15 @@ initShellGoogleSignIn();
 document.getElementById('shell-sign-out').addEventListener('click', ()=>{ toggleShellAccountMenu(false); openSignOutConfirm(); });
 
 function signOutShell(){
+  // Ends THIS device's login only. (The library's signOut() defaults to every device, so signing out on the laptop used
+  // to sign the iPad out too.)
+  try{ const s = readWorkerSession(); if(s && s.token) fetch(SUPABASE_URL + '/auth/v1/logout?scope=local', { method:'POST', headers:{ apikey: SUPABASE_ANON_KEY, Authorization:'Bearer ' + s.token } }).catch(()=>{}); }catch(e){}
+  memWorkerSession = null;
   shellUser = null;
   cloudLoadedFor = null;
   localStorage.removeItem(SHELL_AUTH_STORAGE_KEY);
   localStorage.removeItem(SESSION_STORAGE_KEY);
   clearTimeout(syncTimer);
-  if(supabaseClient) supabaseClient.auth.signOut().catch(()=>{});
   if(typeof google !== 'undefined' && google.accounts) google.accounts.id.disableAutoSelect();
   toggleShellAccountMenu(false);
   document.getElementById('shell-account-chip').style.display = 'none';
@@ -45885,7 +45928,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
   function ldSaveSessionAndEnter(user, session){
     try{
       localStorage.setItem(SHELL_AUTH_STORAGE_KEY, JSON.stringify(user));
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token:session.access_token, refresh:session.refresh_token, sub:user.sub }));
+      saveWorkerSession({ token:session.access_token, refresh:session.refresh_token, sub:user.sub });
     }catch(e){ console.error('Could not persist sign-in:', e); }
     shellUser = user;
     // Close the prompt and landing page FIRST so nothing below can leave them stuck open.
