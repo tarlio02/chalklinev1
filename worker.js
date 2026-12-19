@@ -45,7 +45,7 @@
  *     ENFORCE_AUTH unset / "off"  -> old behaviour, nothing is blocked
  *     ENFORCE_AUTH = "log"        -> checks run and are logged, nothing blocked
  *     ENFORCE_AUTH = "on"         -> unauthenticated / over-limit calls are rejected
- *   With it "log" or "on", the plan limits run too (PLAN_ALLOWANCE: Free 10 lesson minutes, 1 quiz and 1 flashcard run a
+ *   With it "log" or "on", the plan limits run too (PLAN_ALLOWANCE: Free 20 lesson minutes, 3 quizzes and 3 flashcard runs a
  *   day; Pro 3 hours of lessons; Max no limits). PLAN_LIMITS = "off" keeps the sign-in check and switches the limits off.
  *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
  *   CREATOR_ACCOUNTS = "a@gmail.com" shows those accounts the whiteboard's Record lesson button (for making ads).
@@ -1336,7 +1336,7 @@ const FREE_LIMITS = {
 //   meter: { k:"lesson" | "quiz" | "cards", g:<id of one quiz or flashcard run>, d:"YYYY-MM-DD" (the student's local day) }
 // Whiteboard calls (purpose "tutor" / "diagram") count as lesson time even without the tag.
 const PLAN_ALLOWANCE = {
-  free: { lessonSec: 600,      quiz: 1,        cards: 1 },
+  free: { lessonSec: 1200,     quiz: 3,        cards: 3 },
   pro:  { lessonSec: 3 * 3600, quiz: Infinity, cards: Infinity },
 };
 const LESSON_SLACK = (sec) => Math.round(sec * 1.25) + 120;   // the app's clock runs first; the worker only stops clear overuse
