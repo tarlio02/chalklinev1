@@ -24818,10 +24818,41 @@ async function drawingShot(d){
   return cv.toDataURL("image/jpeg",.88);
 }
 const lowNames=items=>new Set((items||[]).map(x=>String((x&&x.name)||"").trim().slice(0,20).toLowerCase()).filter(Boolean));
+/* ===== NANO BANANA DIAGRAMS: every freeform diagram (one the board has no exact engine for) is ONE labelled picture from
+   Nano Banana 2 Lite, asked for with as few tokens as possible: a short subject (title, what it shows, the exact labels), the
+   picture shape, nothing else; the worker adds a fixed style line and keeps a shared library. If it is not available (no key on
+   the worker, the day's budget used up, an error), the diagram studio draws it as before. ===== */
+let nanoOff=0;
+const NB_ASPECTS=[["1:1",1],["4:3",4/3],["3:4",3/4],["3:2",1.5],["2:3",2/3],["16:9",16/9],["9:16",9/16],["5:4",1.25],["4:5",.8]];
+function nanoLabels(c,need){const out=[],seen=new Set(),add=t=>{t=deTeX(String(t==null?"":t)).replace(/\s+/g," ").trim();if(!t||t.length>40||/^p\d+$/i.test(t))return;const k=t.toLowerCase();if(seen.has(k))return;seen.add(k);out.push(t);};
+  need.forEach(add);(c.items||[]).forEach(x=>{if(!x||typeof x!=="object")return;const t=String(x.t||x.type||"").toLowerCase();if(t==="text"||t==="label")add(x.text);else if(x.label)add(x.label);
+    if(x.name&&t!=="text"&&!/^(outline|body|shape|line|arrow|box|rect|circle|bg|background|base|fill|shadow|highlight|part\s*\d*|item\s*\d*|leader.*|label.*)$/i.test(String(x.name).trim()))add(x.name);});
+  return out.slice(0,12);}
+async function nanoDiagram(c,ctx,need,W0,H0){
+  if(nanoOff>Date.now()||typeof api==="undefined"||!api||!api.addFiles)return null;
+  const labels=nanoLabels(c,need),title=deTeX(String(c.title||"")).trim();
+  const what=(title||"Diagram")+(c.brief?": "+deTeX(String(c.brief)).replace(/\s+/g," ").trim().slice(0,220):"")+(ctx&&ctx.course&&!/^quick space$/i.test(String(ctx.course).trim())?" ("+String(ctx.course).slice(0,40)+")":"")+".";
+  const subject=(what+(labels.length?" Labels: "+labels.join(", ")+".":" No labels.")).slice(0,640);
+  const r0=W0/H0,aspect=NB_ASPECTS.reduce((b,a)=>Math.abs(Math.log(a[1]/r0))<Math.abs(Math.log(b[1]/r0))?a:b)[0];
+  const ac=new AbortController(),kill=setTimeout(()=>ac.abort(),75000);let j=null,st=0;
+  try{const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({style:"diagram",subject,aspect}),signal:ac.signal});st=r.status;j=await r.json().catch(()=>null);}
+  catch(e){console.warn("nano banana diagram",e);return null;}finally{clearTimeout(kill);}
+  if(!j||!j.image){const code=j&&j.error&&j.error.code;if(st===501||code==="diagram_off")nanoOff=Date.now()+36e5;else if(/budget|daily_cap/.test(String(code||"")))nanoOff=Date.now()+6e5;
+    console.warn("nano banana diagram unavailable, drawing it instead:",(j&&j.error&&j.error.message)||st);return null;}
+  if(j.tokens)console.log("nano banana diagram tokens",j.tokens);
+  const img=await new Promise(res=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>res(null);im.src=j.image;});
+  if(!img||!img.naturalWidth)return null;
+  const fid="nb"+uid()+uid(),mt=(/^data:([^;,]+)/.exec(j.image)||[])[1]||"image/png";
+  try{api.addFiles([{id:fid,dataURL:j.image,mimeType:mt,created:Date.now()}]);}catch(e){return null;}
+  const k=Math.min(W0/img.naturalWidth,H0/img.naturalHeight),w=Math.round(img.naturalWidth*k),h=Math.round(img.naturalHeight*k);
+  return{title:c.title||"",w:W0,h:H0,items:[{t:"picture",name:"diagram",fileId:fid,x:Math.round((W0-w)/2),y:Math.round((H0-h)/2),w,h}],nano:1};
+}
 async function illustrate(c,plan,ctx,sayTxt,first){
   const need=partsFor(plan,c.id);
   if(need.some(x=>/^p\d+$/i.test(x)))return null;   // the lesson points at items by position: redrawing would break that
   const W0=nz(c.w,560,200,900),H0=nz(c.h,380,120,640),draft=JSON.stringify(c.items).slice(0,6000);
+  {const nb=await nanoDiagram(c,ctx,need,W0,H0).catch(e=>{console.warn("nano banana diagram",e);return null;});
+    if(nb){if(first&&!first.d){first.d=nb;if(first.onFirst)try{first.onFirst();}catch(e){}}return nb;}}
   const missing=d=>need.filter(x=>!lowNames(d.items).has(x.slice(0,20).toLowerCase()));
   const ask1="Course: "+(ctx.course||"-")+"\nLesson: "+(ctx.lesson||"-")+"\nDiagram to draw: "+(c.title||c.id||"diagram")+(c.brief?"\nWhat it must show (draw it as it really looks, in full detail, every listed part in its true place): "+String(c.brief).slice(0,400):"")+"\nWhat the tutor says while drawing it: "+String(sayTxt||"").slice(0,600)+
     (need.length?"\nThe lesson will point at these parts by NAME, so give each one its own item with exactly this \"name\": "+need.join(", ")+".":"")+
@@ -24870,7 +24901,7 @@ async function refineDrawings(plan,ctx){
   const done=await Promise.all(jobs.map(async j=>{const first={};
     const full=await Promise.race([illustrate(j.c,plan,ctx,j.say,first).catch(e=>{console.warn("illustrate",e);return null;}),to(STUDIO_WAIT)]);
     return full||first.d||null;}));
-  done.forEach((d,k)=>{if(!d)return;const c=jobs[k].c;c.items=d.items;c.w=d.w;c.h=d.h;if(d.title)c.title=d.title;});
+  done.forEach((d,k)=>{if(!d)return;const c=jobs[k].c;c.items=d.items;c.w=d.w;c.h=d.h;if(d.title)c.title=d.title;if(d.nano)c.__work=1;});
 }
 /* ===== SPEED: the diagram studio and the quiz check run in the BACKGROUND while the tutor already talks and writes.
    Playback only waits for a diagram or quiz when it reaches that very step (res.pending, like AI pictures), and if a
@@ -24891,10 +24922,11 @@ function prepDrawings(plan){refineJobs(plan).forEach(j=>{const c=j.c,W0=nz(c.w,5
 function swapDrawing(res,c,d){try{
   const sp=res.S.get(c.id);if(!sp||sp.kind!=="drawing")return;const old=sp.data,W=old.w,H=old.h;let items=d.items;
   if(d.w!==W||d.h!==H){const k=Math.min(W/d.w,H/d.h);items=scaleItems(items,k,(W-d.w*k)/2,(H-d.h*k)/2);}
-  const n=mkDrawing({id:c.id,items,w:W,h:H,title:old.title}),test=Object.assign({},sp,{data:n.data,label:n.label}),z=sz(test);
+  const pic=items.some(x=>x&&x.t==="picture");
+  const n=mkDrawing({id:c.id,items,w:W,h:H,title:old.title,__work:pic?1:undefined}),test=Object.assign({},sp,{data:n.data,label:n.label}),z=sz(test);
   if(Math.abs(z[0]-sp.w)>1||Math.abs(z[1]-sp.h)>1){console.warn("studio: size changed, keeping the draft");return;}
   const upd=o=>{if(o&&o.data===old){o.data=n.data;o.label=n.label;}};upd(sp);res.per.forEach(p=>p.snap&&upd(p.snap.get(c.id)));
-  c.items=n.data.items;
+  c.items=n.data.items;if(pic)c.__work=1;
 }catch(e){console.warn("studio swap",e);}}
 function bgStudio(plan,res,ctx){
   const jobs=refineJobs(plan).filter(j=>res.S.has(j.c.id));if(!jobs.length)return;

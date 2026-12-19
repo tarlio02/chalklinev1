@@ -14,7 +14,8 @@
  *                                                        charts, tables and flow charts ONLY; finished ones are kept in a shared library)
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1214 (incl. the tutor)
  *                          Tutor calls (purpose "tutor"; older pages may still send "tutor_hard", treated the same) never think, for speed.
- *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
+ *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget);
+ *                          with style "diagram": a labelled diagram from Nano Banana 2 Lite (Gemini API, GEMINI_API_KEY)
  *   POST /kokoro-tts    -> Kokoro-82M voice on DeepInfra; { text } -> audio/mpeg, or { text, words:true } -> JSON with word timestamps
  *   POST /tts           -> forwards body to ElevenLabs text-to-speech (voice/speech ONLY)
  *   POST /azure-tts     -> forwards body to Azure Speech text-to-speech
@@ -419,6 +420,7 @@ export default {
         }
         let reqBody = {};
         try { reqBody = JSON.parse(body) || {}; } catch (e) {}
+        if (reqBody.style === "diagram") return await diagramImage(env, reqBody, request, headers, ctx);
         const style = reqBody.style === "plate" ? "plate" : "sketch";
         const subject = imgSubject(reqBody.subject != null ? reqBody.subject : reqBody.prompt);
         if (!subject) return json({ error: { message: "No subject sent to " + url.pathname + "." } }, 400, headers);
@@ -1271,6 +1273,82 @@ async function polarWebhook(request, env, ctx) {
    ===================================================================== */
 const PLAN_PREFIX = "plan::";
 const KEY_OWNER_PREFIX = "keyowner::";
+// ---------- DIAGRAMS: Nano Banana 2 Lite (Gemini 3.1 Flash-Lite Image) ----------
+// Every labelled diagram the board cannot draw exactly itself (graphs, charts and the economics, science and maths templates are
+// drawn by code) is ONE picture from this model, made with the fewest tokens it allows: image output only (no text tokens),
+// minimal thinking, the smallest picture size (1K), a short fixed style line plus a short subject, no input pictures, and a
+// shared library so a diagram any student has had before costs nothing.
+// Worker settings: GEMINI_API_KEY (secret, required), GEMINI_IMAGE_MODEL (default below), GEMINI_IMAGE_SIZE (default "1K"),
+// GEMINI_IMAGE_USD (price per new diagram, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20).
+const DIAGRAM_IMAGE_MODEL = "gemini-3.1-flash-lite-image";
+const DIAGRAM_STYLE = "Accurate textbook diagram, plain white background, clean flat colours, thin dark outlines. Clear dark labels with thin leader lines, spelled exactly as given; no other text, no title. ";
+const DIAGRAM_ASPECTS = ["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "5:4", "4:5"];
+const DIAG_INFLIGHT = new Map();
+let diagTweaks = { thinking: true, size: true };   // dropped for the rest of this instance if the model refuses them
+function diagSubject(t) {
+  let s = String(t == null ? "" : t).replace(/\s+/g, " ").trim();
+  const words = s.split(" "); if (words.length > 90) s = words.slice(0, 90).join(" ");
+  return s.slice(0, 640);
+}
+async function geminiImage(env, prompt, aspect) {
+  const model = env.GEMINI_IMAGE_MODEL || DIAGRAM_IMAGE_MODEL;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const gc = { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: aspect } };
+    if (diagTweaks.size) gc.imageConfig.imageSize = env.GEMINI_IMAGE_SIZE || "1K";
+    if (diagTweaks.thinking) gc.thinkingConfig = { thinkingLevel: "minimal" };
+    const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: gc }),
+    });
+    const raw = await resp.text();
+    if (resp.status === 400 && /think/i.test(raw) && diagTweaks.thinking) { diagTweaks.thinking = false; continue; }
+    if (resp.status === 400 && /image_?size|imageSize/i.test(raw) && diagTweaks.size) { diagTweaks.size = false; continue; }
+    let o = null; try { o = JSON.parse(raw); } catch (e) {}
+    const parts = (o && o.candidates && o.candidates[0] && o.candidates[0].content && o.candidates[0].content.parts) || [];
+    const pic = parts.find(x => x && (x.inlineData || x.inline_data));
+    if (!resp.ok || !pic) { const er = new Error("Diagram: " + raw.slice(0, 300)); er.status = resp.ok ? 502 : resp.status; throw er; }
+    const d = pic.inlineData || pic.inline_data;
+    return { b64: d.data, mime: d.mimeType || d.mime_type || "image/png", usage: o.usageMetadata || null };
+  }
+  throw Object.assign(new Error("Diagram: the model refused the request"), { status: 502 });
+}
+async function diagramImage(env, reqBody, request, headers, ctx) {
+  if (!env.GEMINI_API_KEY) return json({ error: { message: "GEMINI_API_KEY is not set on the worker.", code: "diagram_off" } }, 501, headers);
+  const subject = diagSubject(reqBody.subject);
+  if (!subject) return json({ error: { message: "No diagram subject sent." } }, 400, headers);
+  const aspect = DIAGRAM_ASPECTS.includes(reqBody.aspect) ? reqBody.aspect : "4:3";
+  const model = env.GEMINI_IMAGE_MODEL || DIAGRAM_IMAGE_MODEL;
+  const cacheKey = "dgmcache::" + await sha256Hex(model + "|d1|" + aspect + "|" + imgKeyText(subject));
+  const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
+  if (sb) { try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
+  if (DIAG_INFLIGHT.has(cacheKey)) { try { const img = await DIAG_INFLIGHT.get(cacheKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {} }
+  const price = Math.max(0, parseFloat(env.GEMINI_IMAGE_USD || "0.034") || 0.034);
+  const budgetMicro = Math.round(Math.max(0, parseFloat(env.DIAGRAM_DAILY_BUDGET_USD || "2") || 0) * 1e6);
+  const perUser = Math.max(0, parseInt(env.DIAGRAM_USER_DAILY || "20", 10) || 0);
+  const spendKey = USAGE_PREFIX + "dgmusd::" + new Date().toISOString().slice(0, 10);
+  const who = await imgWho(request);
+  if (sb) {
+    const spent = parseInt(await sbGet(env, spendKey).catch(() => null) || "0", 10) || 0;
+    if (spent + Math.round(price * 1e6) > budgetMicro) return json({ error: { message: "Today's diagram budget is used up.", code: "diagram_budget" } }, 429, headers);
+    if (await bumpCounter(env, "dgmu::" + who, 24 * 60 * 60) > perUser) return json({ error: { message: "You've had all your new diagrams for today.", code: "diagram_daily_cap" } }, 429, headers);
+  }
+  const job = (async () => {
+    const r = await geminiImage(env, DIAGRAM_STYLE + subject, aspect);
+    if (sb) { const add = (async () => { const cur = parseInt(await sbGet(env, spendKey) || "0", 10) || 0; await sbPut(env, spendKey, String(cur + Math.round(price * 1e6)), 3 * 24 * 60 * 60); })().catch(() => {});
+      if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add; }
+    return { url: "data:" + r.mime + ";base64," + r.b64, usage: r.usage };
+  })();
+  DIAG_INFLIGHT.set(cacheKey, job.then(x => x.url));
+  let out;
+  try { out = await job; }
+  catch (e) { return json({ error: { message: e.message } }, e.status || 502, headers); }
+  finally { setTimeout(() => DIAG_INFLIGHT.delete(cacheKey), 1000); }
+  if (sb && out.url.length < 4000000) { const save = sbPut(env, cacheKey, out.url, 365 * 24 * 60 * 60).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
+  const u = out.usage || {};
+  return json({ image: out.url, model, tokens: { input: u.promptTokenCount || null, output: u.candidatesTokenCount || null, thinking: u.thoughtsTokenCount || null } }, 200, headers);
+}
+
 // ---------- PICTURES: PrunaAI P-Image only ----------
 const IMAGE_MODEL = "PrunaAI/p-image";
 const IMAGE_USD = 0.005;        // DeepInfra price per new picture
