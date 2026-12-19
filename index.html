@@ -3481,6 +3481,56 @@ function refreshUpgradeUi(){
   if(typeof checkPlanWelcome === 'function') checkPlanWelcome();
 }
 
+// ===== LESSON RECORDING (creator accounts only: the worker's CREATOR_ACCOUNTS list) =====
+// Records this browser tab, picture and sound (Emma's voice), and saves it as a video file when stopped. Runs here in the
+// shell, so it keeps going if the page changes; stopping the browser's own "sharing this tab" bar also stops and saves it.
+function clIsCreator(){ const s = readWorkerSession(); return !!(shellUser && s && s.creator && (!s.sub || s.sub === shellUser.sub)); }
+window.clIsCreator = clIsCreator;
+window.clRecord = (function(){
+  let rec = null, stream = null, chunks = [], t0 = 0, ext = 'webm', mime = '';
+  const ui = () => { try{ const ww = frames.whiteboard && frames.whiteboard.contentWindow; if(ww && ww.__clRecUi) ww.__clRecUi(); }catch(e){} };
+  const pickType = () => {
+    const c = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    for(const t of c){ try{ if(window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t; }catch(e){} }
+    return '';
+  };
+  const save = () => {
+    const blob = new Blob(chunks, { type: mime || ('video/' + ext) }); chunks = [];
+    if(!blob.size) return;
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = 'chalkline-lesson-' + d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.' + ext;
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  async function start(){
+    if(!clIsCreator() || rec) return false;
+    if(!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) || !window.MediaRecorder){
+      alert('Recording from inside the app works in Chrome or Edge on a computer.\n\nOn iPad or iPhone, use the built-in screen recorder instead: open Control Centre and tap the record button (press and hold it to turn the microphone on or off). Emma\'s voice is recorded with the screen.');
+      return false;
+    }
+    try{
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video:{ frameRate:30, displaySurface:'browser', width:{ ideal:1920 }, height:{ ideal:1080 } },
+        audio:{ suppressLocalAudioPlayback:false, echoCancellation:false, noiseSuppression:false, autoGainControl:false },
+        preferCurrentTab:true, selfBrowserSurface:'include', surfaceSwitching:'exclude', systemAudio:'include'
+      });
+    }catch(e){ return false; }   // cancelled in the browser's picker
+    mime = pickType(); ext = /mp4/.test(mime) ? 'mp4' : 'webm';
+    try{ rec = new MediaRecorder(stream, Object.assign({ videoBitsPerSecond: 8000000, audioBitsPerSecond: 160000 }, mime ? { mimeType: mime } : {})); }
+    catch(e){ stream.getTracks().forEach(t => t.stop()); stream = null; alert('This browser could not start the recording.'); return false; }
+    chunks = [];
+    rec.ondataavailable = e => { if(e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => { save(); try{ stream.getTracks().forEach(t => t.stop()); }catch(e){} stream = null; rec = null; ui(); };
+    stream.getVideoTracks().forEach(t => t.addEventListener('ended', stop));   // "Stop sharing" in the browser's bar
+    rec.start(1000); t0 = Date.now(); ui();
+    if(!stream.getAudioTracks().length) setTimeout(() => alert('Recording without sound. To include Emma\'s voice, start again and turn on "Also share tab audio" in the browser\'s picker.'), 300);
+    return true;
+  }
+  function stop(){ if(rec && rec.state !== 'inactive'){ try{ rec.stop(); }catch(e){} } }
+  return { start, stop, active: () => !!rec, since: () => rec ? t0 : 0 };
+})();
+
 // Asks the worker which plan this account is on. The worker's /subscription/* routes take the Supabase
 // access token as "idToken" in the JSON body (same as /storage/*). Any failure leaves the plan unchanged.
 let planRefreshing = null;
@@ -3504,8 +3554,10 @@ async function refreshPlan(){
       if(!s1) return;
       const wasPaid = isProPlan();
       const next = plan;
-      if(s1.plan !== next){
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, s1, { plan: next })));
+      const creator = !!(j && j.creator);
+      if(s1.plan !== next || !!s1.creator !== creator){
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(Object.assign({}, s1, { plan: next, creator })));
+        try{ const ww = frames.whiteboard && frames.whiteboard.contentWindow; if(ww && ww.__clRecUi) ww.__clRecUi(); }catch(e){}
       }
       planLapse = (plan === 'free' && j && (j.lapsed === 'payment_failed' || j.lapsed === 'ended'))
         ? { reason: j.lapsed, tier: j.lapsedTier === 'max' ? 'Max' : 'Pro', at: Number(j.lapsedAt) || 0 } : null;
@@ -14164,6 +14216,11 @@ body.notools .excalidraw .App-menu_top,body.notools .excalidraw .App-bottom-bar,
 #mic.big+small{display:block!important;font-weight:700}
 #mic.big.on+small{color:#DC2626}
 #menub{top:calc(8px + var(--sat-use));left:10px}
+#recb{background:#fff;color:#b91c1c;border:2px solid #fecaca;border-radius:999px;padding:3px 12px;font:700 11px var(--mono);box-shadow:0 4px 12px rgba(185,28,28,.15);cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:5px}
+#recb[hidden]{display:none}
+#recb.on{background:#dc2626;color:#fff;border-color:#dc2626}
+#recb.on::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;animation:recblink 1s steps(2) infinite}
+@keyframes recblink{50%{opacity:.2}}
 #topr{position:absolute;z-index:6;top:calc(10px + var(--sat-use));right:10px;display:flex;align-items:center;gap:8px}
 #fs{background:#fff;color:var(--ink);border:2px solid var(--ring);border-radius:999px;padding:3px 12px;font:600 11px var(--mono);box-shadow:0 4px 12px rgba(50,76,120,.15);cursor:pointer;white-space:nowrap}
 #fs[hidden]{display:none}
@@ -14442,6 +14499,7 @@ body{background:#FFFFFF !important}
 #drawbtn,#dbar{height:24px!important;padding-top:0!important;padding-bottom:0!important}
 #stat,#ltimer{font-size:10px!important}
 #topr{right:8px!important;gap:6px!important}
+#recb{height:24px!important;padding:0 9px!important;font-size:11px!important;box-shadow:none!important}
 #fs,#exit{height:24px!important;box-sizing:border-box!important;padding:0 9px!important;font-size:11px!important;line-height:1!important;box-shadow:none!important;display:flex;align-items:center}
 #fs[hidden]{display:none!important}
 #menu,#drawpop{top:calc(var(--tb) + 4px + var(--sat-use))!important}
@@ -14509,7 +14567,7 @@ body{background:#FFFFFF !important}
 <div class="ui" id="menub"><button class="circ" id="menubtn" aria-label="Menu" title="Menu">≡</button></div>
 <div id="ur"><button class="circ" id="undob" type="button" aria-label="Undo" title="Undo">↶</button><button class="circ" id="redob" type="button" aria-label="Redo" title="Redo">↷</button></div>
 
-<div id="topr"><button id="fs" type="button" title="Full screen" aria-label="Full screen">⛶</button><button id="exit" title="Exit lesson">🚪 Exit</button></div>
+<div id="topr"><button id="recb" type="button" hidden title="Record this lesson (saved as a video)">⏺ Record lesson</button><button id="fs" type="button" title="Full screen" aria-label="Full screen">⛶</button><button id="exit" title="Exit lesson">🚪 Exit</button></div>
 <button class="chip" id="voice">🔊 Voice on</button>
 <style id="cl-mobile-tools">
 #wopts{display:none}
@@ -26405,6 +26463,16 @@ function showWrapUp(){
   });
 }
 $("exit").onclick=showWrapUp;
+/* RECORD LESSON: only for creator accounts (the worker's CREATOR_ACCOUNTS list); the recording itself runs in the app shell */
+(function(){const b=$("recb");if(!b)return;
+  const R=()=>{try{return parent!==window&&parent.clRecord?parent.clRecord:null;}catch(e){return null;}};
+  const fmt=ms=>{const t=Math.max(0,Math.floor(ms/1000));return Math.floor(t/60)+":"+String(t%60).padStart(2,"0");};
+  function recUi(){let can=false;try{can=!!(parent!==window&&parent.clIsCreator&&parent.clIsCreator());}catch(e){}
+    const r=R(),on=!!(r&&r.active());b.hidden=!(can||on);b.classList.toggle("on",on);
+    b.textContent=on?"Stop "+fmt(Date.now()-r.since()):"⏺ Record lesson";b.title=on?"Stop recording and save the video":"Record this lesson (saved as a video)";}
+  window.__clRecUi=recUi;
+  b.onclick=async e=>{e.stopPropagation();const r=R();if(!r)return;if(r.active())r.stop();else await r.start();recUi();};
+  setInterval(recUi,1000);recUi();})();
 // ZOOM BUTTONS: zoom about the middle of the screen; the fit button goes back to the whole board, fully zoomed out
 function zoomBy(f){if(!api)return;const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height,z=zClamp(vw,c.z*f),mx=vw/(2*c.z)-c.x,my=vh/(2*c.z)-c.y;camTo({z,x:vw/(2*z)-mx,y:vh/(2*z)-my},220);}
 

@@ -48,6 +48,7 @@
  *   With it "log" or "on", the plan limits run too (PLAN_ALLOWANCE: Free 10 lesson minutes, 1 quiz and 1 flashcard run a
  *   day; Pro 3 hours of lessons; Max no limits). PLAN_LIMITS = "off" keeps the sign-in check and switches the limits off.
  *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
+ *   CREATOR_ACCOUNTS = "a@gmail.com" shows those accounts the whiteboard's Record lesson button (for making ads).
  *   RESEND_API_KEY (or BREVO_API_KEY) + EMAIL_FROM send a welcome email when someone subscribes (see sendWelcomeEmail).
  *   Set it with:  wrangler secret put ENFORCE_AUTH   (or under [vars] in wrangler.toml)
  *   Do NOT set it to "on" until index.html has been updated to send the
@@ -1370,6 +1371,14 @@ function compTier(env, sub, email) {
   return null;
 }
 
+// CREATOR ACCOUNTS: the worker variable CREATOR_ACCOUNTS lists accounts (email or account id, comma-separated) that see the
+// whiteboard's "Record lesson" button, used to record lessons for adverts. Kept here so no address is ever in the app's code.
+function isCreator(env, sub, email) {
+  const em = String(email || "").trim().toLowerCase();
+  return String(env.CREATOR_ACCOUNTS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)
+    .some((who) => (em && who === em) || who === String(sub).toLowerCase());
+}
+
 // Returns the account's plan from Supabase, re-checking Polar when it's stale.
 // Result: { subscriber: boolean, activeUntil?: number, tier?: "pro" | "max", comp?: true }
 async function getPlanForSub(sub, env, email) {
@@ -1417,7 +1426,7 @@ async function subscriptionStatus(request, env, headers) {
   const { error, sub, email } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
   const plan = await getPlanForSub(sub, env, email);
-  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp,
+  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp, creator: isCreator(env, sub, email),
     lapsed: plan.lapsed || null, lapsedTier: plan.lapsedTier || null, lapsedAt: plan.lapsedAt || null }, 200, headers);
 }
 
