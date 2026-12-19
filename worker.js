@@ -10,8 +10,8 @@
  * Routes:
  *   POST /deepinfra     -> forwards body to DeepInfra's chat/completions endpoint. Models are fixed here,
  *                          never chosen by the browser:
- *                            { purpose:"diagram" }    -> anthropic/claude-haiku-4-5 (Claude Haiku 4.5: diagrams, graphs, charts,
- *                                                        tables and flow charts ONLY; finished ones are kept in a shared library)
+ *                            { purpose:"diagram" }    -> deepseek-ai/DeepSeek-V4.1-Flash-1214 WITH reasoning (diagrams, graphs,
+ *                                                        charts, tables and flow charts ONLY; finished ones are kept in a shared library)
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1214 (incl. the tutor)
  *                          Tutor calls (purpose "tutor"; older pages may still send "tutor_hard", treated the same) never think, for speed.
  *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget)
@@ -60,7 +60,9 @@
  *   3. wrangler secret put DEEPINFRA_API_KEY     (paste your DeepInfra key; this powers the tutor and every other AI feature)
  *   3b. DEEPINFRA_MODEL (optional): the main model for everything except the Live Tutor. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1214.
  *   3b2. DEEPINFRA_TUTOR_MODEL (optional): the Live Tutor's main model. Defaults to deepseek-ai/DeepSeek-V4.1-Flash-1214.
- *   3a. DEEPINFRA_DIAGRAM_MODEL (optional): the diagram model. Defaults to anthropic/claude-haiku-4-5.
+ *   3a. DEEPINFRA_DIAGRAM_MODEL (optional): the diagram model. Defaults to the main DeepSeek model.
+ *   3a'. DEEPINFRA_DIAGRAM_THINKING (optional): how hard the diagram model reasons: "none", "low", "medium" or "high", or "omit" to
+ *       send no reasoning setting. Default: what each call asks for (background drawings "medium", quick ones "low").
  *   3b''. DEEPINFRA_TUTOR_THINKING (optional): "off" (default, fastest: tutor calls answer without a thinking
  *       phase) or "on" (let the model think as it otherwise would).
  *   3c. DEEPINFRA_REASONING_EFFORT (optional): "none" (default, fastest), "low", "medium", "high",
@@ -135,8 +137,9 @@ const DEEPINFRA_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 // The Live Tutor's model (every tutor turn). Override with DEEPINFRA_TUTOR_MODEL.
 const DEEPINFRA_TUTOR_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 // The diagram model: the whiteboard sends { purpose: "diagram" } ONLY to have a diagram, graph, chart, table or flow chart
-// drawn (never for teaching). Override with DEEPINFRA_DIAGRAM_MODEL.
-const DEEPINFRA_DIAGRAM_MODEL = "anthropic/claude-haiku-4-5";
+// drawn (never for teaching). DeepSeek with its reasoning switched ON, so it works out layout, proportions and labels before it
+// answers. Override with DEEPINFRA_DIAGRAM_MODEL (and DEEPINFRA_DIAGRAM_THINKING).
+const DEEPINFRA_DIAGRAM_MODEL = DEEPINFRA_DEFAULT_MODEL;
 const DIAGRAM_LIB_TTL = 60 * 60 * 24 * 60;   // finished diagrams are reused for 60 days
 // Ways to tell each model not to think, strongest first. The last one sends nothing extra.
 const NO_THINK = {
@@ -606,14 +609,18 @@ export default {
   },
 };
 
-// DIAGRAMS: Claude Haiku 4.5 on DeepInfra. Only the fields DeepInfra knows are sent (the page's cache_key, nocache, vision and
-// model are ours), and no reasoning switch, which Claude models on DeepInfra may refuse. A finished diagram is kept under the
+// DIAGRAMS: DeepSeek on DeepInfra, reasoning ON. Only the fields DeepInfra knows are sent (the page's cache_key, nocache, vision,
+// effort and model are ours). The page says how hard each call should think (effort); DEEPINFRA_DIAGRAM_THINKING overrides it.
+// If DeepInfra refuses the reasoning setting, the call is repeated without it. A finished diagram is kept under the
 // page's cache_key, so the same draft gets the same diagram for free; nocache asks for a fresh one, which replaces the copy.
 // If DeepInfra does not know the diagram model, the call falls back to the main model so the lesson still gets its diagram.
 async function diagramCall(b, env, headers, ctx) {
   const model = env.DEEPINFRA_DIAGRAM_MODEL || DEEPINFRA_DIAGRAM_MODEL;
-  const p = { model, messages: b.messages, max_tokens: Math.min(Number(b.max_tokens) || 2500, 8000) };
+  const p = { model, messages: b.messages, max_tokens: Math.min(Number(b.max_tokens) || 2500, 16000) };
   if (typeof b.temperature === "number") p.temperature = b.temperature;
+  const EFFORTS = ["none", "low", "medium", "high"], set = String(env.DEEPINFRA_DIAGRAM_THINKING || "").toLowerCase();
+  const effort = set === "omit" ? "" : EFFORTS.includes(set) ? set : EFFORTS.includes(b.effort) ? b.effort : "medium";
+  if (effort && !/anthropic|claude/i.test(model)) p.reasoning_effort = effort;   // Claude models on DeepInfra may refuse the switch
   const canLib = !!(b.cache_key && env.SUPABASE_SERVICE_ROLE_KEY);
   let libKey = "";
   if (canLib) {
@@ -629,7 +636,7 @@ async function diagramCall(b, env, headers, ctx) {
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
     body: JSON.stringify(q),
   });
-  // Haiku must not fail: a busy, overloaded or erroring reply (or a dropped connection) is retried up to 3 more times with a
+  // A diagram must not fail: a busy, overloaded or erroring reply (or a dropped connection) is retried up to 3 more times with a
   // short backoff before anything else is tried.
   const callRetry = async (q) => {
     let r = null, t = "";
@@ -643,6 +650,11 @@ async function diagramCall(b, env, headers, ctx) {
     return [r, t];
   };
   let [resp, text] = await callRetry(p), used = model;
+  if (!resp.ok && p.reasoning_effort && (resp.status === 400 || resp.status === 422) && /reason|effort|think/i.test(text)) {
+    console.log("[diagram] DeepInfra refused reasoning_effort", p.reasoning_effort, text.slice(0, 200));
+    delete p.reasoning_effort;
+    [resp, text] = await callRetry(p);
+  }
   if (!resp.ok && (resp.status === 404 || ((resp.status === 400 || resp.status === 422) && /model/i.test(text)))) {
     console.log("[diagram] DeepInfra refused the diagram model", model, resp.status, text.slice(0, 300));
     used = env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL;
