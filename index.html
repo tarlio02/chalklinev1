@@ -22119,10 +22119,10 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
   // HIGHLIGHTER: a marker stroke over each line of the exact words, drawn left to right (dur ms) like a real highlighter pen.
   // With words (reading mode) it grows word by word as the tutor reads them: set it.done = how many words have been read.
   hl(rows,col,dur,words){if(!this.ok()||!rows||!rows.length)return null;const L=this.hlLayer();L.style.display="block";
-    if(!L.querySelector("#hlglow")){const d=document.createElementNS(SVGNS,"defs");d.innerHTML='<filter id="hlglow" x="-30%" y="-80%" width="160%" height="260%"><feGaussianBlur stdDeviation="6"/></filter>';L.appendChild(d);}
+    if(!L.querySelector("#hlglow")){const d=document.createElementNS(SVGNS,"defs");d.innerHTML='<filter id="hlglow" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="1.6"/></filter>';L.appendChild(d);}
     const g=document.createElementNS(SVGNS,"g");L.appendChild(g);
     // a soft glow of the same colour round the marker, then the marker itself at full strength (the layer multiplies, so the words stay crisp and dark)
-    const gs=rows.map(()=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("fill",col);n.setAttribute("fill-opacity",".55");n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".55");n.setAttribute("stroke-width","12");n.setAttribute("stroke-linejoin","round");n.setAttribute("filter","url(#hlglow)");g.appendChild(n);return n;});
+    const gs=rows.map(()=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("fill",col);n.setAttribute("fill-opacity",".35");n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".35");n.setAttribute("stroke-width","3");n.setAttribute("stroke-linejoin","round");n.setAttribute("filter","url(#hlglow)");g.appendChild(n);return n;});
     const ps=rows.map(()=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("fill",col);n.setAttribute("fill-opacity",".66");
       n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".66");n.setAttribute("stroke-width","2");n.setAttribute("stroke-linejoin","round");g.appendChild(n);return n;});
     const it={k:"hl",rows:rows.map(r=>({x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2})),g,ps,gs,t0:TL.aNow(),dur:Math.max(120,dur||500),keep:true,words:words||null,done:0,tilt:(Math.random()-.5)*2.4};
@@ -22209,9 +22209,23 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
       o.n.setAttribute("d",d);});}
 };
 // the lines of a pointed-at piece, in scene coordinates (what the highlighter covers and the finger reads along)
-function hlRowsOf(sp){try{const sh=ptrShapes(sp,sp.ptr===true?"":String(sp.ptr||"")),b0=sh[0];
+// Like a teacher's marker: one stroke per line of actual words, from the first letter to the last, never a block over empty space.
+// its = laid-out items; only the text in them counts. Lines are found by how the words sit (superscripts stay on their line).
+const HL_TEXTK=new Set(["rich","callout","heading"]);
+function hlTextRows(sp,its){const rows=[];
+  its.forEach(i=>{if(i.k!=="t")return;const str=String(i.s==null?"":i.s),body=str.trim();if(!body)return;
+    const lead=str.length-str.replace(/^\s+/,"").length,x1=i.x+(lead?tw(str.slice(0,lead),i.fs):0),x2=x1+tw(body,i.fs),a=i.y-ASC*i.fs,b=i.y+(LH-ASC)*i.fs;
+    const r=rows.find(r=>Math.min(r.y2,b)-Math.max(r.y1,a)>.45*Math.min(r.y2-r.y1,b-a));
+    if(r){r.x1=Math.min(r.x1,x1);r.x2=Math.max(r.x2,x2);r.y1=Math.min(r.y1,a);r.y2=Math.max(r.y2,b);}else rows.push({x1,x2,y1:a,y2:b});});
+  rows.sort((p,q)=>p.y1-q.y1);
+  return rows.filter(r=>r.x2-r.x1>1).map(r=>({x1:sp.x+r.x1,y1:sp.y+r.y1,x2:sp.x+r.x2,y2:sp.y+r.y2}));}
+function hlRowsOf(sp){try{const pt=sp.ptr===true?"":String(sp.ptr||""),sh=ptrShapes(sp,pt),b0=sh[0];
   if(b0&&b0.k==="box"&&b0.rows&&b0.rows.length)return b0.rows.map(q=>({x1:q.x1,y1:q.y1,x2:q.x2,y2:q.y2}));
   if(sh.length&&sh.every(q=>q.k==="line"))return[];   // strokes are highlighted along the stroke (hlLinesOf), not as a band
+  // writing: follow its lines of words (a whole paragraph, heading or callout, or a named part that is made of words)
+  if(NEWK.has(sp.kind)&&!(sp.ptr===true&&(sp.ptrBox||sp.ptrXY||sp.ptrLines))){const all=lay(sp).it;
+    const its=pt?all.filter(i=>nmOk(i.nm,pt)):(HL_TEXTK.has(sp.kind)?all:[]);
+    if(its.length&&(!pt||its.every(i=>i.k==="t"))){const tr=hlTextRows(sp,its);if(tr.length)return tr;}}
   const bb=shapesBox(sh);if(!bb)return[];
   if(sh.every(q=>q.k==="box")&&bb.y2-bb.y1<160)return[{x1:bb.x1,y1:bb.y1,x2:bb.x2,y2:bb.y2}];
   // a tall area (a picture, a whole table): the highlighter washes over it as a soft band of rows
