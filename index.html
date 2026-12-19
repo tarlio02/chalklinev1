@@ -4504,6 +4504,23 @@ window.__ovSubjects = {};
     }
   }catch(e){ console.warn('storage migration skipped', e); }
 })();
+// Keys that only exist once someone has really used the app (courses, lessons, quizzes, notes, progress). Settings,
+// profile, plan counters and tour flags do not count: a brand-new account can have those after its first minute.
+const STUDY_KEY_RE = /^chalkline:(?:courses|catcourses|scene|session|summary|quiz|notes|assistant|cards|exam|material|solve|activity|chap|lesson-meta|wb:last|progress:(?:xp|stats|mistakes|concept-meta|review)):/;
+function isStudyKey(k, sub){ k = String(k); return STUDY_KEY_RE.test(k) && (k.indexOf(':' + sub + ':') > 0 || k.slice(-(sub.length + 1)) === ':' + sub); }
+function localHasStudyData(sub){
+  try{ for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i);
+    if(!isStudyKey(k, sub)) continue; const v = localStorage.getItem(k);
+    if(v && !/^\s*(?:\[\s*\]|\{\s*\}|null|""|0)\s*$/.test(v)) return true; } }catch(e){}
+  return false;
+}
+// The same, also looking in IndexedDB, where lessons, summaries, quizzes and notes are kept.
+async function hasStudyDataHere(sub){
+  if(localHasStudyData(sub)) return true;
+  try{ return (await clOv.keys()).some(k => isStudyKey(k, sub)); }catch(e){ return false; }
+}
+// An account that already has study data is not new: it never gets the welcome tour.
+function markToured(sub){ try{ if(!localStorage.getItem('chalkline:tourdone:' + sub)){ localStorage.setItem('chalkline:tourdone:' + sub, '1'); scheduleSync(300); } }catch(e){} }
 function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
@@ -4828,6 +4845,7 @@ async function pullCloud(sub, authoritative){
   // Safety: if the cloud has nothing at all for this account, this device's content
   // has never been uploaded — keep it (it gets pushed next) instead of wiping it.
   if(authoritative && cloudKeys.size === 0) authoritative = false;
+  try{ if(!localStorage.getItem('chalkline:tour:' + sub) && Array.from(cloudKeys).some(k => isStudyKey(k, sub))) markToured(sub); }catch(e){}   // an existing account (no tour running here): no welcome tour
   let changed = false;
   // Supabase egress: skip downloading an item when the cloud copy was last saved at the same moment as the copy this device
   // synced before (stamp), and this device has not changed it since (hash). Pulling it would change nothing.
@@ -45115,39 +45133,34 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
       body:'Your AI study companion. This quick tour shows you how everything works, starting with adding your first course.' },
     { id:'add-course', phase:'start', frame:'home', sel:'#add-course-btn', mode:'click', advanceWhen:'#add-course-modal.open .sm-card',
       title:'First, add a course',
-      body:'A course is a folder for one subject, like STA2020 or Managerial Accounting. Your lessons, quizzes, summaries and notes all live inside it. Tap Add new course.' },
+      body:'A course is a folder for one subject, like STA2020 or Managerial Accounting. Your lessons, quizzes, summaries and notes all live inside it. Tap New course.' },
     { id:'name-course', phase:'start', frame:'home', sel:'#add-course-modal.open .sm-card', mode:'waitclick', advanceOn:'course-created',
       backTo:'add-course', resumeAs:'add-course', patience:6000, hint:'Type a name, then tap Create course',
       title:'Give it a name',
-      body:'Type the subject you are studying, for example "STA2020", then tap Create course.' },
+      body:'Type the subject you are studying, for example "STA2020", then tap Create course. Or pick one from Browse catalog.' },
 
     /* ===== PHASE 1: course page (right after the first course is created) ===== */
-    { id:'course-intro', phase:'course', frame:'home', sel:'#dash-course-view .dash-head', mode:'next',
+    { id:'course-intro', phase:'course', frame:'home', sel:'#course-hero', altSel:'#dash-course-view .dash-head', mode:'next', ensureCourseView:true,
       title:'This is your course page',
       body:'Everything for this subject lives here. Let me show you what each button does.' },
-    { id:'card-quiz', phase:'course', frame:'home', sel:'#course-action-grid .dash-card[onclick*=\"startCourseAction(\'quiz-history\')\"]', mode:'next',
-      title:'🧠 Tests & Quizzes',
-      body:'Test yourself on what you have learned. Your previous quizzes show up here, and you can start a new one any time.' },
-    { id:'card-summary', phase:'course', frame:'home', sel:'#course-action-grid .dash-card[onclick*=\"startCourseAction(\'summary-history\')\"]', mode:'next',
+    { id:'card-board', phase:'course', frame:'home', sel:'#course-action-grid .ca-tile[data-k="tutor"]', mode:'next', ensureCourseView:true,
+      title:'🧑‍🏫 Whiteboard',
+      body:'Learn with Emma, your AI tutor. She teaches any topic out loud on a whiteboard, and you can ask her questions as you go.' },
+    { id:'card-quiz', phase:'course', frame:'home', sel:'#course-action-grid .ca-tile[data-k="quiz"]', mode:'next', ensureCourseView:true,
+      title:'🧠 Quizzes',
+      body:'Test yourself on what you have learned. Your past quizzes are kept here, and you can start a new one any time.' },
+    { id:'card-summary', phase:'course', frame:'home', sel:'#course-action-grid .ca-tile[data-k="summary"]', mode:'next', ensureCourseView:true,
       title:'📄 AI Notes',
-      body:'Import a chapter or slide deck (PDF) and get a clean summary to revise from.' },
-    { id:'card-notes', phase:'course', frame:'home', sel:'#course-action-grid .dash-card[onclick*=\"startCourseAction(\'notes\')\"]', mode:'next',
+      body:'Import a chapter or slide deck (PDF) and get clean notes to revise from.' },
+    { id:'card-notes', phase:'course', frame:'home', sel:'#course-action-grid .ca-tile[data-k="notes"]', mode:'next', ensureCourseView:true,
       title:'🗒️ Notes',
-      body:'Write your own notes and keep them filed under this course.' },
-
-    /* ===== PHASE 4: after the completion screen. Remaining tour, back on the dashboard. ===== */
-    { id:'after-quiz', phase:'after', frame:'home', sel:'#course-action-grid .dash-card[onclick*=\"startCourseAction(\'quiz-history\')\"]', mode:'next', ensureCourseView:true,
-      title:'Next: take a quiz',
-      body:'Use Tests & Quizzes to check that what you have studied has stuck.' },
-    { id:'after-summary', phase:'after', frame:'home', sel:'#course-action-grid .dash-card[onclick*=\"startCourseAction(\'summary-history\')\"]', mode:'next', ensureCourseView:true,
-      title:'AI notes from a PDF',
-      body:'Got lecture slides or a textbook chapter? Import the PDF here for clean notes.' },
-    { id:'after-notes', phase:'after', frame:'home', sel:'#course-action-grid .dash-card[onclick*=\"startCourseAction(\'notes\')\"]', mode:'next', ensureCourseView:true,
-      title:'Keep notes',
-      body:'Jot down anything worth remembering. Notes stay attached to this course.' },
-    { id:'finish', phase:'after', frame:null, sel:null, mode:'next', last:true,
+      body:'Write or handwrite your own notes and keep them filed under this course.' },
+    { id:'card-cards', phase:'course', frame:'home', sel:'#course-action-grid .ca-tile[data-k="cards"]', mode:'next', ensureCourseView:true,
+      title:'🃏 Flashcards',
+      body:'Review key facts with flashcards, or make your own.' },
+    { id:'finish', phase:'course', frame:null, sel:null, mode:'next', last:true,
       title:'You are all set! 🎉',
-      body:'That is the whole tour. You can replay it any time from Settings → Getting-started guide.' }
+      body:'Tap Whiteboard to start your first lesson. You can replay this tour any time from Settings → Getting-started guide.' }
   ];
 
   const idxOf = (id) => STEPS.findIndex(s => s.id === id);
@@ -45403,7 +45416,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
     buildConfetti();
     el.style.display = 'flex';
     requestAnimationFrame(()=> el.classList.add('show'));
-    state.lessonDone = true; state.i = STEPS.findIndex(s => s.phase === 'after'); save(state);
+    state.lessonDone = true; state.i = idxOf('finish'); save(state);
   }
   function vote(kind){
     const up = kind === 'up';
@@ -45421,7 +45434,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
     setTimeout(()=>{ el.style.display = 'none'; }, 500);
     // Land on the dashboard course page and continue with the remaining steps.
     navTo('home', true, state && state.course ? { openCourse: state.course } : null);
-    setTimeout(()=> jumpToPhase('after'), 450);
+    setTimeout(()=> showStep(idxOf('finish')), 450);
   }
   $('td-up').addEventListener('click', ()=> vote('up'));
   $('td-down').addEventListener('click', ()=> vote('down'));
@@ -45444,23 +45457,31 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
       setTimeout(()=> showStep(idxOf('course-intro')), 450);
       return;
     }
-    // Fallback: first course of a never-toured account whose tour did not start on the dashboard.
-    if(!wasFirst || load()) return;
-    try{ if(localStorage.getItem('chalkline:tourdone:' + shellUser.sub)) return; }catch(e){}   // finished or skipped (maybe on another device: only this flag syncs)
-    state = { v:2, status:'active', i: idxOf('course-intro'), course:name, lessonDone:false, fb:null };
-    save(state);
-    setTimeout(()=> showStep(state.i), 500);
+    // No tour running: nothing to do. The tour only ever starts from a brand-new account's empty dashboard (maybeStart).
   }
   // Brand-new account with an empty dashboard: start the tour before any course exists.
   function maybeStart(isEmpty){
     if(!shellUser || !isEmpty || current !== 'home') return;
     if(state && state.status === 'active') return;
-    try{ if(localStorage.getItem('chalkline:tourdone:' + shellUser.sub)) return; }catch(e){}   // already finished on this account
-    try{ if(workerSessionAlive(readWorkerSession()) && cloudLoadedFor !== shellUser.sub) return; }catch(e){}   // still syncing: an empty dashboard may just be not loaded yet
+    const sub = shellUser.sub;
+    try{ if(localStorage.getItem('chalkline:tourdone:' + sub)) return; }catch(e){}   // already finished or skipped on this account (synced)
+    if(cloudLoadedFor !== sub) return;        // the account's saved content is not loaded yet: an empty dashboard proves nothing (recheck() runs once it is)
     if(load()) return;                        // any saved record => already toured / skipped / running
-    state = { v:2, status:'active', i: idxOf('welcome'), course:null, lessonDone:false, fb:null };
+    if(startChecking) return; startChecking = true;
+    hasStudyDataHere(sub).then(has => { startChecking = false;
+      if(!shellUser || shellUser.sub !== sub || state || load()) return;
+      if(has){ markToured(sub); return; }   // lessons, quizzes, notes or progress already here: not a new user
+      startNow(); });
+  }
+  let startChecking = false;
+  function startNow(){
+    state = { v:3, status:'active', i: idxOf('welcome'), course:null, lessonDone:false, fb:null };
     save(state);
-    setTimeout(()=>{ if(state && state.status === 'active' && current === 'home') showStep(state.i); }, 700);
+    const go = (n)=>{ if(!state || state.status !== 'active' || current !== 'home') return;
+      const pm = document.getElementById('profile-modal-overlay');
+      if(pm && pm.classList.contains('open') && n < 600){ setTimeout(()=> go(n + 1), 500); return; }   // let them finish the welcome questions first
+      showStep(state.i); };
+    setTimeout(()=> go(0), 700);
   }
   function onDashboard(isEmpty){ maybeStart(isEmpty); }
   // Called once the account's saved content has finished loading after sign-in.
@@ -45493,7 +45514,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function resume(){
     const st = load();
     if(!st || st.status !== 'active'){ return; }
-    if(st.v !== 2){ st.v = 2; st.i = (st.i || 0) + 3; save(st); }   // migrate: 3 steps were prepended
+    if(st.v !== 3){ st.status = 'done'; save(st); markToured(shellUser.sub); return; }   // saved by an older tour with different steps: close it rather than point at the wrong thing
     state = st;
     let step = stepAt(state.i);
     // A step that only exists while a modal is open cannot be resumed mid-way: restart at its trigger.
@@ -45503,7 +45524,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function replay(course){
     if(!shellUser) return;
     // With an existing course: replay from the course page. With none: replay from the very start.
-    state = { v:2, status:'active', i: idxOf(course ? 'course-intro' : 'welcome'), course: course || null, lessonDone:false, fb:null };
+    state = { v:3, status:'active', i: idxOf(course ? 'course-intro' : 'welcome'), course: course || null, lessonDone:false, fb:null };
     save(state);
     navTo('home', true, state.course ? { openCourse: state.course } : null);
     setTimeout(()=> showStep(state.i), 600);
