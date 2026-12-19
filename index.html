@@ -22194,7 +22194,9 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
   dropNote(){const o=this.note0;if(!o)return;this.note0=null;this.items=this.items.filter(x=>x!==o);o.el.style.opacity="0";setTimeout(()=>o.el.remove(),260);},
   // HIGHLIGHTER: a marker stroke over each line of the exact words, drawn left to right (dur ms) like a real highlighter pen.
   // With words (reading mode) it grows word by word as the tutor reads them: set it.done = how many words have been read.
-  hl(rows,col,dur,words){if(!this.ok()||!rows||!rows.length)return null;const L=this.hlLayer();L.style.display="block";
+  // the newest highlight is the one being talked about: earlier ones stay on the board but step back, so they never compete with it
+  dimOld(){this.items.forEach(o=>{if((o.k==="hl"||o.k==="hlp")&&!o.dim&&o.g){o.dim=true;o.g.style.transition="opacity .6s ease";o.g.style.opacity=".42";}});},
+  hl(rows,col,dur,words,cont){if(!this.ok()||!rows||!rows.length)return null;const L=this.hlLayer();L.style.display="block";if(!cont)this.dimOld();
     if(!L.querySelector("#hlglow")){const d=document.createElementNS(SVGNS,"defs");d.innerHTML='<filter id="hlglow" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="1.6"/></filter>';L.appendChild(d);}
     const g=document.createElementNS(SVGNS,"g");L.appendChild(g);
     // a soft glow of the same colour round the marker, then the marker itself at full strength (the layer multiplies, so the words stay crisp and dark)
@@ -22204,7 +22206,7 @@ const ann={svg:null,nb:null,hs:null,items:[],on:false,key:"",note0:null,spot0:nu
     const it={k:"hl",rows:rows.map(r=>({x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2})),g,ps,gs,t0:TL.aNow(),dur:Math.max(120,dur||500),keep:true,words:words||null,done:0,tilt:(Math.random()-.5)*2.4};
     this.add(it);return it;},
   // a highlighter pen run ALONG a stroke (a curve, an axis, an arrow): a thick translucent marker line that draws itself from end to end
-  hlPath(lines,col,dur){if(!this.ok()||!lines||!lines.length)return null;const L=this.hlLayer();L.style.display="block";
+  hlPath(lines,col,dur){if(!this.ok()||!lines||!lines.length)return null;const L=this.hlLayer();L.style.display="block";this.dimOld();
     const g=document.createElementNS(SVGNS,"g");L.appendChild(g);
     const ps=lines.map(()=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("fill","none");n.setAttribute("stroke",col);n.setAttribute("stroke-opacity",".6");
       n.setAttribute("stroke-linecap","round");n.setAttribute("stroke-linejoin","round");n.setAttribute("pathLength","1");g.appendChild(n);return n;});
@@ -23048,16 +23050,21 @@ async function playTurn0(plan,res){
     // hold something back until the voice reaches its word (a short lead lets the pen land as the word starts)
     const waitSpeech=async f=>{const tw=TL.tAtFrac(f)-.12*VOICE_SPEED;await waitFor(()=>dead()||talkDone||TL.now()>=tw,14000);};
     // READING ALONG: the finger moves under each word exactly as the voice says it (and with a highlighter, the colour follows the finger)
+    // WHEN EACH BOARD WORD IS SAID: the board words are matched, in order, to the words of the speech from the point's own phrase on.
+    // Returns, for each word, where it starts and ends in the speech (fractions of the step's text) and how many were really found.
+    const spokenAt=(o,words)=>{const L=Math.max(1,sayLow.length);let st=o.t.posf!=null?Math.round(o.t.posf*L):pLoc(sayLow,o.t.at);if(st<0)st=0;
+      const toks=[...sayLow.slice(st).matchAll(P_ATOM)].map(m=>({n:pNorm(m[0]),i:st+m.index,e:st+m.index+m[0].length}));
+      const tm=words.map(()=>null),te=words.map(()=>null);let j=0,hit=0;
+      words.forEach((w,k)=>{for(let q=j;q<Math.min(toks.length,j+8);q++)if(toks[q].n===w.n){tm[k]=toks[q].i/L;te[k]=toks[q].e/L;j=q+1;hit++;break;}});
+      if(!hit)words.forEach((w,k)=>{tm[k]=Math.min(1,(st+k*6)/L);});
+      for(let k=0;k<tm.length;k++){if(tm[k]!=null)continue;let a=-1,b=-1;for(let q=k-1;q>=0;q--)if(tm[q]!=null){a=q;break;}for(let q=k+1;q<tm.length;q++)if(tm[q]!=null){b=q;break;}
+        tm[k]=a<0?tm[b]:b<0?Math.min(1,tm[a]+(k-a)*4/L):tm[a]+(tm[b]-tm[a])*(k-a)/(b-a);}
+      for(let k=0;k<te.length;k++)if(te[k]==null)te[k]=Math.min(1,tm[k]+(words[k].n.length+1)/L);
+      return{tm,te,hit};};
     const readAlong=async(o,hc,fast)=>{
       const rows=hlRowsOf(o.sp);if(!rows.length)return;const words=readWords(o.sp,rows);if(!words.length)return;
       const it=hc?ann.hl(rows,hc,1,words):null;
-      const L=Math.max(1,sayLow.length);let st=o.t.posf!=null?Math.round(o.t.posf*L):pLoc(sayLow,o.t.at);if(st<0)st=0;
-      const toks=[...sayLow.slice(st).matchAll(P_ATOM)].map(m=>({n:pNorm(m[0]),i:st+m.index}));
-      const tm=words.map(()=>null);let j=0;
-      words.forEach((w,k)=>{for(let q=j;q<Math.min(toks.length,j+8);q++)if(toks[q].n===w.n){tm[k]=toks[q].i/L;j=q+1;break;}});
-      if(!tm.some(v=>v!=null))words.forEach((w,k)=>{tm[k]=Math.min(1,(st+k*6)/L);});
-      for(let k=0;k<tm.length;k++){if(tm[k]!=null)continue;let a=-1,b=-1;for(let q=k-1;q>=0;q--)if(tm[q]!=null){a=q;break;}for(let q=k+1;q<tm.length;q++)if(tm[q]!=null){b=q;break;}
-        tm[k]=a<0?tm[b]:b<0?Math.min(1,tm[a]+(k-a)*4/L):tm[a]+(tm[b]-tm[a])*(k-a)/(b-a);}
+      const {tm}=spokenAt(o,words);
       for(let k=0;k<words.length;k++){if(dead())return;const w=words[k];
         if(fast)await sleep(80);else{const tw=TL.tAtFrac(tm[k]);await waitFor(()=>dead()||talkDone||TL.now()>=tw-.03,9000);if(talkDone)await sleep(70);}
         ptr.slide({x:w.x2-2,y:w.y2-3});if(it){it.done=k+1;it.dirty=true;ann.key="";}}
@@ -23065,8 +23072,13 @@ async function playTurn0(plan,res){
     // HIGHLIGHTER: the pointer becomes the pen and sweeps a marker stroke along each line of the exact words, left to right
     const sweepHL=async(o,hc,fast)=>{const rows=hlRowsOf(o.sp),hls=rows.length?null:hlLinesOf(o.sp);
       if(hls){const pa=ptrPath(o.sp),dur=(pa&&pa.dur)||Math.max(700,Math.min(2200,(pa?pa.length:10)*45))*(fast?.6:1);ann.hlPath(hls,hc,dur);if(pa){pa.dur=dur;await ptr.trace(pa);}return;}   // a curve or a line: the marker runs along it with the finger
-      for(const q of rows){if(dead())return;const W=q.x2-q.x1,dur=Math.max(260,Math.min(1500,240+W*2.2))*(fast?.6:1),yb=q.y2-3;
-        ann.hl([q],hc,dur);const pa=[{x:q.x1+2,y:yb},{x:q.x2-2,y:yb}];pa.dur=dur;await ptr.trace(pa);}};
+      // VOICE-TIMED STROKE: when the highlighted words are found in the speech, each line's stroke ends as its last word is said, so
+      // the marker moves with the voice (a phrase said slowly is highlighted slowly). Without that, the width sets the pace as before.
+      let ends=null;if(!fast&&!talkDone)try{const ws=readWords(o.sp,rows);if(ws.length){const sa=spokenAt(o,ws);
+        if(sa.hit>=Math.max(1,Math.ceil(ws.length*.6))){ends=rows.map((q,ri)=>{let e=-1;ws.forEach((w,k)=>{if(w.row===ri)e=Math.max(e,sa.te[k]);});return e<0?null:TL.tAtFrac(e);});}}}catch(e){ends=null;}
+      for(let ri=0;ri<rows.length;ri++){const q=rows[ri];if(dead())return;const W=q.x2-q.x1,yb=q.y2-3;let dur=Math.max(260,Math.min(1500,240+W*2.2))*(fast?.6:1);
+        if(ends&&ends[ri]!=null){const ms=(ends[ri]-TL.now())*1000/VOICE_SPEED;if(ms>0)dur=Math.max(260,Math.min(5000,ms));}
+        ann.hl([q],hc,dur,null,ri>0);const pa=[{x:q.x1+2,y:yb},{x:q.x2-2,y:yb}];pa.dur=dur;await ptr.trace(pa);}};
     const important=sp=>sp&&(sp.kind==="callout"&&/^(definition|key|answer|formula)$/.test(sp.ck||"")||sp.kind==="equation");
     // jump: seeking landed after this point, so it is simply applied (pointer placed, lasting highlights restored), nothing animated
     const budget=o=>{const k=pts.indexOf(o),nx=k>=0?pts[k+1]:null;if(!nx||nx._f==null)return 1e9;return(TL.tAtFrac(nx._f)-.44*VOICE_SPEED-TL.now())*1000/VOICE_SPEED;};   // animation ms until the next point must set off
@@ -23201,6 +23213,12 @@ async function playTurn0(plan,res){
     const leadOf=o=>{try{if(!ptr.on)return .5*VOICE_SPEED;const a=api.getAppState(),r=$("surface").getBoundingClientRect(),z=a.zoom.value,t=ptrTarget(o.sp),dpx=Math.hypot(r.left+(t.x+a.scrollX)*z-ptr.cx,r.top+(t.y+a.scrollY)*z-ptr.cy);
       return(dpx<18?120:Math.max(260,Math.min(780,230+dpx*.42))+90)/1000*VOICE_SPEED;}catch(e){return PLEAD;}};
     pts.forEach((o,j)=>{const f=atOf(o);o._f=f>=0?f:(j/Math.max(1,pts.length))*.9;});
+    // THE STEP'S ACTION PLAN, as data: every pointer / highlighter action with its target, type, colour, the words it belongs to and
+    // when in the speech it starts. The player above runs these against the speech clock; this record is what it was asked to do
+    // (window.__wbOrg.actions() shows the latest turn's, for checking the sync).
+    try{if(TL.turn){const acts=TL.turn.acts||(TL.turn.acts=[]);lastActs=acts;acts[i]=pts.map(o=>{let tp="point";try{tp=o.sp2?"connect":o.t.read?"read":o.t.hl?"highlight":ptrPath(o.sp)?"trace":"point";}catch(e){}
+      let bb=null;try{const r=ptrRegion(o.sp);bb=[Math.round(r.x1),Math.round(r.y1),Math.round(r.x2),Math.round(r.y2)];}catch(e){}
+      return{target:o.sp.id,to:o.sp2?o.sp2.id:null,type:tp,partKey:String(o.t.pk||""),colour:o.t.hl||null,box:bb,said:o.t.at||"",startFrac:+o._f.toFixed(4),startSec:+TL.tAtFrac(o._f).toFixed(3),label:o.t.label||"",auto:!!o.auto};});}}catch(e){}
     const twOf=o=>TL.tAtFrac(o._f);   // re-read every time: the word timeline sharpens once the real audio arrives
     const more=(async()=>{await Promise.race([leadP,reveal]);let last=TL.aNow();
       const first=lead?1:0;
@@ -23579,6 +23597,7 @@ const TL={rate:1,paused:false,_aBase:0,_aT0:performance.now(),step:null,tok:0,re
   seek(t){const S=this.step;if(!S)return;this.request("seek",Math.max(0,Math.min(t,Math.max(0,S.dur-.05))));},
   replaySentence(){const s=this.sentenceAt(Math.max(0,this.now()-.4));this.seek(s?s.t0:0);}
 };
+let lastActs=[];   /* the latest turn's action plan, step by step (see THE STEP'S ACTION PLAN) */
 try{const r=+localStorage.getItem("chalkRate");if(r>=.5&&r<=2)TL.rate=r;}catch(e){}
 // a sleep that runs on the animation clock: it stops while paused and follows the playback speed
 function asleep(ms){const end=TL.aNow()+Math.max(0,ms||0);return new Promise(r=>{const f=()=>{if(TL.aNow()>=end)r();else setTimeout(f,Math.min(40,Math.max(8,(end-TL.aNow())/Math.max(.25,TL.rate))));};f();});}
@@ -26100,7 +26119,7 @@ function memFallback(plan){
   if(!mem.topic)mem.topic=mclip(heads[0]||course||"",120);
 }
 /* What is written on this board right now (titles and headings, top to bottom), read from the board itself. */
-window.__wbOrg={logAdd:(w,t)=>logAdd(w,t),workBox:()=>workBox,localTurn:c=>localTurn(c),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api};   // read by the Contents panel
+window.__wbOrg={logAdd:(w,t)=>logAdd(w,t),workBox:()=>workBox,localTurn:c=>localTurn(c),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api,actions:()=>lastActs};   // read by the Contents panel
 function boardRecap(){
   try{const a=[...specs().values()].filter(c=>(c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y)).sort((x,y)=>x.y-y.y);
     const seen=new Set(),out=[];a.forEach(c=>{const t=mclip(c.text,80);if(t&&!seen.has(t)){seen.add(t);out.push(t);}});
