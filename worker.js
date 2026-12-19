@@ -14,8 +14,8 @@
  *                                                        charts, tables and flow charts ONLY; finished ones are kept in a shared library)
  *                            anything else            -> deepseek-ai/DeepSeek-V4.1-Flash-1214 (incl. the tutor)
  *                          Tutor calls (purpose "tutor"; older pages may still send "tutor_hard", treated the same) never think, for speed.
- *   POST /image         -> PrunaAI P-Image picture on DeepInfra (colour sketch, no words; shared library; daily budget);
- *                          with style "diagram": a labelled diagram from google/nano-banana-2-lite on DeepInfra (same key)
+ *   POST /image         -> every picture and diagram: google/nano-banana-2-lite on DeepInfra (same DEEPINFRA_API_KEY);
+ *                          style "diagram" carries exact labels, "sketch" / "plate" carry no words (shared library; daily budget)
  *   POST /kokoro-tts    -> Kokoro-82M voice on DeepInfra; { text } -> audio/mpeg, or { text, words:true } -> JSON with word timestamps
  *   POST /tts           -> forwards body to ElevenLabs text-to-speech (voice/speech ONLY)
  *   POST /azure-tts     -> forwards body to Azure Speech text-to-speech
@@ -88,10 +88,11 @@
  *        Polar's billing page for the student: add the customer_sessions:write scope to POLAR_ACCESS_TOKEN (or set
  *        POLAR_PORTAL_URL, your public https://polar.sh/<org>/portal page, as a fallback).
  *  13e. VOICE INPUT: POST /stt uses openai/whisper-large-v3-turbo on DeepInfra (same DEEPINFRA_API_KEY). Optional var STT_MODEL.
- *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). New pictures come only from PrunaAI/p-image ($0.005 each);
- *      Library pictures are free.
- *        IMAGE_DAILY_BUDGET_USD = "1"   most the whole app may spend on pictures per day (UTC). Default $1 (~200 new pictures).
- *        IMAGE_USER_DAILY       = "25"  new pictures one person may have per day. Default 25.
+ *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). Every new picture and diagram comes from Nano Banana 2 Lite on
+ *      DeepInfra (about $0.034 each, its single 1K size); library pictures are free.
+ *        DIAGRAM_DAILY_BUDGET_USD = "2"   most the whole app may spend on new pictures per day (UTC). Default $2 (~58 pictures).
+ *        DIAGRAM_USER_DAILY       = "20"  new pictures one person may have per day. Default 20.
+ *        DIAGRAMS_OFF             = "1"   switches new pictures off (library pictures still work).
  *  15. No Cloudflare KV needed any more: content storage, plans and the AI
  *      call counters all live in Supabase (see 15b and 15c). If a leftover
  *      binding named CHALKLINE_KV exists it is only used, if it is a real KV
@@ -409,71 +410,13 @@ export default {
         return new Response(audio, { status: 200, headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "kokoro" } });
       }
 
-      // IMAGES: PrunaAI/p-image on DeepInfra makes EVERY new picture (about $0.005 a picture, priced per picture, not per token).
-      // The pictures carry NO words:
-      // the board writes every label itself, spelled exactly. Cost control: a shared picture library (a picture any student has had
-      // before is free), one request per picture at a time, and hard daily caps on spend for the whole app and pictures per person.
-      // /image body: { "subject": "...", "style": "sketch" | "plate" } (old pages send { "prompt": "..." }). Returns { image: dataURL }.
+      // PICTURES AND DIAGRAMS: Nano Banana 2 Lite on DeepInfra makes every new one (see diagramImage below).
+      // /image body: { "subject": "...", "style": "diagram" | "sketch" | "plate", "aspect": "4:3" } (old pages send { "prompt": "..." }).
+      // Returns { image: dataURL }.
       if (url.pathname === "/image") {
-        if (!env.DEEPINFRA_API_KEY) {
-          return json({ error: { message: "DEEPINFRA_API_KEY is not set on the worker." } }, 500, headers);
-        }
         let reqBody = {};
         try { reqBody = JSON.parse(body) || {}; } catch (e) {}
-        if (reqBody.style === "diagram") return await diagramImage(env, reqBody, request, headers, ctx);
-        const style = reqBody.style === "plate" ? "plate" : "sketch";
-        const subject = imgSubject(reqBody.subject != null ? reqBody.subject : reqBody.prompt);
-        if (!subject) return json({ error: { message: "No subject sent to " + url.pathname + "." } }, 400, headers);
-        const cacheKey = "imgcache::" + await sha256Hex(IMAGE_MODEL + "|" + IMG_STYLE_VERSION + "|" + style + "|" + imgKeyText(subject));
-        const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
-        const jobKey = cacheKey;
-        if (sb) {
-          try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) { /* the library is best-effort */ }
-        }
-        // the same picture already being made for someone else: wait for it instead of paying twice
-        if (IMG_INFLIGHT.has(jobKey)) {
-          try { const img = await IMG_INFLIGHT.get(jobKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {}
-        }
-
-        // ---- hard budgets (only new pictures count; library pictures are free) ----
-        const price = IMAGE_USD;
-        const budgetMicro = Math.round(Math.max(0, parseFloat(env.IMAGE_DAILY_BUDGET_USD || "1") || 0) * 1e6);
-        const perUser = Math.max(0, parseInt(env.IMAGE_USER_DAILY || "25", 10) || 0);
-        const day = new Date().toISOString().slice(0, 10);
-        const spendKey = USAGE_PREFIX + "imgusd::" + day;
-        const who = await imgWho(request);
-        if (sb) {
-          const spent = parseInt(await sbGet(env, spendKey).catch(() => null) || "0", 10) || 0;   // micro-dollars
-          if (spent + Math.round(price * 1e6) > budgetMicro) {
-            return json({ error: { message: "Today's picture budget is used up. Pictures already in the library still work.", code: "image_budget" } }, 429, headers);
-          }
-          if (await bumpCounter(env, "imgu::" + who, 24 * 60 * 60) > perUser) {
-            return json({ error: { message: "You've had all your new pictures for today.", code: "image_daily_cap" } }, 429, headers);
-          }
-          if (await bumpCounter(env, "imgm::" + who, 60) > 8) {
-            return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
-          }
-        }
-
-        const job = (async () => {
-          const b64 = await pImage(env, IMG_STYLE[style] + subject);
-          if (sb) {   // charge the day's budget
-            const add = (async () => { const cur = parseInt(await sbGet(env, spendKey) || "0", 10) || 0; await sbPut(env, spendKey, String(cur + Math.round(price * 1e6)), 3 * 24 * 60 * 60); })().catch(() => {});
-            if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add;
-          }
-          const type = b64.startsWith("iVBOR") ? "image/png" : b64.startsWith("UklGR") ? "image/webp" : "image/jpeg";
-          return `data:${type};base64,${b64}`;
-        })();
-        IMG_INFLIGHT.set(jobKey, job);
-        let dataUrl;
-        try { dataUrl = await job; }
-        catch (e) { return json({ error: { message: e.message } }, e.status || 502, headers); }
-        finally { setTimeout(() => IMG_INFLIGHT.delete(jobKey), 1000); }
-        if (sb && dataUrl.length < 4000000) {
-          const save = sbPut(env, cacheKey, dataUrl, 365 * 24 * 60 * 60).catch(() => {});
-          if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save;
-        }
-        return json({ image: dataUrl }, 200, headers);
+        return await diagramImage(env, reqBody, request, headers, ctx);
       }
 
       // Cloudflare Workers AI — used for VOICE (text-to-speech) ONLY.
@@ -1273,8 +1216,8 @@ async function polarWebhook(request, env, ctx) {
    ===================================================================== */
 const PLAN_PREFIX = "plan::";
 const KEY_OWNER_PREFIX = "keyowner::";
-// ---------- DIAGRAMS: Nano Banana 2 Lite on DeepInfra ----------
-// Every labelled diagram the board cannot draw exactly itself (graphs, charts and the economics, science and maths templates are
+// ---------- PICTURES AND DIAGRAMS: Nano Banana 2 Lite on DeepInfra (the only picture model) ----------
+// Every picture, and every labelled diagram the board cannot draw exactly itself (graphs, charts and the economics, science and maths templates are
 // drawn by code) is ONE picture from google/nano-banana-2-lite on DeepInfra (same DEEPINFRA_API_KEY as everything else), made
 // with the fewest tokens it allows: its single 1K size (1,120 output tokens, about $0.034), a short fixed style line plus a short
 // subject, no input picture, and a shared library so a diagram any student has had before costs nothing.
@@ -1282,6 +1225,12 @@ const KEY_OWNER_PREFIX = "keyowner::";
 // does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAMS_OFF ("1" stops them).
 const DIAGRAM_IMAGE_MODEL = "google/nano-banana-2-lite";
 const DIAGRAM_STYLE = "Accurate textbook diagram, plain white background, clean flat colours, thin dark outlines. Clear dark labels with thin leader lines, spelled exactly as given; no other text, no title. ";
+// Pictures the board labels itself (lesson pictures, mind-map pictures, labelled illustrations) carry no words at all.
+const PICTURE_STYLE = {
+  diagram: DIAGRAM_STYLE,
+  sketch: "Colour sketch for a school lesson: clean dark ink lines, soft coloured-pencil shading, warm colours, accurate, plain white background, no text. ",
+  plate: "Very accurate textbook diagram drawn as a colour sketch: clean dark ink outlines, soft coloured-pencil shading, every part distinct, correct number, shape and position of every part, true proportions, plain white background, no text, no labels, no letters, no numbers. ",
+};
 const DIAGRAM_ASPECTS = ["1:1", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16", "5:4", "4:5", "21:9"];
 const DIAG_INFLIGHT = new Map();
 function diagSubject(t) {
@@ -1307,11 +1256,13 @@ async function nanoImage(env, prompt, aspect) {
 }
 async function diagramImage(env, reqBody, request, headers, ctx) {
   if (!env.DEEPINFRA_API_KEY || env.DIAGRAMS_OFF === "1") return json({ error: { message: "Diagrams are switched off on the worker.", code: "diagram_off" } }, 501, headers);
-  const subject = diagSubject(reqBody.subject);
-  if (!subject) return json({ error: { message: "No diagram subject sent." } }, 400, headers);
-  const aspect = DIAGRAM_ASPECTS.includes(reqBody.aspect) ? reqBody.aspect : "4:3";
+  const style = PICTURE_STYLE[reqBody.style] ? reqBody.style : "sketch";
+  const raw = reqBody.subject != null ? reqBody.subject : reqBody.prompt;
+  const subject = style === "diagram" ? diagSubject(raw) : imgSubject(raw);
+  if (!subject) return json({ error: { message: "No picture subject sent." } }, 400, headers);
+  const aspect = DIAGRAM_ASPECTS.includes(reqBody.aspect) ? reqBody.aspect : style === "diagram" ? "4:3" : "1:1";
   const model = env.DIAGRAM_IMAGE_MODEL || DIAGRAM_IMAGE_MODEL;
-  const cacheKey = "dgmcache::" + await sha256Hex(model + "|d1|" + aspect + "|" + imgKeyText(subject));
+  const cacheKey = "dgmcache::" + await sha256Hex(model + "|d1|" + (style === "diagram" ? "" : style + "|") + aspect + "|" + imgKeyText(subject));
   const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
   if (sb) { try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
   if (DIAG_INFLIGHT.has(cacheKey)) { try { const img = await DIAG_INFLIGHT.get(cacheKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {} }
@@ -1322,11 +1273,12 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
   const who = await imgWho(request);
   if (sb) {
     const spent = parseInt(await sbGet(env, spendKey).catch(() => null) || "0", 10) || 0;
-    if (spent + Math.round(price * 1e6) > budgetMicro) return json({ error: { message: "Today's diagram budget is used up.", code: "diagram_budget" } }, 429, headers);
-    if (await bumpCounter(env, "dgmu::" + who, 24 * 60 * 60) > perUser) return json({ error: { message: "You've had all your new diagrams for today.", code: "diagram_daily_cap" } }, 429, headers);
+    if (spent + Math.round(price * 1e6) > budgetMicro) return json({ error: { message: "Today's picture budget is used up. Pictures already in the library still work.", code: "diagram_budget" } }, 429, headers);
+    if (await bumpCounter(env, "dgmu::" + who, 24 * 60 * 60) > perUser) return json({ error: { message: "You've had all your new pictures for today.", code: "diagram_daily_cap" } }, 429, headers);
+    if (await bumpCounter(env, "dgmm::" + who, 60) > 8) return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
   }
   const job = (async () => {
-    const r = await nanoImage(env, DIAGRAM_STYLE + subject, aspect);
+    const r = await nanoImage(env, PICTURE_STYLE[style] + subject, aspect);
     const spend = Math.round((r.cost != null ? r.cost : price) * 1e6);
     if (sb) { const add = (async () => { const cur = parseInt(await sbGet(env, spendKey) || "0", 10) || 0; await sbPut(env, spendKey, String(cur + spend), 3 * 24 * 60 * 60); })().catch(() => {});
       if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add; }
@@ -1341,43 +1293,7 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
   return json({ image: out.url, model, cost: out.cost, tokens: out.usage }, 200, headers);
 }
 
-// ---------- PICTURES: PrunaAI P-Image only ----------
-const IMAGE_MODEL = "PrunaAI/p-image";
-const IMAGE_USD = 0.005;        // DeepInfra price per new picture
-const IMG_STYLE_VERSION = "p1"; // change this to start a fresh picture library after a style change
-// Short and fixed, so the same subject always gives the same library picture.
-const IMG_STYLE = {
-  sketch: "Colour sketch for a school lesson: clean dark ink lines, soft coloured-pencil shading, warm colours, accurate, plain white background, no text. ",
-  plate: "Very accurate textbook diagram drawn as a colour sketch: clean dark ink outlines, soft coloured-pencil shading, every part distinct, correct number, shape and position of every part, true proportions, plain white background, no text, no labels, no letters, no numbers. ",
-};
-// DeepInfra's OpenAI-style picture call; returns base64.
-async function pImage(env, prompt) {
-  const resp = await fetch("https://api.deepinfra.com/v1/openai/images/generations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` },
-    body: JSON.stringify({ model: IMAGE_MODEL, prompt, size: "1024x1024", n: 1 }),
-  });
-  const raw = await resp.text();
-  const b64 = await imgB64(raw);
-  if (!resp.ok || !b64) { const er = new Error("Image: " + raw.slice(0, 300)); er.status = resp.ok ? 502 : resp.status; throw er; }
-  return b64;
-}
-// Finds the picture in any of the reply shapes DeepInfra uses (OpenAI data[], inference images[] / image_url / output).
-async function imgB64(raw) {
-  let o = null; try { o = JSON.parse(raw); } catch (e) { return null; }
-  const cands = [];
-  const add = v => { if (typeof v === "string" && v) cands.push(v); else if (v && typeof v === "object") { add(v.b64_json); add(v.url); add(v.image); } };
-  if (Array.isArray(o.data)) o.data.forEach(add);
-  if (Array.isArray(o.images)) o.images.forEach(add);
-  add(o.image_url); add(o.image); if (Array.isArray(o.output)) o.output.forEach(add); else add(o.output);
-  for (const v of cands) {
-    if (v.startsWith("data:")) return v.split(",")[1];
-    if (/^https?:\/\//.test(v)) { try { const f = await fetch(v); if (f.ok) return bytesToB64(await f.arrayBuffer()); } catch (e) {} continue; }
-    if (/^[A-Za-z0-9+/=\s]{200,}$/.test(v.slice(0, 400))) return v;
-  }
-  return null;
-}
-const IMG_INFLIGHT = new Map();
+// ---------- shared picture helpers ----------
 // The subject only: style words the page used to send are dropped, and it is capped at ~45 words (~60 tokens).
 function imgSubject(t) {
   let s = String(t == null ? "" : t).replace(/\s+/g, " ").trim();
