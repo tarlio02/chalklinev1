@@ -24177,7 +24177,9 @@ function setBtn(){const b=$("voice");if(b)b.textContent=!voiceOn?"🔇 Voice off
 // Browsers only allow audio after a tap: the first tap unlocks the player, later taps retry anything that was blocked.
 function gesture(){
   if(blockedText&&voiceOn){const t=blockedText;blockedText="";primed=true;lastFlush=performance.now();setBtn();player.src=SILENT;player.play().catch(()=>{});say(t);return;}
-  if(!primed&&player.paused){primed=true;player.src=SILENT;player.play().catch(()=>{primed=false;});}
+  // unlock with a split second of silence only while nothing is being said: swapping it in while a line is loaded but not yet
+  // playing used to lose that line (its end event then skipped straight on to the next one)
+  if(!primed&&player.paused&&!stopCur&&!fillerP&&(!player.src||player.src===SILENT||player.ended)){primed=true;player.onended=player.onerror=null;player.src=SILENT;player.play().catch(()=>{primed=false;});}
 }
 ["pointerdown","touchend","keydown","click"].forEach(t=>{document.addEventListener(t,gesture,true);try{parent.document.addEventListener(t,gesture,true);}catch(e){}});
 // What gets spoken: no markdown marks or $ signs.
@@ -24275,8 +24277,8 @@ function alignFrac(url,t){const a=ttsAlign.get(url);if(!a)return null;const T=a.
   const A=T[lo],B=T[hi],f=B[1]>A[1]?(t-A[1])/(B[1]-A[1]):0;return(A[0]+(B[0]-A[0])*f)/a.W;}
 function ttsGet(t){
   const key=spoken(t),ck=ttsKey(t);if(ttsCache.has(ck))return ttsCache.get(ck);
-  const p=(async()=>{
-    const ac=new AbortController(),to=setTimeout(()=>ac.abort(),30000);
+  const once=async(ms)=>{
+    const ac=new AbortController(),to=setTimeout(()=>ac.abort(),ms);
     try{
       // words:true asks the Worker for Kokoro's word timestamps as well; an older Worker simply ignores it and sends the audio alone
       const r=await fetch(WORKER_URL+"/kokoro-tts",{method:"POST",headers:authH(),body:JSON.stringify({text:key,words:true,voice:EMMA_TTS}),signal:ac.signal});
@@ -24291,8 +24293,13 @@ function ttsGet(t){
       const url=URL.createObjectURL(blob);if(words&&words.length)ttsWords.set(url,words);ttsUrlOf.set(ck,url);
       alignAudio(url,blob,key).then(()=>{try{TL.retime();}catch(e){}});   // read in the background while it waits to be played
       return url;
-    }finally{clearTimeout(to);}
-  })();
+    }catch(e){if(e&&e.name==="AbortError"){const er=new Error("the voice took too long");er.status=0;throw er;}throw e;}
+    finally{clearTimeout(to);}
+  };
+  // one more try after a slow reply, a dropped connection, a busy service or a too-fast limit (never after a real refusal)
+  const p=(async()=>{try{return await once(14000);}
+    catch(e){const m=/HTTP (\d{3})/.exec(String(e&&e.message||"")),st=m?+m[1]:(e&&e.status)||0;
+      if(st>=400&&st<500&&st!==429&&st!==408)throw e;await new Promise(r=>setTimeout(r,st===429?1500:400));return await once(20000);}})();
   ttsCache.set(ck,p);p.catch(()=>ttsCache.delete(ck));
   if(ttsCache.size>30){const k=ttsCache.keys().next().value,old=ttsCache.get(k);ttsCache.delete(k);ttsUrlOf.delete(k);old.then(u=>{if(player.src!==u){URL.revokeObjectURL(u);ttsAlign.delete(u);ttsWords.delete(u);}},()=>{});}
   return p;
@@ -24349,8 +24356,12 @@ const DRAW_LINES={
 function drawLine(){const pool=DRAW_LINES[tutorId]||DRAW_LINES.emma;let used=[];try{used=JSON.parse(localStorage.getItem("chalkline:wb:drawLines")||"[]");}catch(e){}
   const fresh=pool.filter(x=>!used.includes(x)),t=(fresh.length?fresh:pool)[Math.floor(Math.random()*(fresh.length||pool.length))];
   used=used.filter(x=>x!==t).concat(t).slice(-Math.min(10,pool.length-1));try{localStorage.setItem("chalkline:wb:drawLines",JSON.stringify(used));}catch(e){}return t;}
+// the next drawing line is chosen and voiced while the reply is being set up (warmDraw), so it plays the moment it is needed
+let nextDraw=null;
+function warmDraw(){if(!voiceOn)return;if(!nextDraw)nextDraw=drawLine();ttsGet(nextDraw).catch(()=>{});}
 function drawFillerStart(){if(!voiceOn)return;fillerTok++;const tk=fillerTok;fillerActive=true;fillerP=null;
-  (async()=>{await asleep(700);if(tk!==fillerTok||!fillerActive)return;fillerP=say(drawLine(),true);await fillerP;fillerP=null;})();}
+  const line=nextDraw||drawLine();nextDraw=null;
+  (async()=>{await asleep(700);if(tk!==fillerTok||!fillerActive)return;fillerP=say(line,true);await fillerP;fillerP=null;})();}
 function fillerStart(q){fillerTok++;const tk=fillerTok;fillerActive=true;fillerP=null;
   const seq=[pickFill(FILL[fillKind(q)]),pickFill(FILL.more),pickFill(FILL.last)],waits=[450,3200,5500];
   (async()=>{for(let i=0;i<seq.length;i++){
@@ -24358,7 +24369,8 @@ function fillerStart(q){fillerTok++;const tk=fillerTok;fillerActive=true;fillerP
     if(i&&!voiceOn){$("saytxt").textContent=seq[i];continue;}
     fillerP=say(seq[i],true);await fillerP;fillerP=null;if(tk!==fillerTok||!fillerActive)return;stat("thinking");}})();}
 function say(t,isF,startAt){
-  if(!isF&&fillerP&&fillerPlaying){const fp=fillerP;return fp.then(()=>say(t,false,startAt));}   // let a filler that is already talking finish its few words
+  if(!isF&&fillerP&&fillerPlaying){const fp=fillerP,left=(player.duration||0)-(player.currentTime||0);   // let a filler that is nearly done finish its last words;
+    if(!(left>1.2))return fp.then(()=>say(t,false,startAt));}                                               // a longer one is cut so the lesson is not held up
   const S=!isF&&t&&TL.step&&TL.step.text===String(t)?TL.step:null;   // the speech of the step being taught: the master clock follows it
   if(!t||!voiceOn){$("saytxt").textContent=t||"";if(!S)return Promise.resolve();
     stopVoice();const tk=speakTok;return(async()=>{while(TL.step===S&&tk===speakTok&&TL.now()<S.dur)await asleep(40);})();}   // voice off: the step lasts as long as it would take to say
@@ -26385,7 +26397,7 @@ async function ask(){
         if(plan.steps.length===1){extra=(early.st0.commands||[]).slice(n0);if(early.st0.commands)early.st0.commands.length=n0;}}   // an end card meant for the step already played becomes a step of its own
       else ensureEndCard(plan);
       pplay=early?Object.assign({},plan,{steps:plan.steps.slice(1).concat(extra.length?[{say:"",commands:extra}]:[])}):plan;
-      ttsWarm(pplay.steps[0]&&pplay.steps[0].say);try{noPaintedDiagrams(pplay);}catch(e){console.warn("no painted diagrams",e);}try{await diagramDesk(pplay,dctx);}catch(e){console.warn("diagram desk",e);}if(ep!==epoch)return;try{prepDrawings(pplay);}catch(e){console.warn("prep drawings",e);}
+      ttsWarm(pplay.steps[0]&&pplay.steps[0].say);try{if(pplay.steps.some(st=>(st.commands||[]).some(c=>c&&DESK_OPS.test(String(c.op)))))warmDraw();}catch(e){}try{noPaintedDiagrams(pplay);}catch(e){console.warn("no painted diagrams",e);}try{await diagramDesk(pplay,dctx);}catch(e){console.warn("diagram desk",e);}if(ep!==epoch)return;try{prepDrawings(pplay);}catch(e){console.warn("prep drawings",e);}
       if(early){await early.done;if(ep!==epoch)return;}   // the first step finishes before the rest is laid out under it
       res=runTurn(pplay);
       if(!res.errs.length){const me=a===0?mathErrors(pplay):[];if(!me.length)break;
@@ -47257,9 +47269,11 @@ if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
 (function(){
   var P=window.__chalkPlayer=new Audio(),ok=false;P.preload='auto';
   var SIL='data:audio/wav;base64,UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YUAGAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+  P.addEventListener('playing',function(){ok=true;});   // any sound that plays proves the player is unlocked
   window.__chalkUnlock=function(){
     if(ok)return;
-    try{if(P.src&&!P.paused)return;P.src=SIL;P.volume=1;var r=P.play();
+    try{if(P.src&&!P.paused)return;if(P.src&&P.src!==SIL&&!P.ended)return;   // a voice line is loaded and about to play: leave it alone
+      P.src=SIL;P.volume=1;var r=P.play();
       if(r&&r.then)r.then(function(){ok=true;try{if(P.src===SIL)P.pause();}catch(e){}}).catch(function(){});else ok=true;}catch(e){}
   };
   var EV=['pointerdown','touchend','mousedown','keydown','click'];

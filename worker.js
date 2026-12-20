@@ -1451,6 +1451,15 @@ async function bumpCounter(env, name, windowSeconds) {
   return count;
 }
 
+const PLAN_MEMO = new Map(), VOICE_DAY = new Map(), MEM_COUNT = new Map();
+// a counter kept in this worker instance's memory only (no storage round trip)
+function memBump(name, windowSeconds) {
+  const bucket = Math.floor(Date.now() / (windowSeconds * 1000)), c = MEM_COUNT.get(name);
+  const n = c && c.bucket === bucket ? c.n + 1 : 1;
+  if (MEM_COUNT.size > 5000) MEM_COUNT.clear();
+  MEM_COUNT.set(name, { bucket, n });
+  return n;
+}
 // The gate. Returns { response } to short-circuit, or {} to let the call through.
 async function gateAiRequest(request, env, path, headers, ctx) {
   const mode = String(env.ENFORCE_AUTH || "off").toLowerCase();
@@ -1477,15 +1486,27 @@ async function gateAiRequest(request, env, path, headers, ctx) {
   // PLAN_LIMITS = "off": signed-in users pass straight through.
   if (!limitsEnabled(env)) return {};
 
-  const plan = await getPlanForSub(sub, env, who.email);
+  // the plan is remembered for a minute per worker instance, so quick calls in a row don't each read it again
+  const pm = PLAN_MEMO.get(sub);
+  let plan;
+  if (pm && pm.until > Date.now()) plan = pm.plan;
+  else {
+    plan = await getPlanForSub(sub, env, who.email);
+    if (PLAN_MEMO.size > 1000) PLAN_MEMO.delete(PLAN_MEMO.keys().next().value);
+    PLAN_MEMO.set(sub, { plan, until: Date.now() + 60 * 1000 });
+  }
 
-  // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance.
+  // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance. They never hold up a clip: the
+  // per-minute count is kept in memory, and the daily count is saved after the clip has been sent on its way.
   if (path === "/kokoro-tts") {
-    if (await bumpCounter(env, sub + "::vm", 60) > 40) {
+    if (memBump(sub + "::vm", 60) > 80) {
       return deny(429, "Voice is going too fast. Wait a few seconds.", { code: "rate_limited" });
     }
-    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::vd", 24 * 60 * 60) > (plan.subscriber ? 3000 : 300)) {   // Max: no daily cap
-      return deny(429, "Daily voice limit reached.", { code: "daily_cap" });
+    if (!(plan.subscriber && plan.tier === "max")) {   // Max: no daily cap
+      const cap = plan.subscriber ? 3000 : 300, day = Math.floor(Date.now() / 864e5), seen = VOICE_DAY.get(sub);
+      if (seen && seen.day === day && seen.n > cap) return deny(429, "Daily voice limit reached.", { code: "daily_cap" });
+      const save = bumpCounter(env, sub + "::vd", 24 * 60 * 60).then((n) => { VOICE_DAY.set(sub, { day, n }); }).catch(() => {});
+      if (ctx && ctx.waitUntil) ctx.waitUntil(save);
     }
     return {};
   }
@@ -1605,8 +1626,29 @@ async function verifyAccount(idToken) {
   const sub = await verifyGoogleIdToken(idToken, true);
   return sub;
 }
+// Verified sign-in tokens are remembered for a few minutes (never past their expiry), so a lesson's many quick calls (every
+// voice clip) don't each wait on Supabase. Memory only, per worker instance.
+const TOKEN_MEMO = new Map();
+function jwtExpMs(t) {
+  try { const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); return p && p.exp ? p.exp * 1000 : 0; } catch (e) { return 0; }
+}
 async function verifyGoogleIdToken(idToken, withEmail) {
   if (!idToken || typeof idToken !== "string" || idToken.length > 4096) return null;
+  const memo = TOKEN_MEMO.get(idToken);
+  if (memo && memo.until > Date.now()) return withEmail ? { sub: memo.sub, email: memo.email } : memo.sub;
+  const who = await verifyTokenNow(idToken);
+  if (who) {
+    const exp = jwtExpMs(idToken), now = Date.now();
+    const until = Math.min(now + 5 * 60 * 1000, exp ? exp - 10 * 1000 : now + 60 * 1000);
+    if (until > now) {
+      if (TOKEN_MEMO.size > 1000) TOKEN_MEMO.delete(TOKEN_MEMO.keys().next().value);
+      TOKEN_MEMO.set(idToken, { sub: who.sub, email: who.email, until });
+    }
+  }
+  if (!who) return null;
+  return withEmail ? who : who.sub;
+}
+async function verifyTokenNow(idToken) {
   let resp;
   try {
     resp = await fetch(SUPABASE_URL + "/auth/v1/user", {
@@ -1636,8 +1678,7 @@ async function verifyGoogleIdToken(idToken, withEmail) {
   // overlap and let one account touch another's plan data.
   const sub = String(raw);
   if (!/^[0-9]{5,32}$/.test(sub)) return null;
-  if (withEmail) return { sub, email: String((data && data.email) || "").trim().toLowerCase() };
-  return sub;
+  return { sub, email: String((data && data.email) || "").trim().toLowerCase() };
 }
 
 /* =====================================================================
