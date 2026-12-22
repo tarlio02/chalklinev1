@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 SITE = 'https://chalklinestudy.com'
 sys.path.insert(0, HERE)
+import seo   # search titles and exam-style questions
 
 SUBJECTS = [   # (module, subject name, colour, emoji)
     ('topics_biology', 'Biology', '#16A34A', '🧬'),
@@ -42,8 +43,14 @@ def load():
     for mod, name, col, emo in SUBJECTS:
         for t in importlib.import_module(mod).TOPICS:
             t = dict(t, subject=name, colour=col, emoji=emo)
+            t['seo_title'] = seo.TITLES.get(t['slug'])
+            t['lvl'], t['level'] = seo.level(t['slug'])
+            t['exam'] = seo.EXAM.get(t['slug'], [])
             out.append(t)
     slugs = [t['slug'] for t in out]
+    missing = [s for s in slugs if s not in seo.TITLES or len(seo.EXAM.get(s, [])) < 2]
+    if missing:
+        sys.exit('Topics need a title and two exam questions in seo.py: %s' % ', '.join(missing))
     dup = {s for s in slugs if slugs.count(s) > 1}
     if dup:
         sys.exit('Duplicate slugs: %s' % ', '.join(sorted(dup)))
@@ -137,15 +144,16 @@ def board(t):
 
 def page(t, by_slug):
     url = '%s/learn/%s/' % (SITE, t['slug'])
-    title = '%s — %s | Chalkline' % (t['title'], t['subject'])
+    title = '%s | Chalkline' % t['seo_title']
     if len(title) > 70:
-        title = '%s | Chalkline' % t['title']
-    if len(title) > 70:
-        title = t['title']
+        title = t['seo_title']
+    desc = '%s: %s' % (t['lvl'], t['desc'])
+    if not t['lvl'] or len(desc) > 165:   # the level is in the title anyway; keep the snippet from being cut off
+        desc = t['desc']
     faqs = t.get('faqs', [])
     schema = {'@context': 'https://schema.org', '@graph': [
         {'@type': 'LearningResource', 'name': t['title'], 'description': t['desc'], 'url': url, 'inLanguage': 'en',
-         'learningResourceType': 'Explanation', 'educationalLevel': t.get('level', 'Secondary school and university'),
+         'learningResourceType': 'Explanation', 'educationalLevel': t['level'],
          'about': {'@type': 'Thing', 'name': t['name']}, 'isPartOf': {'@type': 'WebSite', 'name': 'Chalkline', 'url': SITE + '/'},
          'publisher': {'@type': 'Organization', 'name': 'Chalkline', 'url': SITE + '/', 'logo': SITE + '/icon-512.png'},
          'dateModified': '%%DATE%%'},
@@ -156,15 +164,21 @@ def page(t, by_slug):
     if faqs:
         schema['@graph'].append({'@type': 'FAQPage', 'mainEntity': [
             {'@type': 'Question', 'name': q, 'acceptedAnswer': {'@type': 'Answer', 'text': strip(a)}} for q, a in faqs]})
-    h = HEAD.format(title=E(title), desc=E(t['desc']), url=url, ogtitle=E(t['title']), site=SITE,
+    h = HEAD.format(title=E(title), desc=E(desc), url=url, ogtitle=E(t['title']), site=SITE,
                     schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
+    badge = ''.join('<span>%s</span>' % x for x in ([t['lvl']] if t['lvl'] else []) + ['Exam-style questions with answers'])
     body = ['<main class="art" style="--c:%s">' % t['colour'],
             '<p class="crumb"><a href="/learn/">Topics</a> › <a href="/learn/%s/">%s %s</a></p>' % (t['subject'].lower(), t['emoji'], t['subject']),
+            '<p class="lvl">%s</p>' % badge,
             '<h1>%s</h1>' % E(t['title']), '<p class="lede">%s</p>' % t['lede'], board(t)]
     if t.get('points'):
         body.append('<section class="keys"><h2>Key points</h2><ul>%s</ul></section>' % ''.join('<li>%s</li>' % p for p in t['points']))
     for hd, content in t['sections']:
         body.append('<section><h2>%s</h2>%s</section>' % (E(hd), content))
+    if t['exam']:
+        body.append('<section class="exam"><h2>Exam-style questions</h2><p>Try each one on paper first, then open the answer to mark it.</p>%s</section>' % ''.join(
+            '<details><summary><b>%d.</b> %s <span class="mk">[%d mark%s]</span></summary><div><p>%s</p></div></details>' % (i + 1, E(q), m, '' if m == 1 else 's', a)
+            for i, (q, m, a) in enumerate(t['exam'])))
     if faqs:
         body.append('<section class="faq"><h2>Common questions</h2>%s</section>' % ''.join(
             '<details><summary>%s</summary><div>%s</div></details>' % (E(q), a) for q, a in faqs))
@@ -245,7 +259,7 @@ def feature_fig(f):
             '<figcaption><a class="cta" href="/">▶ Try it free</a><span>No credit card · works in your browser</span></figcaption></figure>' % (E(f['nav']), lines))
 
 
-def feature_page(f):
+def feature_page(f, topics=()):
     from features import FEATURES
     url = '%s/%s/' % (SITE, f['slug'])
     faqs = f.get('faqs', [])
@@ -269,6 +283,11 @@ def feature_page(f):
     if faqs:
         body.append('<section class="faq"><h2>Common questions</h2>%s</section>' % ''.join(
             '<details><summary>%s</summary><div>%s</div></details>' % (E(q), a) for q, a in faqs))
+    if f.get('topics'):
+        k = f['topics']
+        ts = [t for t in topics if t['subject'] == k or (k in ('GCSE', 'A level') and k.lower() in t['lvl'].lower())]
+        if ts:
+            body.append('<section class="rel"><h2>%s topics explained</h2><div class="cards">%s</div></section>' % (E(k), ''.join(card(t) for t in ts[:9])))
     body.append('<section class="end"><h2>Start learning free</h2><p>No credit card. Just you, Emma and a blank whiteboard.</p><a class="cta" href="/">▶ Open Chalkline</a></section>')
     others = [x for x in FEATURES if x['slug'] != f['slug']]
     body.append('<section class="rel"><h2>More in Chalkline</h2><div class="pills">%s<a class="pill" href="/pricing/">Pricing</a><a class="pill" href="/learn/">Study topics</a></div></section>' % ''.join(
@@ -348,7 +367,7 @@ def main():
     for t in topics:
         pages.append(('learn/%s/' % t['slug'], page(t, by_slug), '0.7'))
     for f in FEATURES:
-        pages.append(('%s/' % f['slug'], feature_page(f), '0.9'))
+        pages.append(('%s/' % f['slug'], feature_page(f, topics), '0.9'))
     pages.append(('pricing/', pricing_page(PRICING), '0.8'))
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     home = lm.get('', [None, TODAY])[1]
