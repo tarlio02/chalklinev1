@@ -1,9 +1,12 @@
 // Home Screen push notifications (daily study reminders). If push-sw.js is ever missing, the offline app still works.
 try { importScripts('./push-sw.js'); } catch (e) { /* push disabled */ }
 // Chalkline service worker: lets the app open without internet.
-const CACHE = 'chalkline-v1';
+const CACHE = 'chalkline-v2';
 const C = 'https://cdnjs.cloudflare.com/ajax/libs/';
 const APP = ['./', './index.html'];
+// The app's pages are separate files the shell fetches when they are opened; saved here too so they open offline.
+const PAGES = ['home', 'whiteboard', 'tutor', 'plan', 'summary', 'summary-history', 'summary-view', 'quiz-history', 'progress', 'notes', 'quiz']
+  .map(p => './app/' + p + '.html').concat('./app/emma.webp');
 const LIBS = [
   C + 'react/18.2.0/umd/react.production.min.js',
   C + 'react-dom/18.2.0/umd/react-dom.production.min.js',
@@ -20,6 +23,7 @@ const HOSTS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(async c => {
     await c.addAll(APP);
+    await Promise.allSettled(PAGES.map(u => c.add(u)));
     await Promise.allSettled(LIBS.map(u => c.add(u)));
   }).then(() => self.skipWaiting()));
 });
@@ -50,6 +54,14 @@ self.addEventListener('fetch', e => {
     if (!isApp) return;
     e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(r => save('./index.html', r))   // always ask the server for a newer version (cheap: unchanged pages answer 304)
       .catch(() => caches.match('./index.html')));
+    return;
+  }
+
+  // App pages (app/…): newest version when online, saved copy when offline.
+  if (url.origin === scope.origin && url.pathname.startsWith(scope.pathname + 'app/')) {
+    const key = url.origin + url.pathname;   // one copy per file, whatever query string asked for it
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(r => save(key, r))
+      .catch(() => caches.match(key).then(hit => hit || Promise.reject(new Error('offline')))));
     return;
   }
 

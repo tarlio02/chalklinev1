@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Chalkline — AI Note</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=DM+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap');
+:root{ --ink:#1D2330; --muted:#64748B; --line:#E2E8F0; --blue:#2563EB; --blue-soft:#EFF6FF; --blue-line:#BFDBFE; --paper:#F7F8FB; --top:60px; }
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--top) + 64px + env(safe-area-inset-top,0px))}
+body{margin:0;font-family:'DM Sans',system-ui,sans-serif;color:var(--ink);background:var(--paper);-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer}
+.progress{position:fixed;left:0;right:0;top:0;height:3px;z-index:60;background:transparent}
+.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3B82F6,#2563EB);transition:width .12s}
+.top{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 10px max(14px,env(safe-area-inset-left,0px));background:rgba(255,255,255,.92);border-bottom:1px solid var(--line);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.top .back{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;font-weight:600;font-size:14px;color:var(--ink);white-space:nowrap}
+.top .crumb{flex:1;min-width:0;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .btn{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 13px;font-size:13px;font-weight:600;color:var(--ink)}
+.top .btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.page{max-width:1080px;margin:0 auto;padding:18px max(16px,env(safe-area-inset-right,0px)) calc(70px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.hero{position:relative;overflow:hidden;border-radius:22px;padding:26px 22px 22px;color:#fff;background:linear-gradient(135deg,#1E3A8A 0%,#2563EB 60%,#3B82F6 100%);box-shadow:0 18px 40px -20px rgba(37,99,235,.55)}
+.hero::after{content:'';position:absolute;right:-60px;top:-60px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.22),transparent 70%)}
+.chip{display:inline-block;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.hero h1{font-family:'Fraunces',Georgia,serif;font-size:clamp(26px,5vw,40px);line-height:1.12;margin:12px 0 8px;position:relative}
+.hero .meta{font-size:14px;opacity:.85}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin-top:18px;position:relative}
+.stat{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:10px 12px}
+.stat b{display:block;font-size:22px;line-height:1.1}.stat span{font-size:12px;opacity:.85}
+.layout{display:grid;grid-template-columns:1fr;gap:16px;margin-top:16px;align-items:start}
+.toc{position:sticky;top:calc(var(--top) + env(safe-area-inset-top,0px));z-index:40;margin:0 -16px;padding:8px 16px;background:rgba(247,248,251,.94);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch}
+.toc b{display:none}
+.toc a{display:inline-block;margin-right:8px;padding:7px 13px;border-radius:999px;background:#fff;border:1px solid var(--line);color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}
+.toc a.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.toc a.sub{display:none}
+.card{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.map{padding:14px 16px;margin-bottom:16px}
+.map summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--blue);list-style:none}
+.map summary::-webkit-details-marker{display:none}
+.map summary::after{content:'  ▾';color:var(--muted)}
+.map .mapfig{margin-top:10px;overflow-x:auto;text-align:center}.map .mapfig svg{max-width:100%;height:auto}
+.note-body{padding:22px 20px 26px;font-family:'Source Serif 4',Georgia,serif;font-size:17px;line-height:1.72;counter-reset:sec}
+.note-body.nd-doc h3{counter-increment:sec;display:flex;align-items:center;gap:12px;font-family:'Fraunces',Georgia,serif;font-size:1.45em;line-height:1.2;margin:2em 0 .7em;padding:0 0 .5em;border-bottom:2px solid var(--blue-line);color:#0F172A}
+.note-body.nd-doc h3:first-child{margin-top:0}
+.note-body.nd-doc h3::before{content:counter(sec);flex:none;width:34px;height:34px;border-radius:50%;background:var(--blue);color:#fff;font:700 15px 'DM Sans',sans-serif;display:grid;place-items:center}
+.note-body.nd-doc h4{font-family:'DM Sans',sans-serif;font-size:1.02em;margin:1.4em 0 .4em;color:#1E3A8A;padding-left:10px;border-left:4px solid #93C5FD}
+.note-body.nd-doc p,.note-body.nd-doc li{font-size:1em}
+.note-body.nd-doc .nd-key,.note-body.nd-doc .nd-def,.note-body.nd-doc .nd-warn,.note-body.nd-doc .nd-example,.note-body.nd-doc .nd-formula{font-family:'DM Sans',sans-serif;font-size:.95em;line-height:1.6}
+.note-body.nd-doc .nd-fig,.note-body.nd-doc .nd-plot{box-shadow:0 6px 18px -12px rgba(15,23,42,.35)}
+.note-body.nd-doc .nd-tw{font-family:'DM Sans',sans-serif}
+.state{padding:54px 22px;text-align:center;color:var(--muted)}
+.state h2{color:var(--ink);font-family:'Fraunces',Georgia,serif;margin:0 0 6px}
+.state button{margin-top:14px;border:0;background:var(--blue);color:#fff;border-radius:999px;padding:10px 20px;font-weight:700}
+.skel i{display:block;height:14px;border-radius:7px;margin:12px 0;background:linear-gradient(90deg,#EEF2F7,#F8FAFC,#EEF2F7);background-size:200% 100%;animation:sk 1.2s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+@media (min-width:980px){
+  .layout{grid-template-columns:230px 1fr;gap:22px}
+  .toc{position:sticky;top:calc(var(--top) + 16px);margin:0;padding:14px;border:1px solid var(--line);border-radius:18px;background:#fff;white-space:normal;overflow:auto;max-height:calc(100vh - var(--top) - 40px)}
+  .toc b{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+  .toc a{display:block;margin:0 0 2px;padding:7px 10px;border:0;border-radius:10px;background:transparent;font-weight:500;line-height:1.3}
+  .toc a.on{background:var(--blue-soft);color:var(--blue);font-weight:700}
+  .toc a.sub{display:block;padding-left:22px;font-size:12.5px;color:var(--muted)}
+  .note-body{padding:34px 38px 40px}
+}
+@media(max-width:520px){.top .crumb{display:none}.top .btn.pri{margin-left:auto}}
+@media print{.progress,.top,.toc,.map{display:none!important}body{background:#fff}.page{max-width:none;padding:0}.layout{display:block}.card{border:0;box-shadow:none}.hero{box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}.nd-fig,.nd-plot,table,.nd-key,.nd-def,.nd-example,.nd-warn{break-inside:avoid}}
+</style>
+<style id="cl-phone">
+/* PHONES: at most two buttons per row, using the full width. */
+@media (max-device-width:599px), (max-device-height:599px){
+  .main-area{ padding-left:calc(12px + var(--safe-left,0px))!important; padding-right:calc(12px + var(--safe-right,0px))!important; }
+  .main-area>.wrap{ padding-left:0!important; padding-right:0!important; }
+  #cl-new-btn,#open-new-notes,#sh-new-btn,#qh-new-btn,#n-new-btn{ width:100%!important; max-width:none!important; justify-content:center; }
+  div:has(>#add-course-btn){ display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr))!important; gap:8px!important; }
+  #add-course-btn,#op-open-btn{ width:100%!important; margin:0!important; justify-content:center; }
+  .course-action-card:not(#_):not(#__){ padding-bottom:86px!important; justify-content:flex-start!important; }
+  #course-grid .dash-card.course:not(#_){ grid-template-columns:minmax(0,1fr)!important; grid-template-areas:none!important; }
+  #course-grid .dash-card.course>*:not(.course-info-btn):not(.card-top-bar):not(.card-dots):not(#_){ grid-column:1!important; grid-row:auto!important; }
+  #course-grid .dash-card.course h2:not(#_){ padding-right:0!important; overflow-wrap:break-word; }
+  #ld-root .ld-fcm-rate{ display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr))!important; gap:8px; }
+  .course-action-card h2:not(#_):not(#__),.course-action-card p:not(#_):not(#__){ max-width:none!important; }
+  .cl-plan .cl-lesson .summary-row:not(#_){ flex-wrap:wrap!important; row-gap:10px; }
+  .cl-plan .cl-lesson .cl-main:not(#_){ flex:1 1 calc(100% - 84px)!important; min-width:0; }
+  .cl-plan .cl-lesson .cl-chev:not(#_){ order:1!important; }
+  .cl-plan .cl-lesson .r-go:not(#_){ order:2!important; flex:1 1 100%!important; margin:0!important; }
+  #pill{ min-width:0!important; } #bar>.ui{ flex:none; }
+  .cl-two:not(#_):not(#__){ grid-template-columns:repeat(2,minmax(0,1fr))!important; flex-wrap:wrap!important; gap:8px!important; width:100%!important; box-sizing:border-box; }
+  .cl-two.cl-grid{ display:grid; }
+  .cl-two>*{ flex:0 0 calc(50% - 4px)!important; max-width:calc(50% - 4px)!important; min-width:0!important; width:auto!important; margin-left:0!important; margin-right:0!important; white-space:normal!important; box-sizing:border-box; }
+  .cl-grid>*,.cl-two.cl-isgrid>*{ max-width:none!important; }
+  .cl-two>.cl-wide{ grid-column:1/-1!important; flex-basis:100%!important; max-width:100%!important; }
+}
+</style>
+<script>
+/* PHONES: any row holding three or more word buttons is re-flowed to two per row (toolbars and the calendar are left alone). */
+(function(){
+  try{ if(Math.min(screen.width,screen.height)>=600) return; }catch(e){ return; }
+  var BTN='button,a[href],label,[role=button],[role=tab],.dash-card,.cat-item';
+  var SKIP='#cc-grid,.cc-nav,#bar,#pill,nav,header,table,[role=toolbar]';
+  var WORD=/[A-Za-z]{2}/, timer=0, mo=null;
+  function shown(e){ if(!e.getClientRects().length) return false; var c=getComputedStyle(e); return c.visibility!=='hidden' && c.position!=='absolute' && c.position!=='fixed'; }
+  function mark(p,kids){ for(var i=0;i<p.children.length;i++){ var k=p.children[i]; k.classList.toggle('cl-wide', kids.length%2===1 && k===kids[kids.length-1]); } }
+  function run(){
+    timer=0; if(mo) mo.disconnect();
+    var seen=new Set();
+    document.querySelectorAll(BTN).forEach(function(b){
+      var p=b.parentElement; if(!p || seen.has(p)) return; seen.add(p);
+      if(p.closest(SKIP)) return;
+      var kids=Array.prototype.filter.call(p.children,shown);
+      if(!kids.length) return;
+      if(p.classList.contains('cl-two')){ mark(p,kids); return; }
+      if(kids.length<3 || !kids.every(function(k){ return k.matches(BTN) && WORD.test(k.textContent); })) return;
+      var rows={}, most=0;
+      kids.forEach(function(k){ var r=k.getBoundingClientRect(), y=Math.round((r.top+r.height/2)/12); rows[y]=(rows[y]||0)+1; most=Math.max(most,rows[y]); });
+      if(most<3) return;
+      var d=getComputedStyle(p).display;
+      p.classList.add('cl-two');
+      if(d.indexOf('grid')>-1) p.classList.add('cl-isgrid'); else if(d.indexOf('flex')<0) p.classList.add('cl-grid');
+      mark(p,kids);
+    });
+    watch();
+  }
+  function queue(){ if(!timer) timer=setTimeout(run,60); }
+  function watch(){ if(mo) mo.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']}); }
+  function start(){ mo=new MutationObserver(queue); if(window.ResizeObserver) new ResizeObserver(queue).observe(document.body); addEventListener('resize',queue); run(); }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
+})();
+</script>
+</head>
+<body>
+<div class="progress"><i id="bar"></i></div>
+<header class="top">
+  <button type="button" class="back" id="back">← AI Notes</button>
+  <div class="crumb" id="crumb">Your AI note</div>
+  <button type="button" class="btn" id="print" hidden>Download PDF</button>
+</header>
+<div class="page">
+  <section class="hero" id="hero" hidden>
+    <span class="chip" id="h-course"></span>
+    <h1 id="h-title"></h1>
+    <div class="meta" id="h-meta"></div>
+    <div class="stats" id="h-stats"></div>
+  </section>
+  <div class="layout" id="layout">
+    <nav class="toc" id="toc" hidden><b>On this page</b></nav>
+    <main>
+      <details class="card map" id="map" open hidden><summary>🗺️ Note map</summary><div class="mapfig" id="mapfig"></div></details>
+      <article class="card note-body" id="note"><div class="skel"><i style="width:60%"></i><i></i><i></i><i style="width:80%"></i><i></i></div></article>
+    </main>
+  </div>
+</div>
+<script>
+const ND_TAGS = /^(H2|H3|H4|P|UL|OL|LI|STRONG|EM|B|I|U|BR|HR|TABLE|THEAD|TBODY|TR|TH|TD|SUB|SUP|CODE|PRE|BLOCKQUOTE|DIV|SPAN|FIGURE|FIGCAPTION)$/;
+const ND_CLASS = /^(nd-key|nd-def|nd-formula|nd-example|nd-warn|nd-plot|mermaid)$/;
+function ndEsc(t){ return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+function ndClean(html){
+  html = String(html || '').trim().replace(/^```(?:html)?\s*/i, '').replace(/```\s*$/, '');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const walk = n => Array.from(n.childNodes).map(c => {
+    if(c.nodeType === 3) return ndEsc(c.nodeValue);
+    if(c.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|LINK|META|svg|SVG)$/.test(c.tagName)) return '';
+    const tag = c.tagName.toUpperCase();
+    if(!ND_TAGS.test(tag)) return walk(c);
+    const t = tag.toLowerCase(), cls = String(c.getAttribute('class') || '').split(/\s+/).filter(x => ND_CLASS.test(x));
+    if(tag === 'PRE' && cls.indexOf('mermaid') >= 0) return '<pre class="mermaid">' + ndEsc(c.textContent.trim()) + '</pre>';   // diagram source stays plain text
+    let at = cls.length ? ' class="' + cls.join(' ') + '"' : '';
+    if(cls.indexOf('nd-plot') >= 0) ['data-f','data-x','data-y','data-label'].forEach(k => { const v = c.getAttribute(k); if(v != null) at += ' ' + k + '="' + ndEsc(String(v).slice(0, 200)) + '"'; });
+    if(tag === 'TD' || tag === 'TH') ['colspan','rowspan'].forEach(k => { const v = parseInt(c.getAttribute(k), 10); if(v > 1 && v < 20) at += ' ' + k + '="' + v + '"'; });
+    if(tag === 'BR' || tag === 'HR') return '<' + t + '>';
+    return '<' + t + at + '>' + walk(c) + '</' + t + '>';
+  }).join('');
+  return walk(doc.body);
+}
+/* ---- function graphs (no eval: the same safe formula reader the whiteboard uses) ---- */
+const FN1={asin:Math.asin,acos:Math.acos,atan:Math.atan,sinh:Math.sinh,cosh:Math.cosh,tanh:Math.tanh,sqrt:Math.sqrt,cbrt:Math.cbrt,floor:Math.floor,ceil:Math.ceil,sign:Math.sign,log2:Math.log2,sin:Math.sin,cos:Math.cos,tan:Math.tan,abs:Math.abs,exp:Math.exp,log:Math.log10,ln:Math.log};
+const FN_NAMES=["asin","acos","atan","sinh","cosh","tanh","sqrt","cbrt","floor","ceil","sign","log2","sin","cos","tan","abs","exp","log","ln","pi","x","e"];
+function compileFn(src){
+  const s=String(src==null?"":src).toLowerCase().replace(/\s+/g,"").replace(/\*\*/g,"^").replace(/π/g,"pi").replace(/[−–]/g,"-").replace(/[×·]/g,"*").replace(/÷/g,"/").replace(/^(y|f\(x\)|f)=/,"");
+  if(!s||s.length>200)throw new Error("empty or too long formula");
+  let i=0;
+  function num(){const m=/^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));if(!m)return null;i+=m[0].length;const v=parseFloat(m[0]);return()=>v;}
+  function atom(){
+    if(s[i]==="("){i++;const e=expr();if(s[i]!==")")throw new Error("missing )");i++;return e;}
+    const n=num();if(n)return n;
+    for(const nm of FN_NAMES){if(s.startsWith(nm,i)){
+      i+=nm.length;
+      if(nm==="x")return x=>x;if(nm==="pi")return()=>Math.PI;if(nm==="e")return()=>Math.E;
+      let a;if(s[i]==="("){i++;a=expr();if(s[i]!==")")throw new Error("missing )");i++;}else a=power();
+      const f=FN1[nm];return x=>f(a(x));}}
+    throw new Error("cannot read the formula at '"+s.slice(i,i+6)+"'");
+  }
+  function power(){const b=atom();if(s[i]==="^"){i++;const e=unary();return x=>Math.pow(b(x),e(x));}return b;}
+  function unary(){if(s[i]==="-"){i++;const a=unary();return x=>-a(x);}if(s[i]==="+"){i++;return unary();}return power();}
+  function term(){let a=unary();
+    for(;;){const ch=s[i];
+      if(ch==="*"){i++;const b=unary(),p=a;a=x=>p(x)*b(x);}
+      else if(ch==="/"){i++;const b=unary(),p=a;a=x=>p(x)/b(x);}
+      else if(ch&&(ch==="("||/[a-z0-9.]/.test(ch))){const b=power(),p=a;a=x=>p(x)*b(x);}
+      else break;}
+    return a;}
+  function expr(){let a=term();
+    for(;;){const ch=s[i];
+      if(ch==="+"){i++;const b=term(),p=a;a=x=>p(x)+b(x);}
+      else if(ch==="-"){i++;const b=term(),p=a;a=x=>p(x)-b(x);}
+      else break;}
+    return a;}
+  const f=expr();if(i<s.length)throw new Error("cannot read the formula at '"+s.slice(i,i+6)+"'");return f;
+}
+function niceStep(range,target){const raw=Math.max(range,1e-9)/target,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return(m<1.5?1:m<3?2:m<7?5:10)*p;}
+function fmtN(v){if(Math.abs(v)<1e-9)return"0";return String(Math.round(v*1e6)/1e6);}
+
+function ndPlot(el){
+  try{
+    const fs = String(el.getAttribute('data-f') || '').split(';').map(x => x.trim()).filter(Boolean).slice(0, 3);
+    if(!fs.length) return;
+    const xr = String(el.getAttribute('data-x') || '-5,5').split(',').map(Number), x0 = isFinite(xr[0]) ? xr[0] : -5, x1 = isFinite(xr[1]) && xr[1] > x0 ? xr[1] : x0 + 10;
+    const fns = fs.map(f => compileFn(f)), N = 320, pts = fns.map(f => { const a = []; for(let i = 0; i <= N; i++){ const x = x0 + (x1 - x0) * i / N, y = f(x); a.push([x, isFinite(y) ? y : NaN]); } return a; });
+    let y0, y1; const yr = String(el.getAttribute('data-y') || '').split(',').map(Number);
+    if(yr.length === 2 && isFinite(yr[0]) && isFinite(yr[1]) && yr[1] > yr[0]){ y0 = yr[0]; y1 = yr[1]; }
+    else{ const v = pts.flat().map(p => p[1]).filter(isFinite).sort((a, b) => a - b); if(!v.length) return; y0 = v[Math.floor(v.length * .03)]; y1 = v[Math.ceil(v.length * .97) - 1];
+      y0 = Math.min(y0, 0); y1 = Math.max(y1, 0); const pd = (y1 - y0 || 2) * .1; y0 -= pd; y1 += pd; }
+    const W = 560, H = 320, L = 46, R = 16, T = 14, B = 34, X = x => L + (x - x0) / (x1 - x0) * (W - L - R), Y = y => T + (y1 - y) / (y1 - y0) * (H - T - B);
+    const sx = niceStep(x1 - x0, 8), sy = niceStep(y1 - y0, 6), C = ['#2563EB', '#DC2626', '#16A34A'];
+    let g = '';
+    for(let x = Math.ceil(x0 / sx) * sx; x <= x1 + 1e-9; x += sx) g += '<line x1="' + X(x) + '" y1="' + T + '" x2="' + X(x) + '" y2="' + (H - B) + '" stroke="#EEF2F7"/><text x="' + X(x) + '" y="' + (H - B + 16) + '" font-size="11" text-anchor="middle" fill="#64748B">' + fmtN(x) + '</text>';
+    for(let y = Math.ceil(y0 / sy) * sy; y <= y1 + 1e-9; y += sy) g += '<line x1="' + L + '" y1="' + Y(y) + '" x2="' + (W - R) + '" y2="' + Y(y) + '" stroke="#EEF2F7"/><text x="' + (L - 6) + '" y="' + (Y(y) + 4) + '" font-size="11" text-anchor="end" fill="#64748B">' + fmtN(y) + '</text>';
+    if(x0 <= 0 && x1 >= 0) g += '<line x1="' + X(0) + '" y1="' + T + '" x2="' + X(0) + '" y2="' + (H - B) + '" stroke="#334155" stroke-width="1.5"/>';
+    if(y0 <= 0 && y1 >= 0) g += '<line x1="' + L + '" y1="' + Y(0) + '" x2="' + (W - R) + '" y2="' + Y(0) + '" stroke="#334155" stroke-width="1.5"/>';
+    pts.forEach((a, k) => { let d = '', pen = false;
+      a.forEach(p => { const ok = isFinite(p[1]) && p[1] >= y0 - (y1 - y0) && p[1] <= y1 + (y1 - y0); if(!ok){ pen = false; return; }
+        const yy = Math.max(T - 4, Math.min(H - B + 4, Y(p[1]))); d += (pen ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + yy.toFixed(1); pen = true; });
+      g += '<path d="' + d + '" fill="none" stroke="' + C[k] + '" stroke-width="2.6" stroke-linejoin="round"/>'; });
+    const lab = el.getAttribute('data-label') || fs.map(f => 'y = ' + f).join(';  ');
+    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + ndEsc(lab) + '"><defs><clipPath id="ndc' + (ndPlot.n = (ndPlot.n || 0) + 1) + '"><rect x="' + L + '" y="' + T + '" width="' + (W - L - R) + '" height="' + (H - T - B) + '"/></clipPath></defs>' + g + '</svg>' +
+      '<div class="nd-cap">' + fs.map((f, k) => '<span style="color:' + C[k] + '">■</span> ' + ndEsc(fs.length > 1 ? 'y = ' + f : lab)).join(' &nbsp; ') + '</div>';
+  }catch(e){ el.innerHTML = '<div class="nd-cap">Graph of ' + ndEsc(el.getAttribute('data-f') || '') + ' could not be drawn.</div>'; }
+}
+/* ---- Mermaid diagrams, loaded only when a page has one ---- */
+let ndMermaidP = null;
+function ndMermaid(){
+  if(window.mermaid) return Promise.resolve(window.mermaid);
+  if(!ndMermaidP) ndMermaidP = new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js';
+    sc.onload = () => { try{ window.mermaid.initialize({ startOnLoad:false, securityLevel:'strict', theme:'base', fontFamily:'DM Sans, system-ui, sans-serif',
+      themeVariables:{ primaryColor:'#EFF6FF', primaryBorderColor:'#3B82F6', primaryTextColor:'#1E293B', lineColor:'#64748B', secondaryColor:'#F5F3FF', tertiaryColor:'#ECFDF5', fontSize:'15px' },
+      flowchart:{ curve:'basis', htmlLabels:false }, mindmap:{ padding:12 } }); ok(window.mermaid); }catch(e){ no(e); } };
+    sc.onerror = () => { ndMermaidP = null; no(new Error('diagram library unavailable')); }; document.head.appendChild(sc); });
+  return ndMermaidP;
+}
+// Node shapes in a Mermaid line, read with real bracket matching (labels often contain brackets, e.g. X[Rain (heavy)]).
+// mode "fix": every label is re-written in double quotes; mode "ids": shapes are dropped, leaving only ids. Labels go into lab.
+const ND_PAIRS = [['[[',']]'],['[(',')]'],['((','))'],['[/','/]'],['{{','}}'],['[',']'],['(',')'],['{','}']];
+function ndNodes(line, lab, mode){
+  let out = '', i = 0;
+  while(i < line.length){
+    const m = /^[A-Za-z_][\w-]*/.exec(line.slice(i));
+    if(m && (i === 0 || /[\s>|&;-]/.test(line[i - 1]))){
+      const id = m[0]; let k = i + id.length; while(line[k] === ' ') k++;
+      const pr = ND_PAIRS.find(q => line.startsWith(q[0], k));
+      if(pr){
+        const st = k + pr[0].length; let end = -1;
+        if(pr[0][pr[0].length - 1] === '('){ let d = 0; for(let j = st; j < line.length; j++){ if(line[j] === '(') d++; else if(line[j] === ')'){ if(d === 0 && line.startsWith(pr[1], j)){ end = j; break; } d--; } } }
+        else end = line.indexOf(pr[1], st);
+        if(end > st || end === st){
+          const t = line.slice(st, end).trim().replace(/^"(.*)"$/, '$1');
+          if(t) lab[id] = t;
+          out += mode === 'ids' ? id : id + pr[0] + '"' + t.replace(/"/g, "'") + '"' + pr[1];
+          i = end + pr[1].length; continue;
+        }
+      }
+      out += id; i += id.length; continue;
+    }
+    out += line[i]; i++;
+  }
+  return out;
+}
+// common slips in AI-written Mermaid, fixed before a second try: unquoted labels with brackets or punctuation, HTML, trailing semicolons
+function ndFixMermaid(src){
+  const lines = src.replace(/<[^>]+>/g, ' ').split('\n'), head = (lines[0] || '').trim();
+  if(!/^(flowchart|graph)\b/i.test(head)) return lines.join('\n');   // only flowcharts have this shape syntax
+  return lines.map((l, n) => n === 0 ? l : ndNodes(l.replace(/;\s*$/, ''), {}, 'fix').replace(/\|\s*"?([^|"]*?)"?\s*\|/g, (m, t) => '|"' + t.trim().replace(/"/g, "'") + '"|')).join('\n');
+}
+async function ndDiagram(pre){
+  const src = pre.textContent.trim(), fig = document.createElement('figure');
+  fig.className = 'nd-fig'; fig.setAttribute('data-src', src); fig.innerHTML = '<div class="nd-cap">Drawing the diagram…</div>';
+  pre.replaceWith(fig);
+  let m; try{ m = await ndMermaid(); }catch(e){ fig.innerHTML = ndFallback(src); return; }
+  for(const s of [src, ndFixMermaid(src)]){
+    try{ await m.parse(s); const id = 'ndm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); const r = await m.render(id, s); fig.innerHTML = r.svg; return; }catch(e){}
+  }
+  fig.innerHTML = ndFallback(src);
+}
+// if a diagram cannot be drawn, its content is still shown as a tidy list of the links it describes
+function ndFallback(src){
+  const lab = {}, rows = [];
+  src.split('\n').slice(1).forEach(line => {
+    const l = ndNodes(line, lab, 'ids').trim(), parts = l.split(/\s*(?:-\.+->|==+>|--+>|---+|-\.+-|==+)\s*/);
+    for(let i = 0; i < parts.length - 1; i++){
+      let a = parts[i], lbl = '', b = parts[i + 1];
+      const lm = /^\|\s*"?([^|"]*)"?\s*\|\s*(.*)$/.exec(b); if(lm){ lbl = lm[1].trim(); b = lm[2]; }
+      a = a.trim().split(/\s+/).pop(); b = b.trim().split(/\s+/)[0];
+      if(/^[\w-]+$/.test(a) && /^[\w-]+$/.test(b)) rows.push((lab[a] || a) + (lbl ? ' → ' + lbl + ' → ' : ' → ') + (lab[b] || b));
+    }
+  });
+  return rows.length ? '<ul class="nd-flow">' + rows.slice(0, 16).map(r => '<li>' + ndEsc(r) + '</li>').join('') + '</ul>' : '<div class="nd-cap">This diagram could not be drawn.</div>';
+}
+function ndCss(){
+  if(document.getElementById('nd-css')) return;
+  const st = document.createElement('style'); st.id = 'nd-css';
+  st.textContent = '.nd-doc{line-height:1.6;color:#1D2330}.nd-doc h3{font-size:1.22em;margin:1.5em 0 .55em;padding:0 0 .3em;border-bottom:3px solid #DBEAFE;scroll-margin-top:12px}.nd-doc h3:first-child{margin-top:.2em}.nd-doc h4{font-size:1.04em;margin:1.1em 0 .4em;color:#1E3A8A}' +
+    '.nd-doc table{border-collapse:separate;border-spacing:0;width:100%;font-size:.93em;margin:0}.nd-tw{overflow-x:auto;margin:.9em 0 1.1em;border:1px solid #E2E8F0;border-radius:12px;-webkit-overflow-scrolling:touch}.nd-doc th{background:#EFF6FF;color:#1E3A8A;text-align:left;font-weight:700;padding:9px 11px;border-bottom:2px solid #BFDBFE}.nd-doc td{padding:8px 11px;border-bottom:1px solid #EEF2F7;vertical-align:top}.nd-doc tbody tr:nth-child(even) td{background:#F8FAFC}.nd-doc tbody tr:last-child td{border-bottom:none}' +
+    '.nd-key,.nd-def,.nd-formula,.nd-example,.nd-warn{border-radius:12px;padding:11px 14px 11px 44px;margin:.9em 0;position:relative;border:1px solid}.nd-key::before,.nd-def::before,.nd-formula::before,.nd-example::before,.nd-warn::before{position:absolute;left:13px;top:10px;font-size:18px;line-height:1.4}' +
+    '.nd-key{background:#FFFBEB;border-color:#FDE68A}.nd-key::before{content:"💡"}.nd-def{background:#ECFEFF;border-color:#A5F3FC}.nd-def::before{content:"📖"}.nd-formula{background:#EEF2FF;border-color:#C7D2FE;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:1.06em;font-weight:600;color:#3730A3}.nd-formula::before{content:"🧮";font-family:initial}' +
+    '.nd-example{background:#FAF5FF;border-color:#E9D5FF}.nd-example::before{content:"✍️"}.nd-warn{background:#FEF2F2;border-color:#FECACA}.nd-warn::before{content:"⚠️"}.nd-key>:first-child,.nd-def>:first-child,.nd-example>:first-child,.nd-warn>:first-child{margin-top:0}.nd-key>:last-child,.nd-def>:last-child,.nd-example>:last-child,.nd-warn>:last-child{margin-bottom:0}' +
+    '.nd-fig{margin:1em 0 1.2em;padding:12px;border:1px solid #E2E8F0;border-radius:14px;background:#fff;overflow-x:auto;text-align:center}.nd-fig svg{max-width:100%;height:auto}.nd-plot{margin:1em 0 1.2em;padding:10px 10px 6px;border:1px solid #E2E8F0;border-radius:14px;background:#fff}.nd-plot svg{width:100%;height:auto;display:block}' +
+    '.nd-cap{font-size:.85em;color:#64748B;text-align:center;padding:4px}.nd-flow{text-align:left;margin:0;padding-left:1.2em}' +
+    '.nd-toc{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;padding:11px 14px;margin:0 0 1.1em}.nd-toc b{font-size:.8em;letter-spacing:.06em;text-transform:uppercase;color:#64748B}.nd-toc ol{margin:.35em 0 0;padding-left:1.3em;column-gap:24px}.nd-toc ol.two{columns:2}.nd-toc li{margin:.15em 0;break-inside:avoid}.nd-toc a{color:#1D4ED8;text-decoration:none}.nd-toc a:hover{text-decoration:underline}@media (max-width:520px){.nd-toc ol{columns:1}}';
+  document.head.appendChild(st);
+}
+function ndRender(box){
+  if(!box) return; ndCss(); box.classList.add('nd-doc');
+  box.querySelectorAll(':scope > .nd-toc').forEach(x => x.remove());
+  box.querySelectorAll('table').forEach(t => { if(!t.parentNode.classList || !t.parentNode.classList.contains('nd-tw')){ const w = document.createElement('div'); w.className = 'nd-tw'; t.replaceWith(w); w.appendChild(t); } });
+  const hs = Array.from(box.querySelectorAll('h3'));
+  if(hs.length >= 3){ const pre = 'nd' + Math.random().toString(36).slice(2, 6);
+    hs.forEach((h, i) => { h.id = pre + i; });
+    const toc = document.createElement('nav'); toc.className = 'nd-toc';
+    toc.innerHTML = '<b>Contents</b><ol' + (hs.length > 5 ? ' class="two"' : '') + '>' + hs.map((h, i) => '<li><a href="#' + h.id + '">' + ndEsc(h.textContent) + '</a></li>').join('') + '</ol>';
+    toc.addEventListener('click', e => { const a = e.target.closest('a'); if(!a) return; e.preventDefault(); const t = box.querySelector(a.getAttribute('href')); if(t) t.scrollIntoView({ behavior:'smooth', block:'start' }); });
+    box.insertBefore(toc, box.firstChild); }
+  box.querySelectorAll('.nd-plot').forEach(ndPlot);
+  box.querySelectorAll('pre.mermaid').forEach(pre => { ndDiagram(pre); });
+}
+// what gets saved: the clean HTML with diagram SOURCE (not the drawn picture), without the contents list or table wrappers
+function ndSource(box){
+  const c = box.cloneNode(true);
+  c.querySelectorAll('.nd-toc').forEach(x => x.remove());
+  c.querySelectorAll('figure.nd-fig').forEach(f => { const p = document.createElement('pre'); p.className = 'mermaid'; p.textContent = f.getAttribute('data-src') || ''; f.replaceWith(p); });
+  c.querySelectorAll('.nd-plot').forEach(p => { p.innerHTML = ''; });
+  c.querySelectorAll('.nd-tw').forEach(w => { while(w.firstChild) w.parentNode.insertBefore(w.firstChild, w); w.remove(); });
+  return ndClean(c.innerHTML);
+}
+
+
+/* ---------------------------------------------------------------
+   window.storage shim: the real window.storage API only exists
+   inside the Claude.ai artifact preview sandbox — on a real
+   deployed site (like this one, on GitHub Pages) it doesn't exist
+   at all, so every call used to throw and autosave failed silently.
+   This shim gives the same get/set/list/delete interface, backed
+   by localStorage, so saving actually works once deployed. Swap
+   this out for real fetch() calls to your own backend later if you
+   want saves to sync across devices instead of staying per-browser.
+   ------------------------------------------------------------- */
+if(!window.storage || !window.storage.__isRealBackend){
+  const STORAGE_NS = 'chalkline:';
+  const clOv = (function(){
+    // Overflow store: notes too big for localStorage (~5 MB) live here (IndexedDB has far more room) and still sync to the cloud.
+    let dbp = null;
+    function db(){ if(!dbp) dbp = new Promise((res, rej) => { try{ const r = indexedDB.open('chalkline_overflow', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }catch(e){ rej(e); } }); return dbp; }
+    function tx(mode, fn){ return db().then(d => new Promise((res, rej) => { const t = d.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); })); }
+    return {
+      get: k => tx('readonly', s => s.get(k)).then(v => v === undefined ? null : v).catch(() => null),
+      set: (k, v) => tx('readwrite', s => s.put(v, k)).then(() => true).catch(() => false),
+      del: k => tx('readwrite', s => s.delete(k)).then(() => true).catch(() => false),
+      keys: () => tx('readonly', s => s.getAllKeys()).then(a => a || []).catch(() => [])
+    };
+  })();
+  /* IndexedDB saves fire no storage event, so tell the shell to upload now (notes have their own instant lane) */
+  function clNudge(k){ if(/^notes:/.test(String(k))) return; try{ (window.parent || window).postMessage({ syncSoon:true }, '*'); }catch(_){} }
+  window.storage = {
+    __isRealBackend: false,
+    async get(key){
+      const raw = localStorage.getItem(STORAGE_NS + key);
+      if(raw !== null) return { key, value: raw, shared: false };
+      const big = await clOv.get(STORAGE_NS + key);
+      return big === null ? null : { key, value: big, shared: false };
+    },
+    async set(key, value){
+      // Lessons, summaries, quizzes and notes are stored in IndexedDB (hundreds of MB+), never in the 5 MB localStorage.
+      if(/^(?:session|summary|quiz|notes):/.test(key) || (typeof value === 'string' && value.length > 200000)){
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
+      }
+      try{ localStorage.setItem(STORAGE_NS + key, value); clOv.del(STORAGE_NS + key); return { key, value, shared: false }; }
+      catch(e){
+        // Too big for localStorage: keep it in the larger overflow store (it still uploads to the cloud).
+        console.warn('localStorage full, saving big note to overflow store:', e);
+        if(await clOv.set(STORAGE_NS + key, value)){ try{ localStorage.removeItem(STORAGE_NS + key); }catch(_){} clNudge(key); return { key, value, shared: false }; }
+        return null;
+      }
+    },
+    async delete(key){
+      const existed = localStorage.getItem(STORAGE_NS + key) !== null || (await clOv.get(STORAGE_NS + key)) !== null;
+      localStorage.removeItem(STORAGE_NS + key);
+      await clOv.del(STORAGE_NS + key);
+      if(existed) clNudge(key);
+      return { key, deleted: existed, shared: false };
+    },
+    async list(prefix){
+      const keys = [];
+      const full = STORAGE_NS + (prefix || '');
+      for(let i=0;i<localStorage.length;i++){
+        const k = localStorage.key(i);
+        if(k && k.startsWith(full)) keys.push(k.slice(STORAGE_NS.length));
+      }
+      for(const k of await clOv.keys()){ if(k.startsWith(full) && keys.indexOf(k.slice(STORAGE_NS.length)) < 0) keys.push(k.slice(STORAGE_NS.length)); }
+      return { keys, prefix, shared: false };
+    }
+  };
+}
+
+let currentUser = null, wantedId = null, shownId = null, shownSubject = '';
+const $ = id => document.getElementById(id);
+function state(title, text, btn, fn){
+  $('hero').hidden = true; $('toc').hidden = true; $('map').hidden = true; $('print').hidden = true;
+  $('note').className = 'card note-body';
+  $('note').innerHTML = '<div class="state"><h2>' + ndEsc(title) + '</h2><div>' + ndEsc(text) + '</div>' + (btn ? '<button type="button" id="st-btn">' + ndEsc(btn) + '</button>' : '') + '</div>';
+  if(btn) $('st-btn').onclick = fn;
+}
+function goBack(){ parent.postMessage(shownSubject && shownSubject !== 'Unsorted' ? { nav:'summary-history', presetSubject: shownSubject } : { nav:'summary-history' }, '*'); }
+$('back').onclick = goBack;
+$('print').onclick = async () => {
+  const b = $('print'), was = b.textContent; b.textContent = 'Making PDF…'; b.disabled = true;
+  try{ const t = $('h-title').textContent || 'AI notes'; await window.clPdf.notes($('note'), t, t + ' - AI notes', { sub:[$('h-course').textContent, $('h-meta').textContent].filter(Boolean).join(' · ') }); }
+  catch(e){ console.error(e); try{ window.print(); }catch(e2){} }
+  finally{ b.textContent = was; b.disabled = false; }
+};
+
+async function openNote(id){
+  if(!id) return;
+  if(!currentUser){ wantedId = id; state('Sign in to open this note', 'Your saved AI notes live in your account.', 'Sign in', () => parent.postMessage({ requestLogin:true }, '*')); return; }
+  wantedId = null;
+  let item = null;
+  try{ const rec = await window.storage.get('summary:' + currentUser.sub + ':' + id, false); if(rec) item = JSON.parse(rec.value); }catch(e){}
+  if(!item || !item.html){ state('Note not found', 'It may have been deleted, or it has not finished syncing to this device yet.', 'Back to AI notes', goBack); return; }
+  try{ sessionStorage.setItem('cl:sv:last', id); }catch(e){}
+  show(item);
+}
+
+function show(item){
+  shownId = item.id; shownSubject = item.subject || '';
+  const note = $('note'); note.className = 'card note-body'; note.innerHTML = ndClean(item.html); ndRender(note);
+  note.querySelectorAll(':scope > .nd-toc').forEach(x => x.remove());     // this page has its own contents list
+  const title = String(item.title || item.pdfFileName || 'AI note').replace(/\.pdf$/i, '');
+  document.title = title + ' — Chalkline';
+  $('crumb').textContent = title;
+  $('h-course').textContent = item.subject && item.subject !== 'Unsorted' ? item.subject : 'AI note';
+  $('h-title').textContent = title;
+  const words = (note.textContent || '').trim().split(/\s+/).length;
+  $('h-meta').textContent = (item.savedAt ? 'Saved ' + new Date(item.savedAt).toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' }) + ' · ' : '') + Math.max(1, Math.round(words / 200)) + ' min read' + (item.pdfFileName ? ' · from ' + item.pdfFileName : '');
+  const q = s => note.querySelectorAll(s).length;
+  const stats = [[q('h3'), 'sections'], [q('.nd-def'), 'key terms'], [q('.nd-formula'), 'formulas'], [q('.nd-example'), 'worked examples'], [q('pre.mermaid, figure.nd-fig, .nd-plot'), 'diagrams & graphs'], [q('table'), 'tables']].filter(s => s[0] > 0);
+  $('h-stats').innerHTML = stats.map(s => '<div class="stat"><b>' + s[0] + '</b><span>' + s[1] + '</span></div>').join('');
+  $('hero').hidden = !stats.length && false; $('hero').hidden = false; $('print').hidden = false;
+  buildToc(note); buildMap(note, title);
+  window.scrollTo(0, 0); onScroll();
+}
+
+let spy = [];
+function buildToc(note){
+  const hs = Array.from(note.querySelectorAll('h3, h4')); const toc = $('toc');
+  toc.querySelectorAll('a').forEach(a => a.remove());
+  const h3s = hs.filter(h => h.tagName === 'H3'); if(h3s.length < 2){ toc.hidden = true; spy = []; return; }
+  hs.forEach((h, i) => { h.id = 'sv' + i; const a = document.createElement('a'); a.href = '#sv' + i; a.textContent = h.textContent; if(h.tagName === 'H4') a.className = 'sub'; toc.appendChild(a); });
+  toc.hidden = false;
+  toc.onclick = e => { const a = e.target.closest('a'); if(!a) return; e.preventDefault(); const t = document.getElementById(a.getAttribute('href').slice(1)); if(t) t.scrollIntoView({ behavior:'smooth', block:'start' }); };
+  spy = hs.map((h, i) => ({ h, a: toc.querySelectorAll('a')[i] }));
+}
+function onScroll(){
+  const de = document.documentElement, max = de.scrollHeight - de.clientHeight;
+  $('bar').style.width = (max > 0 ? Math.min(100, de.scrollTop / max * 100) : 0) + '%';
+  let cur = null; const line = 130; spy.forEach(s => { if(s.h.getBoundingClientRect().top <= line) cur = s; });
+  spy.forEach(s => s.a.classList.toggle('on', s === cur));
+  if(cur && getComputedStyle($('toc')).overflowX !== 'visible'){ const t = $('toc'), a = cur.a; t.scrollLeft = a.offsetLeft - t.clientWidth / 2 + a.clientWidth / 2; }
+}
+addEventListener('scroll', onScroll, { passive:true });
+
+// An automatic picture of the note: its sections and sub-sections drawn as a mind map
+async function buildMap(note, title){
+  const box = $('map'); box.hidden = true; $('mapfig').innerHTML = '';
+  const clean = s => String(s).replace(/[()\[\]{}"'`:;#<>|\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 34);
+  const secs = []; note.querySelectorAll('h3, h4').forEach(h => { if(h.tagName === 'H3') secs.push({ t:clean(h.textContent), s:[] }); else if(secs.length) secs[secs.length - 1].s.push(clean(h.textContent)); });
+  const use = secs.filter(s => s.t).slice(0, 9); if(use.length < 3) return;
+  const src = 'mindmap\n  root((' + (clean(title) || 'Note') + '))\n' + use.map(s => '    ' + s.t + '\n' + s.s.filter(Boolean).slice(0, 3).map(x => '      ' + x).join('\n')).join('\n').replace(/\n+/g, '\n');
+  try{ const m = await ndMermaid(); await m.parse(src); const r = await m.render('svmap' + Date.now(), src); if(shownId){ $('mapfig').innerHTML = r.svg; box.hidden = false; } }catch(e){ /* no map if the diagram library is offline */ }
+}
+
+addEventListener('message', e => {
+  const d = e.data; if(!d || typeof d !== 'object') return;
+  if(d.chalklineAuth){
+    const before = currentUser ? currentUser.sub : null; currentUser = d.signedIn ? d.user : null;
+    if((currentUser ? currentUser.sub : null) !== before && before !== null){ shownId = null; state('Signed out', 'Sign in to open your saved notes.', 'Sign in', () => parent.postMessage({ requestLogin:true }, '*')); }
+    const want = wantedId || (!shownId ? lastId() : null); if(want && currentUser) openNote(want);
+    else if(!currentUser && !shownId) state('Sign in to open this note', 'Your saved AI notes live in your account.', 'Sign in', () => parent.postMessage({ requestLogin:true }, '*'));
+  }
+  if(d.loadSummaryId){ wantedId = d.loadSummaryId; $('note').innerHTML = '<div class="skel"><i style="width:60%"></i><i></i><i></i><i style="width:80%"></i></div>'; if(currentUser) openNote(d.loadSummaryId); }
+});
+function lastId(){ try{ return sessionStorage.getItem('cl:sv:last'); }catch(e){ return null; } }
+</script>
+<style id="clt-theme">@import url('https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..800&display=swap');:root{--clt-ink:#0F172A;--clt-mut:#64748B;--clt-line:#E8EDF5;--clt-blue:#2563EB}
+html{background:#FFFFFF!important;min-height:100%}
+html body{background:transparent!important}
+html aside.sidebar#sidebar{background:#FFFFFF!important;border-right:1px solid #EDF1F7!important;box-shadow:none!important}
+html .sidebar-nav a.active{background:#EFF6FF!important;color:#1D4ED8!important;font-weight:700!important;box-shadow:inset 3px 0 0 #2563EB!important;border-color:#DBEAFE!important}
+/* page title row, flat like the dashboard */
+html .page-head{background:none!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding-left:0!important;padding-right:0!important;overflow:visible!important;backdrop-filter:none!important}
+html .page-head::before,html .page-head::after{display:none!important}
+html .page-head h1{font-family:'DM Sans',system-ui,sans-serif!important;font-weight:700!important;color:var(--clt-ink)!important;letter-spacing:-.01em;background:none!important;-webkit-text-fill-color:currentColor!important}
+html .page-head h1+p{color:var(--clt-mut)!important}
+/* headings in the same family as the dashboard */
+html .cll-lt,html .pl-card h2,html .card h2,html .panel h2,html .sec-title,html .page-head h2{font-family:'DM Sans',system-ui,sans-serif!important;font-weight:700!important;color:var(--clt-ink)!important;letter-spacing:-.005em}
+/* white panels */
+html .cll-rows{border-color:var(--clt-line)!important;border-radius:16px!important;box-shadow:0 4px 18px -12px rgba(15,23,42,.18)!important}
+html .cll-row:hover{background:#F8FBFF!important}
+html .cll-search,html .cll-sortbtn,html .cll-selbtn{border-width:1px!important;border-color:#E5EAF2!important}
+html .cll-search:focus-within{border-color:#93C5FD!important;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
+/* primary buttons: solid blue */
+html .btn-primary{background:#2563EB!important;background-image:none!important;border-color:#2563EB!important;color:#fff!important;box-shadow:0 8px 16px -10px rgba(37,99,235,.7)!important;-webkit-text-fill-color:#fff!important}
+html .btn-primary:hover{background:#1D4ED8!important}/* one sans-serif type family everywhere, like the dashboard (notes you write keep their own look) */
+html body{font-family:'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif!important}
+html body :is(h1,h2,h3):not([contenteditable] *):not(#clt-a):not(#clt-b):not(.ProseMirror *):not(.note-body *){font-family:'DM Sans',system-ui,sans-serif!important;font-weight:700!important;letter-spacing:-.01em}
+/* quiz setup, progress and course headers: flat title, no gradient box */
+html .qs-hero,html .card.hero{background:none!important;background-image:none!important;border:0!important;box-shadow:none!important;padding-left:0!important;padding-right:0!important}
+html .qs-hero::before,html .qs-hero::after,html .card.hero::before,html .card.hero::after{display:none!important}
+html .qs-panel,html .card:not(.hero){border-color:var(--clt-line)!important;box-shadow:0 4px 18px -12px rgba(15,23,42,.18)!important}
+/* modals: plain white with a blue top line */
+html .sm-card{background:#fff!important}
+/* course page: blue tiles instead of rainbow edges */
+html .ca-tile{--a:#2563EB!important}
+html body :is(button,input,select,textarea,label,a,span,b,strong,small,em,i,p,li,div,td,th,h4,h5,h6,summary,section,article):not(code *):not(pre *):not(kbd):not(.katex *):not(.MathJax *):not(mjx-container *):not([contenteditable]):not([contenteditable] *):not([class*=brand]):not([class*=brand] *):not([class*=logo]):not([class*=logo] *):not(.ld-root *):not(.note-page *):not(svg *):not(#clt-a):not(#clt-b){font-family:'DM Sans',system-ui,-apple-system,'Segoe UI',sans-serif!important}
+html:root{--sage:#3B82F6!important;--emerald:#2563EB!important}
+/* phones: content starts at the top, beside the ☰ menu tab, instead of under it */
+@media (max-width:700px){
+  html .main-area{padding-top:calc(14px + env(safe-area-inset-top,0px))!important}
+  html .main-area .page-head,html body .main-area section.qs-hero,html #dash-list-view .db-top{margin-top:0!important;padding-top:0!important;padding-left:36px!important;min-height:52px;box-sizing:border-box}
+  html .main-area .page-head .back-link{margin-top:0!important}
+  html .main-area .wrap>.back-link{margin-left:36px!important}
+  html #dash-course-view>.cv-head{padding-left:28px!important;margin-top:0!important}
+}</style></body>
+</html>
