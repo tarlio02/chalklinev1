@@ -93,6 +93,8 @@
  *        DIAGRAM_DAILY_BUDGET_USD = "2"   most the whole app may spend on new pictures per day (UTC). Default $2 (~58 pictures).
  *        DIAGRAM_USER_DAILY       = "20"  new pictures one person may have per day. Default 20.
  *        DIAGRAMS_OFF             = "1"   switches new pictures off (library pictures still work).
+ *      Picture library: bind a KV namespace as PICTURES (Workers & Pages -> your worker -> Settings -> Bindings ->
+ *      Add -> KV namespace). Repeated pictures then come from there for free. Pictures are never stored in Supabase.
  *  15. No Cloudflare KV needed any more: content storage, plans and the AI
  *      call counters all live in Supabase (see 15b and 15c). If a leftover
  *      binding named CHALKLINE_KV exists it is only used, if it is a real KV
@@ -1254,6 +1256,15 @@ async function nanoImage(env, prompt, aspect) {
   return { url: /^data:/.test(url) ? url : "data:image/png;base64," + url, cost: typeof st.cost === "number" && st.cost > 0 ? st.cost : null,
     usage: { input: st.tokens_input || null, output: st.tokens_generated || null } };
 }
+// The shared picture library (the same picture asked for again is free) lives in a Cloudflare KV namespace, not Supabase:
+// a picture is 1-2 MB, and serving it from Supabase on every repeat used up the Supabase egress allowance. KV reads are free
+// up to 100,000 a day. Bind a KV namespace to the worker as PICTURES (or the old CHALKLINE_KV); without one there is no
+// library and every picture is new (still capped by the daily budget below).
+const PIC_LIB_TTL = 30 * 24 * 60 * 60;   // 30 days keeps the library well inside KV's free 1 GB
+function picLib(env) {
+  const kv = env.PICTURES || env.CHALKLINE_KV;
+  return kv && typeof kv.get === "function" && typeof kv.put === "function" ? kv : null;
+}
 async function diagramImage(env, reqBody, request, headers, ctx) {
   if (!env.DEEPINFRA_API_KEY || env.DIAGRAMS_OFF === "1") return json({ error: { message: "Diagrams are switched off on the worker.", code: "diagram_off" } }, 501, headers);
   const style = PICTURE_STYLE[reqBody.style] ? reqBody.style : "sketch";
@@ -1264,7 +1275,8 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
   const model = env.DIAGRAM_IMAGE_MODEL || DIAGRAM_IMAGE_MODEL;
   const cacheKey = "dgmcache::" + await sha256Hex(model + "|d1|" + (style === "diagram" ? "" : style + "|") + aspect + "|" + imgKeyText(subject));
   const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
-  if (sb) { try { const hit = await sbGet(env, cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
+  const lib = picLib(env);
+  if (lib) { try { const hit = await lib.get(cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
   if (DIAG_INFLIGHT.has(cacheKey)) { try { const img = await DIAG_INFLIGHT.get(cacheKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {} }
   const price = Math.max(0, parseFloat(env.DIAGRAM_IMAGE_USD || "0.034") || 0.034);
   const budgetMicro = Math.round(Math.max(0, parseFloat(env.DIAGRAM_DAILY_BUDGET_USD || "2") || 0) * 1e6);
@@ -1289,7 +1301,7 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
   try { out = await job; }
   catch (e) { return json({ error: { message: e.message } }, e.status || 502, headers); }
   finally { setTimeout(() => DIAG_INFLIGHT.delete(cacheKey), 1000); }
-  if (sb && out.url.length < 4000000) { const save = sbPut(env, cacheKey, out.url, 365 * 24 * 60 * 60).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
+  if (lib && out.url.length < 20000000) { const save = lib.put(cacheKey, out.url, { expirationTtl: PIC_LIB_TTL }).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
   return json({ image: out.url, model, cost: out.cost, tokens: out.usage }, 200, headers);
 }
 
@@ -1784,11 +1796,16 @@ const SB_CONTENT = SUPABASE_URL + "/rest/v1/user_content";
 const enc = encodeURIComponent;
 
 async function sbContentGet(env, sub, key) {
-  const url = SB_CONTENT + "?sub=eq." + enc(sub) + "&key=eq." + enc(key) + "&select=value&limit=1";
+  const row = await sbContentRow(env, sub, key, "value");
+  return row ? row.value : null;
+}
+// One row's chosen columns ("value,updated_at", or just "updated_at" to check a save time for a few bytes of egress).
+async function sbContentRow(env, sub, key, cols) {
+  const url = SB_CONTENT + "?sub=eq." + enc(sub) + "&key=eq." + enc(key) + "&select=" + cols + "&limit=1";
   const resp = await fetch(url, { headers: sbHeaders(env) });
   if (!resp.ok) throw new Error("Supabase content get failed: " + resp.status + " " + (await resp.text()));
   const rows = await resp.json();
-  return rows.length ? rows[0].value : null;
+  return rows.length ? rows[0] : null;
 }
 
 // Returns when the row was saved (as /storage/list reports it), so the app knows it already holds this copy.
@@ -1870,13 +1887,21 @@ async function storageGet(request, env, headers) {
   if (error) return error;
   const key = String(body.key || "");
   if (!key || key.length > MAX_STORAGE_KEY_LEN) return json({ error: { message: "Invalid key." } }, 400, headers);
-  let value = await sbContentGet(env, sub, key);
+  // since: the save time of the copy the app already holds. If the row was not saved again after that, answer "same"
+  // after reading only its save time, instead of sending the whole item (notes can be megabytes) out of Supabase again.
+  const since = typeof body.since === "string" ? body.since : "";
+  if (since) {
+    const st = await sbContentRow(env, sub, key, "updated_at");
+    if (st && st.updated_at === since) return json({ key, same: true, t: since, shared: false }, 200, headers);
+  }
+  const row = await sbContentRow(env, sub, key, "value,updated_at");
+  let value = row ? row.value : null;
   if (value === null) {
     value = await kvLegacyGet(env, sub, key);
     if (value !== null) sbContentPut(env, sub, key, value).catch(() => {}); // migrate on read
   }
   if (value === null) return json(null, 200, headers);
-  return json({ key, value, shared: false }, 200, headers);
+  return json({ key, value, t: row ? row.updated_at : undefined, shared: false }, 200, headers);
 }
 
 async function storageSet(request, env, headers) {

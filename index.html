@@ -5174,19 +5174,19 @@ setInterval(pullSoon, 120000);
 // Live notes list: while the Notes list is showing, the page asks every few seconds for a light check —
 // one cheap "list" call, then only new notes (and a few existing ones, rotating) are downloaded, and notes
 // deleted on another device disappear. Same rule as the full sync: a copy with unsynced changes here is never overwritten.
-async function applyCloudKeyN(sub, key, meta){
+async function applyCloudKeyN(sub, key, meta, stamp){
   if(liveUploadBusy(key)) return false;
   const got = await workerStorage('get', { key });
   if(!got || got.value == null || liveUploadBusy(key)) return false;
   let value = got.value;
   if(typeof value === 'string' && value.indexOf(GZ_PREFIX) === 0) value = await gunzipFromB64(value);
-  const h = fnv(value), m = meta[key];
-  if(m && m.h === h) return false;
+  const h = fnv(value), m = meta[key], t = got.t || stamp || '';   // when this cloud copy was saved: lets the next checks skip it
+  if(m && m.h === h){ if(t) m.t = t; return false; }
   const local = await lsGet(key);
   if(local === null || local === value || (m && m.h === fnv(local))){
     let ch = false;
     if(local !== value){ await lsSet(key, value); ch = true; }
-    meta[key] = { h };
+    meta[key] = t ? { h, t } : { h };
     return ch;
   }
   return false;
@@ -5196,13 +5196,15 @@ async function pullNotesList(){
   if(!shellUser || !shellUser.sub || cloudLoadedFor !== shellUser.sub) return false;
   if(syncBusy && Date.now() - syncBusySince > 120000){ console.warn('Sync was stuck for 2+ min; resetting.'); syncBusy = false; }
   if(syncBusy) return false;
-  if(document.visibilityState !== 'visible' || Date.now() - nlLastAt < 4000) return false;
+  // Supabase egress: while realtime pings work, another device's change triggers this check at once (the ping resets nlLastAt),
+  // so the timer only needs to be a slow safety net.
+  if(document.visibilityState !== 'visible' || Date.now() - nlLastAt < (rtOkAt ? 30000 : 8000)) return false;
   const sub = shellUser.sub, s = readWorkerSession();
   if(!s || !s.token || (s.sub && s.sub !== sub)) return false;
   nlLastAt = Date.now(); syncBusy = true; syncBusySince = Date.now();
   let changed = false;
   try{
-    const { keys } = await workerStorage('list', { prefix: '' });
+    const { keys, stamps } = await workerStorage('list', { prefix: '' });
     const pre = 'chalkline:notes:' + sub + ':', re = syncKeyRegex(sub);
     const cloud = (keys || []).filter(k => k.indexOf(pre) === 0 && re.test(k)), cloudSet = new Set(cloud);
     const meta = loadSyncMeta(sub);
@@ -5212,8 +5214,13 @@ async function pullNotesList(){
     const fresh = cloud.filter(k => !meta[k] || !here(k)).sort((a, b) => idOf(a) < idOf(b) ? 1 : -1);   // newest note first: a note you just added shows up before old ones
     const rest = cloud.filter(k => meta[k] && here(k));
     const batch = fresh.slice(0, 12);
-    for(let i = 0; i < 3 && i < rest.length; i++) batch.push(rest[nlCursor++ % rest.length]);
-    { const res = await parallelMapN(Array.from(new Set(batch)), 4, k => applyCloudKeyN(sub, k, meta));
+    if(stamps){
+      // Only notes whose cloud copy was saved since this device last had it. (This used to download 3 whole notes
+      // every 4 seconds whether they had changed or not, which used up the Supabase egress allowance.)
+      const moved = rest.filter(k => !stamps[k] || !meta[k].t || meta[k].t !== stamps[k]);
+      batch.push.apply(batch, moved.slice(0, 6));
+    } else if(rest.length) batch.push(rest[nlCursor++ % rest.length]);   // an older worker without stamps: one note per check
+    { const res = await parallelMapN(Array.from(new Set(batch)), 4, k => applyCloudKeyN(sub, k, meta, stamps && stamps[k]));
       for(const v of res.values()){ if(v === true) changed = true; } }
     for(const k of Object.keys(meta)){                     // deleted on another device, untouched here since last sync
       if(k.indexOf(pre) !== 0 || cloudSet.has(k) || (meta[k] && meta[k].skip)) continue;
@@ -5253,7 +5260,7 @@ function ensureRealtime(){
   try{
     rtChan = supabaseClient.channel('chalkline-notes-' + rtSub, { config:{ broadcast:{ self:false } } })
       .on('broadcast', { event:'note' }, () => {
-        liveLastAt = 0; nlLastAt = 0;
+        livePingAt = Date.now(); liveLastAt = 0; nlLastAt = 0;
         try{ frames.notes.contentWindow.postMessage({ chalklineLivePing:true }, '*'); }catch(e){}
       })
       .on('broadcast', { event:'data' }, (m) => { receiveDataPing(m && m.payload); })
@@ -5362,7 +5369,7 @@ function sendNotesPing(){
   if(!rtChan) return;
   try{ rtChan.send({ type:'broadcast', event:'note', payload:{ t:Date.now() } }); }catch(e){}
 }
-let liveLastAt = 0, liveGap = 0;   // big notes (lots of ink) are checked less often so polling stays light
+let liveLastAt = 0, liveGap = 0, livePingAt = 0;   // big notes (lots of ink) are checked less often so polling stays light
 // Fast lane for the open note. Uploading and downloading one note no longer waits on (or hashes) every other
 // note, and it does not queue behind the background sync. Timings are printed in the console as "[live] ...".
 let liveBusy = false;
@@ -5390,7 +5397,12 @@ async function pullOneKeyRun(shortKey){
   let changed = false;
   const t0 = performance.now();
   try{
-    const got = await workerStorage('get', { key: full });
+    // If this device holds exactly the copy saved at m.t, the worker only checks the save time and answers "same"
+    // (a few bytes) instead of sending the whole note again.
+    let since = '';
+    { const m0 = loadSyncMeta(sub)[full]; if(m0 && m0.t && m0.h){ const here = await lsGet(full); if(here !== null && fnv(here) === m0.h) since = m0.t; } }
+    const got = await workerStorage('get', since ? { key: full, since } : { key: full });
+    if(got && got.same) return false;
     if(got && got.value != null){
       let value = got.value;
       if(typeof value === 'string' && value.indexOf(GZ_PREFIX) === 0) value = await gunzipFromB64(value);
@@ -5399,11 +5411,12 @@ async function pullOneKeyRun(shortKey){
       const leanSz = sz - photoBytes;   // photos don't change while you write, so they shouldn't slow the text/ink refresh
       liveGap = Math.max(leanSz > 400000 ? 900 : leanSz > 100000 ? 300 : 0, photoBytes > 300000 ? 1200 : 0);   // a ping from the other device skips this gap
       const h = fnv(value), meta = loadSyncMeta(sub), m = meta[full];   // no await between this read and the save below
+      if(m && m.h === h && got.t && m.t !== got.t){ m.t = got.t; saveSyncMeta(sub, meta); }
       if(!(m && m.h === h) && !liveUploadBusy(full)){
         const local = localStorage.getItem(full);
         if(local === null || local === value || (m && m.h === fnv(local))){
           if(local !== value){ localStorage.setItem(full, value); changed = true; }
-          meta[full] = { h };
+          meta[full] = got.t ? { h, t: got.t } : { h };
           saveSyncMeta(sub, meta); nmSaveBase(full, value);
         } else { nmDispatchMerge(full, value); }   // edited here AND on another device: merge, never discard
       }
@@ -6817,10 +6830,14 @@ window.addEventListener('message', (e)=>{
     // The notes page asks every ~350 ms. Each ask downloads the WHOLE note, which fights our own upload for bandwidth
     // (the main reason edits reached the other device late). So: no download while this note's upload is in flight, and
     // while realtime is healthy a ping from the other device (which resets liveLastAt) triggers the pull instead of a 3x/second poll.
+    // Supabase egress: this used to download the whole open note about once a second for as long as it was open.
+    // Now: right away when another device pings that it saved, otherwise a safety check every 60 s (8 s if realtime is down),
+    // and that check costs a few bytes when nothing changed (see "since" in pullOneKeyRun).
     const stN = pnState['chalkline:' + d.key];
     const uploading = !!(stN && stN.busy);
-    const rtCovers = !!rtOkAt && (Date.now() - liveLastAt) < 1000;
-    if(!uploading && !rtCovers){
+    const pinged = livePingAt > liveLastAt;
+    const due = Date.now() - liveLastAt > (rtOkAt ? 60000 : 8000);
+    if(!uploading && (pinged || due)){
       pullOneKey(d.key).then(ch => { if(ch && from){ try{ from.postMessage({ chalklineNoteRemote:true, key:d.key }, '*'); }catch(err){} } });
     }
   }
