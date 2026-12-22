@@ -3,7 +3,9 @@
 
     python3 tools/learn/build.py
 
-Writes learn/<slug>/index.html for every topic, the learn/index.html hub, and the sitemap.xml at the repo root.
+Writes learn/<slug>/index.html for every topic, a page per subject (learn/<subject>/), the learn/index.html hub,
+the feature pages (/<slug>/, from features.py), the pricing page, 404.html, llms.txt and the sitemap.xml at the repo root.
+A page's "last updated" date only changes when its content changes (kept in lastmod.json), so Google can trust it.
 To add a topic, add an entry to one of the topics_*.py files (see the existing ones) and run this again.
 Every page needs real, checked teaching content: Google ranks pages that genuinely help, and penalises sites
 that publish many thin pages.
@@ -22,6 +24,14 @@ SUBJECTS = [   # (module, subject name, colour, emoji)
     ('topics_maths', 'Maths', '#2563EB', '📐'),
     ('topics_economics', 'Economics', '#0F766E', '📈'),
 ]
+
+SUBJECT_INTRO = {
+    'Biology': 'Cells, genetics, the human body, plants and evolution: the biology topics students look up most, explained clearly with the key terms examiners want.',
+    'Chemistry': 'Atoms, bonding, moles, reactions and acids: the chemistry topics that trip people up most, explained step by step with worked examples.',
+    'Physics': 'Forces, motion, energy, electricity and waves: physics explained with the equations, units and worked examples you need.',
+    'Maths': 'Algebra, geometry, trigonometry, calculus and probability, explained with clear methods and worked examples you can follow line by line.',
+    'Economics': 'Markets, elasticity, growth, inflation and policy: the core of micro and macroeconomics, with the diagrams explained.',
+}
 
 E = html.escape
 TODAY = datetime.date.today().isoformat()
@@ -84,16 +94,28 @@ gtag('js',new Date());gtag('config','G-001G07ZMMQ');</script>
 </head>
 <body>
 <header class="top"><a class="brand" href="/"><img src="/icon-192.png" alt="" width="34" height="34"><span>Chalkline</span></a>
-<nav><a href="/learn/">Topics</a><a class="btn" href="/">Open the app</a></nav></header>
+<nav><a href="/learn/">Topics</a><a class="hide-s" href="/ai-tutor/">AI tutor</a><a class="hide-s" href="/pricing/">Pricing</a><a class="btn" href="/">Open the app</a></nav></header>
 '''
 
 FOOT = '''<footer class="foot"><div><a class="brand" href="/"><img src="/icon-192.png" alt="" width="26" height="26"><span>Chalkline</span></a>
 <p>Your AI tutor on a live whiteboard. Any topic, drawn out step by step, plus quizzes, flashcards and handwritten notes.</p></div>
-<div class="fl"><a href="/learn/">All topics</a><a href="/">Open the app</a><a href="mailto:hello@chalklinestudy.com">Contact</a></div>
+{links}
 <p class="credit">{credit}© {year} Chalkline</p></footer>
 </body>
 </html>
 '''
+
+
+def foot_links():
+    from features import FEATURES
+    subj = ''.join('<a href="/learn/%s/">%s</a>' % (n.lower(), n) for _, n, _, _ in SUBJECTS)
+    feat = ''.join('<a href="/%s/">%s</a>' % (f['slug'], E(f['nav'])) for f in FEATURES)
+    return ('<div class="fl"><b>Topics</b><a href="/learn/">All topics</a>%s</div>'
+            '<div class="fl"><b>Chalkline</b>%s<a href="/pricing/">Pricing</a><a href="/">Open the app</a><a href="mailto:hello@chalklinestudy.com">Contact</a></div>') % (subj, feat)
+
+
+def foot(credit=''):
+    return FOOT.format(credit=credit, year=datetime.date.today().year, links=foot_links())
 
 
 def learn_link(t):
@@ -118,16 +140,18 @@ def page(t, by_slug):
     title = '%s — %s | Chalkline' % (t['title'], t['subject'])
     if len(title) > 70:
         title = '%s | Chalkline' % t['title']
+    if len(title) > 70:
+        title = t['title']
     faqs = t.get('faqs', [])
     schema = {'@context': 'https://schema.org', '@graph': [
         {'@type': 'LearningResource', 'name': t['title'], 'description': t['desc'], 'url': url, 'inLanguage': 'en',
          'learningResourceType': 'Explanation', 'educationalLevel': t.get('level', 'Secondary school and university'),
          'about': {'@type': 'Thing', 'name': t['name']}, 'isPartOf': {'@type': 'WebSite', 'name': 'Chalkline', 'url': SITE + '/'},
          'publisher': {'@type': 'Organization', 'name': 'Chalkline', 'url': SITE + '/', 'logo': SITE + '/icon-512.png'},
-         'dateModified': TODAY},
+         'dateModified': '%%DATE%%'},
         {'@type': 'BreadcrumbList', 'itemListElement': [
             {'@type': 'ListItem', 'position': 1, 'name': 'Topics', 'item': SITE + '/learn/'},
-            {'@type': 'ListItem', 'position': 2, 'name': t['subject'], 'item': SITE + '/learn/#' + t['subject'].lower()},
+            {'@type': 'ListItem', 'position': 2, 'name': t['subject'], 'item': '%s/learn/%s/' % (SITE, t['subject'].lower())},
             {'@type': 'ListItem', 'position': 3, 'name': t['name'], 'item': url}]}]}
     if faqs:
         schema['@graph'].append({'@type': 'FAQPage', 'mainEntity': [
@@ -135,7 +159,7 @@ def page(t, by_slug):
     h = HEAD.format(title=E(title), desc=E(t['desc']), url=url, ogtitle=E(t['title']), site=SITE,
                     schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
     body = ['<main class="art" style="--c:%s">' % t['colour'],
-            '<p class="crumb"><a href="/learn/">Topics</a> › <a href="/learn/#%s">%s %s</a></p>' % (t['subject'].lower(), t['emoji'], t['subject']),
+            '<p class="crumb"><a href="/learn/">Topics</a> › <a href="/learn/%s/">%s %s</a></p>' % (t['subject'].lower(), t['emoji'], t['subject']),
             '<h1>%s</h1>' % E(t['title']), '<p class="lede">%s</p>' % t['lede'], board(t)]
     if t.get('points'):
         body.append('<section class="keys"><h2>Key points</h2><ul>%s</ul></section>' % ''.join('<li>%s</li>' % p for p in t['points']))
@@ -147,11 +171,13 @@ def page(t, by_slug):
     body.append('<section class="end"><h2>Still not clicking?</h2><p>Emma can teach you %s one-on-one on a live whiteboard: she draws it out, checks you understand, '
                 'and slows down where you need it.</p><a class="cta" href="%s">▶ Learn this with Emma</a></section>' % (E(t['name']), E(learn_link(t))))
     rel = [by_slug[r] for r in t.get('related', [])]
+    back = [x for x in by_slug.values() if t['slug'] in x.get('related', []) and x not in rel and x is not t]   # pages that point here get a link back
+    rel = (rel + sorted(back, key=lambda x: (x['subject'] != t['subject'], x['name'])))[:5]
     if rel:
         body.append('<section class="rel"><h2>Related topics</h2><div class="cards">%s</div></section>' % ''.join(card(r) for r in rel))
     body.append('</main>')
     credit = 'Heart illustration: Servier Medical Art, CC BY 3.0. ' if t.get('board_img') == 'heart' else ''
-    return h + '\n'.join(body) + FOOT.format(credit=credit, year=datetime.date.today().year)
+    return h + '\n'.join(body) + foot(credit)
 
 
 def strip(a):
@@ -166,36 +192,184 @@ def card(t):
 
 def hub(topics):
     url = SITE + '/learn/'
-    desc = 'Clear, free explanations of the topics students search for most in biology, chemistry, physics, maths and economics, each with a live whiteboard lesson from Emma, your AI tutor.'
+    desc = 'Free, clear explanations of the most-searched biology, chemistry, physics, maths and economics topics, each with a live AI whiteboard lesson.'
     schema = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Study topics explained', 'url': url, 'description': desc,
               'hasPart': [{'@type': 'LearningResource', 'name': t['title'], 'url': '%s/learn/%s/' % (SITE, t['slug'])} for t in topics]}
-    h = HEAD.format(title='Study topics explained: biology, chemistry, physics, maths, economics | Chalkline', desc=E(desc), url=url,
+    h = HEAD.format(title='Free study topics explained: science, maths and economics | Chalkline', desc=E(desc), url=url,
                     ogtitle='Study topics explained, with a live AI tutor', site=SITE, schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
     parts = ['<main class="art hub"><h1>Study topics, explained</h1><p class="lede">Clear explanations of the topics students look up most. '
              'Read the summary, then let Emma teach it to you on a live whiteboard, at your pace.</p>']
     for mod, name, col, emo in SUBJECTS:
         ts = [t for t in topics if t['subject'] == name]
-        parts.append('<section id="%s" class="subj" style="--c:%s"><h2>%s %s</h2><div class="cards">%s</div></section>' % (
-            name.lower(), col, emo, name, ''.join(card(t) for t in ts)))
+        parts.append('<section id="%s" class="subj" style="--c:%s"><h2><a href="/learn/%s/">%s %s</a></h2><div class="cards">%s</div></section>' % (
+            name.lower(), col, name.lower(), emo, name, ''.join(card(t) for t in ts)))
     parts.append('<section class="end"><h2>Can\'t see your topic?</h2><p>Emma can teach almost anything: type any topic, upload your notes or snap a photo of a question.</p>'
                  '<a class="cta" href="/">▶ Open Chalkline</a></section></main>')
-    return h + '\n'.join(parts) + FOOT.format(credit='', year=datetime.date.today().year)
+    return h + '\n'.join(parts) + foot()
+
+
+def subject_page(name, col, emo, topics):
+    slug = name.lower()
+    url = '%s/learn/%s/' % (SITE, slug)
+    ts = [t for t in topics if t['subject'] == name]
+    def lc(n):   # sentence case inside a list, keeping names and acronyms (Newton's laws, GDP, DNA replication)
+        w = n.split()[0]
+        return n if (w.isupper() or "'" in w or w in ('Pythagoras', 'Newton', 'Ohm')) else n[0].lower() + n[1:]
+    names = [lc(t['name']) for t in ts[:3]]
+    desc = 'Free %s revision notes: %s and more, with worked examples and a live AI whiteboard lesson.' % (
+        name.lower(), ', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0])
+    if len(desc) > 300:
+        desc = desc[:297].rsplit(' ', 1)[0] + '...'
+    schema = {'@context': 'https://schema.org', '@graph': [
+        {'@type': 'CollectionPage', 'name': '%s topics explained' % name, 'url': url, 'description': desc,
+         'hasPart': [{'@type': 'LearningResource', 'name': t['title'], 'url': '%s/learn/%s/' % (SITE, t['slug'])} for t in ts]},
+        {'@type': 'BreadcrumbList', 'itemListElement': [
+            {'@type': 'ListItem', 'position': 1, 'name': 'Topics', 'item': SITE + '/learn/'},
+            {'@type': 'ListItem', 'position': 2, 'name': name, 'item': url}]}]}
+    h = HEAD.format(title='%s topics explained: free revision notes | Chalkline' % name, desc=E(desc), url=url,
+                    ogtitle='%s topics explained' % name, site=SITE, schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
+    parts = ['<main class="art hub" style="--c:%s"><p class="crumb"><a href="/learn/">Topics</a> › %s %s</p>' % (col, emo, name),
+             '<h1>%s topics, explained</h1><p class="lede">%s</p>' % (name, SUBJECT_INTRO[name]),
+             '<section class="subj"><div class="cards">%s</div></section>' % ''.join(card(t) for t in ts),
+             '<section class="end"><h2>Learn any %s topic with Emma</h2><p>Can\'t see yours? Emma can teach almost any %s topic on a live whiteboard: type it in, '
+             'upload your notes or snap a photo of a question.</p><a class="cta" href="/">▶ Open Chalkline</a></section>' % (name.lower(), name.lower()),
+             '<section class="rel"><h2>Other subjects</h2><div class="pills">%s</div></section></main>' % ''.join(
+                 '<a class="pill" href="/learn/%s/">%s %s</a>' % (n.lower(), e, n) for _, n, _, e in SUBJECTS if n != name)]
+    return h + '\n'.join(parts) + foot()
+
+
+def feature_fig(f):
+    lines = ''.join('<li>%s</li>' % E(l) for l in f['board'])
+    return ('<figure class="board-wrap"><div class="board"><div class="surf"><p class="bt">%s</p><ol class="bl">%s</ol></div></div>'
+            '<div class="tray"></div><img class="emma" src="/learn/assets/emma.webp" alt="Emma, the Chalkline AI tutor" width="230" height="230">'
+            '<figcaption><a class="cta" href="/">▶ Try it free</a><span>No credit card · works in your browser</span></figcaption></figure>' % (E(f['nav']), lines))
+
+
+def feature_page(f):
+    from features import FEATURES
+    url = '%s/%s/' % (SITE, f['slug'])
+    faqs = f.get('faqs', [])
+    graph = [{'@type': 'WebPage', 'name': f['title'], 'url': url, 'description': f['desc'], 'inLanguage': 'en', 'dateModified': '%%DATE%%',
+              'isPartOf': {'@type': 'WebSite', 'name': 'Chalkline', 'url': SITE + '/'},
+              'about': {'@type': 'SoftwareApplication', 'name': 'Chalkline', 'url': SITE + '/', 'applicationCategory': 'EducationalApplication',
+                        'operatingSystem': 'Web browser (iPad, Windows, Mac, Chromebook, Android)',
+                        'offers': {'@type': 'Offer', 'price': '0', 'priceCurrency': 'USD', 'description': 'Free plan'}}},
+             {'@type': 'BreadcrumbList', 'itemListElement': [
+                 {'@type': 'ListItem', 'position': 1, 'name': 'Chalkline', 'item': SITE + '/'},
+                 {'@type': 'ListItem', 'position': 2, 'name': f['nav'], 'item': url}]}]
+    if faqs:
+        graph.append({'@type': 'FAQPage', 'mainEntity': [
+            {'@type': 'Question', 'name': q, 'acceptedAnswer': {'@type': 'Answer', 'text': strip(a)}} for q, a in faqs]})
+    h = HEAD.format(title=E(f['seo_title']), desc=E(f['desc']), url=url, ogtitle=E(f['title']), site=SITE,
+                    schema=json.dumps({'@context': 'https://schema.org', '@graph': graph}, ensure_ascii=False).replace('</', '<\\/'))
+    h = h.replace('<meta property="og:type" content="article">', '<meta property="og:type" content="website">')
+    body = ['<main class="art feat">', '<h1>%s</h1>' % E(f['title']), '<p class="lede">%s</p>' % f['lede'], feature_fig(f)]
+    for hd, content in f['sections']:
+        body.append('<section><h2>%s</h2>%s</section>' % (E(hd), content))
+    if faqs:
+        body.append('<section class="faq"><h2>Common questions</h2>%s</section>' % ''.join(
+            '<details><summary>%s</summary><div>%s</div></details>' % (E(q), a) for q, a in faqs))
+    body.append('<section class="end"><h2>Start learning free</h2><p>No credit card. Just you, Emma and a blank whiteboard.</p><a class="cta" href="/">▶ Open Chalkline</a></section>')
+    others = [x for x in FEATURES if x['slug'] != f['slug']]
+    body.append('<section class="rel"><h2>More in Chalkline</h2><div class="pills">%s<a class="pill" href="/pricing/">Pricing</a><a class="pill" href="/learn/">Study topics</a></div></section>' % ''.join(
+        '<a class="pill" href="/%s/">%s</a>' % (x['slug'], E(x['nav'])) for x in others))
+    body.append('</main>')
+    return h + '\n'.join(body) + foot()
+
+
+def pricing_page(pr):
+    url = '%s/%s/' % (SITE, pr['slug'])
+    offers = []
+    for name, price, per, _ in pr['plans']:
+        offers.append({'@type': 'Offer', 'name': 'Chalkline ' + name, 'price': price.lstrip('$'), 'priceCurrency': 'USD', 'description': per})
+    graph = [{'@type': 'WebPage', 'name': pr['title'], 'url': url, 'description': pr['desc'], 'dateModified': '%%DATE%%',
+              'about': {'@type': 'SoftwareApplication', 'name': 'Chalkline', 'url': SITE + '/', 'applicationCategory': 'EducationalApplication',
+                        'operatingSystem': 'Web browser', 'offers': offers}},
+             {'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', 'name': q, 'acceptedAnswer': {'@type': 'Answer', 'text': strip(a)}} for q, a in pr['faqs']]}]
+    h = HEAD.format(title=E(pr['seo_title']), desc=E(pr['desc']), url=url, ogtitle=E(pr['title']), site=SITE,
+                    schema=json.dumps({'@context': 'https://schema.org', '@graph': graph}, ensure_ascii=False).replace('</', '<\\/'))
+    h = h.replace('<meta property="og:type" content="article">', '<meta property="og:type" content="website">')
+    cards = ''.join('<div class="plan%s"><h2>%s</h2><p class="price"><b>%s</b> <span>%s</span></p><ul>%s</ul><a class="cta" href="/">%s</a></div>' % (
+        ' pop' if name == 'Pro' else '', name, price, E(per), ''.join('<li>%s</li>' % E(x) for x in feats), 'Start free' if name == 'Free' else 'Get ' + name)
+        for name, price, per, feats in pr['plans'])
+    body = ['<main class="art feat wide"><h1>%s</h1><p class="lede">%s</p>' % (E(pr['title']), pr['lede']), '<div class="plans">%s</div>' % cards,
+            '<p class="note">Prices in US dollars. Paid plans renew automatically until cancelled; cancel any time.</p>',
+            '<section class="faq"><h2>Common questions</h2>%s</section>' % ''.join('<details><summary>%s</summary><div>%s</div></details>' % (E(q), a) for q, a in pr['faqs']),
+            '</main>']
+    return h + '\n'.join(body) + foot()
+
+
+def not_found():
+    h = HEAD.format(title='Page not found | Chalkline', desc='This page does not exist.', url=SITE + '/404.html', ogtitle='Page not found', site=SITE,
+                    schema='{}').replace('<meta name="robots" content="index, follow, max-image-preview:large">', '<meta name="robots" content="noindex">')
+    h = h.replace('<link rel="canonical" href="%s/404.html">\n' % SITE, '')
+    body = ('<main class="art hub"><h1>That page isn\'t on the board</h1><p class="lede">The link may be old or mistyped. Try one of these instead:</p>'
+            '<div class="pills"><a class="pill" href="/">Open Chalkline</a><a class="pill" href="/learn/">Study topics</a><a class="pill" href="/ai-tutor/">AI tutor</a><a class="pill" href="/pricing/">Pricing</a></div></main>')
+    return h + body + foot()
+
+
+def llms_txt(topics):
+    from features import FEATURES
+    out = ['# Chalkline', '',
+           '> Chalkline is an AI tutor on a live whiteboard plus a handwritten note-taking app. Emma, the AI tutor, teaches any topic one-on-one, '
+           'drawing diagrams, graphs and working step by step while she explains out loud. It also makes quizzes, exam papers and spaced-repetition '
+           'flashcards, builds study plans from a syllabus, and lets students take notes and annotate PDFs with a stylus. It runs in the browser and is free to start.', '',
+           '## Product', '- [Chalkline app](%s/): open the app and start a lesson' % SITE]
+    out += ['- [%s](%s/%s/): %s' % (f['nav'], SITE, f['slug'], f['desc']) for f in FEATURES]
+    from features import PRICING
+    out += ['- [Pricing](%s/pricing/): %s' % (SITE, PRICING['desc']), '', '## Study topics', '- [All topics](%s/learn/)' % SITE]
+    for _, name, _, _ in SUBJECTS:
+        out.append('- [%s](%s/learn/%s/)' % (name, SITE, name.lower()))
+        out += ['  - [%s](%s/learn/%s/): %s' % (t['title'], SITE, t['slug'], t['desc']) for t in topics if t['subject'] == name]
+    out += ['', '## Contact', '- hello@chalklinestudy.com']
+    return '\n'.join(out) + '\n'
+
+
+def stamp(path, html_text, lm):
+    """Fills in the page's last-updated date: kept from lastmod.json while the content is unchanged, today when it changed."""
+    import hashlib
+    hsh = hashlib.sha256(html_text.encode()).hexdigest()[:16]
+    old = lm.get(path)
+    date = old[1] if old and old[0] == hsh else TODAY
+    lm[path] = [hsh, date]
+    return html_text.replace('%%DATE%%', date), date
 
 
 def main():
+    from features import FEATURES, PRICING
     topics = load()
     by_slug = {t['slug']: t for t in topics}
+    lmf = os.path.join(HERE, 'lastmod.json')
+    lm = json.load(open(lmf)) if os.path.exists(lmf) else {}
+    pages = []   # (path under the site, html, sitemap priority)
+    pages.append(('learn/', hub(topics), '0.8'))
+    for _, name, col, emo in SUBJECTS:
+        pages.append(('learn/%s/' % name.lower(), subject_page(name, col, emo, topics), '0.8'))
     for t in topics:
-        d = os.path.join(ROOT, 'learn', t['slug'])
-        os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, 'index.html'), 'w').write(page(t, by_slug))
-    open(os.path.join(ROOT, 'learn', 'index.html'), 'w').write(hub(topics))
-    urls = [(SITE + '/', '1.0'), (SITE + '/learn/', '0.8')] + [('%s/learn/%s/' % (SITE, t['slug']), '0.7') for t in topics]
+        pages.append(('learn/%s/' % t['slug'], page(t, by_slug), '0.7'))
+    for f in FEATURES:
+        pages.append(('%s/' % f['slug'], feature_page(f), '0.9'))
+    pages.append(('pricing/', pricing_page(PRICING), '0.8'))
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
-    sm += ['  <url><loc>%s</loc><lastmod>%s</lastmod><priority>%s</priority></url>' % (u, TODAY, p) for u, p in urls]
+    home = lm.get('', [None, TODAY])[1]
+    sm.append('  <url><loc>%s/</loc><lastmod>%s</lastmod><priority>1.0</priority></url>' % (SITE, home))
+    keep = {''}
+    for path, text, pri in pages:
+        text, date = stamp(path, text, lm)
+        keep.add(path)
+        d = os.path.join(ROOT, path)
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, 'index.html'), 'w').write(text)
+        sm.append('  <url><loc>%s/%s</loc><lastmod>%s</lastmod><priority>%s</priority></url>' % (SITE, path, date, pri))
     sm.append('</urlset>')
     open(os.path.join(ROOT, 'sitemap.xml'), 'w').write('\n'.join(sm) + '\n')
-    print('Built %d topic pages, the hub and sitemap.xml' % len(topics))
+    open(os.path.join(ROOT, '404.html'), 'w').write(not_found())
+    open(os.path.join(ROOT, 'llms.txt'), 'w').write(llms_txt(topics))
+    lm = {k: v for k, v in lm.items() if k in keep}
+    lm.setdefault('', [None, TODAY])
+    json.dump(lm, open(lmf, 'w'), indent=0, sort_keys=True)
+    print('Built %d topic pages, %d subject pages, %d feature pages, pricing, the hub, 404, llms.txt and sitemap.xml' % (
+        len(topics), len(SUBJECTS), len(FEATURES)))
 
 
 if __name__ == '__main__':
