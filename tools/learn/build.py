@@ -130,16 +130,25 @@ def learn_link(t):
     return '/?learn=' + quote(t.get('learn', t['name']))
 
 
+def wb(title, lines, href, cta, note, ask, pic=''):
+    """The whiteboard preview, built to look like the board in the app: the metal frame with its corner screws, the cream
+    surface with its glare, the title in the app's dark blue with its blue and amber double underline, orange numbers,
+    Emma (the same picture the app shows) standing at the corner, and the app's "Tap to talk" bar underneath."""
+    items = ''.join('<li>%s</li>' % l for l in lines)
+    return ('<figure class="board-wrap"><div class="wbf"><div class="surf"><p class="bt">%s</p>%s<ol class="bl">%s</ol></div>'
+            '<div class="tray"></div><img class="emma" src="/learn/assets/emma-board.webp" alt="Emma, the Chalkline AI tutor" width="360" height="518"></div>'
+            '<div class="wbbar"><a class="talk" href="%s"><span aria-hidden="true">▶</span> %s</a>'
+            '<a class="wbask" href="%s"><span class="pin">%s</span><span class="go" aria-hidden="true">➤</span></a></div>'
+            '<figcaption>%s</figcaption></figure>' % (E(title), pic, items, E(href), E(cta), E(href), E(ask), note))
+
+
 def board(t):
-    """The whiteboard preview: the topic's key lines in handwriting on the app's board, with Emma beside it."""
-    lines = ''.join('<li>%s</li>' % l for l in t['board'])   # board lines may hold <sup>/<sub>, written in the topic files
+    """The topic's key lines, on the app's whiteboard."""
     pic = ''
     if t.get('board_img') == 'heart':
         pic = '<img class="bpic" src="/learn/assets/heart.svg" alt="Labelled diagram of the human heart" width="160" height="210">'
-    return ('<figure class="board-wrap"><div class="board"><div class="surf"><p class="bt">%s</p>%s<ol class="bl">%s</ol></div></div>'
-            '<div class="tray"></div><img class="emma" src="/learn/assets/emma.webp" alt="Emma, the Chalkline AI tutor" width="230" height="230">'
-            '<figcaption><a class="cta" href="%s">▶ Learn this with Emma</a><span>Free · Emma teaches it live on the whiteboard, at your pace</span></figcaption></figure>'
-            % (E(t['name']), pic, lines, E(learn_link(t))))
+    return wb(t['name'], t['board'], learn_link(t), 'Learn this with Emma', 'Free · Emma teaches it live on the whiteboard, at your pace',
+              'Ask Emma about %s…' % (t['name'] if t['name'][:2].isupper() or t['name'].split()[0] in ('Newton\'s', 'Ohm\'s', 'Pythagoras\'') else t['name'][0].lower() + t['name'][1:]), pic)
 
 
 def page(t, by_slug):
@@ -253,10 +262,7 @@ def subject_page(name, col, emo, topics):
 
 
 def feature_fig(f):
-    lines = ''.join('<li>%s</li>' % E(l) for l in f['board'])
-    return ('<figure class="board-wrap"><div class="board"><div class="surf"><p class="bt">%s</p><ol class="bl">%s</ol></div></div>'
-            '<div class="tray"></div><img class="emma" src="/learn/assets/emma.webp" alt="Emma, the Chalkline AI tutor" width="230" height="230">'
-            '<figcaption><a class="cta" href="/">▶ Try it free</a><span>No credit card · works in your browser</span></figcaption></figure>' % (E(f['nav']), lines))
+    return wb(f['nav'], [E(l) for l in f['board']], '/', 'Try it free', 'No credit card · works in your browser', 'Ask Emma anything…')
 
 
 def feature_page(f, topics=()):
