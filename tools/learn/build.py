@@ -19,9 +19,9 @@ sys.path.insert(0, HERE)
 import seo   # search titles and exam-style questions
 
 SUBJECTS = [   # (module, subject name, colour, emoji)
-    ('topics_biology', 'Biology', '#16A34A', '🧬'),
+    ('topics_biology', 'Biology', '#15803D', '🧬'),
     ('topics_chemistry', 'Chemistry', '#9333EA', '⚗️'),
-    ('topics_physics', 'Physics', '#EA580C', '⚡'),
+    ('topics_physics', 'Physics', '#C2410C', '⚡'),
     ('topics_maths', 'Maths', '#2563EB', '📐'),
     ('topics_economics', 'Economics', '#0F766E', '📈'),
 ]

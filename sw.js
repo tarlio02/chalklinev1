@@ -1,7 +1,7 @@
 // Home Screen push notifications (daily study reminders). If push-sw.js is ever missing, the offline app still works.
 try { importScripts('./push-sw.js'); } catch (e) { /* push disabled */ }
 // Chalkline service worker: lets the app open without internet.
-const CACHE = 'chalkline-v2';
+const CACHE = 'chalkline-v3';
 const C = 'https://cdnjs.cloudflare.com/ajax/libs/';
 const APP = ['./', './index.html'];
 // The app's pages are separate files the shell fetches when they are opened; saved here too so they open offline.
@@ -15,7 +15,7 @@ const LIBS = [
   C + 'jspdf/2.5.1/jspdf.umd.min.js',
   C + 'pdf.js/3.11.174/pdf.min.js',
   'https://cdn.jsdelivr.net/npm/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js',
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js'
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js'
 ];
 // Only these outside sites are saved. AI, sign-in and sync requests are never cached.
 const HOSTS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];

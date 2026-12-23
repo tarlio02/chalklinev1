@@ -153,6 +153,11 @@ const NO_THINK = {
 };
 const noThinkPick = { deepseek: 0, gemini: 0 };   // the first variant DeepInfra accepted (kept while this worker instance lives)
 
+// What the browser may set on a /deepinfra call, and the longest answer it may ask for (the app's own longest request is 16,000).
+const LLM_FIELDS = ["messages", "max_tokens", "temperature", "top_p", "stream", "stream_options", "stop", "seed", "response_format",
+  "reasoning_effort", "presence_penalty", "frequency_penalty", "thinking", "chat_template_kwargs"];
+const LLM_MAX_TOKENS = 20000;
+
 function corsHeaders(origin) {
   const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
@@ -167,6 +172,7 @@ export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
     const headers = corsHeaders(origin);
+    ENV = env;
 
     if (request.method === "OPTIONS") {
       return new Response(null, { headers });
@@ -225,6 +231,8 @@ export default {
       if (url.pathname === "/storage/delete") return await storageDelete(request, env, headers);
       if (url.pathname === "/storage/list") return await storageList(request, env, headers);
 
+      if (url.pathname === "/account/delete") return await accountDelete(request, env, headers);
+
       // Home Screen push notifications (daily study reminders). See the WEB PUSH block at the bottom.
       if (url.pathname === "/push/key") return await pushKey(request, env, headers);
       if (url.pathname === "/push/subscribe") return await pushSubscribe(request, env, headers);
@@ -247,8 +255,6 @@ export default {
         if (gate.response) return gate.response;
       }
 
-      // Azure STT reads raw audio bytes, not JSON — handle it before the
-      // generic `await request.text()` below consumes the body as text.
       // VOICE INPUT: the board records the student's voice and sends it here; Whisper large-v3-turbo on DeepInfra
       // (about $0.0002 a minute) turns it into text. Body: { "audio": base64, "mime": "audio/webm" | "audio/mp4" | ..., "lang": "en" }.
       if (url.pathname === "/stt") {
@@ -268,29 +274,6 @@ export default {
         if (!r.ok || !o) return json({ error: { message: "Speech to text failed: " + raw.slice(0, 300) } }, r.ok ? 502 : r.status, headers);
         const text = String(o.text || (Array.isArray(o.segments) ? o.segments.map(x => x.text || "").join(" ") : "")).replace(/\s+/g, " ").trim();
         return json({ text }, 200, headers);
-      }
-
-      if (url.pathname === "/azure-stt") {
-        if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
-          return json({ error: { message: "AZURE_SPEECH_KEY / AZURE_SPEECH_REGION is not set on the worker." } }, 500, headers);
-        }
-        const audioBuffer = await request.arrayBuffer();
-        const contentType = request.headers.get("Content-Type") || "audio/wav; codecs=audio/pcm; samplerate=16000";
-
-        const sttResp = await fetch(
-          `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=simple`,
-          {
-            method: "POST",
-            headers: {
-              "Ocp-Apim-Subscription-Key": env.AZURE_SPEECH_KEY,
-              "Content-Type": contentType,
-              "Accept": "application/json",
-            },
-            body: audioBuffer,
-          }
-        );
-        const text = await sttResp.text();
-        return new Response(text, { status: sttResp.status, headers: { ...headers, "Content-Type": "application/json" } });
       }
 
       const body = await request.text();
@@ -315,12 +298,12 @@ export default {
         const isTutor = purpose === "tutor" || purpose === "tutor_hard";   // "tutor_hard" from older pages: same model now
         const model = isTutor ? (env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL)
           : (env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL);
-        const payload = { ...parsedBody, model };
-        delete payload.purpose;   // ours, not DeepInfra's
-        delete payload.meter;     // ours too: the plan meter tag (see PLAN_ALLOWANCE)
-        // Only send DeepInfra the fields it knows; an unknown one (older pages send "vision": true) can make it reject the
-        // whole request, which is what stopped the picture labels from being placed.
-        delete payload.vision;
+        // Only the fields DeepInfra knows, one answer per call and a ceiling on its length: anything else from the browser is dropped,
+        // so a changed page can't ask for 50 answers at once or send a setting that makes DeepInfra reject the whole request.
+        const payload = { model };
+        for (const f of LLM_FIELDS) if (parsedBody[f] !== undefined) payload[f] = parsedBody[f];
+        if (!Array.isArray(payload.messages) || !payload.messages.length) return json({ error: { message: "No messages sent to /deepinfra." } }, 400, headers);
+        payload.max_tokens = Math.min(LLM_MAX_TOKENS, Math.max(1, parseInt(payload.max_tokens, 10) || LLM_MAX_TOKENS));
         // DeepSeek V4.1 can "think" before it answers. That is slow for a live
         // whiteboard tutor and the thinking tokens eat into max_tokens, so it is
         // switched off by default. To turn thinking on, set the worker variable
@@ -421,130 +404,7 @@ export default {
         return await diagramImage(env, reqBody, request, headers, ctx);
       }
 
-      // Cloudflare Workers AI — used for VOICE (text-to-speech) ONLY.
-      // Not a chat/text model route; the routes above still handle all
-      // text generation for the tutor and summary features.
-      // Default ElevenLabs voice — a custom/cloned voice, since ElevenLabs'
-      // free tier blocks API access to premade library voices.
-      const ELEVENLABS_VOICE_ID = "hpp4J3VqNfWAUOO0d1Us";
-
-      if (url.pathname === "/tts") {
-        let parsedBody;
-        try{
-          parsedBody = JSON.parse(body);
-        } catch(e){
-          return json({ error: { message: "Invalid JSON body sent to /tts." } }, 400, headers);
-        }
-        const spokenText = parsedBody.text || parsedBody.prompt || "";
-
-        if (!env.ELEVENLABS_API_KEY) {
-          return json({ error: { message: "ELEVENLABS_API_KEY is not set on the worker." } }, 500, headers);
-        }
-        try{
-          const elResp = await fetch(
-            `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "xi-api-key": env.ELEVENLABS_API_KEY,
-                "Accept": "audio/mpeg",
-              },
-              body: JSON.stringify({
-                text: spokenText,
-                model_id: "eleven_turbo_v2_5",
-              }),
-            }
-          );
-          if (elResp.ok) {
-            const audio = await elResp.arrayBuffer();
-            return new Response(audio, {
-              status: 200,
-              headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "elevenlabs" },
-            });
-          }
-          const elErrorText = await elResp.text();
-          let elErrorObj;
-          try{ elErrorObj = JSON.parse(elErrorText); } catch(e){ elErrorObj = { raw: elErrorText }; }
-          return json({ elevenLabsError: elErrorObj }, elResp.status, headers);
-        } catch(e){
-          return json({ elevenLabsError: { message: "Request error — " + e.message } }, 502, headers);
-        }
-      }
-
-      // Azure Speech text-to-speech. Body: { "text": "...", "voice": "en-US-AriaNeural" (optional) }
-      // Returns raw audio/mpeg bytes, same shape as /tts above, so the
-      // frontend can treat them interchangeably (X-Voice-Provider tells
-      // it which one answered).
-      if (url.pathname === "/azure-tts") {
-        if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
-          return json({ error: { message: "AZURE_SPEECH_KEY / AZURE_SPEECH_REGION is not set on the worker." } }, 500, headers);
-        }
-        let parsedBody;
-        try{
-          parsedBody = JSON.parse(body);
-        } catch(e){
-          return json({ error: { message: "Invalid JSON body sent to /azure-tts." } }, 400, headers);
-        }
-        const spokenText = (parsedBody.text || parsedBody.prompt || "").toString();
-        const voice = parsedBody.voice || "en-US-AriaNeural";
-
-        // Azure returns an opaque "Bad Request" for empty/whitespace-only
-        // SSML content, which is impossible to debug from the client side.
-        // Fail fast here with a clear message instead.
-        if (!spokenText.trim()) {
-          return json({ error: { message: "No text provided to /azure-tts (empty or whitespace-only)." } }, 400, headers);
-        }
-
-        const escapedText = spokenText
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&apos;");
-
-        const ssml =
-          `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
-          `<voice xml:lang='en-US' name='${voice}'>${escapedText}</voice>` +
-          `</speak>`;
-
-        try{
-          const azResp = await fetch(
-            `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`,
-            {
-              method: "POST",
-              headers: {
-                "Ocp-Apim-Subscription-Key": env.AZURE_SPEECH_KEY,
-                "Content-Type": "application/ssml+xml",
-                "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
-              },
-              body: ssml,
-            }
-          );
-          if (azResp.ok) {
-            const audio = await azResp.arrayBuffer();
-            return new Response(audio, {
-              status: 200,
-              headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "azure" },
-            });
-          }
-          const azErrorText = await azResp.text();
-          return json({
-            azureError: { message: azErrorText || azResp.statusText },
-            debug: {
-              region: env.AZURE_SPEECH_REGION,
-              regionLength: env.AZURE_SPEECH_REGION.length,
-              voice: voice,
-              textLength: spokenText.length,
-              ssmlSent: ssml,
-            },
-          }, azResp.status, headers);
-        } catch(e){
-          return json({ azureError: { message: "Request error — " + e.message } }, 502, headers);
-        }
-      }
-
-      return json({ error: { message: "Unknown route. Use /deepinfra, /tts, /azure-tts, /azure-stt, /subscription/verify, or /storage/get|set|delete|list." } }, 404, headers);
+      return json({ error: { message: "Unknown route." } }, 404, headers);
     } catch (err) {
       return json({ error: { message: "Proxy error: " + err.message } }, 502, headers);
     }
@@ -1054,6 +914,11 @@ function extractEmail(data) {
 
 // Decide which Google account a Polar event belongs to. Returns { sub, how } or null.
 async function resolveAccount(data, env) {
+  const who = await resolveAccountRaw(data, env);
+  if (who && EMAIL_SUB.test(who.sub)) { const now = await sbGet(env, "alias::" + who.sub); if (now) who.sub = now; }
+  return who;
+}
+async function resolveAccountRaw(data, env) {
   // 1. A customer we've already linked (renewals / cancellations / revocations).
   const custId = extractCustomerId(data);
   if (custId) {
@@ -1361,7 +1226,7 @@ function meterDay(d) {
 }
 
 const AI_ROUTES = new Set([
-  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/image",
+  "/deepinfra", "/stt", "/kokoro-tts", "/image",
 ]);
 
 // TESTER / COMPLIMENTARY ACCOUNTS: the worker variable COMP_ACCOUNTS lists accounts that get a plan without paying,
@@ -1652,6 +1517,7 @@ async function verifyGoogleIdToken(idToken, withEmail) {
   if (who) {
     const exp = jwtExpMs(idToken), now = Date.now();
     const until = Math.min(now + 5 * 60 * 1000, exp ? exp - 10 * 1000 : now + 60 * 1000);
+    if (who.emailSub) await adoptEmailAccount(who.sub, who.emailSub).catch((e) => console.log("[account] couldn't bring the email account across yet:", e && e.message));
     if (until > now) {
       if (TOKEN_MEMO.size > 1000) TOKEN_MEMO.delete(TOKEN_MEMO.keys().next().value);
       TOKEN_MEMO.set(idToken, { sub: who.sub, email: who.email, until });
@@ -1660,7 +1526,29 @@ async function verifyGoogleIdToken(idToken, withEmail) {
   if (!who) return null;
   return withEmail ? who : who.sub;
 }
-async function verifyTokenNow(idToken) {
+// Someone signed up by email and later used Google with the same address: Supabase makes that one account, so what was saved under the
+// email id moves to the Google id, once. Anything already saved under the Google id is kept as it is.
+let ENV = null;                       // this worker's settings, kept for the check above (set on every request)
+const ADOPTED = new Set();
+async function adoptEmailAccount(sub, emailSub) {
+  if (ADOPTED.has(emailSub) || !ENV || !ENV.SUPABASE_SERVICE_ROLE_KEY) return;
+  const mark = "alias::" + emailSub;
+  if ((await sbGet(ENV, mark)) !== sub) {
+    for (const key of await sbContentList(ENV, emailSub, "")) {
+      if ((await sbContentRow(ENV, sub, key, "key")) === null) {
+        const v = await sbContentGet(ENV, emailSub, key);
+        if (v !== null) await sbContentPut(ENV, sub, key, v);
+      }
+    }
+    const plan = await sbGet(ENV, PLAN_PREFIX + emailSub);
+    if (plan && !(await sbGet(ENV, PLAN_PREFIX + sub))) await sbPut(ENV, PLAN_PREFIX + sub, plan);
+    await sbPut(ENV, mark, sub);      // renewals from the payment service still name the email id: resolveAccount follows this
+  }
+  if (ADOPTED.size > 1000) ADOPTED.clear();
+  ADOPTED.add(emailSub);
+}
+async function verifyTokenNow(idToken) { return accountFrom(await verifiedUser(idToken)); }
+async function verifiedUser(idToken) {
   let resp;
   try {
     resp = await fetch(SUPABASE_URL + "/auth/v1/user", {
@@ -1676,21 +1564,31 @@ async function verifyTokenNow(idToken) {
   let data;
   try { data = await resp.json(); } catch (e) { return null; }
 
-  // The Google account id lives in the Supabase user's metadata (set when the
-  // Google credential was exchanged via signInWithIdToken).
-  const meta = data && (data.user_metadata || {});
-  const googleIdentity = Array.isArray(data && data.identities) &&
-    data.identities.find((i) => i.provider === "google");
-  const raw = meta.sub || meta.provider_id || (googleIdentity && googleIdentity.id);
-  if (!raw) return null;
+  return data;
+}
 
-  // Google account ids are purely numeric. Enforce that, because `sub` is
-  // used as a KV key prefix ("<sub>::<key>") and plans live at "plan::<sub>".
-  // A non-numeric sub such as "plan" could otherwise make those namespaces
-  // overlap and let one account touch another's plan data.
-  const sub = String(raw);
-  if (!/^[0-9]{5,32}$/.test(sub)) return null;
-  return { sub, email: String((data && data.email) || "").trim().toLowerCase() };
+// The account behind a Supabase user. ONLY `identities` and `id` are used: Supabase fills those in itself. `user_metadata` must never
+// decide who someone is, because any signed-in person can rewrite their own (auth.updateUser), which would let them name someone else's account.
+//   - signed in with Google (or Google linked to the account): the Google account id, all digits
+//   - signed up with email and password:                       the Supabase user id, a UUID
+// Both shapes are checked strictly, because `sub` is part of storage keys ("plan::<sub>"): a UUID or a run of digits can never look like one.
+// `emailSub` is set for an email account that has since had Google linked to it, so what it saved before can be brought across.
+const GOOGLE_SUB = /^[0-9]{5,32}$/, EMAIL_SUB = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function accountFrom(user) {
+  if (!user || typeof user !== "object") return null;
+  const ids = Array.isArray(user.identities) ? user.identities : [];
+  const uid = String(user.id || "").toLowerCase();
+  // the address only counts once it has been confirmed (it decides complimentary and creator accounts)
+  const email = user.email_confirmed_at || user.confirmed_at ? String(user.email || "").trim().toLowerCase() : "";
+  const g = ids.find((i) => i && i.provider === "google");
+  if (g) {
+    const sub = String((g.identity_data && g.identity_data.sub) || g.id || "");
+    if (!GOOGLE_SUB.test(sub)) return null;
+    const linked = ids.some((i) => i && i.provider === "email") && EMAIL_SUB.test(uid);
+    return { sub, email, emailSub: linked ? uid : null };
+  }
+  if (!EMAIL_SUB.test(uid) || !email) return null;
+  return { sub: uid, email, emailSub: null };
 }
 
 /* =====================================================================
@@ -1762,6 +1660,37 @@ async function readAuthedBodyLite(request, env, headers) {
   const who = await verifyAccount(body && body.idToken);
   if (!who) return { error: json({ error: { message: "Sign-in required or expired — please sign in again." } }, 401, headers) };
   return { sub: who.sub, email: who.email, body };
+}
+
+// POST /account/delete  { idToken, confirm: "DELETE" }  ->  { deleted: true }
+// Settings -> Delete my account (promised in the Privacy Policy and Terms). Removes everything saved for the person asking, and only them:
+// lessons, notes, quizzes and courses, counters, reminders, then the sign-in itself. It can't be undone.
+// Someone with a live paid plan is asked to cancel it first: deleting the account here would not stop the payments.
+async function accountDelete(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  if (!body || body.confirm !== "DELETE") return json({ error: { message: "Type DELETE to confirm.", code: "confirm" } }, 400, headers);
+  let plan = null; try { plan = JSON.parse((await sbGet(env, PLAN_PREFIX + sub)) || "null"); } catch (e) {}
+  if (plan && plan.subscriptionId && (plan.lapsed === "payment_failed" || (!plan.lapsed && Date.now() < (plan.activeUntil || 0)))) {
+    return json({ error: { message: "You have a paid plan. Cancel it first under Settings, Plan & billing, then delete your account when it ends.", code: "active_plan" } }, 409, headers);
+  }
+  const user = await verifiedUser(body.idToken);            // asked again, not from memory: this must be the person, now
+  const who = accountFrom(user);
+  if (!who || who.sub !== sub) return json({ error: { message: "Please sign in again, then delete your account." } }, 401, headers);
+  const gone = async (path) => {
+    const resp = await fetch(SUPABASE_URL + path, { method: "DELETE", headers: { ...sbHeaders(env), Prefer: "return=minimal" } });
+    if (!resp.ok && resp.status !== 404) throw new Error("delete failed: " + resp.status);
+  };
+  for (const id of [sub, who.emailSub].filter(Boolean)) {
+    await gone("/rest/v1/user_content?sub=eq." + enc(id));
+    await gone("/rest/v1/push_subscriptions?sub=eq." + enc(id));
+    await gone("/rest/v1/chalkline_kv?k=in.(" + ["plan::" + id, "alias::" + id].map((k) => enc('"' + k + '"')).join(",") + ")");
+    await gone("/rest/v1/chalkline_kv?k=like." + enc(USAGE_PREFIX + id + "::*"));
+  }
+  await gone("/auth/v1/admin/users/" + enc(user.id));
+  TOKEN_MEMO.delete(body.idToken); PLAN_MEMO.delete(sub);
+  console.log("[account] deleted one account at its owner's request");
+  return json({ deleted: true }, 200, headers);
 }
 
 async function readAuthedBody(request, env, headers) {
