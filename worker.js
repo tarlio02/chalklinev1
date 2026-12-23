@@ -232,6 +232,7 @@ export default {
       if (url.pathname === "/storage/list") return await storageList(request, env, headers);
 
       if (url.pathname === "/account/delete") return await accountDelete(request, env, headers);
+      if (url.pathname.startsWith("/reviews/")) return await reviews(request, env, url.pathname.slice(9), headers);
 
       // Home Screen push notifications (daily study reminders). See the WEB PUSH block at the bottom.
       if (url.pathname === "/push/key") return await pushKey(request, env, headers);
@@ -1684,6 +1685,7 @@ async function accountDelete(request, env, headers) {
   for (const id of [sub, who.emailSub].filter(Boolean)) {
     await gone("/rest/v1/user_content?sub=eq." + enc(id));
     await gone("/rest/v1/push_subscriptions?sub=eq." + enc(id));
+    await gone("/rest/v1/reviews?sub=eq." + enc(id));
     await gone("/rest/v1/chalkline_kv?k=in.(" + ["plan::" + id, "alias::" + id].map((k) => enc('"' + k + '"')).join(",") + ")");
     await gone("/rest/v1/chalkline_kv?k=like." + enc(USAGE_PREFIX + id + "::*"));
   }
@@ -1691,6 +1693,62 @@ async function accountDelete(request, env, headers) {
   TOKEN_MEMO.delete(body.idToken); PLAN_MEMO.delete(sub);
   console.log("[account] deleted one account at its owner's request");
   return json({ deleted: true }, 200, headers);
+}
+
+// REVIEWS (table public.reviews, one per student)
+//   POST /reviews/public  {}                                                   -> { reviews: [{ name, level, rating, text }] }  approved ones only
+//   POST /reviews/mine    { idToken }                                          -> { review, owner }
+//   POST /reviews/save    { idToken, rating, text, name, level, allowPublic }  -> { saved: true }
+//   POST /reviews/all     { idToken }                                          -> { reviews }   owners only
+//   POST /reviews/status  { idToken, id, status }                              -> { saved: true }   owners only
+// Nothing is shown on the website unless the student allowed it AND an owner approved it. A changed review has to be approved again.
+// Owners are the accounts in the worker variable OWNER_ACCOUNTS (emails, comma-separated).
+const REVIEW_LEVELS = ["Student", "Primary school student", "Middle school student", "High school student", "University student", "Adult learner"];
+let REVIEW_MEMO = { at: 0, list: null };
+const cleanLine = (v, n) => String(v || "").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const shortName = (v) => { const p = cleanLine(v, 60).split(" ").filter(Boolean); return !p.length || p[0].includes("@") ? "A student" : p[0].slice(0, 20) + (p.length > 1 ? " " + [...p[p.length - 1]][0].toUpperCase() + "." : ""); };
+async function reviewCall(env, query, o = {}) {
+  const resp = await fetch(SUPABASE_URL + "/rest/v1/reviews" + query, { ...o, headers: { ...sbHeaders(env), ...(o.headers || {}) } });
+  if (!resp.ok) throw new Error("reviews: " + resp.status);
+  return o.method ? null : resp.json();
+}
+async function reviews(request, env, action, headers) {
+  if (action === "public") {
+    if (!REVIEW_MEMO.list || Date.now() - REVIEW_MEMO.at > 300000) {
+      const rows = await reviewCall(env, "?select=name,level,rating,body&status=eq.approved&allow_public=is.true&body=neq.&order=updated_at.desc&limit=30");
+      REVIEW_MEMO = { at: Date.now(), list: rows.map((x) => ({ name: shortName(x.name), level: x.level, rating: x.rating, text: x.body })) };
+    }
+    return json({ reviews: REVIEW_MEMO.list }, 200, headers);
+  }
+  const { error, sub, email, body } = await readAuthedBodyLite(request, env, headers);
+  if (error) return error;
+  const owner = !!email && String(env.OWNER_ACCOUNTS || "").toLowerCase().split(",").map((x) => x.trim()).includes(email);
+  if (action === "mine") {
+    const rows = await reviewCall(env, "?select=rating,body,allow_public,status&sub=eq." + enc(sub));
+    const x = rows[0];
+    return json({ review: x ? { rating: x.rating, text: x.body, allowPublic: x.allow_public, status: x.status } : null, owner }, 200, headers);
+  }
+  if (action === "save") {
+    const rating = Number(body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return json({ error: { message: "Choose 1 to 5 stars." } }, 400, headers);
+    await reviewCall(env, "?on_conflict=sub", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify([{ sub, rating, body: cleanLine(body.text, 500), name: cleanLine(body.name, 60), level: REVIEW_LEVELS.includes(body.level) ? body.level : "Student",
+        allow_public: body.allowPublic === true, status: "new", updated_at: new Date().toISOString() }]) });
+    REVIEW_MEMO.at = 0;
+    return json({ saved: true }, 200, headers);
+  }
+  if ((action === "all" || action === "status") && !owner) return json({ error: { message: "Not allowed." } }, 403, headers);
+  if (action === "all") {
+    const rows = await reviewCall(env, "?select=sub,name,level,rating,body,allow_public,status,updated_at&order=updated_at.desc&limit=200");
+    return json({ reviews: rows.map((x) => ({ id: x.sub, name: shortName(x.name), level: x.level, rating: x.rating, text: x.body, allowPublic: x.allow_public, status: x.status, at: x.updated_at })) }, 200, headers);
+  }
+  if (action === "status") {
+    if (!["approved", "hidden", "new"].includes(body.status) || typeof body.id !== "string" || !body.id) return json({ error: { message: "Bad request." } }, 400, headers);
+    await reviewCall(env, "?sub=eq." + enc(body.id) + (body.status === "approved" ? "&allow_public=is.true" : ""), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: body.status }) });
+    REVIEW_MEMO.at = 0;
+    return json({ saved: true }, 200, headers);
+  }
+  return json({ error: { message: "Unknown route." } }, 404, headers);
 }
 
 async function readAuthedBody(request, env, headers) {
