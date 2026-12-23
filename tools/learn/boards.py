@@ -457,9 +457,66 @@ F = {
 }
 
 
+# ---------------- Guides (/guides/<slug>/) ----------------
+# No dollar signs here: the board reads $...$ as maths.
+G = {
+ 'best-ai-for-studying': [T('Which AI for which job?'),
+  *cards(('Understand it', 'Chalkline', 'ChatGPT study mode', 'Gemini Guided Learning'), ('Your own notes', 'Gemini Notebook', '(was NotebookLM)', 'Upload slides and PDFs'), ('Memorise it', 'Anki', 'Knowt', 'A few minutes a day')),
+  table([['You want to...', 'Good choice', 'Free version'], ['Be taught a topic', 'Chalkline', '20 minutes a day'], ['Talk a problem through', 'ChatGPT study mode', 'Yes'], ['Quiz yourself on your notes', 'Gemini Notebook', 'Yes'], ['See the steps in maths', 'Photomath', 'Yes'], ['Remember it for years', 'Anki', 'Computer and Android']]),
+  call('warning', 'If the AI does the thinking, your homework gets better and your exam gets worse.')],
+ 'best-ai-for-maths': [T('Solver or tutor?'),
+  *cards(('Solver', 'Gives you the steps', 'Photomath, Wolfram|Alpha', 'Use it after you try'), ('Tutor', 'Makes you do the steps', 'Chalkline, study mode', 'Use it to learn a method')),
+  call('given', 'A jacket costs 240 dollars after 20% off. What was the old price?'),
+  eq(1, r'0.8 \times \text{old price} = 240 \\ \text{old price} = 240 \div 0.8 \\ \text{old price} = 300', tag='Work backwards', why=['20% off leaves 80%', 'undo the multiplying', 'not 288']),
+  call('warning', 'Adding 20% to 240 gives 288. That is the classic wrong answer.')],
+ 'quizlet-alternatives': [T('Quizlet alternatives'),
+  table([['If you want...', 'Try', 'Free plan'], ['The closest swap', 'Knowt', 'Every study mode'], ['To remember it for years', 'Anki', 'Computer and Android'], ['An easy start', 'Brainscape', 'Unlimited own cards'], ['Notes and cards together', 'RemNote', 'Unlimited cards'], ['Cards from your own files', 'Gemini Notebook', 'Yes, with limits'], ['Cards plus a teacher', 'Chalkline', '3 sets a day']]),
+  *cards(('Stay with Quizlet if', 'Your class shares sets', 'You mostly flip cards'), ('Switch if', 'You hit the Learn limit', 'You need it next year')),
+  call('warning', 'More cards will not fix a topic you never understood. Learn it first.')],
+ 'anki-vs-quizlet': [T('Anki vs Quizlet'),
+  table([['', 'Anki', 'Quizlet'], ['Best for', 'Remembering for years', 'A test this week'], ['Set-up', 'An evening', 'Two minutes'], ['Reviews', 'Scheduled card by card', 'When you open the set'], ['Free version', 'No limits', 'Learn and tests limited']]),
+  chart('bar', title='Cost over three years (US dollars)', cats=['Anki', 'Anki + iPhone app', 'Quizlet Plus', 'Plus Unlimited'], values=[0, 25, 108, 135], h=420, w=980)],
+ 'how-to-study-for-exams': [T('Four weeks to the exam'),
+  dia('timeline', title='The plan', events=[{'date': '4 weeks', 'title': 'Learn the reds'}, {'date': '3 weeks', 'title': 'Reds, then ambers'}, {'date': '2 weeks', 'title': 'Exam questions'}, {'date': '1 week', 'title': 'Full papers'}, {'date': 'Exam', 'title': 'Sleep, then go'}]),
+  *cards(('Red', 'Cannot explain it', 'Start here'), ('Amber', 'Would lose marks', 'Do these next'), ('Green', 'Could teach it', 'Quick check only')),
+  table([['One session', 'Minutes'], ['Understand one topic', '25'], ['Write it from memory', '10'], ['Fix the gaps', '5']]),
+  call('warning', 'Notes open the whole time? That is reading, not studying.')],
+ 'how-to-study-for-an-exam-in-one-day': [T('Exam tomorrow'),
+  dia('timeline', title='One day, start to finish', events=[{'date': '9:00', 'title': 'Choose topics'}, {'date': '9:30', 'title': 'Learn 4 topics'}, {'date': '14:20', 'title': '2 more topics'}, {'date': '16:00', 'title': 'Past paper'}, {'date': '19:00', 'title': 'Fix 2 topics'}, {'date': '21:15', 'title': 'Stop. Sleep'}]),
+  *cards(('Learn', '15 minutes', 'One explanation'), ('Write it out', '10 minutes', 'Book closed'), ('Check', '5 minutes', 'Another colour')),
+  table([['Marks', 'You know it', 'Do this'], ['Big', 'A bit', 'First'], ['Big', 'Not at all', 'Just the basics'], ['Small', 'Not at all', 'Leave it']]),
+  call('warning', 'Giving up sleep to study more makes the next day harder.')],
+ 'active-recall': [T('Active recall'),
+  chart('bar', title='How much students remembered (%)', cats=['After 5 minutes', 'After 1 week'], series=[{'name': 'Kept rereading', 'values': [81, 40]}, {'name': 'Tested themselves', 'values': [75, 61]}], h=460, w=1000),
+  *cards(('Close the book', 'No peeking', 'Give it a real try'), ('Get it out', 'Write it, say it', 'or draw it'), ('Check', 'Fix what you missed', 'Again in a few days')),
+  call('warning', 'Rereading wins after five minutes. Testing yourself wins when it counts.')],
+ 'spaced-repetition-schedule': [T('Spaced repetition'),
+  dia('timeline', title='Exam in one month', events=[{'date': 'Day 0', 'title': 'Learn it'}, {'date': 'Day 2', 'title': 'Review 1'}, {'date': 'Day 7', 'title': 'Review 2'}, {'date': 'Day 16', 'title': 'Review 3'}, {'date': 'Day 27', 'title': 'Review 4'}, {'date': 'Day 30', 'title': 'Exam'}]),
+  table([['Exam in', 'Review on days'], ['1 week', '2, 5, 6'], ['1 month', '2, 7, 16, 27'], ['3 months', '3, 10, 30, 60, 85']]),
+  *cards(('Remembered it', 'Wait longer next time', 'Move to the next gap'), ('Missed it', 'Learn it again', 'Back to the first gap')),
+  call('definition', 'Spaced repetition: review just as you start to forget, with longer gaps each time.')],
+ 'blurting-method': [T('The blurting method'),
+  flow(['Read one topic', 'Close the book', 'Write it all down', 'Check in colour'], labels=['', '', '']),
+  call('example', 'First try: Plants make food from sunlight. Green stuff absorbs the light. More light = faster.'),
+  table([['What I wrote', 'What the check added'], ['Green stuff absorbs light', 'Chlorophyll'], ['Makes glucose and oxygen', '6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂'], ['More light = faster', 'Until CO₂ or warmth runs short'], ['(forgot)', 'It takes in energy: endothermic']]),
+  call('check', 'Turn the page and blurt it again. Study only what was in colour.')],
+ 'feynman-technique': [T('The Feynman technique'),
+  flow(['Pick one idea', 'Explain it simply', 'Find the gap', 'Fix it, try again'], labels=['', '', '']),
+  *cards(('First try', '"The general price level rises"', '"Purchasing power falls"'), ('Better', 'Same shopping basket', 'Last year 100, now 105', 'So prices rose 5%')),
+  table([['You say...', 'So go and learn...'], ['"It just does"', 'Why it happens'], ['A long technical word', 'What that word means'], ['Only the book example', 'An example of your own']]),
+  call('check', 'Explain inflation to a 12-year-old in three sentences.')],
+ 'how-to-study-maths': [T('Mix your maths practice'),
+  chart('bar', title='Score on a surprise test a month later (%)', cats=['One topic at a time', 'Topics mixed up'], values=[38, 61], h=400, w=900),
+  *cards(('Learn', 'One worked example', 'Ask why, line by line'), ('Mix', 'Shuffle the topics', 'Name the method first'), ('Log', 'Write down mistakes', 'Redo them in 3 days'))],
+ 'revision-timetable': [T('A week you can keep'),
+  table([['Day', 'Session 1', 'Session 2'], ['Mon', 'Moles: learn, 3 questions', 'Quadratics: mixed set'], ['Tue', 'Plan one essay', 'Bonding: blurt and fix'], ['Wed', 'Retest moles', 'Off'], ['Thu', 'Trigonometry', 'Catch-up'], ['Fri', 'Flashcards', 'Off'], ['Sat', 'Past paper, timed', 'Mark it'], ['Sun', 'Fix 2 worst topics', 'Plan next week']]),
+  *cards(('Real hours', 'Block out life first', 'Plan two thirds'), ('Topics', 'Not whole subjects', 'Weakest get most'), ('Gaps', 'One empty session', 'Every few days'))],
+}
+
+
 def plans():
     out = {}
-    for d in (B, F):
+    for d in (B, F, G):
         for slug, cmds in d.items():
             out[slug] = {'steps': [{'say': '', 'commands': cmds}]}
     return out
