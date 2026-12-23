@@ -10,7 +10,7 @@ To add a topic, add an entry to one of the topics_*.py files (see the existing o
 Every page needs real, checked teaching content: Google ranks pages that genuinely help, and penalises sites
 that publish many thin pages.
 """
-import html, json, os, sys, datetime, importlib
+import html, json, os, re, sys, datetime, importlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -130,16 +130,26 @@ def learn_link(t):
     return '/?learn=' + quote(t.get('learn', t['name']))
 
 
-def wb(title, lines, href, cta, note, ask, pic=''):
+def wb(title, lines, href, cta, note, ask, pic='', slug=''):
     """The whiteboard preview, built to look like the board in the app: the metal frame with its corner screws, the cream
-    surface with its glare, the title in the app's dark blue with its blue and amber double underline, orange numbers,
-    Emma (the same picture the app shows) standing at the corner, and the app's "Tap to talk" bar underneath."""
+    surface, Emma standing at the corner, and the app's "Tap to talk" bar underneath. When tools/learn/render_boards.js has
+    drawn this page's board on the real Chalkline whiteboard (learn/boards/<slug>.webp, and -m.webp in the phone shape),
+    that picture fills the surface; the title and key lines stay in the page as text for search engines and screen readers."""
     items = ''.join('<li>%s</li>' % l for l in lines)
-    return ('<figure class="board-wrap"><div class="wbf"><div class="surf"><p class="bt">%s</p>%s<ol class="bl">%s</ol></div>'
+    img = slug and os.path.exists(os.path.join(ROOT, 'learn', 'boards', slug + '.webp'))
+    if img:
+        alt = '%s on the Chalkline whiteboard: %s' % (title, '; '.join(re.sub('<[^>]+>', '', l) for l in lines))
+        inner = ('<picture><source media="(max-width:640px)" srcset="/learn/boards/%s-m.webp" width="764" height="1170">'
+                 '<img class="bimg" src="/learn/boards/%s.webp" alt="%s" width="1600" height="1036" fetchpriority="high"></picture>'
+                 '<div class="vh"><p>%s</p><ol>%s</ol></div>' % (slug, slug, E(alt), E(title), items))
+        surf = '<div class="surf img">%s</div>' % inner
+    else:
+        surf = '<div class="surf"><p class="bt">%s</p>%s<ol class="bl">%s</ol></div>' % (E(title), pic, items)
+    return ('<figure class="board-wrap"><div class="wbf">%s'
             '<div class="tray"></div><img class="emma" src="/learn/assets/emma-board.webp" alt="Emma, the Chalkline AI tutor" width="360" height="518"></div>'
             '<div class="wbbar"><a class="talk" href="%s"><span aria-hidden="true">▶</span> %s</a>'
             '<a class="wbask" href="%s"><span class="pin">%s</span><span class="go" aria-hidden="true">➤</span></a></div>'
-            '<figcaption>%s</figcaption></figure>' % (E(title), pic, items, E(href), E(cta), E(href), E(ask), note))
+            '<figcaption>%s</figcaption></figure>' % (surf, E(href), E(cta), E(href), E(ask), note))
 
 
 def board(t):
@@ -148,7 +158,7 @@ def board(t):
     if t.get('board_img') == 'heart':
         pic = '<img class="bpic" src="/learn/assets/heart.svg" alt="Labelled diagram of the human heart" width="160" height="210">'
     return wb(t['name'], t['board'], learn_link(t), 'Learn this with Emma', 'Free · Emma teaches it live on the whiteboard, at your pace',
-              'Ask Emma about %s…' % (t['name'] if t['name'][:2].isupper() or t['name'].split()[0] in ('Newton\'s', 'Ohm\'s', 'Pythagoras\'') else t['name'][0].lower() + t['name'][1:]), pic)
+              'Ask Emma about %s…' % (t['name'] if t['name'][:2].isupper() or t['name'].split()[0] in ('Newton\'s', 'Ohm\'s', 'Pythagoras\'') else t['name'][0].lower() + t['name'][1:]), pic, t['slug'])
 
 
 def page(t, by_slug):
@@ -262,7 +272,7 @@ def subject_page(name, col, emo, topics):
 
 
 def feature_fig(f):
-    return wb(f['nav'], [E(l) for l in f['board']], '/', 'Try it free', 'No credit card · works in your browser', 'Ask Emma anything…')
+    return wb(f['nav'], [E(l) for l in f['board']], '/', 'Try it free', 'No credit card · works in your browser', 'Ask Emma anything…', slug=f['slug'])
 
 
 def feature_page(f, topics=()):
