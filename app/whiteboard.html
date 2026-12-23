@@ -8419,7 +8419,7 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
   el(tag,at,cls){const n=document.createElementNS(SVGNS,tag);Object.keys(at||{}).forEach(k=>n.setAttribute(k,at[k]));if(cls)n.setAttribute("class",cls);this.svg.appendChild(n);return n;},
   mark(sp,kind,bb0){if(!this.ok()||!MARKS[kind])return;let bb=bb0;if(!bb)try{bb=ptrRegion(sp);}catch(e){return;}
     const sig="m"+kind+[bb.x1,bb.y1,bb.x2,bb.y2].map(Math.round);if(this.items.some(o=>o.sig===sig))return;   // already there
-    if(kind==="cover")return this.cover(bb);
+    if(kind==="cover")return this.cover(bb,sp&&sp.id);
     if(kind==="question"||kind==="star"){   // a symbol that pops up at the top-right corner of the piece
       const pos=this.el("g",{}),g=document.createElementNS(SVGNS,"g");g.setAttribute("class","bd");pos.appendChild(g);
       if(kind==="question"){const c=document.createElementNS(SVGNS,"circle"),t=document.createElementNS(SVGNS,"text");
@@ -8445,11 +8445,11 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
   //   opt.clock {S,a,b} or {t0,dur}  the whole stroke over that time      neither: a quick stroke
   // opt.jump: put it straight where the speech is now (seeking). The same highlight asked for twice is one highlight.
   hl(rows,key,opt){opt=opt||{};rows=(rows||[]).filter(q=>q&&[q.x1,q.y1,q.x2,q.y2].every(isFinite)&&q.x2>q.x1&&q.y2>q.y1);if(!this.ok()||!rows.length||!HLC[key])return null;
-    const st=HL_STYLES[opt.style]?opt.style:"fill",sig=key+st+rows.map(q=>[q.x1,q.y1,q.x2,q.y2].map(Math.round).join()).join("|");
-    const was=this.items.find(o=>o.sig===sig);if(was){was.step=this.stepN;this.fresh();return was;}
+    const st=HL_STYLES[opt.style]?opt.style:"fill",tag=key+st,geo=rows.flatMap(q=>[q.x1,q.y1,q.x2,q.y2]);
+    const was=this.again(tag,geo);if(was)return was;
     if(st==="circle"){const b=rows.reduce((a,q)=>({x1:Math.min(a.x1,q.x1),y1:Math.min(a.y1,q.y1),x2:Math.max(a.x2,q.x2),y2:Math.max(a.y2,q.y2)}),{x1:1e9,y1:1e9,x2:-1e9,y2:-1e9});
       const cx=(b.x1+b.x2)/2,cy=(b.y1+b.y2)/2,rx=(b.x2-b.x1)/2*1.08+14,ry=(b.y2-b.y1)/2*1.12+9,P=[];for(let i=0;i<=44;i++){const t=(-28+i*(376/44))*Math.PI/180,k=1+.022*Math.sin(i*1.7);P.push([cx+rx*k*Math.cos(t),cy-ry*k*Math.sin(t)]);}
-      return this.hlPath([P],key,Object.assign({},opt,{thin:true,sig}));}
+      return this.hlPath([P],key,Object.assign({},opt,{thin:true,tag,geo}));}
     const g=document.createElement("div");g.className="hg "+st;g.style.setProperty("--c",HLC[key]);g.style.setProperty("--l",HLL[key]);
     const bars=rows.map(q=>{const h=q.y2-q.y1,d=document.createElement("div"),i=document.createElement("i");d.className="hb";let L,T,W,H,R;
       if(st==="area"){const p=q.pd==null?10:q.pd;L=q.x1-p;T=q.y1-p;W=q.x2-q.x1+2*p;H=h+2*p;R=q.round?"50%":Math.min(18,W/2,H/2)+"px";}
@@ -8457,19 +8457,19 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
       else{const p=Math.max(4,Math.min(12,h*.14));L=q.x1-p;T=q.y1+h*.03;W=q.x2-q.x1+2*p;H=h*.94;R=Math.min(10,H*.28)+"px";}
       d.style.cssText="left:"+L+"px;top:"+T+"px;width:"+W+"px;height:"+H+"px;border-radius:"+R;d.appendChild(i);g.appendChild(d);return i;});
     const tot=rows.reduce((n,q)=>n+q.x2-q.x1,0);let off=0;const offs=rows.map(q=>{const o=off;off+=(q.x2-q.x1)/tot;return o;});
-    const it={k:"hl",sig,key,style:st,id:opt.id||"",rows,g,bars,offs,tot,keep:true,S:TL.step,words:null,ck:opt.clock||null,at:-1,shown:0,full:false,
+    rows=rows.map(q=>Object.assign({},q));const it={k:"hl",tag,geo,key,style:st,id:opt.id||"",rows,g,bars,offs,tot,keep:true,S:TL.step,words:null,ck:opt.clock||null,at:-1,shown:0,full:false,
       edgeX:i=>{const q=rows[i],w=(q.x2-q.x1)/tot;return q.x1+(q.x2-q.x1)*Math.max(0,Math.min(1,(it.shown-offs[i])/w));}};
     if(opt.words&&opt.words.length&&st!=="area"){let p=0;it.words=opt.words.filter(w=>rows[w.row]).map(w=>{const o={fa:w.fa,fb:w.fb,q:p,p:Math.max(p,Math.min(1,offs[w.row]+(w.x2-rows[w.row].x1)/tot))};p=o.p;return o;});if(it.words.length)it.words[it.words.length-1].p=1;else it.words=null;}
     if(!it.words&&!it.ck)it.ck={t0:TL.aNow(),dur:opt.dur||420};
     this.room();TMK.put(g);this.add(it);this.fresh();this.start(it,opt.jump);return it;},
   // a highlighter pen run ALONG a stroke (a curve, an axis, an arrow), or a fine ring drawn round something (opt.thin)
   hlPath(lines,key,opt){opt=opt||{};lines=(lines||[]).filter(l=>l&&l.length>1);if(!this.ok()||!lines.length||!HLC[key])return null;
-    const f=Math.round,sig=opt.sig||key+"p"+lines.map(l=>[l.length,f(l[0][0]),f(l[0][1]),f(l[l.length-1][0]),f(l[l.length-1][1])].join()).join("|");
-    const was=this.items.find(o=>o.sig===sig);if(was){was.step=this.stepN;this.fresh();return was;}
+    const f=Math.round,tag=opt.tag||key+"path",geo=opt.geo||lines.flatMap(l=>[l[0][0],l[0][1],l[l.length-1][0],l[l.length-1][1]]);
+    const was=opt.tag?null:this.again(tag,geo);if(was)return was;
     const g=document.createElementNS(SVGNS,"g");g.setAttribute("class","hg");
     const ps=lines.map(l=>{const n=document.createElementNS(SVGNS,"path");n.setAttribute("d","M"+l.map(p=>f(p[0]*10)/10+" "+f(p[1]*10)/10).join(" L"));n.setAttribute("pathLength","1");n.setAttribute("class",opt.thin?"hr":"hp");
       n.style.stroke=opt.thin?HLL[key]:HLC[key];const a=l[0],b=l[l.length-1];if(!opt.thin&&l.length>3&&Math.hypot(a[0]-b[0],a[1]-b[1])<1){n.style.fill=HLC[key];n.style.fillOpacity="0";n._fill=true;}g.appendChild(n);return n;});   // a closed shape (a pie slice) fills in as the pen goes round it
-    const it={k:"hlp",sig,key,style:opt.thin?"circle":"path",id:opt.id||"",g,ps,keep:true,S:TL.step,ck:opt.clock||{t0:TL.aNow(),dur:opt.dur||700},ease:true,at:-1,shown:0,full:false};
+    const it={k:"hlp",tag,geo,key,style:opt.thin?"circle":"path",id:opt.id||"",g,ps,keep:true,S:TL.step,ck:opt.clock||{t0:TL.aNow(),dur:opt.dur||700},ease:true,at:-1,shown:0,full:false};
     this.room();TMK.put(g,true);this.add(it);this.fresh();this.start(it,opt.jump);return it;},
   // where the stroke should be by now (0..1): from the voice when it has one to follow
   want(it){if(it.full)return 1;if(it.words){if(TL.step!==it.S)return 1;const t=TMK.now()+.08*VOICE_SPEED;let p=0;
@@ -8484,8 +8484,16 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
     it.ps.forEach(n=>{n.style.strokeDashoffset=(1-it.shown).toFixed(4);n.style.opacity=it.shown>0?"":"0";if(n._fill)n.style.fillOpacity=(.6*it.shown).toFixed(3);});},
   // highlights of this step are all at full strength, side by side; the ones from earlier steps stay on the board but step back
   fresh(){this.items.forEach(o=>{if(o.k==="hl"||o.k==="hlp")o.g.classList.toggle("old",o.step<this.stepN);});},
+  // this very highlight is already on the board: it is the one being talked about again (nothing is drawn twice, nothing flickers)
+  again(tag,geo){const o=this.items.find(q=>q.tag===tag&&q.geo.length===geo.length&&q.geo.every((v,i)=>Math.abs(v-geo[i])<3));if(o){o.step=this.stepN;this.fresh();}return o||null;},
   room(){const h=this.items.filter(o=>o.k==="hl"||o.k==="hlp");if(h.length>=HL_MAX)this.rub(h[0]);},
   rub(o){o.full=true;this.items=this.items.filter(x=>x!==o);TMK.drop(o.g,220);},
+  // WHAT IS HIGHLIGHTED MOVED: something was written above it, so its highlights (and a sticky cover) go with it. If it was rewritten or rubbed
+  // out, they fade. mv: id -> {dx, dy, same}. Only marks of earlier steps: the ones of this step were already placed where things are now.
+  shift(mv){this.items.slice().forEach(o=>{const m=o.id&&mv.get(o.id);if(!m||o.step>=this.stepN)return;const hl=o.k==="hl"||o.k==="hlp";if(!m.same){if(hl)this.rub(o);return;}
+      if(!m.dx&&!m.dy)return;const mvr=q=>{q.x1+=m.dx;q.x2+=m.dx;q.y1+=m.dy;q.y2+=m.dy;};
+      if(hl){o.ox=(o.ox||0)+m.dx;o.oy=(o.oy||0)+m.dy;o.g.style.transform="translate("+o.ox+"px,"+o.oy+"px)";if(o.rows)o.rows.forEach(mvr);o.geo=o.geo.map((v,i)=>v+(i%2?m.dy:m.dx));}
+      else if(o.bb){o.bb=Object.assign({},o.bb);mvr(o.bb);}});if(this.on)this.draw();},
   // HIGHLIGHT_CLEAR: every highlight, or only those on one object
   hlClear(id){this.items.filter(o=>(o.k==="hl"||o.k==="hlp")&&(!id||o.id===id)).forEach(o=>this.rub(o));this.on=this.items.length>0;},
   // SPOTLIGHT: everything except the piece dims a little, so the eye goes straight to it
@@ -8493,8 +8501,8 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
     const o={k:"spot",bb,n};this.spot0=o;this.add(o);requestAnimationFrame(()=>{n.style.opacity="1";});},
   unspot(){const o=this.spot0;if(!o)return;this.spot0=null;o.n.style.opacity="0";setTimeout(()=>{o.n.remove();this.items=this.items.filter(x=>x!==o);},360);},
   // COVER: a sticky note hides the piece ("what goes here?") until the student answers, or taps it to peek
-  cover(bb){if(!this.ok())return;const d=document.createElement("div");d.className="tcover";d.innerHTML="<b>?</b><span>tap to reveal</span>";this.nb.appendChild(d);
-    const o={k:"cover",bb,el:d,keep:true,sig:"mcover"+[bb.x1,bb.y1,bb.x2,bb.y2].map(Math.round)};d.onclick=()=>{d.classList.add("off");setTimeout(()=>{d.remove();this.items=this.items.filter(x=>x!==o);},300);};this.add(o);},
+  cover(bb,id){if(!this.ok())return;const d=document.createElement("div");d.className="tcover";d.innerHTML="<b>?</b><span>tap to reveal</span>";this.nb.appendChild(d);
+    const o={k:"cover",bb,el:d,keep:true,id:id||"",sig:"mcover"+[bb.x1,bb.y1,bb.x2,bb.y2].map(Math.round)};d.onclick=()=>{d.classList.add("off");setTimeout(()=>{d.remove();this.items=this.items.filter(x=>x!==o);},300);};this.add(o);},
   // a curved arrow from A to B (board coordinates); returns the path for the pointer to ride along
   connect(A,B,label){if(!this.ok())return null;const dx=B.x-A.x,dy=B.y-A.y,L=Math.hypot(dx,dy);if(!(L>=8))return null;
     const bend=Math.min(140,L*.28),C={x:(A.x+B.x)/2-dy/L*bend,y:(A.y+B.y)/2+dx/L*bend},o={k:"link",A,B,C,
@@ -8606,10 +8614,10 @@ function ptrInk(bb,pad){const out=[];try{const S=(TL.turn&&TL.turn.S)||specs();
   S.forEach(s=>{if(!s||s.kind==="edge"||!NEWK.has(s.kind)||s.x>bb.x2+pad||s.x+s.w<bb.x1-pad||s.y>bb.y2+pad||s.y+s.h<bb.y1-pad)return;
     lay(s).it.forEach(i=>{if(i.k!=="t"||!String(i.s||"").trim())return;const x=s.x+i.x,y=s.y+i.y-ASC*i.fs*.8,w=tw(String(i.s),i.fs),h=i.fs*.95;
       if(x<bb.x2+pad&&x+w>bb.x1-pad&&y<bb.y2+pad&&y+h>bb.y1-pad)out.push({x1:x,y1:y,x2:x+w,y2:y+h});});});}catch(e){}return out;}
-function ptrSeat(sp){const t=ptrTarget(sp),out={x:t.x,y:t.y,side:"br",foot:true};
+function ptrSeat(sp){const t=ptrTarget(sp),out={x:t.x,y:t.y,side:"br",foot:true,id:sp.id};
   try{const v=TMK.v||(TMK.sync(true),TMK.v),k=+ptrScale(v.z)/v.z,len=44*k,wd=14*k,pt=sp.ptr===true?"":String(sp.ptr||""),sh=ptrShapes(sp,pt),bb=shapesBox(sh);if(!bb)return out;
     const w=bb.x2-bb.x1,h=bb.y2-bb.y1,b0=sh[0],rows=b0&&b0.k==="box"&&b0.rows&&b0.rows.length?b0.rows:null,line=sh.every(o=>o.k==="line"),own=[{x1:bb.x1,y1:bb.y1,x2:bb.x2,y2:bb.y2}],C=[];
-    if(sp.kind==="quiz"&&sp.ptr===true&&!sp.ptrBox&&!sp.ptrXY)return{x:bb.x2-w*.14,y:bb.y1+h*.42,side:"br",foot:true};   // a quiz card: on the answers, clear of their words
+    if(sp.kind==="quiz"&&sp.ptr===true&&!sp.ptrBox&&!sp.ptrXY)return{x:bb.x2-w*.14,y:bb.y1+h*.42,side:"br",foot:true,id:sp.id};   // a quiz card: on the answers, clear of their words
     const near=ptrInk(bb,len+30*k),inside=near.filter(q=>q.x1<bb.x2&&q.x2>bb.x1&&q.y1<bb.y2&&q.y2>bb.y1);
     if(line||(sp.ptr===true&&(sp.ptrXY||sp.ptrTgt))||(!inside.length&&w>90*k&&h>70*k&&!rows))["br","tr","bl","tl"].forEach((s,i)=>C.push({x:t.x,y:t.y,side:s,cost:i*.06,free:true,foot:s==="br"}));   // a spot on a curve, in a slice or on a picture: the tip stays on it
     if(!C.length){const a=rows?rows[0]:bb,z=rows?rows[rows.length-1]:bb,ax=a.x1+Math.min(22,(a.x2-a.x1)/3),g=5*k,cy=(z.y1+z.y2)/2;
@@ -8642,7 +8650,7 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,sx:null,sy:null,vx:0,vy:0,side:"b
   async go(t,label,fast,quick,opt){const el=this.node();if(!el||!api||!t||!isFinite(t.x)||!isFinite(t.y))return;opt=opt||{};
     TMK.rc=null;TMK.sync();const v=TMK.v,was=this.on;this.settle();this.fly=null;
     if(!was||this.sx==null){this.sx=(v.r-130-v.l)/v.z-v.x;this.sy=(v.b-180-v.t)/v.z-v.y;this.vx=this.vy=0;this.paint(v);}   // it comes from the tutor's side of the board
-    this.show(el);this.say(label);this.tgt={x:t.x,y:t.y};this.turn(t.side||opt.side||"br");
+    this.show(el);this.say(label);this.tgt={x:t.x,y:t.y};this.tid=t.id||"";this.tstep=ann.stepN;this.turn(t.side||opt.side||"br");
     const dx=t.x-this.sx,dy=t.y-this.sy,d=Math.hypot(dx,dy),dpx=d*v.z,T=opt.ms>0?Math.max(120,Math.min(3000,opt.ms)):flyMs(dpx,fast);
     if(calmUI()){this.sx=t.x;this.sy=t.y;this.paint(v);}
     else if(d>.01&&T>0){let nx=-dy/d,ny=dx/d;if(ny>0){nx=-nx;ny=-ny;}const bend=dpx<60?0:Math.min(d*.13,90/v.z)*(dpx<140?.5:1),cap=1.4*d/T,sp=Math.hypot(this.vx,this.vy),q=sp>cap?cap/sp:1;
@@ -8653,7 +8661,7 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,sx:null,sy:null,vx:0,vy:0,side:"b
     else{this.tgt={x:t.x,y:t.y};TMK.run("pointer",(now,dt,v)=>this.move(dt,v));}
     if(!this.on)return;if(dpx>=18||!was)this.tap();if(!quick)await asleep(fast?60:150);},
   // straight to a spot (seeking: the pointer is simply where it should be by now)
-  place(t,label){const el=this.node();if(!el||!api||!t||!isFinite(t.x)||!isFinite(t.y))return;this.settle();this.fly=null;this.tgt={x:t.x,y:t.y};this.sx=t.x;this.sy=t.y;this.vx=this.vy=0;TMK.rc=null;TMK.sync();
+  place(t,label){const el=this.node();if(!el||!api||!t||!isFinite(t.x)||!isFinite(t.y))return;this.settle();this.fly=null;this.tgt={x:t.x,y:t.y};this.tid=t.id||"";this.tstep=ann.stepN;this.sx=t.x;this.sy=t.y;this.vx=this.vy=0;TMK.rc=null;TMK.sync();
     this.turn(t.side||"br");this.paint(TMK.v);this.show(el);this.say(label);this.trail(false);},
   // follow a moving point: fn() gives where it should be now, or null when it is done. Resolves when done, cancelled or hidden.
   ride(fn){if(!this.on)return Promise.resolve();this.settle();this.fly=null;this.turn("br");
@@ -8674,6 +8682,7 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,sx:null,sy:null,vx:0,vy:0,side:"b
     const ms=dt*1000*TL.rate;this.vx=more?(this.sx-x0)/ms:0;this.vy=more?(this.sy-y0)/ms:0;
     this.paint(v);this.trail(!!this.fly);return more;},
   view(v){if(this.on&&this.sx!=null)this.paint(v);},
+  shift(mv){const m=this.on&&this.tid&&this.tstep<ann.stepN?mv.get(this.tid):null;if(!m||!m.same||this.fly||this.rideF||this.sx==null)return;this.sx+=m.dx;this.sy+=m.dy;this.tgt={x:this.tgt.x+m.dx,y:this.tgt.y+m.dy};if(TMK.v)this.paint(TMK.v);},
   paint(v){this.cx=v.l+(this.sx+v.x)*v.z;this.cy=v.t+(this.sy+v.y)*v.z;const el=this.el,k=ptrScale(v.z);el.style.transform="translate3d("+this.cx.toFixed(2)+"px,"+this.cy.toFixed(2)+"px,0) scale("+k+")";
     // scrolled off the board: it fades out instead of floating over the bars, and comes back with its target
     const off=this.cx<v.l-3||this.cx>v.r+3||this.cy<v.t-3||this.cy>v.b+3;if(off!==this.off){this.off=off;el.classList.toggle("off",off);}
@@ -9318,15 +9327,18 @@ async function playTurn0(plan,res){
     ann.clear();ann.stepN++;   // marks, badges and notes belong to the step they explain
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,"");
     const S=TL.begin(sayTxt,startAt);   // the master clock for this step
-    const spOf=t=>res.S.get(t.id)?Object.assign({},res.S.get(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null,ptrRows:t.rows||null,ptrWords:t.words||0,ptrLines:t.lines||null,ptrTgt:t.tgt||null}):null;
+    // SV: every object as it stands on the board in THIS step. (res.S is the end of the whole turn: a later step may push things down or rewrite them.)
+    const SV=new Map();[...shown,...p.changed].forEach(x=>{if(res.S.has(x)&&!p.deleted.has(x))SV.set(x,(p.changed.has(x)&&p.snap&&p.snap.get(x))||lastSpec.get(x)||res.S.get(x));});if(TL.turn)TL.turn.S=SV;
+    const nowAt=x=>SV.get(x)||res.S.get(x);
+    const spOf=t=>nowAt(t.id)?Object.assign({},nowAt(t.id),{ptr:t.ptr,ring:t.ring,ptrXY:t.xy,ptrBox:t.box||null,ptrRows:t.rows||null,ptrWords:t.words||0,ptrLines:t.lines||null,ptrTgt:t.tgt||null}):null;
     const ctls=(p.ptrs||[]).filter(t=>t.ctl);
     const pts0=(p.ptrs||[]).map(t=>({t,sp:spOf(t),sp2:t.to?spOf(t.to):null})).filter(o=>o.sp&&(!o.t.to||o.sp2));
     // POINTER AUTOPILOT: the tutor's own point commands, plus a point on every board word, number, cell or label it names, in the order it says them
     const wasNew=x=>{if(!p.changed.has(x))return false;const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !(cur&&prev&&strip(prev)===strip(cur));};
     const visIds=[...new Set([...shown,...p.changed])].filter(x=>res.S.has(x)&&res.S.get(x).kind!=="edge"&&!(res.S.get(x).kind==="quiz"&&p.changed.has(x)));   // a brand-new quiz card keeps its own "tap your answer" pointer
-    const visList=visIds.map((x,ix)=>({sp:res.S.get(x),order:ix,hot:p.changed.has(x)}));
-    const pts=smartPts(pts0,plan.steps[i].say,res,visList,wasNew);
-    [...p.changed].forEach(x=>{const h=res.S.get(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
+    const visList=visIds.map((x,ix)=>({sp:nowAt(x),order:ix,hot:p.changed.has(x)}));
+    const pts=smartPts(pts0,plan.steps[i].say,{S:SV},visList,wasNew);
+    [...p.changed].forEach(x=>{const h=nowAt(x);if(h&&h.hl&&h.kind!=="edge"&&!hlAcc.some(o=>o.sp.id===h.id))hlAcc.push({sp:h,part:""});});
 
     const atOf=o=>{if(o.t.sec!=null)return TL.fracAt(o.t.sec);if(o.t.posf!=null)return Math.max(0,o.t.posf);const a=String(o.t.at||"").toLowerCase().replace(/\*\*|__|\$/g,"").trim(),k=a?sayLow.indexOf(a):-1;return k>=0?k/Math.max(1,sayLow.length):-1;};
     // talkDone: the voice has finished this step; frac(): how far the speech has got (0..1), from the master clock
@@ -9408,12 +9420,16 @@ async function playTurn0(plan,res){
     const isQ=x=>{const cur=p.snap&&p.snap.get(x),prev=lastSpec.get(x);return !!(cur&&prev)&&strip(prev)===strip(cur);};
     const qSet=new Set([...p.changed].filter(isQ)),ownS=(x,sp)=>sp?build(sp,res.S):own(x);
     const qs=[...p.changed].filter(x=>qSet.has(x)&&res.S.has(x)),nwG=[...p.changed].filter(x=>!qSet.has(x)).map(x=>{const cur=p.snap&&p.snap.get(x),prev=shown.has(x)?lastSpec.get(x):null;if(!prev||!cur)return{x,els:ownS(x,cur)};const old=build(prev,res.S),els=ownS(x,cur),d=elDiff(old,els,prev,cur);keptEls.push(...d.kept);rubEls.push(...d.gone);if(!d.fresh.length)movedOnly.add(x);return{x,els:d.fresh};}).filter(g=>g.els.length),nw0=nwG.flatMap(g=>g.els),priorAll=[...new Set([...[...shown].filter(x=>!p.changed.has(x)),...qs])].flatMap(x=>ownS(x,qSet.has(x)?(p.snap&&p.snap.get(x)):lastSpec.get(x))),prior=priorAll.filter(e=>!isRingEl(e)).concat(keptEls),nw=nw0.concat(priorAll.filter(isRingEl));
+    // what this step moves, rewrites or rubs out: the marks left on it by earlier steps go with it
+    const core=q=>{const o=Object.assign({},q);["x","y","hl","ring","ptr","ptrXY","ptrBox","ptrRows","ptrWords","ptrLines","ptrTgt","num","fig","hc","an"].forEach(k=>delete o[k]);return JSON.stringify(o);};
+    const moved=new Map();p.changed.forEach(x=>{const a=lastSpec.get(x),b=SV.get(x);if(!a||!b||!shown.has(x))return;const same=core(a)===core(b),dx=b.x-a.x,dy=b.y-a.y;if(!same||dx||dy)moved.set(x,{dx,dy,same});});p.deleted.forEach(x=>moved.set(x,{dx:0,dy:0,same:false}));let placed=false;   // placed: the board shows it
     const shownBefore=new Set(shown);
     p.changed.forEach(x=>{if(res.S.has(x)){shown.add(x);if(p.snap&&p.snap.has(x))lastSpec.set(x,p.snap.get(x));}});
     const SY2=mathSync(sayTxt,nwG.filter(g=>{const sp=res.S.get(g.x);return sp&&sp.kind==="equation";}).map(g=>g.els));SY2.forEach((v,k)=>SY.set(k,v));SY.ends=SY2.ends;   // symbol -> point in the speech
     let lead=(pts.length&&!pts[0].late&&!(startAt>0))?pts[0]:null,early=false;
     // it goes ahead of the voice only when nothing says when it belongs; otherwise it arrives as its words are said
-    if(lead&&S.words.length&&(lead.t.hl||lead.t.read||lead.t.sec!=null||pLoc(sayLow,lead.t.at)>=0)){lead=null;early=true;}   // a point on something being written in this very step waits until it has been written
+    if(lead&&S.words.length&&(lead.t.hl||lead.t.read||lead.t.sec!=null||pLoc(sayLow,lead.t.at)>=0)){lead=null;early=true;}
+    if(lead&&(moved.has(lead.sp.id)||(lead.sp2&&moved.has(lead.sp2.id))))lead=null;   // a point on something being written in this very step waits until it has been written
     // POINTER SYNC: a pointer to something new waits only until THAT object is written
     if(early&&nw.length)try{focus(nw.filter(e=>!isRingEl(e)));}catch(e){}
     const hlNow=()=>hlAcc.filter(o=>{const n=needN.get(o.sp.id);return !n||wroteN>=n;});   // a highlighted object glows only once it is written
@@ -9457,6 +9473,7 @@ async function playTurn0(plan,res){
           const zz=Math.abs(((f*6)%2)-1);pen.at(b.x1+(b.x2-b.x1)*zz,b.y1+(b.y2-b.y1)*f,"write");await sleep(30);}
         if(dead())return;}
       us({elements:keep().concat(prior),commitToHistory:false});   // circles/highlights show at once
+      placed=true;if(moved.size&&!dead()){ann.shift(moved);ptr.shift(moved);illum.shift(moved);if(glow.on&&!(ptr.on&&ptr.tstep>=ann.stepN))glow.clear();}
       // shapes pop in; free text is handwritten character by character, paced to the speech
       const quizId=e=>{const c=e.customData&&e.customData.chalk;return c&&c.kind==="quiz"?c.id:null;};
       const typed=e=>e.type==="text"&&!e.containerId&&e.text&&e.text.length>1&&!isQuick(e)&&!quizId(e),total=nw.reduce((n,e)=>n+(typed(e)?e.text.length:0),0);
@@ -9532,6 +9549,7 @@ async function playTurn0(plan,res){
           if(gone){if(o.t.hl&&HLC[o.t.hl]&&!cleared(o))await markIt(o,o.t.hl,true,true);}else await pointAt(cleared(o)?Object.assign({},o,{t:Object.assign({},o.t,{hl:""})}):o,true,true);}}
       for(;j<pts.length;j++){const o=pts[j];
         o._st=null;await waitFor(()=>dead()||talkDone||(TL.now()>=twOf(o)-leadOf(o)&&(TL.now()>=restTill||o.t.pri>=2)),60000);if(dead())return;
+        if(!placed&&(moved.has(o.sp.id)||(o.sp2&&moved.has(o.sp2.id)))){await waitFor(()=>dead()||placed||!revealing,4000);if(dead())return;}   // something this step moves: only once the board shows it in its new place
         const nd=ndOf(o);if(nd>0){await waitFor(()=>dead()||!revealing||wroteN>=nd,30000);if(dead())return;}   // only waits for ITS object to be written
         // DRIFT CONTROL: running late, the pointer hurries (no tracing, a short glide); far behind with more to come, it skips this one
         const lag=TL.now()-(twOf(o)-PLEAD),nx=pts[j+1];
@@ -9540,7 +9558,7 @@ async function playTurn0(plan,res){
         const gap=(behind?60:120)-(TL.aNow()-last);if(gap>0)await sleep(gap);
         await pointAt(o,behind);last=TL.aNow();}})();
     const AUTOSKIP=new Set(["title","heading","rule","divider","edge","text"]);
-    const newIds=[...p.changed].filter(x=>!qSet.has(x)&&!movedOnly.has(x)&&res.S.has(x)),mkA=(x,label)=>({t:{label,at:""},sp:Object.assign({},res.S.get(x),{ptr:true,ring:null,ptrXY:null})});
+    const newIds=[...p.changed].filter(x=>!qSet.has(x)&&!movedOnly.has(x)&&res.S.has(x)),mkA=(x,label)=>({t:{label,at:""},sp:Object.assign({},nowAt(x),{ptr:true,ring:null,ptrXY:null})});
     // a new quiz card always gets the pointer: it lands on the answers and taps twice so the student sees they can tap one
     const autoPts=(pts.length||!sayTxt||startAt>0?[]:newIds.filter(x=>{const k=res.S.get(x).kind;return !AUTOSKIP.has(k)&&k!=="quiz";}).slice(0,3).map(x=>mkA(x,""))).concat(newIds.filter(x=>res.S.get(x).kind==="quiz").slice(-1).map(x=>mkA(x,res.S.get(x).data&&res.S.get(x).data.reply?"Tap one":"Tap your answer")));
     const auto=(async()=>{if(!autoPts.length)return;await reveal;
@@ -10047,6 +10065,8 @@ const illum={segs:[],still:[],on:false,ready:null,
     this.still.forEach(sg=>sg.atoms.forEach(a=>{if(all.some(q=>ov(q.a,a)))TMK.drop(a.n,200);}));
     all.sort((p,q)=>q.sg.level-p.sg.level).forEach((q,i)=>{q.a.over=all.slice(0,i).filter(r=>ov(r.a,q.a)).map(r=>r.a);});
     this.on=!!(this.segs.length||this.still.length);if(this.segs.length)TMK.run("words",()=>this.draw());},
+  shift(mv){this.still=this.still.filter(sg=>{const m=mv.get(sg.id);if(!m)return true;if(!m.same){sg.atoms.forEach(a=>TMK.drop(a.n,200));return false;}
+      sg.atoms.forEach(a=>{a.x1+=m.dx;a.x2+=m.dx;a.y1+=m.dy;a.y2+=m.dy;a.ox=(a.ox||0)+m.dx;a.oy=(a.oy||0)+m.dy;a.n.style.transform="translate("+a.ox+"px,"+a.oy+"px)";});return true;});},
   gone(sg){sg.atoms.forEach(a=>TMK.drop(a.n));},
   clear(){[...this.segs,...this.still].forEach(sg=>this.gone(sg));this.segs=[];this.still=[];this.on=false;TMK.stop("words");},
   // how strongly a word glows at speech time t: rises just before it is said, holds while it is said and a moment after, then fades
