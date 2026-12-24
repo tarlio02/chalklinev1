@@ -13125,29 +13125,39 @@ $("eqb").onclick=()=>{const l=prompt("LaTeX, e.g. E=mc^2");if(l)localTurn([{op:"
 /* SAVE TO NOTES: the board becomes a normal note in the student's Notes, to edit like any other. Writing becomes typed text, maths becomes live equations
    (tap one to change it), tables become tables, graphs and drawings become pictures between the lines, and the student's own handwriting
    becomes pen strokes on a page of its own. Every save makes a new note, so nothing they changed in an earlier one is ever overwritten. */
-const NOTE_MUTED="#8A8267";
-function noteInline(t){   // board marks (**bold**, __underline__, $maths$) as the note's own formatting
+const NOTE_MUTED="#475569";   // the slate the board writes its reasons and side notes in
+const nDec=(c,st)=>"text-decoration:underline;text-decoration-color:"+c+(st?";text-decoration-style:"+st:"");
+function noteInline(t){   // board marks (**bold**, __underline__, $maths$) as the note's own formatting, in the board's colours: key words orange and underlined, maths blue
   return String(t==null?"":t).split(/(\$[^$\n]+\$)/).map(p=>{
-    if(p.length>2&&p[0]==="$"&&p[p.length-1]==="$"){const x=p.slice(1,-1).trim();if(x&&!/^[\d\s.,]*$/.test(x))return '<span class="mj" data-tex="'+hx(x).replace(/"/g,"&quot;")+'"></span>';return hx(x);}
-    return hx(p).replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/__([^_]+)__/g,"<u>$1</u>").replace(/\*\*|__|`/g,"");}).join("");}
-const noteLine=h=>"<div>"+(h||"<br>")+"</div>";
+    if(p.length>2&&p[0]==="$"&&p[p.length-1]==="$"){const x=p.slice(1,-1).trim();if(x&&!/^[\d\s.,]*$/.test(x))return '<span style="color:'+MC+'">'+noteTex(x)+"</span>";return hx(x);}
+    return hx(p).replace(/\*\*([^*]+)\*\*/g,'<span style="color:'+KEYC+";"+nDec(KEYC)+'">$1</span>').replace(/__([^_]+)__/g,"<u>$1</u>").replace(/\*\*|__|`/g,"");}).join("");}
+const NOTE_HAND="font-family:'Patrick Hand', cursive;";
+const noteLine=(h,px,c)=>h?'<div style="'+NOTE_HAND+"font-size:"+(px||24)+"px;color:"+(c||INK)+'">'+h+"</div>":"<div><br></div>";
 const noteTex=(x,d)=>'<span class="mj" data-tex="'+hx(x).replace(/"/g,"&quot;")+'"'+(d?' data-d="1"':"")+"></span>";
+const noteTag=(t,c)=>noteLine('<span style="font-weight:bold">'+hx(String(t).toUpperCase())+"</span>",18,c);
+const NOTE_NUM="❶❷❸❹❺❻❼❽❾❿";   // the board's filled number badges
 function noteBlocks(sp){   // one board object -> lines of a note; null: it has to be a picture
-  const sty=(t,px,col)=>'<span style="font-size:'+px+"px;font-weight:bold"+(col?";color:"+col:"")+'">'+t+"</span>",ls=()=>(sp.lines||[]).map(l=>{const m=/^(\s*)[-•*]\s+(.*)$/.exec(l);return noteLine(m?"&nbsp;".repeat(m[1].length)+"• "+noteInline(m[2]):noteInline(l));});
+  const lines=(L0,bc)=>(L0||[]).map(l=>{l=String(l);if(!l.trim())return noteLine("");const m=/^(\s*)(-|•|\*(?!\*)|\d{1,2}[.)])\s+(.*)$/.exec(l);
+    return noteLine(m?"&nbsp;".repeat(m[1].length)+'<span style="color:'+(bc||KEYC)+'">'+(/^\d/.test(m[2])?m[2]:"•")+"</span> "+noteInline(m[3]):noteInline(l));});
   switch(sp.kind){
-    case"heading":{if(/^welcome/i.test(sp.text||""))return[];const t=noteInline(sp.text);return sp.lvl==="title"?[noteLine(sty(t,32)),noteLine("")]:[noteLine(""),noteLine(sty((sp.num?hx(sp.num)+"&nbsp; ":"")+t,sp.lvl==="sub"?24:28,"#2E7DBE"))];}
+    case"heading":{if(/^welcome/i.test(sp.text||""))return[];const t=hx(deTeX(sp.text||"")),P=palOf(sp),u=(x,c,st)=>'<span style="'+nDec(c,st)+'">'+x+"</span>";
+      if(sp.lvl==="title")return[noteLine(u(t,"#2563eb","double"),32,"#1e3a8a"),noteLine("")];
+      if(sp.lvl==="sub")return[noteLine(""),noteLine((sp.num?hx(sp.num)+"&nbsp; ":"")+u(t,(P||{u:"#93c5fd"}).u),26,(P||{c:"#2563eb"}).c)];
+      const n=+sp.num;return[noteLine(""),noteLine((sp.num?(n>0&&n<11&&n%1===0?NOTE_NUM[n-1]:hx(sp.num))+"&nbsp; ":"")+u(t,(P||{u:HEADC}).u),30,(P||{c:HEADC}).c)];}
     case"topic":case"text":return String(sp.text||"").split("\n").filter(Boolean).map(l=>noteLine(noteInline(l)));
-    case"rich":return ls().concat(noteLine(""));
-    case"callout":{const k=CK[sp.ck]||CK.key,h=[sp.tag||k.t,sp.title].filter(Boolean).map(hx).join(" · ");return[noteLine('<span style="font-weight:bold;color:'+k.c+'">'+h+"</span>")].concat(ls(),noteLine(""));}
-    case"equation":{const w=sp.why||[],m=/^\s*\\begin\{(aligned|align\*?|gathered)\}([\s\S]*)\\end\{\1\}\s*$/.exec(sp.latex||""),o=sp.tag?[noteLine("<b>"+hx(sp.tag)+"</b>")]:[];
-      const rows=m&&!/\\begin/.test(m[2])?m[2].split(/\\\\(?:\[[^\]]*\])?/).map(r=>r.replace(/&/g,"").trim()).filter(Boolean):null;
-      if(rows&&w.length)rows.forEach((r,i)=>o.push(noteLine(noteTex(r)+(w[i]?'&nbsp;&nbsp;&nbsp;<span style="color:'+NOTE_MUTED+'">'+noteInline(w[i])+"</span>":""))));
-      else{o.push(noteLine(noteTex(sp.latex||"",1)));w.filter(Boolean).forEach(x=>o.push(noteLine('<span style="color:'+NOTE_MUTED+'">'+noteInline(x)+"</span>")));}
-      if(sp.note)o.push(noteLine('<span style="color:'+NOTE_MUTED+'">'+hx(sp.note)+"</span>"));return o.concat(noteLine(""));}
-    case"table":{const d=sp.data||{},R=d.rows||[];if(!R.length)return[];return["<table><tbody>"+R.map((r,i)=>"<tr>"+(r||[]).map(c=>"<td>"+(i===0&&d.header!==false?"<b>"+noteInline(String(c).replace(/\*\*/g,""))+"</b>":noteInline(c)||"<br>")+"</td>").join("")+"</tr>").join("")+"</tbody></table>",noteLine("")];}
-    case"quiz":{const d=sp.data||{};if(d.reply)return[];const done=!!(d.solved||d.revealed),o=[noteLine('<span style="font-weight:bold;color:#2E7DBE">QUESTION</span>'),noteLine(noteInline(d.q))];   // an answer is only written down once the student has seen it
-      (d.opts||[]).forEach((x,i)=>{const ok=done&&d.answer===i;o.push(noteLine((ok?"✅ <b>":"")+String.fromCharCode(65+i)+") "+noteInline(x)+(ok?"</b>":"")));});
-      if(done&&(d.shown||d.expl))o.push(noteLine('<span style="color:#2F9E5B">'+noteInline([typeof d.shown==="string"?d.shown:"",d.expl].filter(Boolean).join(" "))+"</span>"));return o.concat(noteLine(""));}
+    case"rich":{if(!sp.card)return lines(sp.lines).concat(noteLine(""));
+      const a=(sp.lines||[]).map(String).filter(x=>x.trim()),m=/^\s*(\d{1,2})[.)]\s+(.*)$/.exec(a[0]||""),n=m?+m[1]:0,P=SECPAL[((n||sp.ci||1)-1)%SECPAL.length];
+      return[noteLine((n>0&&n<11?NOTE_NUM[n-1]+"&nbsp; ":"")+hx(deTeX((m?m[2]:a[0]||"").replace(/\*\*|__/g,""))),26,P.c)].concat(lines(a.slice(1),P.c),noteLine(""));}
+    case"callout":{const k=CK[sp.ck]||CK.key;return[noteTag(sp.tag||k.t,k.c)].concat(sp.title?[noteLine('<span style="font-weight:bold">'+noteInline(sp.title)+"</span>",26,k.c)]:[],lines(sp.lines,k.c),noteLine(""));}
+    case"equation":{const w=sp.why||[],m=/^\s*\\begin\{(aligned|align\*?|gathered)\}([\s\S]*)\\end\{\1\}\s*$/.exec(sp.latex||""),o=sp.tag?[noteLine('<span style="'+nDec("#b45309")+'">'+hx(sp.tag)+"</span>",20,"#b45309")]:[];
+      const rows=m&&!/\\begin/.test(m[2])?m[2].split(/\\\\(?:\[[^\]]*\])?/).map(r=>r.replace(/&/g,"").trim()).filter(Boolean):null,why=t=>'<span style="font-size:20px;color:'+NOTE_MUTED+'">'+noteInline(t)+"</span>";
+      if(rows&&w.length)rows.forEach((r,i)=>o.push(noteLine(noteTex(r)+(w[i]?"&nbsp;&nbsp;&nbsp;"+why(w[i]):""),24,MC)));
+      else{o.push(noteLine(noteTex(sp.latex||"",1),24,MC));w.filter(Boolean).forEach(x=>o.push(noteLine(why(x))));}
+      if(sp.note)o.push(noteLine(why("← "+sp.note)));return o.concat(noteLine(""));}
+    case"table":{const d=sp.data||{},R=d.rows||[];if(!R.length)return[];return["<table><tbody>"+R.map((r,i)=>"<tr>"+(r||[]).map(c=>'<td style="'+NOTE_HAND+"font-size:22px;color:"+(i===0&&d.header?TITLEC:INK)+'">'+(noteInline(c)||"<br>")+"</td>").join("")+"</tr>").join("")+"</tbody></table>",noteLine("")];}
+    case"quiz":{const d=sp.data||{};if(d.reply)return[];const done=!!(d.solved||d.revealed),o=[noteTag("Question","#1d4ed8"),noteLine(noteInline(d.q))];   // an answer is only written down once the student has seen it
+      (d.opts||[]).forEach((x,i)=>{const ok=done&&d.answer===i;o.push(ok?noteLine("✅ "+String.fromCharCode(65+i)+") "+noteInline(x),24,"#15803d"):noteLine('<span style="color:#1d4ed8">'+String.fromCharCode(65+i)+")</span> "+noteInline(x)));});
+      if(done&&(d.shown||d.expl))o.push(noteLine(noteInline([typeof d.shown==="string"?d.shown:"",d.expl].filter(Boolean).join(" ")),24,"#15803d"));return o.concat(noteLine(""));}
     case"rule":return[noteLine("")];
   }return null;}
 async function boardToNote(){try{
@@ -13170,23 +13180,23 @@ async function boardToNote(){try{
   let maths=false;
   for(const it of items){if(it.skip||(it.own&&used.has(it.own.id)))continue;if(it.own)used.add(it.own.id);
     if(/^(equation|plot|graph|numline)$/.test(it.sp.kind))maths=true;
-    const b=noteBlocks(it.sp);if(b){const g=/^(quiz|callout|equation)$/.test(it.sp.kind)?{}:0;b.forEach(h=>blocks.push({h,g}));continue;}
+    const b=noteBlocks(it.sp);if(b){const g=/^(quiz|callout|equation|rich)$/.test(it.sp.kind)?{}:0;b.forEach(h=>blocks.push({h,g}));continue;}
     const E=it.own?[it.own]:els.filter(e=>{const c=chalk(e);return c&&it.ids.includes(c.id);});if(!E.length)continue;
-    try{blocks.push(await shot(E),{h:noteLine("")});}catch(e){console.warn("save to notes: picture",e);const l=it.sp.label||(it.sp.data&&it.sp.data.title);if(l)blocks.push({h:noteLine("["+hx(l)+"]")});}}
+    try{const pic=await shot(E);blocks.push({h:noteLine("")},pic,{h:noteLine("")});}catch(e){console.warn("save to notes: picture",e);const l=it.sp.label||(it.sp.data&&it.sp.data.title);if(l)blocks.push({h:noteLine("["+hx(l)+"]")});}}
   // what is left is the student's own handwriting: real pen strokes on pages of their own
   const ink=own.filter(e=>e.type==="freedraw"&&!used.has(e.id)&&(e.points||[]).length);
   if(!blocks.some(b=>b.im||b.h.replace(/<br>|<\/?div>/g,""))&&!ink.length)return{err:"The board is empty, so there is nothing to save yet."};
   // A4 pages: each block is measured at the note's own size
   const probe=document.createElement("div");probe.style.cssText="position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;width:"+(BW-8)+"px;font:22px/36px 'Source Serif 4',Georgia,serif";document.body.appendChild(probe);
-  blocks.forEach(b=>{if(b.n)return;const d=(b.h.match(/data-d="1"/)?b.h:"");probe.style.width=(/^<div>[^:]{1,40}: /.test(b.h)?BW*.75:BW-8)+"px";/* "Label: text" lines hang-indent in Notes, so they wrap sooner */probe.innerHTML=b.h;probe.querySelectorAll(".mj").forEach(m=>{m.textContent=deTeX(m.getAttribute("data-tex"));});
+  blocks.forEach(b=>{if(b.n)return;const d=(b.h.match(/data-d="1"/)?b.h:"");probe.style.width=(/•<|\d[.)]<\/span> /.test(b.h)?BW-34:BW-8)+"px";/* bullets hang */probe.innerHTML=b.h.replace(/'Patrick Hand'/g,"ChalkHand,'Patrick Hand'");probe.querySelectorAll(".mj").forEach(m=>{m.textContent=deTeX(m.getAttribute("data-tex"));});
     b.n=d?Math.max(2,Math.ceil(((d.match(/\\\\/g)||[]).length+1)*1.35+(/\\(d?frac|sum|int)/.test(d)?.8:0))):Math.max(1,Math.ceil(probe.offsetHeight/36-.05));});probe.remove();
   const paper=maths?"grid":(v=>/^(ruled|blank|dotted|grid)$/.test(v)?v:"ruled")(localStorage.getItem("chalkline:notes-paper-default")),pages=[],np=()=>{pages.push({id:"p"+uid()+uid(),body:"",base:"",html:"",strokes:[],imgs:[],paper,n:0});return pages[pages.length-1];};
   let pg=np(),cap=A4-5;const blank=noteLine("");
-  blocks.forEach((b,i)=>{const nx=blocks[i+1],grp=b.g&&(blocks[i-1]||{}).g!==b.g?blocks.reduce((t,x)=>x.g===b.g&&x.h!==blank?t+x.n:t,0)-b.n:0,head=grp&&grp+b.n<=cap/2?grp:/font-weight:bold/.test(b.h)&&nx?nx.n:0;   // a heading never ends a page, and a question stays with its options
-    if(pg.n&&pg.n+b.n+head+(/^<table|class="nfig"/.test(b.h)?1:0)>cap){pg=np();cap=A4-3;}if(b.h===blank&&(!pg.n||pg.html.endsWith(blank)))return;pg.html+=b.h;pg.n+=b.n;if(b.im)pg.imgs.push(b.im);});
+  blocks.forEach((b,i)=>{const nx=blocks[i+1],grp=b.g&&(blocks[i-1]||{}).g!==b.g?blocks.reduce((t,x)=>x.g===b.g&&x.h!==blank?t+x.n:t,0)-b.n:0,head=grp&&grp+b.n<=cap/2?grp:/font-weight:bold|^<div style="[^"]*font-size:(2[68]|3\d)px/.test(b.h)&&nx?nx.n:0;   // a heading never ends a page, and a question stays with its options
+    if(pg.n&&pg.n+b.n+head+(/^<table|class="nfig"/.test(b.h)?1:0)>cap){pg=np();cap=A4-3;}if(b.h===blank&&((!pg.n&&pages.length>1)||pg.html.endsWith(blank)))return;pg.html+=b.h;pg.n+=b.n;if(b.im)pg.imgs.push(b.im);});
   pages.forEach(p=>{if(/<\/table>$|class="nfig"[^>]*><\/div>$/.test(p.html)||!p.html)p.html+=blank;});
   if(ink.length){const b=L.getCommonBounds(ink),k=Math.min(1,(LW-80)/Math.max(1,b[2]-b[0])),PH=(A4-3)*36;let ip=null,top=0;
-    const strokes=()=>{ip=np();ip.html=noteLine("<b>My writing</b>")+blank;};
+    const strokes=()=>{ip=np();ip.html=noteLine('<span style="'+nDec("#93c5fd")+'">My writing</span>',26,"#1d4ed8")+blank;};
     ink.map(e=>({e,q:box(e)})).sort((a,c)=>a.q.y-c.q.y).forEach(({e,q})=>{if(!ip||(q.Y-top)*k>PH-100){strokes();top=q.y;}
       const hl=(e.opacity||100)<80,w=(e.strokeWidth||2)*k*4.25*(hl?1:.6),size=Math.max(.3,hl?w/15:w/2.9),pts=[],P=e.points,st=Math.max(1,Math.ceil(P.length/900));
       P.forEach((p,i)=>{if(i%st&&i!==P.length-1)return;pts.push(+((e.x+p[0]-b[0])*k+40).toFixed(1),+((e.y+p[1]-top)*k+90).toFixed(1),+((e.pressures&&e.pressures[i])||.5).toFixed(2));});
