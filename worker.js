@@ -608,6 +608,8 @@ async function checkPolarKey(key, env) {
    ===================================================================== */
 const REF_PREFIX = "checkoutref::";       // checkoutref::<ref>   -> { sub, email, t }
 const CUSTOMER_PREFIX = "polarcust::";    // polarcust::<polarCustomerId> -> sub
+const SUBSCR_PREFIX = "polarsub::";       // polarsub::<polarSubscriptionId> -> sub (one payer can hold plans for several accounts)
+const UNCLAIMED_PREFIX = "unclaimed::";   // unclaimed::<email> -> a paid plan that came in without an account (see claimPlan)
 const SEEN_PREFIX = "webhookseen::";      // webhookseen::<webhook-id>    -> "1" (idempotency)
 const WEBHOOK_TOLERANCE_SEC = 5 * 60;     // reject deliveries whose timestamp is >5 min off
 const REF_TTL_SEC = 7 * 24 * 60 * 60;     // a checkout ref is valid for 7 days
@@ -750,15 +752,15 @@ async function upgradeToMax(env, sub, cycle, current, headers, email) {
   }
   if (!resp.ok) {
     console.log("[upgrade] Polar refused", resp.status, JSON.stringify(data).slice(0, 300));
-    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update it under Settings, Plan & billing, Manage subscription, then try again."
-      : resp.status === 403 ? "This subscription is cancelled or not active, so it can't be upgraded. Once it ends you can subscribe to Max."
+    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update it under Settings, Plan and usage, Billing, then try again."
+      : resp.status === 403 ? "Your Pro plan is set to end, so it can't be switched yet. Turn it back on under Settings, Plan and usage, Billing, then upgrade. Or wait until it ends and subscribe to Max."
       : resp.status === 409 ? "Your subscription is already being changed. Give it a minute and check again."
       : "The upgrade didn't go through. Please try again in a moment.";
     return json({ error: { message: msg, code: "upgrade_failed" } }, resp.status === 402 ? 402 : 409, headers);
   }
   const periodEnd = data && data.current_period_end ? Date.parse(data.current_period_end) : null;
   await grantPlan(env, sub, { subscriptionId: (data && data.id) || rec.subscriptionId, customerId: (data && data.customer_id) || rec.customerId,
-    activeUntil: periodEnd || rec.activeUntil, eventAt: rec.eventAt, tier: planTier(data || {}, env, "max") });
+    activeUntil: periodEnd || rec.activeUntil, eventAt: rec.eventAt, tier: planTier(data || {}, env, "max"), ...(data ? subFacts(data) : {}) });
   console.log("[upgrade] pro -> max", cycle, proration);
   await sendWelcomeEmail(env, { sub, tier: "max", subscriptionId: (data && data.id) || rec.subscriptionId, to: email || "" });
   return json({ upgraded: true, tier: "max" }, 200, headers);
@@ -781,7 +783,7 @@ function welcomeEmailContent(tier, name, back, appUrl) {
   const hi = name ? "Hi " + name.split(/\s+/)[0] + "," : "Hi there,";
   const perks = [
     tier === "max" ? ["♾️", "Unlimited lesson time", "Learn with Emma for as long as you like, every day."]
-                   : ["⏱️", "3 hours of lessons a day", "18 times the free plan's lesson time with Emma, across all your courses."],
+                   : ["⏱️", "3 hours of lessons a day", "9 times the free plan's lesson time with Emma, across all your courses."],
     ["🧠", "Unlimited AI quizzes and exam papers", "Quick quizzes, full quizzes and exam papers, as many as you need."],
     ["🃏", "Unlimited AI flashcards", "Turn any topic, lesson or file into a deck in seconds."],
     ["📚", "Unlimited courses", "Add as many courses as you like, plus everything in the course catalogue."],
@@ -802,10 +804,10 @@ function welcomeEmailContent(tier, name, back, appUrl) {
     + '<tr><td style="padding:26px 28px 8px;font-size:16px;color:#1D2330;line-height:1.5">' + esc(hi) + "<br><br>" + esc(intro) + "</td></tr>"
     + '<tr><td style="padding:4px 28px 8px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%">' + rows + "</table></td></tr>"
     + '<tr><td align="center" style="padding:18px 28px 8px"><a href="' + esc(appUrl) + '" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;font-weight:800;font-size:16px;padding:14px 30px;border-radius:999px">Start learning</a></td></tr>'
-    + '<tr><td style="padding:18px 28px 26px;font-size:13px;color:#8A909C;line-height:1.5;text-align:center">Your plan renews automatically. Manage it or cancel any time in the app: Settings, Plan &amp; billing.<br>Happy studying! Emma and the Chalkline team</td></tr>'
+    + '<tr><td style="padding:18px 28px 26px;font-size:13px;color:#8A909C;line-height:1.5;text-align:center">Your plan renews automatically. Manage it or cancel any time in the app: Settings, Plan and usage, Billing.<br>Happy studying! Emma and the Chalkline team</td></tr>'
     + "</table></td></tr></table></body></html>";
   const text = hi + "\n\n" + intro + "\n\n" + perks.map(([, t, d]) => "- " + t + ": " + d).join("\n")
-    + "\n\nStart learning: " + appUrl + "\n\nYour plan renews automatically. Manage it or cancel any time in the app: Settings, Plan & billing.\n\nHappy studying!\nEmma and the Chalkline team";
+    + "\n\nStart learning: " + appUrl + "\n\nYour plan renews automatically. Manage it or cancel any time in the app: Settings, Plan and usage, Billing.\n\nHappy studying!\nEmma and the Chalkline team";
   return { subject, html, text };
 }
 async function sendWelcomeEmail(env, o) {
@@ -920,11 +922,15 @@ async function resolveAccount(data, env) {
   return who;
 }
 async function resolveAccountRaw(data, env) {
-  // 1. A customer we've already linked (renewals / cancellations / revocations).
+  // The order matters: Polar has ONE customer per email address, so a parent paying for two children, or a student who has moved to a new
+  // Chalkline account, is the same customer. The subscription and the checkout say which account was paid for; the customer only helps when neither does.
   const custId = extractCustomerId(data);
-  if (custId) {
-    const linked = await sbGet(env, CUSTOMER_PREFIX + custId);
-    if (linked) return { sub: linked, how: "customer", custId };
+  const isOrder = !!(data && (data.subscription_id || data.subscription || data.billing_reason));
+  const subId = data && (isOrder ? (data.subscription_id || (data.subscription && data.subscription.id)) : data.id);
+  // 1. A subscription we've already linked (renewals / cancellations / revocations).
+  if (subId) {
+    const linked = await sbGet(env, SUBSCR_PREFIX + subId);
+    if (linked) return { sub: linked, how: "subscription", custId };
   }
   // 2. The server-issued checkout ref carried through the checkout.
   for (const ref of extractRefs(data)) {
@@ -935,7 +941,29 @@ async function resolveAccountRaw(data, env) {
       if (rec && rec.sub) return { sub: String(rec.sub), how: "ref", ref, custId, tier: rec.tier, email: rec.email };
     } catch (e) { /* ignore corrupt record */ }
   }
+  // 3. A customer we've already linked.
+  if (custId) {
+    const linked = await sbGet(env, CUSTOMER_PREFIX + custId);
+    if (linked) return { sub: linked, how: "customer", custId };
+  }
   return null;
+}
+async function linkPayer(env, sub, subscriptionId, customerId) {
+  if (subscriptionId) await sbPut(env, SUBSCR_PREFIX + subscriptionId, sub);
+  if (customerId) await sbPut(env, CUSTOMER_PREFIX + customerId, sub);
+}
+// Someone paid without going through the app's own button, so the payment names no account. It waits under the email they paid with, and the
+// account with that same CONFIRMED address picks it up the next time the app asks for its plan.
+async function claimPlan(env, sub, email) {
+  if (!email || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
+  let rec = null; try { rec = JSON.parse((await sbGet(env, UNCLAIMED_PREFIX + email)) || "null"); } catch (e) {}
+  if (!rec || !rec.subscriptionId) return false;
+  await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(rec));
+  await linkPayer(env, sub, rec.subscriptionId, rec.customerId);
+  await sbDelete(env, UNCLAIMED_PREFIX + email);
+  PLAN_MEMO.delete(sub);
+  console.log("[webhook] waiting payment claimed by its owner");
+  return true;
 }
 
 // Which tier a Polar event paid for: the product id listed in POLAR_MAX_PRODUCT_IDS (comma-separated) is Max,
@@ -950,16 +978,28 @@ function planTier(data, env, fallback) {
   return fallback === "max" ? "max" : "pro";
 }
 
-async function grantPlan(env, sub, info) {
-  await sbPut(env, PLAN_PREFIX + sub, JSON.stringify({
+const CYCLE_OF = { week: "weekly", month: "monthly", year: "yearly" };
+// The facts about a subscription the app shows: how often it renews, and when it ends if it has been cancelled.
+function subFacts(o) {
+  const end = o && o.current_period_end ? Date.parse(o.current_period_end) : null;
+  return { cycle: (o && CYCLE_OF[o.recurring_interval]) || null, endsAt: o && o.cancel_at_period_end && end ? end : null };
+}
+function planRecord(info) {
+  return JSON.stringify({
     source: "polar-webhook",
     tier: info.tier || "pro",
     subscriptionId: info.subscriptionId || null,
     customerId: info.customerId || null,
     activeUntil: info.activeUntil,
+    endsAt: info.endsAt || null,
+    cycle: info.cycle || null,
     eventAt: info.eventAt || 0,
     checkedAt: Date.now(),
-  }));
+  });
+}
+async function grantPlan(env, sub, info) {
+  await sbPut(env, PLAN_PREFIX + sub, planRecord(info));
+  PLAN_MEMO.delete(sub);
 }
 
 // Polar subscription states: "active" and "trialing" are paid up; "past_due" means a renewal payment failed (Polar is
@@ -1037,7 +1077,7 @@ async function polarWebhook(request, env, ctx) {
       await grantPlan(env, resolved.sub, {
         subscriptionId: subscriptionId || (old && old.subscriptionId) || null,
         customerId: resolved.custId || (old && old.customerId) || null,
-        activeUntil, eventAt, tier: newTier,
+        activeUntil, eventAt, tier: newTier, ...subFacts(subObj),
       });
       // A new plan, or a step up from Pro to Max: send the welcome email (once per subscription and tier; renewals send none).
       if (!oldLive || (newTier === "max" && old && old.tier !== "max")) {
@@ -1047,8 +1087,8 @@ async function polarWebhook(request, env, ctx) {
           back: !!(old && old.subscriptionId && old.subscriptionId === subscriptionId) });
         if (ctx && ctx.waitUntil) ctx.waitUntil(job); else await job;
       }
-      // Remember the Polar customer so later events (renewal, revocation) that carry no ref still resolve.
-      if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
+      // Remember who pays for what, so later events (renewal, revocation) that carry no ref still resolve.
+      await linkPayer(env, resolved.sub, subscriptionId, resolved.custId);
       // Consume the single-use ref.
       if (resolved.how === "ref") await sbDelete(env, REF_PREFIX + resolved.ref);
       console.log("[webhook] granted plan", type, status, resolved.how);
@@ -1061,14 +1101,22 @@ async function polarWebhook(request, env, ctx) {
         customerId: resolved.custId || (old && old.customerId) || null,
         activeUntil: 0, lapsed: reason, lapsedAt: Date.now(), eventAt, checkedAt: Date.now(),
       }));
-      if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
+      PLAN_MEMO.delete(resolved.sub);
+      await linkPayer(env, resolved.sub, subscriptionId, resolved.custId);
       console.log("[webhook] plan ended", type, status, reason);
     }
-  } else if (action === "grant" && !resolved) {
-    // Paid but we can't tell who. Not an error to Polar (a 4xx/5xx would make it retry
-    // and eventually disable the endpoint); log it so it can be fixed by hand, and the
-    // customer can still use the license-key fallback.
-    console.log("[webhook] UNMATCHED", type, "customer=", extractCustomerId(data), "email=", extractEmail(data));
+  } else if (action && !resolved) {
+    // We can't tell whose this is. Not an error to Polar (a 4xx/5xx would make it retry and eventually disable the endpoint).
+    // A payment waits under the email it was made with until its owner opens the app; an ending removes what was waiting.
+    const email = extractEmail(data) || extractEmail(isSub ? null : data.subscription), key = UNCLAIMED_PREFIX + email;
+    if (email && subscriptionId) {
+      let wait = null; try { wait = JSON.parse((await sbGet(env, key)) || "null"); } catch (e) {}
+      if (action === "grant" && !(wait && wait.subscriptionId === subscriptionId && wait.eventAt > eventAt)) {
+        const subObj = isSub ? data : (data.subscription || null), end = subObj && subObj.current_period_end ? Date.parse(subObj.current_period_end) : null;
+        await sbPut(env, key, planRecord({ tier: planTier(data, env), subscriptionId, customerId: extractCustomerId(data), activeUntil: end || Date.now() + 35 * 24 * 60 * 60 * 1000, eventAt, ...subFacts(subObj) }));
+      } else if (action === "lapse" && wait && wait.subscriptionId === subscriptionId) await sbDelete(env, key);
+    }
+    console.log("[webhook] UNMATCHED", type, "customer=", extractCustomerId(data));
   }
 
   await sbPut(env, SEEN_PREFIX + webhookId, "1", 24 * 60 * 60);
@@ -1291,8 +1339,30 @@ async function getPlanForSub(sub, env, email) {
     }
     // unreachable / error: fall through and trust the cached plan for the grace period
   }
+  // The paid period is over and Polar hasn't told us what happened next (its message was lost, or our server was down). They may well have been
+  // charged for the next period, so ask Polar rather than take the plan away. At most once an hour per account.
+  const over = Date.now() - plan.activeUntil;
+  if (!plan.key && plan.subscriptionId && over > 60 * 60 * 1000 && over < 400 * 24 * 60 * 60 * 1000 && Date.now() - (plan.askedAt || 0) > 60 * 60 * 1000 && env.POLAR_ACCESS_TOKEN) {
+    const now = await askPolar(env, plan.subscriptionId);
+    if (now && SUB_PAID.has(now.status) && Date.parse(now.current_period_end) > plan.activeUntil) {
+      plan = JSON.parse(planRecord({ tier: planTier(now, env, plan.tier), subscriptionId: plan.subscriptionId, customerId: now.customer_id || plan.customerId, activeUntil: Date.parse(now.current_period_end), eventAt: plan.eventAt, ...subFacts(now) }));
+      console.log("[plan] renewal found by asking Polar");
+    } else if (now && SUB_LAPSED.has(now.status)) {
+      plan = { ...plan, activeUntil: 0, lapsed: now.status === "past_due" ? "payment_failed" : "ended", lapsedAt: Date.now(), checkedAt: Date.now() };
+      await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(plan));
+      return { subscriber: false, lapsed: plan.lapsed, lapsedTier: plan.tier === "max" ? "max" : "pro", lapsedAt: plan.lapsedAt };
+    } else plan.askedAt = Date.now();
+    await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(plan));
+  }
   const ok = !!(plan.activeUntil && Date.now() < plan.activeUntil + PLAN_GRACE_MS);
-  return ok ? { subscriber: true, activeUntil: plan.activeUntil, tier: plan.tier === "max" ? "max" : "pro" } : { subscriber: false };
+  return ok ? { subscriber: true, activeUntil: plan.activeUntil, endsAt: plan.endsAt || null, cycle: plan.cycle || null, tier: plan.tier === "max" ? "max" : "pro" } : { subscriber: false };
+}
+// The subscription as Polar has it now, or null when Polar can't be asked.
+async function askPolar(env, id) {
+  try {
+    const r = await fetch(String(env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "") + "/v1/subscriptions/" + encodeURIComponent(id), { headers: { "Authorization": "Bearer " + env.POLAR_ACCESS_TOKEN } });
+    return r.ok ? await r.json() : null;
+  } catch (e) { return null; }
 }
 
 // POST /subscription/status  { idToken }  ->  { active, activeUntil }
@@ -1301,8 +1371,9 @@ async function getPlanForSub(sub, env, email) {
 async function subscriptionStatus(request, env, headers) {
   const { error, sub, email } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
-  const plan = await getPlanForSub(sub, env, email);
-  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp, creator: isCreator(env, sub, email),
+  let plan = await getPlanForSub(sub, env, email);
+  if (!plan.subscriber && await claimPlan(env, sub, email)) plan = await getPlanForSub(sub, env, email);
+  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, endsAt: plan.endsAt || null, cycle: plan.cycle || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp, creator: isCreator(env, sub, email),
     lapsed: plan.lapsed || null, lapsedTier: plan.lapsedTier || null, lapsedAt: plan.lapsedAt || null }, 200, headers);
 }
 
@@ -1365,14 +1436,23 @@ async function gateAiRequest(request, env, path, headers, ctx) {
   if (!limitsEnabled(env)) return {};
 
   // the plan is remembered for a minute per worker instance, so quick calls in a row don't each read it again
-  const pm = PLAN_MEMO.get(sub);
-  let plan;
-  if (pm && pm.until > Date.now()) plan = pm.plan;
-  else {
-    plan = await getPlanForSub(sub, env, who.email);
+  const look = async () => {
+    const p = await getPlanForSub(sub, env, who.email);
     if (PLAN_MEMO.size > 1000) PLAN_MEMO.delete(PLAN_MEMO.keys().next().value);
-    PLAN_MEMO.set(sub, { plan, until: Date.now() + 60 * 1000 });
+    PLAN_MEMO.set(sub, { plan: p, until: Date.now() + 60 * 1000 });
+    return p;
+  };
+  const pm = PLAN_MEMO.get(sub), remembered = !!(pm && pm.until > Date.now());
+  const plan = remembered ? pm.plan : await look();
+  const out = await gateByPlan(request, env, path, ctx, sub, plan, deny);
+  // About to say no from memory: look again first, because they may have paid a moment ago.
+  if (out.response && remembered) {
+    const now = await look();
+    if (now.subscriber !== plan.subscriber || now.tier !== plan.tier) return await gateByPlan(request, env, path, ctx, sub, now, deny);
   }
+  return out;
+}
+async function gateByPlan(request, env, path, ctx, sub, plan, deny) {
 
   // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance. They never hold up a clip: the
   // per-minute count is kept in memory, and the daily count is saved after the clip has been sent on its way.
@@ -1672,8 +1752,10 @@ async function accountDelete(request, env, headers) {
   if (error) return error;
   if (!body || body.confirm !== "DELETE") return json({ error: { message: "Type DELETE to confirm.", code: "confirm" } }, 400, headers);
   let plan = null; try { plan = JSON.parse((await sbGet(env, PLAN_PREFIX + sub)) || "null"); } catch (e) {}
-  if (plan && plan.subscriptionId && (plan.lapsed === "payment_failed" || (!plan.lapsed && Date.now() < (plan.activeUntil || 0)))) {
-    return json({ error: { message: "You have a paid plan. Cancel it first under Settings, Plan & billing, then delete your account when it ends.", code: "active_plan" } }, 409, headers);
+  // Already cancelled (endsAt): nothing more will be charged, so they don't have to wait for the period to run out.
+  const stillPaying = plan && plan.subscriptionId && (plan.lapsed === "payment_failed" ? Date.now() - (plan.lapsedAt || 0) < PAYMENT_FAILED_MAX_MS : !plan.lapsed && !plan.endsAt && Date.now() < (plan.activeUntil || 0));
+  if (stillPaying) {
+    return json({ error: { message: "You have a paid plan. Cancel it first under Settings, Plan and usage, Billing. Then you can delete your account.", code: "active_plan" } }, 409, headers);
   }
   const user = await verifiedUser(body.idToken);            // asked again, not from memory: this must be the person, now
   const who = accountFrom(user);
@@ -1682,6 +1764,8 @@ async function accountDelete(request, env, headers) {
     const resp = await fetch(SUPABASE_URL + path, { method: "DELETE", headers: { ...sbHeaders(env), Prefer: "return=minimal" } });
     if (!resp.ok && resp.status !== 404) throw new Error("delete failed: " + resp.status);
   };
+  if (plan && plan.subscriptionId) await sbDelete(env, SUBSCR_PREFIX + plan.subscriptionId);     // so the plan's last messages don't bring a record back
+  if (plan && plan.customerId && (await sbGet(env, CUSTOMER_PREFIX + plan.customerId)) === sub) await sbDelete(env, CUSTOMER_PREFIX + plan.customerId);
   for (const id of [sub, who.emailSub].filter(Boolean)) {
     await gone("/rest/v1/user_content?sub=eq." + enc(id));
     await gone("/rest/v1/push_subscriptions?sub=eq." + enc(id));

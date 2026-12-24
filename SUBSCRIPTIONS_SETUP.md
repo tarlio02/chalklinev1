@@ -36,7 +36,7 @@ The paywall offers two tiers, each with three billing cycles. In Polar, each one
 
 1. Open **Products → Checkout Links**, then tap **New link**.
 2. Make six links, one per product. For the **Pro Weekly** link, also choose the $5 discount from Part 1.
-3. In each link's settings, set the **success URL** to `https://tarlio02.github.io/chalklinev1/`. After paying, people come back to the app, and their plan switches on by itself within a few seconds.
+3. In each link's settings, set the **success URL** to `https://chalklinestudy.com/`. After paying, people come back to the app, and their plan switches on by itself within a few seconds.
 4. Copy each link's URL (it starts with `https://buy.polar.sh/...`) into Notes, labelled with its plan.
 
 ## Part 3. Polar: the webhook
@@ -76,7 +76,9 @@ Nothing to switch on in Polar: every subscription **renews automatically** at th
 | Polar gives up retrying | The subscription ends; they stay on Free and can subscribe again any time. |
 | They cancel | They keep the plan until the end of the period they paid for, then move to Free. |
 
-The **Manage subscription** button (Settings → Plan & billing) opens Polar's billing page for that student, where they update their card, see receipts or cancel. It needs the `customer_sessions:write` scope from Part 3b. If you'd rather not give the token that scope, add the Text variable `POLAR_PORTAL_URL` with your public portal page, `https://polar.sh/<your-org>/portal`; students then sign in there with their email.
+**Refunds:** refunding an order in Polar gives the money back but does not end the subscription, which would renew again. Revoke the subscription in Polar as well; the student moves to Free at once.
+
+The **Manage subscription** button (Settings → Plan and usage → Billing) opens Polar's billing page for that student, where they update their card, see receipts or cancel. It needs the `customer_sessions:write` scope from Part 3b. If you'd rather not give the token that scope, add the Text variable `POLAR_PORTAL_URL` with your public portal page, `https://polar.sh/<your-org>/portal`; students then sign in there with their email.
 
 
 ## Part 4. Cloudflare: put everything into the worker
@@ -164,7 +166,7 @@ Mail sent through a service "from" a Gmail address is more likely to land in spa
 
 Optional:
 - `EMAIL_REPLY_TO`: where replies go, e.g. your own inbox.
-- `APP_URL`: the address the button opens. It defaults to `https://tarlio02.github.io/chalklinev1/`.
+- `APP_URL`: the address the button opens. Set it to `https://chalklinestudy.com/`.
 
 The email goes to the address the student paid with in Polar. For a Pro to Max upgrade, it goes to their Google sign-in email.
 
@@ -200,7 +202,7 @@ create table chalkline_kv (
    - **503:** a secret is missing.
 5. **Test Pro → Max:** while still in the sandbox, add a **Text** variable `POLAR_API_BASE` with the value `https://sandbox-api.polar.sh`, and use a **sandbox** access token and sandbox Max product IDs.
    - Buy a Pro plan with the test card.
-   - In the app, open **Settings → Plan & billing → Upgrade to Max**, pick a cycle and tap **Unlock**. The app should say "You're on Chalkline Max now", and in Polar the same subscription should now show the Max product.
+   - In the app, open **Settings → Plan and usage → Billing → Upgrade to Max**, pick a cycle and tap **Unlock**. The app should say "You're on Chalkline Max now", and in Polar the same subscription should now show the Max product.
 6. **Test a failed renewal** (optional; it takes a week): buy a **Pro Weekly** plan in the sandbox with Stripe's test card `4000 0000 0000 0341`, which is accepted at checkout but every later charge fails. When the week is up, the app should switch to Free and show the "payment didn't go through" message. Tap **Update payment method**, put in `4242 4242 4242 4242`, and Pro should come back. In the sandbox you can also open the subscription in Polar and revoke it: the app should go to Free.
 7. When it works, swap the Cloudflare values back to the **live** links, live webhook secret, live access token and live Max product IDs, and **delete `POLAR_API_BASE`**.
 
@@ -215,9 +217,9 @@ The app already enforces the plan limits by itself. This part makes the worker e
 
    | | Free | Pro | Max |
    |---|---|---|---|
-   | Lesson time a day | 10 min | 3 hours | no limit |
-   | AI quizzes / exam papers a day | 1 | no limit | no limit |
-   | AI flashcard runs a day | 1 | no limit | no limit |
+   | Lesson time a day | 20 min | 3 hours | no limit |
+   | AI quizzes / exam papers a day | 3 | no limit | no limit |
+   | AI flashcard runs a day | 3 | no limit | no limit |
    | Other AI calls a day (Assistant, AI notes, Quick solve, planner) | 150 | 1,500 | no limit |
    | Pictures a day | 10 | 100 | no limit |
    | Voice clips a day | 300 | 3,000 | no limit |
