@@ -196,7 +196,7 @@
 if(typeof window === 'object' && document.getElementById('sb-panel')) (function(){
   'use strict';
   var core = window.clBrainCore, box = document.getElementById('sb-panel'), S = null, D = null, R = null, seq = 0, busy = false, LEVELS = [30, 45, 60, 90];
-  var ICON = { cards:'🃏', lesson:'🧑‍🏫', quiz:'🧠', note:'🔖', exam:'📄', examday:'🎯', setup:'🗂️' }, GO = { cards:'Review', lesson:'Start', quiz:'Start', note:'Make it', exam:'Start', setup:'Plan them' };
+  var GO = { cards:'Review', lesson:'Start', quiz:'Start', note:'Make it', exam:'Start', setup:'Plan them' };
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
   function sub(){ return typeof homeShellUser !== 'undefined' && homeShellUser ? homeShellUser.sub : null; }
   function day(iso){ var p = iso.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
@@ -303,7 +303,7 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
 
   function line(t){
     var go = t.begun ? 'Continue' : GO[t.kind];
-    return '<li class="sb-t"><span class="sb-ic" aria-hidden="true">' + ICON[t.kind] + '</span><span class="sb-tx"><b>' + esc(t.title) + '</b><small>' + (t.kind === 'examday' ? esc(t.why) : esc(t.course) + ' · ' + mins(t.min) + '<span> · ' + esc(t.why || '') + '</span>') + '</small></span>' +
+    return '<li class="sb-t"><span class="sb-ic k-' + t.kind + '" aria-hidden="true"></span><span class="sb-tx"><b>' + esc(t.title) + '</b><small>' + (t.kind === 'examday' ? esc(t.why) : esc(t.course) + ' · ' + mins(t.min) + '<span> · ' + esc(t.why || '') + '</span>') + '</small></span>' +
       (t.kind === 'examday' ? '' : '<button type="button" class="sb-go" data-i="' + S.tasks.indexOf(t) + '" aria-label="' + go + ': ' + esc(t.title) + '">' + go + '</button>') + '</li>';
   }
   function notes(){   // only what the student should know; nothing here to press
