@@ -598,10 +598,6 @@ window.clInApp=(function(u){var m=[[/musical_ly|Bytedance|BytedanceWebview|TikTo
   }
   #profile-modal-submit:hover{ background:#276aa3; }
   #profile-modal-submit:disabled{ opacity:0.6; cursor:default; }
-  #profile-modal-skip{
-    margin-top:8px; width:100%; padding:10px; border-radius:999px; border:none;
-    background:none; color:#7C93A8; font-size:13px; cursor:pointer; font-family:inherit;
-  }
 
   /* Soft "Welcome to Chalkline" moment after skipping sign-in — its own
      deep-blue gradient scene, not a translucent veil over the page
@@ -3309,7 +3305,8 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
       </div>
       <div>
         <label for="pm-level">Current education</label>
-        <select id="pm-level">
+        <select id="pm-level" required>
+          <option value="">Choose…</option>
           <option value="elementary">Elementary school</option>
           <option value="middle">Middle school</option>
           <option value="high">High school</option>
@@ -3319,14 +3316,13 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
       </div>
       <div id="pm-grade-row">
         <label for="pm-grade">Grade</label>
-        <select id="pm-grade"></select>
+        <select id="pm-grade" required></select>
       </div>
       <div id="pm-major-row">
         <label for="pm-major">Field of study</label>
         <input type="text" id="pm-major" placeholder="e.g. Computer Science" autocomplete="off">
       </div>
       <button type="submit" id="profile-modal-submit">Save</button>
-      <button type="button" id="profile-modal-skip">Skip for now</button>
     </form>
   </div>
 </div>
@@ -4835,6 +4831,12 @@ function applyStoredProfileToShellUser(){
     if(p[f] !== undefined && shellUser[f] !== p[f]){ shellUser[f] = p[f]; changed = true; }
   });
   if(changed){ try{ localStorage.setItem(SHELL_AUTH_STORAGE_KEY, JSON.stringify(shellUser)); }catch(e){} }
+  // A returning person's profile arrived from the cloud while the welcome questions were up: no need to answer again.
+  const pmo = document.getElementById('profile-modal-overlay');   // read from the page: this also runs at startup, before the form's own variables exist
+  if(changed && shellUser.eduLevel && pmo && pmo.classList.contains('open') && pmo.dataset.onboarding === '1'){
+    try{ localStorage.setItem(PROFILE_DONE_PREFIX + shellUser.sub, '1'); }catch(e){}
+    closeProfileModal();
+  }
   return changed;
 }
 // Settings saved without an account id (pen sound, pens, paper, tutor voice, captions ...) travel as one synced
@@ -5837,6 +5839,7 @@ function signOutShell(){
   cloudLoadedFor = null;
   planLapse = null; planInfo = null; clearInterval(planWatch); closePaywall();   // the next person to sign in here has their own plan
   localStorage.removeItem(SHELL_AUTH_STORAGE_KEY);
+  closeProfileModal();
   localStorage.removeItem(SESSION_STORAGE_KEY);
   clearTimeout(syncTimer);
   if(typeof google !== 'undefined' && google.accounts) google.accounts.id.disableAutoSelect();
@@ -6994,10 +6997,10 @@ function pmSyncConditionalRows(){
   const gradeSel = document.getElementById('pm-grade');
   const opts = GRADE_OPTIONS[level];
   if(opts){
-    gradeSel.innerHTML = opts.map(g => `<option value="${g}">${g}</option>`).join('');
-    gradeRow.style.display = 'block';
+    gradeSel.innerHTML = '<option value="">Choose…</option>' + opts.map(g => `<option value="${g}">${g}</option>`).join('');
+    gradeRow.style.display = 'block'; gradeSel.disabled = false;
   } else {
-    gradeRow.style.display = 'none';
+    gradeRow.style.display = 'none'; gradeSel.disabled = true;   // a hidden menu must not block Save
   }
   majorRow.style.display = level === 'college' ? 'block' : 'none';
 }
@@ -7007,13 +7010,14 @@ let profileModalIsOnboarding = false;
 function openProfileModal(isOnboarding){
   if(!shellUser) return;
   profileModalIsOnboarding = !!isOnboarding;
+  document.getElementById('profile-modal-overlay').dataset.onboarding = isOnboarding ? '1' : '0';
   document.getElementById('profile-modal-title').textContent = isOnboarding ? 'Welcome to Chalkline!' : 'Tell us about you';
   document.getElementById('profile-modal-sub').textContent = isOnboarding
     ? ""
     : "";
-  document.getElementById('profile-modal-skip').style.display = isOnboarding ? 'block' : 'none';
+  document.getElementById('profile-modal-close').style.display = isOnboarding ? 'none' : '';   // the welcome questions must be answered
   document.getElementById('pm-name').value = shellUser.name || shellUser.given_name || '';
-  document.getElementById('pm-level').value = shellUser.eduLevel || 'high';
+  document.getElementById('pm-level').value = shellUser.eduLevel || '';   // starts on "Choose…" so the answer is a real one
   document.getElementById('pm-major').value = shellUser.major || '';
   pmSyncConditionalRows();
   if(shellUser.grade && GRADE_OPTIONS[shellUser.eduLevel] && GRADE_OPTIONS[shellUser.eduLevel].includes(shellUser.grade)){
@@ -7025,18 +7029,15 @@ function openProfileModal(isOnboarding){
 function closeProfileModal(){
   document.getElementById('profile-modal-overlay').classList.remove('open');
 }
-document.getElementById('profile-modal-close').addEventListener('click', closeProfileModal);
+document.getElementById('profile-modal-close').addEventListener('click', () => { if(!profileModalIsOnboarding) closeProfileModal(); });
 document.getElementById('profile-modal-overlay').addEventListener('click', (e)=>{
   if(e.target.id === 'profile-modal-overlay' && !profileModalIsOnboarding) closeProfileModal();
 });
-document.getElementById('profile-modal-skip').addEventListener('click', ()=>{
-  if(shellUser) try{ localStorage.setItem(PROFILE_DONE_PREFIX + shellUser.sub, '1'); }catch(e){}
-  closeProfileModal();
-});
 document.getElementById('profile-modal-form').addEventListener('submit', (e)=>{
   e.preventDefault();
-  if(!shellUser) return;
+  if(!shellUser){ closeProfileModal(); return; }   // signed out meanwhile: never leave the form stuck open
   const name = document.getElementById('pm-name').value.trim();
+  if(!name){ document.getElementById('pm-name').value = ''; document.getElementById('profile-modal-form').reportValidity(); return; }   // spaces are not a name
   const level = document.getElementById('pm-level').value;
   shellUser.name = name || shellUser.name;
   shellUser.given_name = (name || shellUser.name || '').split(' ')[0] || shellUser.given_name;
@@ -7073,8 +7074,19 @@ function maybeOpenOnboarding(){
     try{ localStorage.setItem(PROFILE_DONE_PREFIX + shellUser.sub, '1'); }catch(e){}
     return;
   }
-  setTimeout(() => openProfileModal(true), 300); // let the sign-in sheet finish closing first
+  setTimeout(() => {   // let the sign-in sheet finish closing first
+    if(profileModalIsOnboarding && document.getElementById('profile-modal-overlay').classList.contains('open')) return;   // already asking
+    openProfileModal(true);
+  }, 300);
 }
+// The questions cannot be skipped by refreshing: on a page load with someone already signed in, ask once their saved
+// profile had its chance to load (or after 10 seconds when the cloud cannot be reached).
+(function(){ let n = 0;
+  const t = setInterval(() => { n++;
+    if(shellUser && (cloudLoadedFor === shellUser.sub || n >= 10)){ clearInterval(t); maybeOpenOnboarding(); }
+    else if(n >= 10) clearInterval(t);
+  }, 1000);
+})();
 
 // Every sign-out request (sidebar account button, tutor page, etc.)
 // lands here first and only proceeds once the person confirms.
@@ -9816,6 +9828,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
       if(now<nextEval||now-loadedAt<8000) return;
       if(hr<7||hr>=22) return;                           // no messages at night
       if(isOpen()||overlayOpen()) return;
+      if(shellUser&&!shellUser.eduLevel&&!lsGet(PROFILE_DONE_PREFIX+shellUser.sub)) return;   // the welcome questions come first
       // first ever: ask for permission, in the middle of the screen. Smart messages wait for the next day.
       if(primerDue()){
         if(document.hidden||!onHome()) return;
