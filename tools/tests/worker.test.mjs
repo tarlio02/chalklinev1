@@ -16,7 +16,7 @@ const users = {
   linked: google(U(6), "666666666666666666666", {}, [{ provider: "email", id: U(6) }]),
 };
 const revs = new Map();
-let content, kv, ai, deletedUsers, push;
+let content, kv, ai, deletedUsers, push, aiFail = null;
 const reset = () => { content = new Map([[G1 + "|session:a", "g1 lesson"], [G2 + "|session:b", "g2 lesson"], [U(6) + "|session:c", "from email days"]]); kv = new Map(); ai = []; deletedUsers = []; push = new Set([G1, U(3)]); };
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
 globalThis.fetch = async (url, o = {}) => {
@@ -42,7 +42,7 @@ globalThis.fetch = async (url, o = {}) => {
     if (m === "PATCH") { const v = revs.get(eq("sub")); if (v && (!u.searchParams.get("allow_public") || v.allow_public)) Object.assign(v, JSON.parse(o.body)); return new Response(null, { status: 204 }); }
     return J([...revs.values()].filter((v) => (!eq("sub") || v.sub === eq("sub")) && (!eq("status") || v.status === eq("status")) && (!u.searchParams.get("allow_public") || v.allow_public)));
   }
-  if (u.hostname === "api.deepinfra.com") { ai.push(JSON.parse(o.body)); return J({ choices: [{ message: { content: "{}" } }] }); }
+  if (u.hostname === "api.deepinfra.com") { ai.push(JSON.parse(o.body)); if (aiFail) return J({ detail: aiFail[1] }, aiFail[0]); return J({ choices: [{ message: { content: "{}" } }] }); }
   throw new Error("unexpected call " + url);
 };
 const env = { OWNER_ACCOUNTS: "Own@x.com", ENFORCE_AUTH: "on", SUPABASE_SERVICE_ROLE_KEY: "k", DEEPINFRA_API_KEY: "k", COMP_ACCOUNTS: "boss@x.com" };
@@ -85,4 +85,11 @@ check("an approved one is, with first name and initial only", r.d.reviews.length
 await call("/reviews/save", "g2", { rating: 2, text: "changed", allowPublic: true }); r = await call("/reviews/public", "nobody"); check("a changed review needs approving again", r.d.reviews.length === 0, r.d);
 await call("/reviews/save", "mail", { rating: 5, text: "secret", allowPublic: false }); await call("/reviews/status", "own", { id: U(3), status: "approved" }); r = await call("/reviews/public", "nobody"); check("a private review can't be made public", r.d.reviews.length === 0, r.d);
 r = await call("/account/delete", "g2", { confirm: "DELETE" }); check("deleting an account removes its review only", !revs.has(G2) && revs.has(U(3)), [...revs.keys()]);
+// ---- the AI provider fails: nothing of it reaches the student, and it is never mistaken for a plan limit
+reset(); for (const [st, msg] of [[402, "Payment required: top up your DeepInfra balance"], [401, "invalid api key"], [404, "model not found"], [429, "engine overloaded"], [500, "internal"], [502, "<html>bad gateway</html>"]]) {
+  aiFail = [st, msg]; for (const [p, b] of [["/deepinfra", lesson], ["/deepinfra", { messages: lesson.messages }], ["/deepinfra", { ...lesson, purpose: "diagram" }], ["/kokoro-tts", { text: "hi" }], ["/stt", { audio: "AAAA" }]]) { r = await call(p, "g1", b);
+    if (!(r.s === 503 && r.d.error.code === "ai_busy" && !/deepinfra|payment|balance|kokoro|key|html|HTTP/i.test(JSON.stringify(r.d)))) check("provider " + st + " on " + p, false, r); } }
+check("a failing AI provider: a calm answer, never a 402", true);
+aiFail = [422, "reasoning_effort not supported by deepinfra"]; r = await call("/deepinfra", "g1", { messages: lesson.messages }); check("a refused setting keeps its number, so the page can adapt", r.s === 422 && /reasoning/.test(r.d.error.message) && !/deepinfra/i.test(r.d.error.message), r);
+aiFail = null; r = await call("/deepinfra", "nobody", lesson); check("our own answers are untouched", r.s === 401 && r.d.error.code === "auth_required", r);
 console.log(bad ? bad + " FAILED" : "all passed"); process.exit(bad ? 1 : 0);

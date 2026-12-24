@@ -169,7 +169,7 @@ function corsHeaders(origin) {
   };
 }
 
-export default {
+const app = {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
     const headers = corsHeaders(origin);
@@ -200,7 +200,7 @@ export default {
     // your AI credits. This is a first line of defence, not real
     // authentication — a determined person can still forge the header.
     if (!ALLOWED_ORIGINS.includes(origin)) {
-      return json({ error: { message: "Origin not allowed." } }, 403, headers);
+      return json({ error: { message: "Origin not allowed.", code: "origin_refused" } }, 403, headers);
     }
 
     const url = new URL(request.url);
@@ -418,6 +418,26 @@ export default {
     ctx.waitUntil(sendDueReminders(env).catch((e) => console.log("[push] cron failed:", e && e.message)));
   },
 };
+export default {
+  async fetch(request, env, ctx) { return calmAiErrors(request, await app.fetch(request, env, ctx)); },
+  scheduled(event, env, ctx) { return app.scheduled(event, env, ctx); },
+};
+// WHEN AN AI PROVIDER FAILS, the page never sees the provider's own words or its status. Two reasons: students shouldn't read
+// billing or server messages, and DeepInfra's 402 ("top up your balance") is the same number this worker uses for "you've reached
+// your plan's limit", so passing it on opened the upgrade screen for students who had reached no limit at all.
+// The worker's own answers (the codes below) go through untouched. The real reason is kept in the log.
+const OWN_CODES = /^(auth_required|origin_refused|rate_limited|daily_cap|free_limit|plan_limit|diagram_\w+)$/;
+async function calmAiErrors(request, resp) {
+  if (resp.status < 400 || request.method !== "POST" || !AI_ROUTES.has(new URL(request.url).pathname)) return resp;
+  const text = await resp.clone().text().catch(() => "");
+  let code = ""; try { code = String(JSON.parse(text).error.code || ""); } catch (e) {}
+  if (OWN_CODES.test(code)) return resp;
+  console.log("[ai] provider failed", resp.status, new URL(request.url).pathname, text.slice(0, 300));
+  const h = new Headers(resp.headers); h.set("Content-Type", "application/json"); h.delete("Content-Length");
+  // The page reacts to these four itself (it asks again without the picture, or without the thinking setting), so they keep their number.
+  if ([400, 413, 415, 422].includes(resp.status)) return new Response(JSON.stringify({ error: { message: /reason/i.test(text) ? "That reasoning setting isn't accepted." : "That request couldn't be read.", code: "ai_refused" } }), { status: resp.status, headers: h });
+  return new Response(JSON.stringify({ error: { message: "Emma needs a moment. Please try again shortly.", code: "ai_busy" } }), { status: 503, headers: h });
+}
 
 // DIAGRAMS: DeepSeek on DeepInfra, reasoning ON. Only the fields DeepInfra knows are sent (the page's cache_key, nocache, vision,
 // effort and model are ours). The page says how hard each call should think (effort); DEEPINFRA_DIAGRAM_THINKING overrides it.

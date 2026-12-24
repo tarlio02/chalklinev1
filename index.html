@@ -4083,7 +4083,7 @@ async function startCheckout(){
   }catch(err){
     try{ if(tab) tab.close(); }catch(e2){}
     cta.disabled = false; delete cta.dataset.busy; paywallRender();
-    msg.textContent = (err && err.message) || 'Something went wrong. Please try again.';
+    msg.textContent = clPlain(err, 'Something went wrong. Please try again.');
   }
 }
 // Opens Polar's billing page for this account (update card, receipts, cancel) through the worker's /billing/portal,
@@ -4110,7 +4110,7 @@ async function openBillingPortal(){
     msg.textContent = "Come back here when you're done with billing; your plan updates by itself.";
   }catch(err){
     try{ if(tab) tab.close(); }catch(e2){}
-    msg.textContent = (err && err.message) || 'Something went wrong. Please try again.';
+    msg.textContent = clPlain(err, 'Something went wrong. Please try again.');
   }
 }
 function handleUpgradeClick(){ openPaywall('default'); }
@@ -5269,10 +5269,10 @@ async function syncNow(pullFirst){
     if(changed || profileChanged || pushMerged){ pushMerged = false; broadcastAuthState(); }   // pages re-read their data now that it changed
     const i = window.__syncInfo || {};
     if(firstLoad || changed) setSyncStatus('OK — ' + (i.matched || 0) + ' item(s) in cloud for this account (id …' + String(i.sub || '').slice(-4) + ')' + (i.total && !i.matched ? ' — account id mismatch: ' + i.sample + ' vs ' + i.sub : ''), !!(i.total && !i.matched));
-    if(pushFailed && pushFailed.length) setSyncStatus(pushFailed.length + ' item(s) could not upload — ' + pushFailed.slice(0,2).join('; '), true);
+    if(pushFailed && pushFailed.length) setSyncStatus(pushFailed.length + ' item(s) are still waiting to upload', true);
   } catch(e){
     console.warn('Cloud sync paused:', (e && e.message) || e);
-    setSyncStatus('failed — ' + ((e && e.message) || e), true);
+    setSyncStatus('paused. It will try again by itself', true);
   } finally {
     syncBusy = false;
     if(syncAgain){ syncAgain = false; scheduleSync(); }
@@ -6788,7 +6788,7 @@ const clReviews = (function(){
     e.preventDefault(); if(!rating || busy) return; busy = true; paint(); $('rev-go').textContent = 'Sending…'; $('rev-msg').textContent = '';
     try{ await post('save', { rating, text:$('rev-text').value, name:shellUser.name || '', level:level(), allowPublic:$('rev-public').checked });
       const m = memo(); m.done = 1; keep(m); $('rev-form').hidden = true; $('rev-thanks').hidden = false; $('rev-thanks').focus(); }
-    catch(err){ $('rev-msg').textContent = /fetch|network|load failed/i.test(err.message) ? 'No connection. Check your internet and try again.' : err.message; }
+    catch(err){ $('rev-msg').textContent = /fetch|network|load failed/i.test(err.message) ? 'No connection. Check your internet and try again.' : clPlain(err); }
     busy = false; $('rev-go').textContent = 'Send review'; paint();
   });
   stars($('rev-stars'), n => { rating = n; paint(); });
@@ -6819,10 +6819,10 @@ const clReviews = (function(){
           if(!v.allowPublic){ state.textContent = 'Private: only you can see this'; return; }
           if(!v.text){ state.textContent = 'Stars only, so not shown on the homepage'; return; }
           [['approved', 'Show on homepage'], ['hidden', 'Hide']].forEach(([k, t]) => { if(v.status === k) return; const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if(k === 'approved') b.className = 'ok';
-            b.addEventListener('click', async ()=>{ b.disabled = true; try{ await post('status', { id:v.id, status:k }); v.status = k; draw(); }catch(e){ b.disabled = false; state.textContent = e.message; } }); f.insertBefore(b, state); });
+            b.addEventListener('click', async ()=>{ b.disabled = true; try{ await post('status', { id:v.id, status:k }); v.status = k; draw(); }catch(e){ b.disabled = false; state.textContent = clPlain(e); } }); f.insertBefore(b, state); });
           state.textContent = v.status === 'approved' ? 'Approved' : v.status === 'hidden' ? 'Hidden' : ''; };
         draw(); host.appendChild(d); });
-    }catch(e){ wait.textContent = e.message; }
+    }catch(e){ wait.textContent = clPlain(e, "The reviews couldn't be loaded. Please try again."); }
   }
   // Homepage: the reviews section and its links stay hidden until at least 3 real reviews are approved.
   async function landing(){
@@ -6887,7 +6887,7 @@ function openDeleteAccount(){
       mine.forEach(k => localStorage.removeItem(k));   // this device's copy goes too, large items included
       try{ const q = indexedDB.open('chalkline_overflow', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv');
         q.onsuccess = ()=>{ try{ const st = q.result.transaction('kv', 'readwrite').objectStore('kv'), c = st.openKeyCursor(); c.onsuccess = ()=>{ const x = c.result; if(!x) return; if(sub && String(x.key).includes(sub)) st.delete(x.key); x.continue(); }; }catch(_){ } }; }catch(_){ }
-    }catch(e){ msg.textContent = /fetch|network|load failed/i.test(e.message) ? 'No connection. Check your internet and try again.' : e.message; go.disabled = false; }
+    }catch(e){ msg.textContent = /fetch|network|load failed/i.test(e.message) ? 'No connection. Check your internet and try again.' : clPlain(e); go.disabled = false; }
     busy = false; go.textContent = 'Delete for good';
   });
 })();
@@ -7059,6 +7059,7 @@ window.addEventListener('message', (e)=>{
   const d = e.data;
   if(!d) return;
   if(d.showStartModal){ openStartModal(); }
+  if(d.needSignIn){ if(!shellUser) openStartModal(true); else showReconnectBar(); }   // a lesson was asked something, but the sign-in has ended
   // Sidebar login controls: the home sidebar's account card sends navLoginClick, the tutor sidebar's
   // link sends requestLogin. Both open the sign-in modal, whose real Google button is a plain click
   // (One Tap prompt() is silently suppressed by browsers after a dismissal, so it can't be relied on).
@@ -7319,7 +7320,15 @@ const PEN_SFX = '<script>(' + function(){
   addEventListener('pointerover', function(e){ if(!off && e.pointerType === 'pen' && !syn && planOK()) ensure(); }, true);
   window.clPenSound = function(on){ off = !on; try{ localStorage.setItem('chalkline:penSound', on ? 'on' : 'off'); }catch(e){} };
 } + ')();<\/script>';
-const PAGE_AUTH_SHIM = '<script>(' + function(W){
+// WHAT A STUDENT MAY READ WHEN SOMETHING FAILS. clPlain(error, "our own sentence") gives the error's message only if it was written
+// for people; anything technical (a provider's name, an HTTP number, JSON, "failed to fetch"...) becomes our own sentence.
+function clPlain(e, own){
+  var m = String((e && e.message) || (typeof e === 'string' ? e : '') || '').trim();
+  var tech = /deepinfra|kokoro|openai|azure|gemini|deepseek|supabase|cloudflare|proxy|worker|upstream|\bAPI\b|\bAI could not be reached|HTTP|\(\d{3}\)|\b[45]\d\d\b|json|fetch|network|load failed|timed? ?out|abort|undefined|\bnull\b|NaN|unexpected (token|end)|syntax ?error|is not (a function|defined|iterable|an object)|cannot read|can't access|finish_reason|unusable|empty reply|quotaexceeded|[{}<>]/i;
+  return !m || m.length > 220 || tech.test(m) ? (own || "That didn't work this time. Please try again.") : m;
+}
+const PLAIN_KIT = '<script>window.clPlain=' + clPlain.toString() + ';</scr' + 'ipt>';
+const PAGE_AUTH_SHIM = PLAIN_KIT + '<script>(' + function(W){
   try{
     var P = window.parent;
     if(!P || P === window || window.__clAuthShim) return;
@@ -9716,7 +9725,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
     if(c==='needs-install') return 'Add Chalkline to your Home Screen first, then open it from there.';
     if(c==='unsupported') return 'This browser can’t show notifications.';
     if(c==='signin') return 'Sign in first, then try again.';
-    return (e&&e.message)||'Something went wrong. Please try again.';
+    return clPlain(e,'Something went wrong. Please try again.');
   }
 
   /* ---------- UI: one smart message, centred ---------- */
