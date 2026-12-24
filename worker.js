@@ -51,6 +51,7 @@
  *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
  *   CREATOR_ACCOUNTS = "a@gmail.com" shows those accounts the whiteboard's Record lesson button (for making ads).
  *   RESEND_API_KEY (or BREVO_API_KEY) + EMAIL_FROM send a welcome email when someone subscribes (see sendWelcomeEmail).
+ *   ALERT_EMAIL (optional): who hears when the AI stops working. Default: the OWNER_ACCOUNTS addresses (see EMMA IS DOWN).
  *   Set it with:  wrangler secret put ENFORCE_AUTH   (or under [vars] in wrangler.toml)
  *   Do NOT set it to "on" until index.html has been updated to send the
  *   Authorization header (see FRONTEND_PATCH.md), or the app will stop working.
@@ -91,7 +92,8 @@
  *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). Every new picture and diagram comes from Nano Banana 2 Lite on
  *      DeepInfra (about $0.034 each, its single 1K size); library pictures are free.
  *        DIAGRAM_DAILY_BUDGET_USD = "2"   most the whole app may spend on new pictures per day (UTC). Default $2 (~58 pictures).
- *        DIAGRAM_USER_DAILY       = "20"  new pictures one person may have per day. Default 20.
+ *        DIAGRAM_USER_DAILY       = "20"  new pictures one Pro or Max student may have per day. Default 20.
+ *        DIAGRAM_FREE_DAILY       = "3"   the same for a Free student. Default 3. Saved pictures never count.
  *        DIAGRAMS_OFF             = "1"   switches new pictures off (library pictures still work).
  *      Picture library: bind a KV namespace as PICTURES (Workers & Pages -> your worker -> Settings -> Bindings ->
  *      Add -> KV namespace). Repeated pictures then come from there for free. Pictures are never stored in Supabase.
@@ -153,6 +155,11 @@ const NO_THINK = {
 };
 const noThinkPick = { deepseek: 0, gemini: 0 };   // the first variant DeepInfra accepted (kept while this worker instance lives)
 
+// What the browser may set on a /deepinfra call, and the longest answer it may ask for (the app's own longest request is 16,000).
+const LLM_FIELDS = ["messages", "max_tokens", "temperature", "top_p", "stream", "stream_options", "stop", "seed", "response_format",
+  "reasoning_effort", "presence_penalty", "frequency_penalty", "thinking", "chat_template_kwargs"];
+const LLM_MAX_TOKENS = 20000;
+
 function corsHeaders(origin) {
   const allowed = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
@@ -163,10 +170,11 @@ function corsHeaders(origin) {
   };
 }
 
-export default {
+const app = {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
     const headers = corsHeaders(origin);
+    ENV = env;
 
     if (request.method === "OPTIONS") {
       return new Response(null, { headers });
@@ -193,7 +201,7 @@ export default {
     // your AI credits. This is a first line of defence, not real
     // authentication — a determined person can still forge the header.
     if (!ALLOWED_ORIGINS.includes(origin)) {
-      return json({ error: { message: "Origin not allowed." } }, 403, headers);
+      return json({ error: { message: "Origin not allowed.", code: "origin_refused" } }, 403, headers);
     }
 
     const url = new URL(request.url);
@@ -225,6 +233,9 @@ export default {
       if (url.pathname === "/storage/delete") return await storageDelete(request, env, headers);
       if (url.pathname === "/storage/list") return await storageList(request, env, headers);
 
+      if (url.pathname === "/account/delete") return await accountDelete(request, env, headers);
+      if (url.pathname.startsWith("/reviews/")) return await reviews(request, env, url.pathname.slice(9), headers);
+
       // Home Screen push notifications (daily study reminders). See the WEB PUSH block at the bottom.
       if (url.pathname === "/push/key") return await pushKey(request, env, headers);
       if (url.pathname === "/push/subscribe") return await pushSubscribe(request, env, headers);
@@ -242,13 +253,12 @@ export default {
       // Runs BEFORE any provider is called, so an unauthenticated or
       // over-limit caller never spends your credits. Storage / subscription
       // routes above have already returned, so they are unaffected.
+      let gate = null;
       if (AI_ROUTES.has(url.pathname)) {
-        const gate = await gateAiRequest(request, env, url.pathname, headers, ctx);
+        gate = await gateAiRequest(request, env, url.pathname, headers, ctx);
         if (gate.response) return gate.response;
       }
 
-      // Azure STT reads raw audio bytes, not JSON — handle it before the
-      // generic `await request.text()` below consumes the body as text.
       // VOICE INPUT: the board records the student's voice and sends it here; Whisper large-v3-turbo on DeepInfra
       // (about $0.0002 a minute) turns it into text. Body: { "audio": base64, "mime": "audio/webm" | "audio/mp4" | ..., "lang": "en" }.
       if (url.pathname === "/stt") {
@@ -268,29 +278,6 @@ export default {
         if (!r.ok || !o) return json({ error: { message: "Speech to text failed: " + raw.slice(0, 300) } }, r.ok ? 502 : r.status, headers);
         const text = String(o.text || (Array.isArray(o.segments) ? o.segments.map(x => x.text || "").join(" ") : "")).replace(/\s+/g, " ").trim();
         return json({ text }, 200, headers);
-      }
-
-      if (url.pathname === "/azure-stt") {
-        if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
-          return json({ error: { message: "AZURE_SPEECH_KEY / AZURE_SPEECH_REGION is not set on the worker." } }, 500, headers);
-        }
-        const audioBuffer = await request.arrayBuffer();
-        const contentType = request.headers.get("Content-Type") || "audio/wav; codecs=audio/pcm; samplerate=16000";
-
-        const sttResp = await fetch(
-          `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=simple`,
-          {
-            method: "POST",
-            headers: {
-              "Ocp-Apim-Subscription-Key": env.AZURE_SPEECH_KEY,
-              "Content-Type": contentType,
-              "Accept": "application/json",
-            },
-            body: audioBuffer,
-          }
-        );
-        const text = await sttResp.text();
-        return new Response(text, { status: sttResp.status, headers: { ...headers, "Content-Type": "application/json" } });
       }
 
       const body = await request.text();
@@ -315,12 +302,12 @@ export default {
         const isTutor = purpose === "tutor" || purpose === "tutor_hard";   // "tutor_hard" from older pages: same model now
         const model = isTutor ? (env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL)
           : (env.DEEPINFRA_MODEL || DEEPINFRA_DEFAULT_MODEL);
-        const payload = { ...parsedBody, model };
-        delete payload.purpose;   // ours, not DeepInfra's
-        delete payload.meter;     // ours too: the plan meter tag (see PLAN_ALLOWANCE)
-        // Only send DeepInfra the fields it knows; an unknown one (older pages send "vision": true) can make it reject the
-        // whole request, which is what stopped the picture labels from being placed.
-        delete payload.vision;
+        // Only the fields DeepInfra knows, one answer per call and a ceiling on its length: anything else from the browser is dropped,
+        // so a changed page can't ask for 50 answers at once or send a setting that makes DeepInfra reject the whole request.
+        const payload = { model };
+        for (const f of LLM_FIELDS) if (parsedBody[f] !== undefined) payload[f] = parsedBody[f];
+        if (!Array.isArray(payload.messages) || !payload.messages.length) return json({ error: { message: "No messages sent to /deepinfra." } }, 400, headers);
+        payload.max_tokens = Math.min(LLM_MAX_TOKENS, Math.max(1, parseInt(payload.max_tokens, 10) || LLM_MAX_TOKENS));
         // DeepSeek V4.1 can "think" before it answers. That is slow for a live
         // whiteboard tutor and the thinking tokens eat into max_tokens, so it is
         // switched off by default. To turn thinking on, set the worker variable
@@ -418,133 +405,10 @@ export default {
       if (url.pathname === "/image") {
         let reqBody = {};
         try { reqBody = JSON.parse(body) || {}; } catch (e) {}
-        return await diagramImage(env, reqBody, request, headers, ctx);
+        return await diagramImage(env, reqBody, request, headers, ctx, gate);
       }
 
-      // Cloudflare Workers AI — used for VOICE (text-to-speech) ONLY.
-      // Not a chat/text model route; the routes above still handle all
-      // text generation for the tutor and summary features.
-      // Default ElevenLabs voice — a custom/cloned voice, since ElevenLabs'
-      // free tier blocks API access to premade library voices.
-      const ELEVENLABS_VOICE_ID = "hpp4J3VqNfWAUOO0d1Us";
-
-      if (url.pathname === "/tts") {
-        let parsedBody;
-        try{
-          parsedBody = JSON.parse(body);
-        } catch(e){
-          return json({ error: { message: "Invalid JSON body sent to /tts." } }, 400, headers);
-        }
-        const spokenText = parsedBody.text || parsedBody.prompt || "";
-
-        if (!env.ELEVENLABS_API_KEY) {
-          return json({ error: { message: "ELEVENLABS_API_KEY is not set on the worker." } }, 500, headers);
-        }
-        try{
-          const elResp = await fetch(
-            `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "xi-api-key": env.ELEVENLABS_API_KEY,
-                "Accept": "audio/mpeg",
-              },
-              body: JSON.stringify({
-                text: spokenText,
-                model_id: "eleven_turbo_v2_5",
-              }),
-            }
-          );
-          if (elResp.ok) {
-            const audio = await elResp.arrayBuffer();
-            return new Response(audio, {
-              status: 200,
-              headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "elevenlabs" },
-            });
-          }
-          const elErrorText = await elResp.text();
-          let elErrorObj;
-          try{ elErrorObj = JSON.parse(elErrorText); } catch(e){ elErrorObj = { raw: elErrorText }; }
-          return json({ elevenLabsError: elErrorObj }, elResp.status, headers);
-        } catch(e){
-          return json({ elevenLabsError: { message: "Request error — " + e.message } }, 502, headers);
-        }
-      }
-
-      // Azure Speech text-to-speech. Body: { "text": "...", "voice": "en-US-AriaNeural" (optional) }
-      // Returns raw audio/mpeg bytes, same shape as /tts above, so the
-      // frontend can treat them interchangeably (X-Voice-Provider tells
-      // it which one answered).
-      if (url.pathname === "/azure-tts") {
-        if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
-          return json({ error: { message: "AZURE_SPEECH_KEY / AZURE_SPEECH_REGION is not set on the worker." } }, 500, headers);
-        }
-        let parsedBody;
-        try{
-          parsedBody = JSON.parse(body);
-        } catch(e){
-          return json({ error: { message: "Invalid JSON body sent to /azure-tts." } }, 400, headers);
-        }
-        const spokenText = (parsedBody.text || parsedBody.prompt || "").toString();
-        const voice = parsedBody.voice || "en-US-AriaNeural";
-
-        // Azure returns an opaque "Bad Request" for empty/whitespace-only
-        // SSML content, which is impossible to debug from the client side.
-        // Fail fast here with a clear message instead.
-        if (!spokenText.trim()) {
-          return json({ error: { message: "No text provided to /azure-tts (empty or whitespace-only)." } }, 400, headers);
-        }
-
-        const escapedText = spokenText
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&apos;");
-
-        const ssml =
-          `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
-          `<voice xml:lang='en-US' name='${voice}'>${escapedText}</voice>` +
-          `</speak>`;
-
-        try{
-          const azResp = await fetch(
-            `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`,
-            {
-              method: "POST",
-              headers: {
-                "Ocp-Apim-Subscription-Key": env.AZURE_SPEECH_KEY,
-                "Content-Type": "application/ssml+xml",
-                "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
-              },
-              body: ssml,
-            }
-          );
-          if (azResp.ok) {
-            const audio = await azResp.arrayBuffer();
-            return new Response(audio, {
-              status: 200,
-              headers: { ...headers, "Content-Type": "audio/mpeg", "X-Voice-Provider": "azure" },
-            });
-          }
-          const azErrorText = await azResp.text();
-          return json({
-            azureError: { message: azErrorText || azResp.statusText },
-            debug: {
-              region: env.AZURE_SPEECH_REGION,
-              regionLength: env.AZURE_SPEECH_REGION.length,
-              voice: voice,
-              textLength: spokenText.length,
-              ssmlSent: ssml,
-            },
-          }, azResp.status, headers);
-        } catch(e){
-          return json({ azureError: { message: "Request error — " + e.message } }, 502, headers);
-        }
-      }
-
-      return json({ error: { message: "Unknown route. Use /deepinfra, /tts, /azure-tts, /azure-stt, /subscription/verify, or /storage/get|set|delete|list." } }, 404, headers);
+      return json({ error: { message: "Unknown route." } }, 404, headers);
     } catch (err) {
       return json({ error: { message: "Proxy error: " + err.message } }, 502, headers);
     }
@@ -553,8 +417,86 @@ export default {
   // Cron trigger (hourly): sends the daily study reminders. See the WEB PUSH block below.
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendDueReminders(env).catch((e) => console.log("[push] cron failed:", e && e.message)));
+    ctx.waitUntil(checkAi(env).catch((e) => console.log("[alert] check failed:", e && e.message)));   // is Emma working? (see EMMA IS DOWN)
   },
 };
+export default {
+  async fetch(request, env, ctx) { return calmAiErrors(request, await app.fetch(request, env, ctx), env, ctx); },
+  scheduled(event, env, ctx) { return app.scheduled(event, env, ctx); },
+};
+// EMMA IS DOWN: an email to the owner. Students only see a calm "try again", so without this nobody would know.
+// Every hour, and whenever a student's call fails, two tiny test calls (one word from the text model, one from the voice; far under
+// a cent a month) say whether DeepInfra really answers. No credit or a refused key is reported at once; anything else only when it
+// has lasted 10 minutes, because short hiccups pass. One email per outage, a reminder every 24 hours, and one when it works again.
+// To: ALERT_EMAIL (optional, comma-separated), else the addresses in OWNER_ACCOUNTS. Needs RESEND_API_KEY and EMAIL_FROM.
+const ALERT_KEY = "alert::ai", ALERT_WAIT_MS = 10 * 60 * 1000, ALERT_AGAIN_MS = 24 * 60 * 60 * 1000;
+let lastAiCheck = 0;
+async function aiProbe(env, url, body) {
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(25000) });
+    const t = await r.text();
+    if (r.ok) return null;
+    return { why: r.status === 402 || /balance|payment|insufficient|top.?up|billing/i.test(t) ? "credit" : r.status === 401 || r.status === 403 ? "key" : "busy", status: r.status, said: t.slice(0, 200) };
+  } catch (e) { return { why: "busy", status: 0, said: "no answer" }; }
+}
+async function checkAi(env) {
+  if (!env.DEEPINFRA_API_KEY || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const [text, voice] = await Promise.all([
+    aiProbe(env, "https://api.deepinfra.com/v1/openai/chat/completions", { model: env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL, messages: [{ role: "user", content: "Say ok" }], max_tokens: 3 }),
+    aiProbe(env, "https://api.deepinfra.com/v1/inference/hexgrad/Kokoro-82M", { text: "ok", output_format: "mp3" }),
+  ]);
+  let st = null; try { st = JSON.parse((await sbGet(env, ALERT_KEY)) || "null"); } catch (e) {}
+  const now = Date.now();
+  if (!text && !voice) {
+    if (st) { if (st.mailed && !(await sendAlert(env, "back", st, null))) return; await sbDelete(env, ALERT_KEY); }   // not sent: the next check tries again
+    return;
+  }
+  const bad = [text, voice].filter(Boolean).sort((a, b) => ["credit", "key", "busy"].indexOf(a.why) - ["credit", "key", "busy"].indexOf(b.why))[0];
+  const part = text && voice ? "all" : text ? "text" : "voice", next = { since: (st && st.since) || now, mailed: (st && st.mailed) || 0, why: bad.why, part };
+  const due = !next.mailed ? bad.why !== "busy" || now - next.since >= ALERT_WAIT_MS : now - next.mailed >= ALERT_AGAIN_MS || (st.why === "busy" && bad.why !== "busy");
+  console.log("[alert] AI check failed:", part, bad.why, bad.status, due ? "(emailing the owner)" : "");
+  if (due && await sendAlert(env, bad.why, next, bad)) next.mailed = now;
+  await sbPut(env, ALERT_KEY, JSON.stringify(next), 60 * 24 * 60 * 60);
+}
+async function sendAlert(env, kind, st, bad) {
+  const to = String(env.ALERT_EMAIL || env.OWNER_ACCOUNTS || "").split(",").map((x) => x.trim()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)), from = String(env.EMAIL_FROM || "").trim();
+  if (!to.length || !from || !env.RESEND_API_KEY) { console.log("[alert] email not configured"); return false; }
+  const when = (t) => new Date(t).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false });
+  const what = st.part === "voice" ? "Emma's voice has stopped. She still teaches on the board, but silently." : st.part === "text" ? "Emma can't answer or teach. Quizzes, notes and flashcards are down too." : "Emma can't teach or speak. Quizzes, notes and flashcards are down too.";
+  const [subject, lines] = kind === "back"
+    ? ["Emma is working again", ["DeepInfra is answering again, so lessons, voice, quizzes and notes work.", "First noticed: " + when(st.since) + ".", "Nothing to do."]]
+    : [kind === "credit" ? "Emma is down: DeepInfra needs credit" : kind === "key" ? "Emma is down: DeepInfra refuses the key" : st.part === "voice" ? "Emma's voice is down" : "Emma is down: DeepInfra isn't answering",
+      [what, "First noticed: " + when(st.since) + ".",
+        kind === "credit" ? "To fix it: sign in at https://deepinfra.com/dash, open Billing, add credit and turn on automatic top-up."
+          : kind === "key" ? "To fix it: sign in at https://deepinfra.com/dash, check that the API key still exists, and put a working one in the worker setting DEEPINFRA_API_KEY."
+            : "This is a problem at DeepInfra and usually passes by itself. If it lasts for hours, check your account at https://deepinfra.com/dash.",
+        "Another email comes when she is working again, and a reminder every 24 hours until then."].concat(bad && bad.status ? ["DeepInfra's answer: " + bad.status + " " + String(bad.said).replace(/\s+/g, " ")] : [])];
+  const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = '<div style="font:16px/1.55 -apple-system,Segoe UI,sans-serif;color:#0F172A;max-width:520px">' + lines.map((l) => "<p>" + esc(l).replace(/https:\/\/[a-z.\/]+[a-z]/g, (u) => '<a href="' + u + '">' + u + "</a>") + "</p>").join("") + "</div>";
+  const r = await fetch("https://api.resend.com/emails", { method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.RESEND_API_KEY, "Idempotency-Key": ["ai", kind, Math.floor(st.since / ALERT_WAIT_MS), Math.floor((st.mailed || 0) / ALERT_WAIT_MS)].join("-") },   // two checks at the same moment send one email
+    body: JSON.stringify({ from, to, subject, text: lines.join("\n\n"), html }) });
+  if (r.status === 409) return true;   // the other check has just sent it
+  if (!r.ok) console.log("[alert] email refused", r.status, (await r.text()).slice(0, 200)); else console.log("[alert] emailed the owner:", subject);
+  return r.ok;
+}
+// WHEN AN AI PROVIDER FAILS, the page never sees the provider's own words or its status. Two reasons: students shouldn't read
+// billing or server messages, and DeepInfra's 402 ("top up your balance") is the same number this worker uses for "you've reached
+// your plan's limit", so passing it on opened the upgrade screen for students who had reached no limit at all.
+// The worker's own answers (the codes below) go through untouched. The real reason is kept in the log.
+const OWN_CODES = /^(auth_required|origin_refused|rate_limited|daily_cap|free_limit|plan_limit|diagram_\w+)$/;
+async function calmAiErrors(request, resp, env, ctx) {
+  if (resp.status < 400 || request.method !== "POST" || !AI_ROUTES.has(new URL(request.url).pathname)) return resp;
+  const text = await resp.clone().text().catch(() => "");
+  let code = ""; try { code = String(JSON.parse(text).error.code || ""); } catch (e) {}
+  if (OWN_CODES.test(code)) return resp;
+  console.log("[ai] provider failed", resp.status, new URL(request.url).pathname, text.slice(0, 300));
+  if (ctx && ctx.waitUntil && Date.now() - lastAiCheck > 60 * 1000) { lastAiCheck = Date.now(); ctx.waitUntil(checkAi(env).catch((e) => console.log("[alert] check failed:", e && e.message))); }
+  const h = new Headers(resp.headers); h.set("Content-Type", "application/json"); h.delete("Content-Length");
+  // The page reacts to these four itself (it asks again without the picture, or without the thinking setting), so they keep their number.
+  if ([400, 413, 415, 422].includes(resp.status)) return new Response(JSON.stringify({ error: { message: /reason/i.test(text) ? "That reasoning setting isn't accepted." : "That request couldn't be read.", code: "ai_refused" } }), { status: resp.status, headers: h });
+  return new Response(JSON.stringify({ error: { message: "Emma needs a moment. Please try again shortly.", code: "ai_busy" } }), { status: 503, headers: h });
+}
 
 // DIAGRAMS: DeepSeek on DeepInfra, reasoning ON. Only the fields DeepInfra knows are sent (the page's cache_key, nocache, vision,
 // effort and model are ours). The page says how hard each call should think (effort); DEEPINFRA_DIAGRAM_THINKING overrides it.
@@ -747,6 +689,8 @@ async function checkPolarKey(key, env) {
    ===================================================================== */
 const REF_PREFIX = "checkoutref::";       // checkoutref::<ref>   -> { sub, email, t }
 const CUSTOMER_PREFIX = "polarcust::";    // polarcust::<polarCustomerId> -> sub
+const SUBSCR_PREFIX = "polarsub::";       // polarsub::<polarSubscriptionId> -> sub (one payer can hold plans for several accounts)
+const UNCLAIMED_PREFIX = "unclaimed::";   // unclaimed::<email> -> a paid plan that came in without an account (see claimPlan)
 const SEEN_PREFIX = "webhookseen::";      // webhookseen::<webhook-id>    -> "1" (idempotency)
 const WEBHOOK_TOLERANCE_SEC = 5 * 60;     // reject deliveries whose timestamp is >5 min off
 const REF_TTL_SEC = 7 * 24 * 60 * 60;     // a checkout ref is valid for 7 days
@@ -889,15 +833,15 @@ async function upgradeToMax(env, sub, cycle, current, headers, email) {
   }
   if (!resp.ok) {
     console.log("[upgrade] Polar refused", resp.status, JSON.stringify(data).slice(0, 300));
-    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update it under Settings, Plan & billing, Manage subscription, then try again."
-      : resp.status === 403 ? "This subscription is cancelled or not active, so it can't be upgraded. Once it ends you can subscribe to Max."
+    const msg = resp.status === 402 ? "Your card couldn't be charged for the upgrade. Update it under Settings, Plan and usage, Billing, then try again."
+      : resp.status === 403 ? "Your Pro plan is set to end, so it can't be switched yet. Turn it back on under Settings, Plan and usage, Billing, then upgrade. Or wait until it ends and subscribe to Max."
       : resp.status === 409 ? "Your subscription is already being changed. Give it a minute and check again."
       : "The upgrade didn't go through. Please try again in a moment.";
     return json({ error: { message: msg, code: "upgrade_failed" } }, resp.status === 402 ? 402 : 409, headers);
   }
   const periodEnd = data && data.current_period_end ? Date.parse(data.current_period_end) : null;
   await grantPlan(env, sub, { subscriptionId: (data && data.id) || rec.subscriptionId, customerId: (data && data.customer_id) || rec.customerId,
-    activeUntil: periodEnd || rec.activeUntil, eventAt: rec.eventAt, tier: planTier(data || {}, env, "max") });
+    activeUntil: periodEnd || rec.activeUntil, eventAt: rec.eventAt, tier: planTier(data || {}, env, "max"), ...(data ? subFacts(data) : {}) });
   console.log("[upgrade] pro -> max", cycle, proration);
   await sendWelcomeEmail(env, { sub, tier: "max", subscriptionId: (data && data.id) || rec.subscriptionId, to: email || "" });
   return json({ upgraded: true, tier: "max" }, 200, headers);
@@ -920,7 +864,7 @@ function welcomeEmailContent(tier, name, back, appUrl) {
   const hi = name ? "Hi " + name.split(/\s+/)[0] + "," : "Hi there,";
   const perks = [
     tier === "max" ? ["♾️", "Unlimited lesson time", "Learn with Emma for as long as you like, every day."]
-                   : ["⏱️", "3 hours of lessons a day", "18 times the free plan's lesson time with Emma, across all your courses."],
+                   : ["⏱️", "3 hours of lessons a day", "9 times the free plan's lesson time with Emma, across all your courses."],
     ["🧠", "Unlimited AI quizzes and exam papers", "Quick quizzes, full quizzes and exam papers, as many as you need."],
     ["🃏", "Unlimited AI flashcards", "Turn any topic, lesson or file into a deck in seconds."],
     ["📚", "Unlimited courses", "Add as many courses as you like, plus everything in the course catalogue."],
@@ -941,10 +885,10 @@ function welcomeEmailContent(tier, name, back, appUrl) {
     + '<tr><td style="padding:26px 28px 8px;font-size:16px;color:#1D2330;line-height:1.5">' + esc(hi) + "<br><br>" + esc(intro) + "</td></tr>"
     + '<tr><td style="padding:4px 28px 8px"><table role="presentation" cellpadding="0" cellspacing="0" width="100%">' + rows + "</table></td></tr>"
     + '<tr><td align="center" style="padding:18px 28px 8px"><a href="' + esc(appUrl) + '" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;font-weight:800;font-size:16px;padding:14px 30px;border-radius:999px">Start learning</a></td></tr>'
-    + '<tr><td style="padding:18px 28px 26px;font-size:13px;color:#8A909C;line-height:1.5;text-align:center">Your plan renews automatically. Manage it or cancel any time in the app: Settings, Plan &amp; billing.<br>Happy studying! Emma and the Chalkline team</td></tr>'
+    + '<tr><td style="padding:18px 28px 26px;font-size:13px;color:#8A909C;line-height:1.5;text-align:center">Your plan renews automatically. Manage it or cancel any time in the app: Settings, Plan and usage, Billing.<br>Happy studying! Emma and the Chalkline team</td></tr>'
     + "</table></td></tr></table></body></html>";
   const text = hi + "\n\n" + intro + "\n\n" + perks.map(([, t, d]) => "- " + t + ": " + d).join("\n")
-    + "\n\nStart learning: " + appUrl + "\n\nYour plan renews automatically. Manage it or cancel any time in the app: Settings, Plan & billing.\n\nHappy studying!\nEmma and the Chalkline team";
+    + "\n\nStart learning: " + appUrl + "\n\nYour plan renews automatically. Manage it or cancel any time in the app: Settings, Plan and usage, Billing.\n\nHappy studying!\nEmma and the Chalkline team";
   return { subject, html, text };
 }
 async function sendWelcomeEmail(env, o) {
@@ -1054,11 +998,20 @@ function extractEmail(data) {
 
 // Decide which Google account a Polar event belongs to. Returns { sub, how } or null.
 async function resolveAccount(data, env) {
-  // 1. A customer we've already linked (renewals / cancellations / revocations).
+  const who = await resolveAccountRaw(data, env);
+  if (who && EMAIL_SUB.test(who.sub)) { const now = await sbGet(env, "alias::" + who.sub); if (now) who.sub = now; }
+  return who;
+}
+async function resolveAccountRaw(data, env) {
+  // The order matters: Polar has ONE customer per email address, so a parent paying for two children, or a student who has moved to a new
+  // Chalkline account, is the same customer. The subscription and the checkout say which account was paid for; the customer only helps when neither does.
   const custId = extractCustomerId(data);
-  if (custId) {
-    const linked = await sbGet(env, CUSTOMER_PREFIX + custId);
-    if (linked) return { sub: linked, how: "customer", custId };
+  const isOrder = !!(data && (data.subscription_id || data.subscription || data.billing_reason));
+  const subId = data && (isOrder ? (data.subscription_id || (data.subscription && data.subscription.id)) : data.id);
+  // 1. A subscription we've already linked (renewals / cancellations / revocations).
+  if (subId) {
+    const linked = await sbGet(env, SUBSCR_PREFIX + subId);
+    if (linked) return { sub: linked, how: "subscription", custId };
   }
   // 2. The server-issued checkout ref carried through the checkout.
   for (const ref of extractRefs(data)) {
@@ -1069,7 +1022,29 @@ async function resolveAccount(data, env) {
       if (rec && rec.sub) return { sub: String(rec.sub), how: "ref", ref, custId, tier: rec.tier, email: rec.email };
     } catch (e) { /* ignore corrupt record */ }
   }
+  // 3. A customer we've already linked.
+  if (custId) {
+    const linked = await sbGet(env, CUSTOMER_PREFIX + custId);
+    if (linked) return { sub: linked, how: "customer", custId };
+  }
   return null;
+}
+async function linkPayer(env, sub, subscriptionId, customerId) {
+  if (subscriptionId) await sbPut(env, SUBSCR_PREFIX + subscriptionId, sub);
+  if (customerId) await sbPut(env, CUSTOMER_PREFIX + customerId, sub);
+}
+// Someone paid without going through the app's own button, so the payment names no account. It waits under the email they paid with, and the
+// account with that same CONFIRMED address picks it up the next time the app asks for its plan.
+async function claimPlan(env, sub, email) {
+  if (!email || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
+  let rec = null; try { rec = JSON.parse((await sbGet(env, UNCLAIMED_PREFIX + email)) || "null"); } catch (e) {}
+  if (!rec || !rec.subscriptionId) return false;
+  await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(rec));
+  await linkPayer(env, sub, rec.subscriptionId, rec.customerId);
+  await sbDelete(env, UNCLAIMED_PREFIX + email);
+  PLAN_MEMO.delete(sub);
+  console.log("[webhook] waiting payment claimed by its owner");
+  return true;
 }
 
 // Which tier a Polar event paid for: the product id listed in POLAR_MAX_PRODUCT_IDS (comma-separated) is Max,
@@ -1084,16 +1059,28 @@ function planTier(data, env, fallback) {
   return fallback === "max" ? "max" : "pro";
 }
 
-async function grantPlan(env, sub, info) {
-  await sbPut(env, PLAN_PREFIX + sub, JSON.stringify({
+const CYCLE_OF = { week: "weekly", month: "monthly", year: "yearly" };
+// The facts about a subscription the app shows: how often it renews, and when it ends if it has been cancelled.
+function subFacts(o) {
+  const end = o && o.current_period_end ? Date.parse(o.current_period_end) : null;
+  return { cycle: (o && CYCLE_OF[o.recurring_interval]) || null, endsAt: o && o.cancel_at_period_end && end ? end : null };
+}
+function planRecord(info) {
+  return JSON.stringify({
     source: "polar-webhook",
     tier: info.tier || "pro",
     subscriptionId: info.subscriptionId || null,
     customerId: info.customerId || null,
     activeUntil: info.activeUntil,
+    endsAt: info.endsAt || null,
+    cycle: info.cycle || null,
     eventAt: info.eventAt || 0,
     checkedAt: Date.now(),
-  }));
+  });
+}
+async function grantPlan(env, sub, info) {
+  await sbPut(env, PLAN_PREFIX + sub, planRecord(info));
+  PLAN_MEMO.delete(sub);
 }
 
 // Polar subscription states: "active" and "trialing" are paid up; "past_due" means a renewal payment failed (Polar is
@@ -1102,6 +1089,28 @@ const SUB_PAID = new Set(["active", "trialing"]);
 const SUB_LAPSED = new Set(["past_due", "unpaid", "canceled", "incomplete_expired", "paused"]);
 // A failed payment Polar has neither recovered nor ended after this long is treated as over (in case a webhook was missed).
 const PAYMENT_FAILED_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+
+// True when an order for the CURRENT period of a subscription has been refunded completely. A part refund, the refund of an upgrade's price
+// difference, or of an older period leaves the plan alone.
+function fullPlanRefund(o) {
+  if (!o || !(o.subscription_id || o.subscription) || (o.billing_reason && !["subscription_create", "subscription_cycle"].includes(o.billing_reason))) return false;
+  const start = o.subscription && Date.parse(o.subscription.current_period_start || ""), made = Date.parse(o.created_at || "");
+  if (start && made && made < start - 24 * 60 * 60 * 1000) return false;
+  if (o.status) return o.status === "refunded";
+  const net = Number(o.net_amount != null ? o.net_amount : o.amount);
+  return net > 0 && Number(o.refunded_amount) >= net;
+}
+// Ends a subscription at Polar now, so nothing more is charged. true = it is over (or already was); false = Polar couldn't be reached, try again.
+async function endAtPolar(env, id) {
+  if (!id) return true;
+  if (!env.POLAR_ACCESS_TOKEN) { console.log("[refund] CANCEL BY HAND IN POLAR: no POLAR_ACCESS_TOKEN"); return true; }
+  try {
+    const r = await fetch(String(env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "") + "/v1/subscriptions/" + encodeURIComponent(id), { method: "DELETE", headers: { "Authorization": "Bearer " + env.POLAR_ACCESS_TOKEN } });
+    if (r.status >= 500 || r.status === 429) { console.log("[refund] Polar busy", r.status); return false; }
+    console.log(r.ok ? "[refund] refunded in full, subscription ended" : "[refund] Polar answered " + r.status + ": check in Polar that this subscription has ended");
+    return true;
+  } catch (e) { console.log("[refund] Polar unreachable"); return false; }
+}
 
 // Entry point for POST /polar/webhook
 async function polarWebhook(request, env, ctx) {
@@ -1144,11 +1153,17 @@ async function polarWebhook(request, env, ctx) {
   const subscriptionId = isSub ? (data.id || null) : (data.subscription_id || (data.subscription && data.subscription.id) || null);
   let action = null, reason = null;
   if (type === "order.paid") action = "grant";
+  else if (type === "order.refunded" && fullPlanRefund(data)) {
+    // Money back in full: end the subscription too, or it would renew and charge them again. Polar only refunds; it doesn't cancel.
+    const done = await endAtPolar(env, subscriptionId);
+    if (!done) return new Response("couldn't cancel yet", { status: 503 });     // Polar sends the message again later
+    action = "lapse"; reason = "ended";
+  }
   else if (isSub && type === "subscription.past_due") { action = "lapse"; reason = "payment_failed"; }
   else if (isSub && type === "subscription.revoked") { action = "lapse"; reason = status === "past_due" ? "payment_failed" : "ended"; }
   else if (isSub && SUB_PAID.has(status)) action = "grant";
   else if (isSub && SUB_LAPSED.has(status)) { action = "lapse"; reason = status === "past_due" ? "payment_failed" : "ended"; }
-  // anything else ("incomplete": the first payment is still going through, checkout.*, refunds...) changes nothing
+  // anything else ("incomplete": the first payment is still going through, checkout.*, part refunds...) changes nothing
 
   if (action && resolved) {
     let old = null;
@@ -1171,7 +1186,7 @@ async function polarWebhook(request, env, ctx) {
       await grantPlan(env, resolved.sub, {
         subscriptionId: subscriptionId || (old && old.subscriptionId) || null,
         customerId: resolved.custId || (old && old.customerId) || null,
-        activeUntil, eventAt, tier: newTier,
+        activeUntil, eventAt, tier: newTier, ...subFacts(subObj),
       });
       // A new plan, or a step up from Pro to Max: send the welcome email (once per subscription and tier; renewals send none).
       if (!oldLive || (newTier === "max" && old && old.tier !== "max")) {
@@ -1181,8 +1196,8 @@ async function polarWebhook(request, env, ctx) {
           back: !!(old && old.subscriptionId && old.subscriptionId === subscriptionId) });
         if (ctx && ctx.waitUntil) ctx.waitUntil(job); else await job;
       }
-      // Remember the Polar customer so later events (renewal, revocation) that carry no ref still resolve.
-      if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
+      // Remember who pays for what, so later events (renewal, revocation) that carry no ref still resolve.
+      await linkPayer(env, resolved.sub, subscriptionId, resolved.custId);
       // Consume the single-use ref.
       if (resolved.how === "ref") await sbDelete(env, REF_PREFIX + resolved.ref);
       console.log("[webhook] granted plan", type, status, resolved.how);
@@ -1195,14 +1210,22 @@ async function polarWebhook(request, env, ctx) {
         customerId: resolved.custId || (old && old.customerId) || null,
         activeUntil: 0, lapsed: reason, lapsedAt: Date.now(), eventAt, checkedAt: Date.now(),
       }));
-      if (resolved.custId) await sbPut(env, CUSTOMER_PREFIX + resolved.custId, resolved.sub);
+      PLAN_MEMO.delete(resolved.sub);
+      await linkPayer(env, resolved.sub, subscriptionId, resolved.custId);
       console.log("[webhook] plan ended", type, status, reason);
     }
-  } else if (action === "grant" && !resolved) {
-    // Paid but we can't tell who. Not an error to Polar (a 4xx/5xx would make it retry
-    // and eventually disable the endpoint); log it so it can be fixed by hand, and the
-    // customer can still use the license-key fallback.
-    console.log("[webhook] UNMATCHED", type, "customer=", extractCustomerId(data), "email=", extractEmail(data));
+  } else if (action && !resolved) {
+    // We can't tell whose this is. Not an error to Polar (a 4xx/5xx would make it retry and eventually disable the endpoint).
+    // A payment waits under the email it was made with until its owner opens the app; an ending removes what was waiting.
+    const email = extractEmail(data) || extractEmail(isSub ? null : data.subscription), key = UNCLAIMED_PREFIX + email;
+    if (email && subscriptionId) {
+      let wait = null; try { wait = JSON.parse((await sbGet(env, key)) || "null"); } catch (e) {}
+      if (action === "grant" && !(wait && wait.subscriptionId === subscriptionId && wait.eventAt > eventAt)) {
+        const subObj = isSub ? data : (data.subscription || null), end = subObj && subObj.current_period_end ? Date.parse(subObj.current_period_end) : null;
+        await sbPut(env, key, planRecord({ tier: planTier(data, env), subscriptionId, customerId: extractCustomerId(data), activeUntil: end || Date.now() + 35 * 24 * 60 * 60 * 1000, eventAt, ...subFacts(subObj) }));
+      } else if (action === "lapse" && wait && wait.subscriptionId === subscriptionId) await sbDelete(env, key);
+    }
+    console.log("[webhook] UNMATCHED", type, "customer=", extractCustomerId(data));
   }
 
   await sbPut(env, SEEN_PREFIX + webhookId, "1", 24 * 60 * 60);
@@ -1224,7 +1247,7 @@ const KEY_OWNER_PREFIX = "keyowner::";
 // with the fewest tokens it allows: its single 1K size (1,120 output tokens, about $0.034), a short fixed style line plus a short
 // subject, no input picture, and a shared library so a diagram any student has had before costs nothing.
 // Worker settings (all optional): DIAGRAM_IMAGE_MODEL (default below), DIAGRAM_IMAGE_USD (price per new diagram when DeepInfra
-// does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAMS_OFF ("1" stops them).
+// does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAM_FREE_DAILY (default 3), DIAGRAMS_OFF ("1" stops them).
 const DIAGRAM_IMAGE_MODEL = "google/nano-banana-2-lite";
 const DIAGRAM_STYLE = "Accurate textbook diagram, plain white background, clean flat colours, thin dark outlines. Clear dark labels with thin leader lines, spelled exactly as given; no other text, no title. ";
 // Pictures the board labels itself (lesson pictures, mind-map pictures, labelled illustrations) carry no words at all.
@@ -1260,12 +1283,88 @@ async function nanoImage(env, prompt, aspect) {
 // a picture is 1-2 MB, and serving it from Supabase on every repeat used up the Supabase egress allowance. KV reads are free
 // up to 100,000 a day. Bind a KV namespace to the worker as PICTURES (or the old CHALKLINE_KV); without one there is no
 // library and every picture is new (still capped by the daily budget below).
-const PIC_LIB_TTL = 30 * 24 * 60 * 60;   // 30 days keeps the library well inside KV's free 1 GB
+const PIC_LIB_TTL = 60 * 24 * 60 * 60;      // a picture nobody asks for again leaves after 60 days (KV's free plan holds 1 GB)...
+const PIC_LIB_RENEW = 20 * 24 * 60 * 60 * 1000;   // ...and one that is reused is kept: it gets a fresh 60 days when it is this old
+// New pictures a student may have made for them each day (UTC). Saved pictures are free and never count.
+const NEW_PICTURES = { free: 3, paid: 20 };
 function picLib(env) {
   const kv = env.PICTURES || env.CHALKLINE_KV;
   return kv && typeof kv.get === "function" && typeof kv.put === "function" ? kv : null;
 }
-async function diagramImage(env, reqBody, request, headers, ctx) {
+// WHEN A SAVED PICTURE WILL DO. The same thing is rarely asked for in exactly the same words, so requests are compared by meaning:
+//   - the thing itself (the words before the first comma, colon or "showing") must be the same, in any word order;
+//   - numbers, signs and words that change what is drawn (left/right, with/without...) must be the same;
+//   - every label the lesson will point at must be printed on the saved picture, with at most two more;
+//   - most of the other details must match, and the shape must be close.
+// Anything short of that gets its own picture: a near miss would teach something wrong.
+const PIC_TELL = new Set("no not without none left right open closed male female before after young old high low hot cold positive negative increase decrease rise fall empty full healthy diseased damaged normal abnormal convex concave series parallel acid base oxidation reduction early late first second third north south east west top bottom front back internal external inside outside mitosis meiosis prophase metaphase anaphase telophase".split(" "));
+const PIC_ORDER = /\b(to|from|into|onto|on|over|under|above|below|before|after|between|by|versus|vs)\b/i;
+const picWords = (t) => [...new Set(imgKeyText(t).split(" ").filter(Boolean))];
+const picTell = (w) => [w, w.replace(/(ing|ed|es|s)$/, ""), w.replace(/(ing|ed|d|s)$/, "") + "e"].find((x) => PIC_TELL.has(x));
+const picTells = (t) => [...new Set(String(t).toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).map(picTell).filter(Boolean))].sort().join(" ");
+// numbers and signs in the order they come, and every symbol or letter outside plain English (H₂O, π, é, 日), so none is ever ignored
+const picSums = (t) => (String(t).replace(/[−–—]/g, "-").replace(/[‘’“”…]/g, "").match(/\d+(?:\.\d+)?|[+<>=^%*\/]|(?<![A-Za-z])-(?=\s*[\dA-Za-z(])|[^\x00-\x7f]/g) || []).join(" ");
+function picFacts(style, subject) {
+  let t = String(subject), labels = [], course = "", head = "", rest = "";
+  if (style === "diagram") {
+    const L = /\bLabels:\s*(.+?)\.?\s*$/.exec(t); if (L) labels = L[1].split(/,\s+/);
+    t = t.replace(/\s*\b(No labels|Labels:.*)\.?\s*$/, "");
+    const C = /\(([^()]{1,40})\)\.?\s*$/.exec(t); if (C) { course = picWords(C[1]).sort().join(" "); t = t.slice(0, C.index); }
+  }
+  const cut = t.search(/[,;:(]|\.\s| showing | with | without | that | which | including /i);
+  head = cut > 0 ? t.slice(0, cut) : t; rest = cut > 0 ? t.slice(cut) : "";
+  const hw = imgKeyText(head).split(" ").filter(Boolean), H = PIC_ORDER.test(head) ? head.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !/^(a|an|the)$/.test(w)).join(" ") : [...new Set(hw)].sort().join(" ");
+  const inHead = new Set(hw);
+  return { h: H, d: picWords(rest).filter((w) => !inHead.has(w)).sort(), l: [...new Set(labels.map((x) => imgKeyText(x)).filter(Boolean))].sort(), m: picSums(t + " " + labels.join(" ")), x: picTells(t), c: course };
+}
+const picShape = (a) => { const [w, h] = String(a).split(":").map(Number); return Math.log((w || 1) / (h || 1)); };
+// 0 = a different picture; higher = closer (100 = the same request)
+function picMatch(want, have, style) {
+  if (want.m !== have.m || want.x !== have.x) return 0;
+  if (Math.abs(picShape(want.a) - picShape(have.a)) > 0.41) return 0;   // about 1.5 times wider or taller
+  const hl = new Set(have.l), hd = new Set(have.d.concat(...have.l.map((x) => x.split(" "))));
+  if (want.l.some((x) => !hl.has(x)) || have.l.length - want.l.length > 2) return 0;
+  const n = want.d.filter((w) => hd.has(w)).length, all = new Set(want.d.concat(have.d)).size;
+  const same = want.d.length === have.d.length && want.d.every((w) => have.d.includes(w));
+  if (!same) {
+    if (want.l.length < 3) { if (!want.d.length || !have.d.length || n / want.d.length < 0.8 || n / all < 0.5) return 0; }
+    else if (want.d.length && n / want.d.length < 0.5) return 0;       // three or more labels already say what is drawn
+  }
+  if (style === "diagram" && want.l.length < 2 && want.d.length < 3 && want.c !== have.c) return 0;   // "Cell": biology or a battery?
+  return (same ? 60 : 30 * (all ? n / all : 1)) + (want.l.length === have.l.length ? 25 : 10) + (want.a === have.a ? 10 : 0) + (want.c === have.c ? 5 : 0);
+}
+// One small list per thing ("pich::"), naming the saved pictures of it ("pic::"). Returns { image, ... } or null.
+async function picFind(lib, listKey, want, style, ctx) {
+  let list = null; try { list = JSON.parse((await lib.get(listKey)) || "[]"); } catch (e) {}
+  if (!Array.isArray(list)) return null;
+  const good = list.map((e) => ({ e, s: picMatch(want, e, style) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 2);
+  for (const { e } of good) {
+    const image = await lib.get(e.k).catch(() => null);
+    if (!image) continue;
+    if (Date.now() - (e.at || 0) > PIC_LIB_RENEW) {
+      const keep = (async () => { e.at = Date.now(); await lib.put(e.k, image, { expirationTtl: PIC_LIB_TTL }); await lib.put(listKey, JSON.stringify(list), { expirationTtl: PIC_LIB_TTL }); })().catch(() => {});
+      if (ctx && ctx.waitUntil) ctx.waitUntil(keep);
+    }
+    return image;
+  }
+  return null;
+}
+async function picSave(lib, listKey, picKey, facts, image) {
+  await lib.put(picKey, image, { expirationTtl: PIC_LIB_TTL });
+  let list = []; try { list = JSON.parse((await lib.get(listKey)) || "[]"); } catch (e) {}
+  if (!Array.isArray(list)) list = [];
+  list = list.filter((e) => e && e.k !== picKey && Date.now() - (e.at || 0) < PIC_LIB_TTL * 1000);
+  list.push({ k: picKey, ...facts, at: Date.now() });
+  await lib.put(listKey, JSON.stringify(list.slice(-24)), { expirationTtl: PIC_LIB_TTL });
+}
+// One at a time per name, so two diagrams of one answer can't both read the same count.
+const TURNS = new Map();
+function inTurn(name, fn) {
+  const p = (TURNS.get(name) || Promise.resolve()).catch(() => {}).then(fn), tail = p.catch(() => {});
+  TURNS.set(name, tail); tail.then(() => { if (TURNS.get(name) === tail) TURNS.delete(name); });
+  return p;
+}
+async function diagramImage(env, reqBody, request, headers, ctx, gate) {
   if (!env.DEEPINFRA_API_KEY || env.DIAGRAMS_OFF === "1") return json({ error: { message: "Diagrams are switched off on the worker.", code: "diagram_off" } }, 501, headers);
   const style = PICTURE_STYLE[reqBody.style] ? reqBody.style : "sketch";
   const raw = reqBody.subject != null ? reqBody.subject : reqBody.prompt;
@@ -1273,21 +1372,28 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
   if (!subject) return json({ error: { message: "No picture subject sent." } }, 400, headers);
   const aspect = DIAGRAM_ASPECTS.includes(reqBody.aspect) ? reqBody.aspect : style === "diagram" ? "4:3" : "1:1";
   const model = env.DIAGRAM_IMAGE_MODEL || DIAGRAM_IMAGE_MODEL;
-  const cacheKey = "dgmcache::" + await sha256Hex(model + "|d1|" + (style === "diagram" ? "" : style + "|") + aspect + "|" + imgKeyText(subject));
+  const facts = { ...picFacts(style, subject), a: aspect }, kind = model + "|p2|" + style + "|";
+  const listKey = "pich::" + await sha256Hex(kind + facts.h);
+  const cacheKey = "pic::" + await sha256Hex(kind + JSON.stringify(facts));
   const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
   const lib = picLib(env);
-  if (lib) { try { const hit = await lib.get(cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
+  if (lib) { try { const hit = await picFind(lib, listKey, facts, style, ctx); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
   if (DIAG_INFLIGHT.has(cacheKey)) { try { const img = await DIAG_INFLIGHT.get(cacheKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {} }
   const price = Math.max(0, parseFloat(env.DIAGRAM_IMAGE_USD || "0.034") || 0.034);
   const budgetMicro = Math.round(Math.max(0, parseFloat(env.DIAGRAM_DAILY_BUDGET_USD || "2") || 0) * 1e6);
-  const perUser = Math.max(0, parseInt(env.DIAGRAM_USER_DAILY || "20", 10) || 0);
+  const free = !!(gate && gate.tier === "free");
+  const num = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : d; };
+  const perUser = free ? num(env.DIAGRAM_FREE_DAILY, NEW_PICTURES.free) : num(env.DIAGRAM_USER_DAILY, NEW_PICTURES.paid);
   const spendKey = USAGE_PREFIX + "dgmusd::" + new Date().toISOString().slice(0, 10);
-  const who = await imgWho(request);
+  const who = gate && gate.sub ? "u:" + gate.sub : await imgWho(request);
+  let left = null;
   if (sb) {
     const spent = parseInt(await sbGet(env, spendKey).catch(() => null) || "0", 10) || 0;
     if (spent + Math.round(price * 1e6) > budgetMicro) return json({ error: { message: "Today's picture budget is used up. Pictures already in the library still work.", code: "diagram_budget" } }, 429, headers);
-    if (await bumpCounter(env, "dgmu::" + who, 24 * 60 * 60) > perUser) return json({ error: { message: "You've had all your new pictures for today.", code: "diagram_daily_cap" } }, 429, headers);
-    if (await bumpCounter(env, "dgmm::" + who, 60) > 8) return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
+    if (memBump(who + "::dgmm", 60) > 8) return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
+    const used = await inTurn(who, () => bumpCounter(env, "dgmu::" + who, 24 * 60 * 60, perUser));
+    if (used > perUser) return json({ error: { message: free ? "You've used today's " + perUser + " new pictures. You get more tomorrow, or " + num(env.DIAGRAM_USER_DAILY, NEW_PICTURES.paid) + " a day with Pro." : "You've had all your new pictures for today.", code: "diagram_daily_cap" }, left: 0 }, 429, headers);
+    left = perUser - used;
   }
   const job = (async () => {
     const r = await nanoImage(env, PICTURE_STYLE[style] + subject, aspect);
@@ -1296,13 +1402,16 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
       if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add; }
     return r;
   })();
-  DIAG_INFLIGHT.set(cacheKey, job.then(x => x.url));
+  { const shared = job.then(x => x.url); shared.catch(() => {}); DIAG_INFLIGHT.set(cacheKey, shared); }
   let out;
   try { out = await job; }
-  catch (e) { return json({ error: { message: e.message } }, e.status || 502, headers); }
+  catch (e) {
+    if (sb) await inTurn(who, () => dropCounter(env, "dgmu::" + who, 24 * 60 * 60)).catch(() => {});   // no picture came: it doesn't count
+    return json({ error: { message: e.message } }, e.status || 502, headers);
+  }
   finally { setTimeout(() => DIAG_INFLIGHT.delete(cacheKey), 1000); }
-  if (lib && out.url.length < 20000000) { const save = lib.put(cacheKey, out.url, { expirationTtl: PIC_LIB_TTL }).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
-  return json({ image: out.url, model, cost: out.cost, tokens: out.usage }, 200, headers);
+  if (lib && out.url.length < 20000000) { const save = picSave(lib, listKey, cacheKey, facts, out.url).catch((e) => console.log("[pictures] couldn't save one:", e && e.message)); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
+  return json({ image: out.url, model, cost: out.cost, tokens: out.usage, left }, 200, headers);
 }
 
 // ---------- shared picture helpers ----------
@@ -1361,7 +1470,7 @@ function meterDay(d) {
 }
 
 const AI_ROUTES = new Set([
-  "/deepinfra", "/tts", "/azure-tts", "/azure-stt", "/stt", "/kokoro-tts", "/image",
+  "/deepinfra", "/stt", "/kokoro-tts", "/image",
 ]);
 
 // TESTER / COMPLIMENTARY ACCOUNTS: the worker variable COMP_ACCOUNTS lists accounts that get a plan without paying,
@@ -1425,8 +1534,30 @@ async function getPlanForSub(sub, env, email) {
     }
     // unreachable / error: fall through and trust the cached plan for the grace period
   }
+  // The paid period is over and Polar hasn't told us what happened next (its message was lost, or our server was down). They may well have been
+  // charged for the next period, so ask Polar rather than take the plan away. At most once an hour per account.
+  const over = Date.now() - plan.activeUntil;
+  if (!plan.key && plan.subscriptionId && over > 60 * 60 * 1000 && over < 400 * 24 * 60 * 60 * 1000 && Date.now() - (plan.askedAt || 0) > 60 * 60 * 1000 && env.POLAR_ACCESS_TOKEN) {
+    const now = await askPolar(env, plan.subscriptionId);
+    if (now && SUB_PAID.has(now.status) && Date.parse(now.current_period_end) > plan.activeUntil) {
+      plan = JSON.parse(planRecord({ tier: planTier(now, env, plan.tier), subscriptionId: plan.subscriptionId, customerId: now.customer_id || plan.customerId, activeUntil: Date.parse(now.current_period_end), eventAt: plan.eventAt, ...subFacts(now) }));
+      console.log("[plan] renewal found by asking Polar");
+    } else if (now && SUB_LAPSED.has(now.status)) {
+      plan = { ...plan, activeUntil: 0, lapsed: now.status === "past_due" ? "payment_failed" : "ended", lapsedAt: Date.now(), checkedAt: Date.now() };
+      await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(plan));
+      return { subscriber: false, lapsed: plan.lapsed, lapsedTier: plan.tier === "max" ? "max" : "pro", lapsedAt: plan.lapsedAt };
+    } else plan.askedAt = Date.now();
+    await sbPut(env, PLAN_PREFIX + sub, JSON.stringify(plan));
+  }
   const ok = !!(plan.activeUntil && Date.now() < plan.activeUntil + PLAN_GRACE_MS);
-  return ok ? { subscriber: true, activeUntil: plan.activeUntil, tier: plan.tier === "max" ? "max" : "pro" } : { subscriber: false };
+  return ok ? { subscriber: true, activeUntil: plan.activeUntil, endsAt: plan.endsAt || null, cycle: plan.cycle || null, tier: plan.tier === "max" ? "max" : "pro" } : { subscriber: false };
+}
+// The subscription as Polar has it now, or null when Polar can't be asked.
+async function askPolar(env, id) {
+  try {
+    const r = await fetch(String(env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "") + "/v1/subscriptions/" + encodeURIComponent(id), { headers: { "Authorization": "Bearer " + env.POLAR_ACCESS_TOKEN } });
+    return r.ok ? await r.json() : null;
+  } catch (e) { return null; }
 }
 
 // POST /subscription/status  { idToken }  ->  { active, activeUntil }
@@ -1435,8 +1566,9 @@ async function getPlanForSub(sub, env, email) {
 async function subscriptionStatus(request, env, headers) {
   const { error, sub, email } = await readAuthedBodyLite(request, env, headers);
   if (error) return error;
-  const plan = await getPlanForSub(sub, env, email);
-  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp, creator: isCreator(env, sub, email),
+  let plan = await getPlanForSub(sub, env, email);
+  if (!plan.subscriber && await claimPlan(env, sub, email)) plan = await getPlanForSub(sub, env, email);
+  return json({ active: plan.subscriber, activeUntil: plan.activeUntil || null, endsAt: plan.endsAt || null, cycle: plan.cycle || null, tier: plan.subscriber ? plan.tier : "free", comp: !!plan.comp, creator: isCreator(env, sub, email),
     lapsed: plan.lapsed || null, lapsedTier: plan.lapsedTier || null, lapsedAt: plan.lapsedAt || null }, 200, headers);
 }
 
@@ -1449,7 +1581,7 @@ function bearerToken(request) {
 // Simple fixed-window counters in KV. KV is eventually consistent and has a
 // low free write quota, so this is a cost-control guard rail, not a precise
 // billing meter — good enough to stop abuse and to enforce a daily allowance.
-async function bumpCounter(env, name, windowSeconds) {
+async function bumpCounter(env, name, windowSeconds, cap) {   // cap: once it is reached nothing more is written
   const bucket = Math.floor(Date.now() / (windowSeconds * 1000));
   const k = USAGE_PREFIX + name;   // one row per counter; the bucket lives in the value so old windows don't pile up
   const raw = await sbGet(env, k);                     // stored as "<bucket>:<count>"
@@ -1459,8 +1591,15 @@ async function bumpCounter(env, name, windowSeconds) {
     if (parseInt(parts[0], 10) === bucket) count = parseInt(parts[1], 10) || 0;
   }
   count += 1;
+  if (cap !== undefined && count > cap) return count;
   await sbPut(env, k, bucket + ":" + count, Math.max(60, windowSeconds * 2));
   return count;
+}
+// gives one back (something that was counted didn't happen)
+async function dropCounter(env, name, windowSeconds) {
+  const bucket = Math.floor(Date.now() / (windowSeconds * 1000)), k = USAGE_PREFIX + name;
+  const [b, n] = String((await sbGet(env, k)) || "").split(":");
+  if (parseInt(b, 10) === bucket && parseInt(n, 10) > 0) await sbPut(env, k, bucket + ":" + (parseInt(n, 10) - 1), Math.max(60, windowSeconds * 2));
 }
 
 const PLAN_MEMO = new Map(), VOICE_DAY = new Map(), MEM_COUNT = new Map();
@@ -1499,14 +1638,23 @@ async function gateAiRequest(request, env, path, headers, ctx) {
   if (!limitsEnabled(env)) return {};
 
   // the plan is remembered for a minute per worker instance, so quick calls in a row don't each read it again
-  const pm = PLAN_MEMO.get(sub);
-  let plan;
-  if (pm && pm.until > Date.now()) plan = pm.plan;
-  else {
-    plan = await getPlanForSub(sub, env, who.email);
+  const look = async () => {
+    const p = await getPlanForSub(sub, env, who.email);
     if (PLAN_MEMO.size > 1000) PLAN_MEMO.delete(PLAN_MEMO.keys().next().value);
-    PLAN_MEMO.set(sub, { plan, until: Date.now() + 60 * 1000 });
+    PLAN_MEMO.set(sub, { plan: p, until: Date.now() + 60 * 1000 });
+    return p;
+  };
+  const pm = PLAN_MEMO.get(sub), remembered = !!(pm && pm.until > Date.now());
+  const plan = remembered ? pm.plan : await look();
+  const out = await gateByPlan(request, env, path, ctx, sub, plan, deny);
+  // About to say no from memory: look again first, because they may have paid a moment ago.
+  if (out.response && remembered) {
+    const now = await look();
+    if (now.subscriber !== plan.subscriber || now.tier !== plan.tier) return await gateByPlan(request, env, path, ctx, sub, now, deny);
   }
+  return out;
+}
+async function gateByPlan(request, env, path, ctx, sub, plan, deny) {
 
   // Voice has its own counters, so speaking a lesson doesn't use up the AI allowance. They never hold up a clip: the
   // per-minute count is kept in memory, and the daily count is saved after the clip has been sent on its way.
@@ -1523,15 +1671,16 @@ async function gateAiRequest(request, env, path, headers, ctx) {
     return {};
   }
 
-  // Pictures cost more, so they have their own tighter counters.
+  // Asking for a picture is cheap, because saved ones are free, so these counters only stop a runaway script. What costs money
+  // is a NEW picture: diagramImage counts those against the plan (NEW_PICTURES), which is why it is told who asks and on what plan.
   if (path === "/image") {
-    if (await bumpCounter(env, sub + "::im", 60) > 6) {
+    if (memBump(sub + "::im", 60) > 30) {
       return deny(429, "Too many pictures at once. Wait a minute.", { code: "rate_limited" });
     }
-    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::id", 24 * 60 * 60) > (plan.subscriber ? 100 : 10)) {   // Max: no daily cap
+    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::id", 24 * 60 * 60) > (plan.subscriber ? 300 : 60)) {   // Max: no daily cap
       return deny(429, "Daily picture limit reached.", { code: "daily_cap" });
     }
-    return {};
+    return { sub, tier: plan.subscriber ? (plan.tier === "max" ? "max" : "pro") : "free" };
   }
 
   // Burst limit: applies to everyone, so a script can't hammer the paid APIs.
@@ -1652,6 +1801,7 @@ async function verifyGoogleIdToken(idToken, withEmail) {
   if (who) {
     const exp = jwtExpMs(idToken), now = Date.now();
     const until = Math.min(now + 5 * 60 * 1000, exp ? exp - 10 * 1000 : now + 60 * 1000);
+    if (who.emailSub) await adoptEmailAccount(who.sub, who.emailSub).catch((e) => console.log("[account] couldn't bring the email account across yet:", e && e.message));
     if (until > now) {
       if (TOKEN_MEMO.size > 1000) TOKEN_MEMO.delete(TOKEN_MEMO.keys().next().value);
       TOKEN_MEMO.set(idToken, { sub: who.sub, email: who.email, until });
@@ -1660,7 +1810,29 @@ async function verifyGoogleIdToken(idToken, withEmail) {
   if (!who) return null;
   return withEmail ? who : who.sub;
 }
-async function verifyTokenNow(idToken) {
+// Someone signed up by email and later used Google with the same address: Supabase makes that one account, so what was saved under the
+// email id moves to the Google id, once. Anything already saved under the Google id is kept as it is.
+let ENV = null;                       // this worker's settings, kept for the check above (set on every request)
+const ADOPTED = new Set();
+async function adoptEmailAccount(sub, emailSub) {
+  if (ADOPTED.has(emailSub) || !ENV || !ENV.SUPABASE_SERVICE_ROLE_KEY) return;
+  const mark = "alias::" + emailSub;
+  if ((await sbGet(ENV, mark)) !== sub) {
+    for (const key of await sbContentList(ENV, emailSub, "")) {
+      if ((await sbContentRow(ENV, sub, key, "key")) === null) {
+        const v = await sbContentGet(ENV, emailSub, key);
+        if (v !== null) await sbContentPut(ENV, sub, key, v);
+      }
+    }
+    const plan = await sbGet(ENV, PLAN_PREFIX + emailSub);
+    if (plan && !(await sbGet(ENV, PLAN_PREFIX + sub))) await sbPut(ENV, PLAN_PREFIX + sub, plan);
+    await sbPut(ENV, mark, sub);      // renewals from the payment service still name the email id: resolveAccount follows this
+  }
+  if (ADOPTED.size > 1000) ADOPTED.clear();
+  ADOPTED.add(emailSub);
+}
+async function verifyTokenNow(idToken) { return accountFrom(await verifiedUser(idToken)); }
+async function verifiedUser(idToken) {
   let resp;
   try {
     resp = await fetch(SUPABASE_URL + "/auth/v1/user", {
@@ -1676,21 +1848,31 @@ async function verifyTokenNow(idToken) {
   let data;
   try { data = await resp.json(); } catch (e) { return null; }
 
-  // The Google account id lives in the Supabase user's metadata (set when the
-  // Google credential was exchanged via signInWithIdToken).
-  const meta = data && (data.user_metadata || {});
-  const googleIdentity = Array.isArray(data && data.identities) &&
-    data.identities.find((i) => i.provider === "google");
-  const raw = meta.sub || meta.provider_id || (googleIdentity && googleIdentity.id);
-  if (!raw) return null;
+  return data;
+}
 
-  // Google account ids are purely numeric. Enforce that, because `sub` is
-  // used as a KV key prefix ("<sub>::<key>") and plans live at "plan::<sub>".
-  // A non-numeric sub such as "plan" could otherwise make those namespaces
-  // overlap and let one account touch another's plan data.
-  const sub = String(raw);
-  if (!/^[0-9]{5,32}$/.test(sub)) return null;
-  return { sub, email: String((data && data.email) || "").trim().toLowerCase() };
+// The account behind a Supabase user. ONLY `identities` and `id` are used: Supabase fills those in itself. `user_metadata` must never
+// decide who someone is, because any signed-in person can rewrite their own (auth.updateUser), which would let them name someone else's account.
+//   - signed in with Google (or Google linked to the account): the Google account id, all digits
+//   - signed up with email and password:                       the Supabase user id, a UUID
+// Both shapes are checked strictly, because `sub` is part of storage keys ("plan::<sub>"): a UUID or a run of digits can never look like one.
+// `emailSub` is set for an email account that has since had Google linked to it, so what it saved before can be brought across.
+const GOOGLE_SUB = /^[0-9]{5,32}$/, EMAIL_SUB = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function accountFrom(user) {
+  if (!user || typeof user !== "object") return null;
+  const ids = Array.isArray(user.identities) ? user.identities : [];
+  const uid = String(user.id || "").toLowerCase();
+  // the address only counts once it has been confirmed (it decides complimentary and creator accounts)
+  const email = user.email_confirmed_at || user.confirmed_at ? String(user.email || "").trim().toLowerCase() : "";
+  const g = ids.find((i) => i && i.provider === "google");
+  if (g) {
+    const sub = String((g.identity_data && g.identity_data.sub) || g.id || "");
+    if (!GOOGLE_SUB.test(sub)) return null;
+    const linked = ids.some((i) => i && i.provider === "email") && EMAIL_SUB.test(uid);
+    return { sub, email, emailSub: linked ? uid : null };
+  }
+  if (!EMAIL_SUB.test(uid) || !email) return null;
+  return { sub: uid, email, emailSub: null };
 }
 
 /* =====================================================================
@@ -1762,6 +1944,98 @@ async function readAuthedBodyLite(request, env, headers) {
   const who = await verifyAccount(body && body.idToken);
   if (!who) return { error: json({ error: { message: "Sign-in required or expired — please sign in again." } }, 401, headers) };
   return { sub: who.sub, email: who.email, body };
+}
+
+// POST /account/delete  { idToken, confirm: "DELETE" }  ->  { deleted: true }
+// Settings -> Delete my account (promised in the Privacy Policy and Terms). Removes everything saved for the person asking, and only them:
+// lessons, notes, quizzes and courses, counters, reminders, then the sign-in itself. It can't be undone.
+// Someone with a live paid plan is asked to cancel it first: deleting the account here would not stop the payments.
+async function accountDelete(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  if (!body || body.confirm !== "DELETE") return json({ error: { message: "Type DELETE to confirm.", code: "confirm" } }, 400, headers);
+  let plan = null; try { plan = JSON.parse((await sbGet(env, PLAN_PREFIX + sub)) || "null"); } catch (e) {}
+  // Already cancelled (endsAt): nothing more will be charged, so they don't have to wait for the period to run out.
+  const stillPaying = plan && plan.subscriptionId && (plan.lapsed === "payment_failed" ? Date.now() - (plan.lapsedAt || 0) < PAYMENT_FAILED_MAX_MS : !plan.lapsed && !plan.endsAt && Date.now() < (plan.activeUntil || 0));
+  if (stillPaying) {
+    return json({ error: { message: "You have a paid plan. Cancel it first under Settings, Plan and usage, Billing. Then you can delete your account.", code: "active_plan" } }, 409, headers);
+  }
+  const user = await verifiedUser(body.idToken);            // asked again, not from memory: this must be the person, now
+  const who = accountFrom(user);
+  if (!who || who.sub !== sub) return json({ error: { message: "Please sign in again, then delete your account." } }, 401, headers);
+  const gone = async (path) => {
+    const resp = await fetch(SUPABASE_URL + path, { method: "DELETE", headers: { ...sbHeaders(env), Prefer: "return=minimal" } });
+    if (!resp.ok && resp.status !== 404) throw new Error("delete failed: " + resp.status);
+  };
+  if (plan && plan.subscriptionId) await sbDelete(env, SUBSCR_PREFIX + plan.subscriptionId);     // so the plan's last messages don't bring a record back
+  if (plan && plan.customerId && (await sbGet(env, CUSTOMER_PREFIX + plan.customerId)) === sub) await sbDelete(env, CUSTOMER_PREFIX + plan.customerId);
+  for (const id of [sub, who.emailSub].filter(Boolean)) {
+    await gone("/rest/v1/user_content?sub=eq." + enc(id));
+    await gone("/rest/v1/push_subscriptions?sub=eq." + enc(id));
+    await gone("/rest/v1/reviews?sub=eq." + enc(id));
+    await gone("/rest/v1/chalkline_kv?k=in.(" + ["plan::" + id, "alias::" + id].map((k) => enc('"' + k + '"')).join(",") + ")");
+    await gone("/rest/v1/chalkline_kv?k=like." + enc(USAGE_PREFIX + id + "::*"));
+  }
+  await gone("/auth/v1/admin/users/" + enc(user.id));
+  TOKEN_MEMO.delete(body.idToken); PLAN_MEMO.delete(sub);
+  console.log("[account] deleted one account at its owner's request");
+  return json({ deleted: true }, 200, headers);
+}
+
+// REVIEWS (table public.reviews, one per student)
+//   POST /reviews/public  {}                                                   -> { reviews: [{ name, level, rating, text }] }  approved ones only
+//   POST /reviews/mine    { idToken }                                          -> { review, owner }
+//   POST /reviews/save    { idToken, rating, text, name, level, allowPublic }  -> { saved: true }
+//   POST /reviews/all     { idToken }                                          -> { reviews }   owners only
+//   POST /reviews/status  { idToken, id, status }                              -> { saved: true }   owners only
+// Nothing is shown on the website unless the student allowed it AND an owner approved it. A changed review has to be approved again.
+// Owners are the accounts in the worker variable OWNER_ACCOUNTS (emails, comma-separated).
+const REVIEW_LEVELS = ["Student", "Primary school student", "Middle school student", "High school student", "University student", "Adult learner"];
+let REVIEW_MEMO = { at: 0, list: null };
+const cleanLine = (v, n) => String(v || "").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const shortName = (v) => { const p = cleanLine(v, 60).split(" ").filter(Boolean); return !p.length || p[0].includes("@") ? "A student" : p[0].slice(0, 20) + (p.length > 1 ? " " + [...p[p.length - 1]][0].toUpperCase() + "." : ""); };
+async function reviewCall(env, query, o = {}) {
+  const resp = await fetch(SUPABASE_URL + "/rest/v1/reviews" + query, { ...o, headers: { ...sbHeaders(env), ...(o.headers || {}) } });
+  if (!resp.ok) throw new Error("reviews: " + resp.status);
+  return o.method ? null : resp.json();
+}
+async function reviews(request, env, action, headers) {
+  if (action === "public") {
+    if (!REVIEW_MEMO.list || Date.now() - REVIEW_MEMO.at > 300000) {
+      const rows = await reviewCall(env, "?select=name,level,rating,body&status=eq.approved&allow_public=is.true&body=neq.&order=updated_at.desc&limit=30");
+      REVIEW_MEMO = { at: Date.now(), list: rows.map((x) => ({ name: shortName(x.name), level: x.level, rating: x.rating, text: x.body })) };
+    }
+    return json({ reviews: REVIEW_MEMO.list }, 200, headers);
+  }
+  const { error, sub, email, body } = await readAuthedBodyLite(request, env, headers);
+  if (error) return error;
+  const owner = !!email && String(env.OWNER_ACCOUNTS || "").toLowerCase().split(",").map((x) => x.trim()).includes(email);
+  if (action === "mine") {
+    const rows = await reviewCall(env, "?select=rating,body,allow_public,status&sub=eq." + enc(sub));
+    const x = rows[0];
+    return json({ review: x ? { rating: x.rating, text: x.body, allowPublic: x.allow_public, status: x.status } : null, owner }, 200, headers);
+  }
+  if (action === "save") {
+    const rating = Number(body.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return json({ error: { message: "Choose 1 to 5 stars." } }, 400, headers);
+    await reviewCall(env, "?on_conflict=sub", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify([{ sub, rating, body: cleanLine(body.text, 500), name: cleanLine(body.name, 60), level: REVIEW_LEVELS.includes(body.level) ? body.level : "Student",
+        allow_public: body.allowPublic === true, status: "new", updated_at: new Date().toISOString() }]) });
+    REVIEW_MEMO.at = 0;
+    return json({ saved: true }, 200, headers);
+  }
+  if ((action === "all" || action === "status") && !owner) return json({ error: { message: "Not allowed." } }, 403, headers);
+  if (action === "all") {
+    const rows = await reviewCall(env, "?select=sub,name,level,rating,body,allow_public,status,updated_at&order=updated_at.desc&limit=200");
+    return json({ reviews: rows.map((x) => ({ id: x.sub, name: shortName(x.name), level: x.level, rating: x.rating, text: x.body, allowPublic: x.allow_public, status: x.status, at: x.updated_at })) }, 200, headers);
+  }
+  if (action === "status") {
+    if (!["approved", "hidden", "new"].includes(body.status) || typeof body.id !== "string" || !body.id) return json({ error: { message: "Bad request." } }, 400, headers);
+    await reviewCall(env, "?sub=eq." + enc(body.id) + (body.status === "approved" ? "&allow_public=is.true" : ""), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: body.status }) });
+    REVIEW_MEMO.at = 0;
+    return json({ saved: true }, 200, headers);
+  }
+  return json({ error: { message: "Unknown route." } }, 404, headers);
 }
 
 async function readAuthedBody(request, env, headers) {
