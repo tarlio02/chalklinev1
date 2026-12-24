@@ -74,6 +74,7 @@
       if(d !== null && d >= 2){ var marks = [21, 10, 4].filter(function(x){ return x < d; }).map(function(x){ return { at:d - x, m:x === 10 ? 90 : 60 }; });
         if(!marks.length) marks = [{ at:0, m:60 }];
         marks.forEach(function(k){ if(c.lastPaper && k.at + between(new Date(c.lastPaper), t0) < 5) return; c.todo.push({ kind:'exam', from:k.at, minutes:k.m, why:null }); }); }
+      if(d === null && !c.past && c.total && !c.units.length && !(c.lastPaper && nowMs - c.lastPaper < 21 * DAY)) c.todo.push({ kind:'exam', from:1, minutes:60, why:'You have finished every lesson' });
       c.mixed = -9; return c;
     });
     var byName = {}; cs.forEach(function(c){ byName[c.name] = c; });
@@ -88,6 +89,7 @@
       if(!u.block || --u.block.open > 0) return;
       c.todo.push({ kind:'note', from:i, topic:u.block.name, why:'Sums up what you just finished' });
       c.todo.push({ kind:'quiz', from:i + 1, topic:u.block.name, count:10, why:'Checks what stuck from this' });
+      if(c.d === null && !c.units.length) c.todo.push({ kind:'exam', from:i + 3, minutes:60, why:'You have finished every lesson' });
     }
     function teach(c, u, m, i, date){
       if(!dates[u.plan]) dates[u.plan] = {};
@@ -135,7 +137,7 @@
         // 2. a practice paper has the day to itself
         var ex = due(['exam']).filter(function(x){ return !noted && (x.c.d - i <= 4 || press(x.c, i) < .9); })[0], paper = false;   // learning comes before an early practice paper
         if(ex){ take(ex); paper = true; var m = ex.t.minutes <= budget + 15 ? ex.t.minutes : budget >= 50 ? 60 : 30, dl = ex.c.d - i;
-          put({ kind:'exam', course:ex.c.name, title:'Practice exam paper', minutes:m, min:m, why:'Your exam is in ' + dl + ' day' + (dl === 1 ? '' : 's') }); }
+          put({ kind:'exam', course:ex.c.name, title:'Practice exam paper', minutes:m, min:m, why:ex.t.why || 'Your exam is in ' + dl + ' day' + (dl === 1 ? '' : 's') }); }
         // 3. quizzes: something just finished, a low score, or a weak spot
         if(!paper){
           due(['retake', 'quiz']).sort(function(a, b){ return near(a.c, b.c) || (b.t.weak || b.t.kind === 'retake' ? 1 : 0) - (a.t.weak || a.t.kind === 'retake' ? 1 : 0) || a.t.from - b.t.from; }).some(function(x){
@@ -188,13 +190,13 @@
 })(typeof window === 'object' ? window : this);
 
 /* ---------------- Part 2: "Today's plan" on the Dashboard ----------------
-   Uses the page's own storage and launchers (home.html). Nothing here writes to a lesson plan unless the student taps
-   "Put these dates in my course calendars". Today's list is fixed once made, so it does not reshuffle while they work. */
+   Uses the page's own storage and launchers (home.html). There is nothing to set: study time, rest days and lesson dates are
+   worked out from what the student does (see auto, learn and redate). Today's list is fixed once made, so it does not
+   reshuffle while they work; whatever is left over is planned again the next day. */
 if(typeof window === 'object' && document.getElementById('sb-panel')) (function(){
   'use strict';
-  var core = window.clBrainCore, box = document.getElementById('sb-panel'), S = null, D = null, R = null, seq = 0, busy = false, view = { week:false, set:false, sure:false, msg:'' };
-  var ICON = { cards:'🃏', lesson:'🧑‍🏫', quiz:'🧠', note:'🔖', exam:'📄', examday:'🎯' }, GO = { cards:'Review', lesson:'Start', quiz:'Start', note:'Make it', exam:'Start' };
-  var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var core = window.clBrainCore, box = document.getElementById('sb-panel'), S = null, D = null, R = null, seq = 0, busy = false, LEVELS = [30, 45, 60, 90];
+  var ICON = { cards:'🃏', lesson:'🧑‍🏫', quiz:'🧠', note:'🔖', exam:'📄', examday:'🎯', setup:'🗂️' }, GO = { cards:'Review', lesson:'Start', quiz:'Start', note:'Make it', exam:'Start', setup:'Plan them' };
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
   function sub(){ return typeof homeShellUser !== 'undefined' && homeShellUser ? homeShellUser.sub : null; }
   function day(iso){ var p = iso.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
@@ -206,18 +208,56 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
 
   async function read(){
     var u = sub(), courses = Object.keys(window.__courseStats || {}).filter(function(n){ return n !== 'Unsorted' && (typeof QUICK_SUBJ === 'undefined' || n !== QUICK_SUBJ); }).sort();
-    var cards = await json('cards:' + u, {}), miss = await json('progress:mistakes:' + u, []);
-    return { u:u, courses:courses, exams:await json('exam:' + u, {}), plans:await all('plan'), cards:cards.cards || [], mistakes:Array.isArray(miss) ? miss : [],
+    var cards = await json('cards:' + u, {}), miss = await json('progress:mistakes:' + u, []), act = await json('activity:' + u, {});
+    return { u:u, courses:courses, exams:await json('exam:' + u, {}), plans:await all('plan'), cards:cards.cards || [], cardLog:cards.log || {}, activity:act.days || {}, mistakes:Array.isArray(miss) ? miss : [],
       quizzes:await all('quiz', function(q){ return { id:q.id, title:q.title, subject:q.subject, done:q.done, score:q.score || 0, total:q.total || 0, qType:q.qType, savedAt:q.savedAt || 0 }; }),
       summaries:await all('summary', function(q){ return { subject:q.subject, savedAt:q.savedAt || 0 }; }) };
   }
   function limits(){ try{ var L = parent !== window && parent.clLimits; if(!L) return {}; var c = L.limits().lessonSec; return c === Infinity ? {} : { lessonCap:Math.floor(c / 60), leftToday:Math.floor(L.left('lessonSec') / 60), tier:L.tier() }; }catch(e){ return {}; } }
-  function input(x){ var l = limits(), o = { now:Date.now(), courses:D.courses.filter(function(n){ return S.out.indexOf(n) < 0; }), exams:D.exams, plans:D.plans, quizzes:D.quizzes, mistakes:D.mistakes, summaries:D.summaries, cards:D.cards,
+  function input(x){ var l = limits(), o = { now:Date.now(), courses:D.courses, exams:D.exams, plans:D.plans, quizzes:D.quizzes, mistakes:D.mistakes, summaries:D.summaries, cards:D.cards,
       minutes:S.min, off:S.off, lessonCap:l.lessonCap || 0, leftToday:l.lessonCap ? l.leftToday : -1 }; for(var k in x) o[k] = x[k]; return o; }
+  // Rest days, learned: a weekday no lesson plan uses, or one never studied on by someone who studies regularly.
+  // Never today (they are here), never with an exam within two weeks, and always at least three study days a week.
+  function restDays(){
+    var now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()), on = {}, used = [0, 0, 0, 0, 0, 0, 0], picked = {}, any = false;
+    var mark = function(ts){ if(ts && t0 - ts < 28 * 864e5) on[core.ymd(new Date(ts))] = 1; };
+    D.quizzes.forEach(function(q){ mark(q.savedAt); }); D.summaries.forEach(function(q){ mark(q.savedAt); });
+    D.plans.forEach(function(p){ (p.lessons || []).forEach(function(l){ mark(l.doneAt); }); var d = p.settings && p.settings.days; if(D.courses.indexOf(p.subject) >= 0 && Array.isArray(d) && d.length){ any = true; d.forEach(function(x){ picked[x] = 1; }); } });
+    [D.cardLog, D.activity].forEach(function(o){ Object.keys(o).forEach(function(k){ var m = k.split('-').map(Number), e = o[k]; if(m.length === 3 && (Array.isArray(e) ? e.length : e)) mark(+new Date(m[0], m[1] - 1, m[2])); }); });
+    var days = Object.keys(on); days.forEach(function(k){ used[day(k).getDay()]++; });
+    if(D.courses.some(function(c){ var e = D.exams[c]; if(!/^\d{4}-\d{2}-\d{2}$/.test(e || '')) return false; var n = (day(e) - t0) / 864e5; return n > -1 && n < 14.5; })) return [];
+    var off = [0, 1, 2, 3, 4, 5, 6].filter(function(w){ return w !== t0.getDay() && !used[w] && ((any && !picked[w]) || days.length >= 10); });
+    return off.length <= 4 ? off : [];
+  }
+  // Study time, learned: up a step after three days finished in full, down a step after three days mostly left undone.
+  function learn(today){
+    if(!S.day || S.day >= today || !S.tasks.length || S.hold || paused()) return;
+    var p = 0, f = 0; S.tasks.forEach(function(t){ p += t.min || 0; if(finished(t)) f += t.min || 0; }); if(!p) return;
+    S.hist = S.hist.concat({ d:S.day, m:S.lvl, r:Math.round(100 * f / p) / 100 }).slice(-14);
+    var last = S.hist.slice(-3), at = LEVELS.indexOf(S.lvl); if(last.length < 3 || last.some(function(h){ return h.m !== S.lvl; })) return;
+    var avg = (last[0].r + last[1].r + last[2].r) / 3;
+    if(avg >= .9 && at < LEVELS.length - 1) S.lvl = LEVELS[at + 1]; else if(avg <= .4 && at > 0) S.lvl = LEVELS[at - 1];
+  }
+  function paused(){ try{ return parent.clPaused === true; }catch(e){ return false; } }   // lessons are down: unfinished work says nothing about the student
+  // The minutes for a day: the learned amount, or more (up to 2 hours) when an exam needs it.
+  function auto(){ S.off = restDays(); S.min = S.lvl;
+    var gap = function(m){ return core.build(input({ minutes:m, trial:true })).courses.reduce(function(n, c){ return n + (c.days > 2 ? c.missed : 0); }, 0); }, best = gap(S.lvl);
+    LEVELS.concat(120).forEach(function(m){ if(m <= S.lvl || !best) return; var g = gap(m); if(g < best){ best = g; S.min = m; } });   // the least extra time that fits the most lessons
+  }
+  // Lesson dates: a course calendar that has slipped (an unfinished lesson dated before today, or on or after the exam) is
+  // moved to this plan's dates. A calendar that is still on track, and every finished lesson, is left alone.
+  async function redate(today){
+    var moved = 0, pre = 'plan:' + D.u + ':';
+    for(var id in R.dates){ var p = await json(pre + id, null), ex = p && D.exams[p.subject]; if(!p || !Array.isArray(p.lessons)) continue;
+      var slipped = p.lessons.some(function(l){ return l && l.status !== 'done' && l.date && (l.date < today || (ex && ex >= today && l.date >= ex && R.dates[id][l.id])); }), hit = 0; if(!slipped) continue;
+      p.lessons.forEach(function(l){ var d = l && R.dates[id][l.id]; if(d && l.status !== 'done' && l.date !== d){ l.date = d; hit++; } });
+      if(hit){ p.updatedAt = Date.now(); await window.storage.set(pre + id, JSON.stringify(p), false); moved += hit; } }
+    if(moved){ parent.postMessage({ syncSoon:true }, '*'); try{ ccRefreshPlanned(); }catch(e){} }
+  }
   // what today's list was built from: when this changes, today is planned again (finished tasks stay)
-  function sign(){ return JSON.stringify([S.min, S.off, S.out, D.courses, D.exams, D.plans.map(function(p){ return p.id + ':' + (p.lessons || []).length; }).sort()]); }
+  function sign(){ return JSON.stringify([D.courses, D.exams, D.plans.map(function(p){ return p.id + ':' + (p.lessons || []).length; }).sort()]); }
   function finished(t){
-    if(t.skip) return 'skip';
+    if(t.kind === 'setup') return D.plans.some(function(p){ return p.subject === t.course; }) ? 'done' : '';
     var since = t.at || 0, mine = function(l){ return l.filter(function(x){ return (x.subject || 'Unsorted') === t.course && x.savedAt >= since; }); };
     if(t.kind === 'lesson'){ var p = D.plans.filter(function(p){ return p.id === t.plan; })[0], l = p && (p.lessons || []).filter(function(l){ return l.id === t.lesson; })[0]; return !l || l.status === 'done' || (t.cov != null && t.part && (l.covered || []).length > t.cov) ? 'done' : ''; }
     if(t.kind === 'quiz') return mine(D.quizzes).some(function(q){ return q.done && q.qType !== 'paper'; }) ? 'done' : '';
@@ -231,7 +271,7 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
     if(t.kind === 'lesson'){ var p = D.plans.filter(function(p){ return p.id === t.plan; })[0], l = p && p.lessons.filter(function(l){ return l.id === t.lesson; })[0]; t.cov = l ? (l.covered || []).length : 0; t.part = l ? t.min < Math.max(10, +l.minutes || 30) - 2 : false; }
     return t; }
   async function save(){ try{ await window.storage.set('brain:' + D.u, JSON.stringify(S), false); parent.postMessage({ syncSoon:true }, '*'); }catch(e){} }
-  function norm(o){ o = o || {}; return { v:1, min:[30, 45, 60, 90, 120, 180].indexOf(o.min) >= 0 ? o.min : 45, off:Array.isArray(o.off) ? o.off.filter(function(x){ return x >= 0 && x < 7; }) : [], out:Array.isArray(o.out) ? o.out : [], day:o.day || '', sig:o.sig || '', tasks:Array.isArray(o.tasks) ? o.tasks : [] }; }
+  function norm(o){ o = o && o.v === 2 ? o : {}; return { v:2, lvl:LEVELS.indexOf(o.lvl) >= 0 ? o.lvl : 45, min:o.min || 45, off:Array.isArray(o.off) ? o.off : [], hold:o.hold ? 1 : 0, hist:Array.isArray(o.hist) ? o.hist : [], day:o.day || '', sig:o.sig || '', tasks:Array.isArray(o.tasks) ? o.tasks : [] }; }
 
   async function refresh(){
     if(busy){ seq++; return; }
@@ -241,53 +281,44 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
       var d = await read(); if(d.u !== sub()) continue;
       D = d; S = norm(await json('brain:' + d.u, null));
       if(!D.courses.length){ box.hidden = true; continue; }
-      var today = core.ymd(new Date()), sig = sign(), keep = [];
+      var today = core.ymd(new Date()), sig = sign(), keep = [], fixed = false;
       if(S.day !== today || S.sig !== sig){
+        learn(today); auto(); fixed = true;
         if(S.day === today) keep = S.tasks.filter(function(t){ return finished(t) && D.courses.indexOf(t.course) >= 0; });
-        var spent = keep.reduce(function(a, t){ return a + (t.skip ? 0 : t.min); }, 0);
+        var spent = keep.reduce(function(a, t){ return a + t.min; }, 0);
         var fresh = S.min - spent >= 10 ? core.build(input({ minutes:S.min - spent })).days[0].tasks : [];
         fresh = fresh.filter(function(t){ return !keep.some(function(k){ return k.kind === t.kind && k.course === t.course && (k.lesson || k.topic || '') === (t.lesson || t.topic || ''); }); });
-        S.day = today; S.sig = sig; S.tasks = keep.concat(fresh.map(stamp)); await save();
+        // a course with no lessons planned yet: planning them is the task, one course a day
+        var bare = D.courses.filter(function(n){ return !D.plans.some(function(p){ return p.subject === n && (p.lessons || []).length; }); })[0];
+        if(bare && !keep.some(function(k){ return k.kind === 'setup' && !finished(k); })) fresh.push({ kind:'setup', course:bare, title:'Plan your ' + bare + ' lessons', min:3, why:'Then they join your daily plan by themselves' });
+        S.day = today; S.sig = sig; S.hold = paused() ? 1 : 0; S.tasks = keep.concat(fresh.map(stamp)); await save();
       }
+      if(!S.hold && paused()){ S.hold = 1; await save(); }
       R = core.build(input({ frozen:S.tasks.filter(function(t){ return !finished(t); }) }));
+      if(fixed) await redate(today);
       paint();
     } while(me !== seq); }catch(e){ console.warn('study plan', e); box.hidden = true; }
     busy = false;
   }
 
   function line(t, i){
-    var f = finished(t), what = t.title.replace(/^(Quiz|Retake|AI note): /, '$1: ');
-    return '<li class="sb-t' + (f ? ' ' + f : '') + '"><span class="sb-ic" aria-hidden="true">' + (f === 'done' ? '✓' : ICON[t.kind]) + '</span><span class="sb-tx"><b>' + esc(what) + '</b><small>' + esc(t.course) + (t.min ? ' · ' + mins(t.min) : '') + (f === 'done' ? ' · Done' : f === 'skip' ? ' · Skipped today' : ' · ' + esc(t.why || '')) + '</small></span>' +
-      (f || t.kind === 'examday' ? '' : '<button type="button" class="sb-go" data-sb="go" data-i="' + i + '">' + (t.begun ? 'Continue' : GO[t.kind]) + '</button><button type="button" class="sb-x" data-sb="skip" data-i="' + i + '" aria-label="Skip today: ' + esc(what) + '" title="Skip today">✕</button>') + '</li>';
+    var f = finished(t);
+    return '<li class="sb-t' + (f ? ' done' : '') + '"><span class="sb-ic" aria-hidden="true">' + (f ? '✓' : ICON[t.kind]) + '</span><span class="sb-tx"><b>' + esc(t.title) + '</b><small>' + esc(t.course) + (t.min ? ' · ' + mins(t.min) : '') + (f ? ' · Done' : ' · ' + esc(t.why || '')) + '</small></span>' +
+      (f || t.kind === 'examday' ? '' : '<button type="button" class="sb-go" data-i="' + i + '" aria-label="' + (t.begun ? 'Continue' : GO[t.kind]) + ': ' + esc(t.title) + '">' + (t.begun ? 'Continue' : GO[t.kind]) + '</button>') + '</li>';
   }
-  function notes(){
-    var h = '';
-    R.courses.forEach(function(c){
-      if(c.state === 'noplan') h += '<li><span><b>' + esc(c.name) + '</b> has no lessons planned yet.</span><button type="button" class="sb-lk" data-sb="plan" data-c="' + esc(c.name) + '">Plan its lessons</button></li>';
-      else if(c.missed && c.days > 0) h += '<li class="warn"><span><b>' + esc(c.name) + ':</b> ' + c.missed + ' lesson' + (c.missed === 1 ? '' : 's') + ' won’t fit before your exam on ' + esc(nice(c.exam)) + (R.suggest ? ' at ' + S.min + ' min a day. ' + R.suggest + ' min a day would cover everything.' : R.capped ? ' because the Free plan has 20 minutes of lessons a day. Start with the chapters you find hardest.' : '. Start with the chapters you find hardest.') + '</span>' + (R.suggest ? '<button type="button" class="sb-lk" data-sb="more" data-m="' + R.suggest + '">Switch to ' + R.suggest + ' min</button>' : '') + '</li>';
-    });
-    var nd = R.courses.filter(function(c){ return c.state === 'nodate'; }).map(function(c){ return c.name; });
-    if(nd.length) h += '<li><span>Add an exam date for ' + esc(nd.slice(0, 3).join(', ')) + (nd.length > 3 ? ' and ' + (nd.length - 3) + ' more' : '') + ' so practice papers can be planned.</span><button type="button" class="sb-lk" data-sb="set">Add dates</button></li>';
+  function notes(){   // only what the student should know; nothing here to press
+    var late = R.courses.filter(function(c){ return c.missed && c.days > 0; }), h = late.map(function(c){
+      return '<li class="warn"><b>' + esc(c.name) + ':</b> ' + c.missed + ' lesson' + (c.missed === 1 ? '' : 's') + ' won’t fit before your exam on ' + esc(nice(c.exam)) + (R.capped ? ', because the Free plan has 20 minutes of lessons a day' : '') + '.</li>'; }).join('');
+    if(S.min > S.lvl) h += '<li>Your days are longer than usual for now, to fit in ' + (late.length ? 'as much as possible' : 'everything') + ' before your exams.</li>';
     return h ? '<ul class="sb-n">' + h + '</ul>' : '';
   }
-  function week(){
-    return '<ol class="sb-w">' + R.days.slice(1, 8).map(function(d){ return '<li><b>' + esc(nice(d.date)) + '</b><span>' + (d.tasks.length ? d.tasks.map(function(t){ return '<i class="k-' + t.kind + '">' + ICON[t.kind] + ' ' + esc(t.title) + '<em>' + esc(t.course) + '</em></i>'; }).join('') : '<u>' + (d.off ? 'Day off' : 'Nothing planned') + '</u>') + '</span></li>'; }).join('') + '</ol>';
-  }
-  function settings(){
-    return '<form class="sb-s" id="sb-form"><label class="sb-f"><span>Study time a day</span><select id="sb-min">' + [30, 45, 60, 90, 120, 180].map(function(m){ return '<option value="' + m + '"' + (m === S.min ? ' selected' : '') + '>' + (m < 60 ? m + ' minutes' : m === 60 ? '1 hour' : m / 60 + ' hours') + '</option>'; }).join('') + '</select></label>' +
-      '<fieldset class="sb-f"><legend>Days off</legend><div class="sb-d">' + [1, 2, 3, 4, 5, 6, 0].map(function(d){ return '<label><input type="checkbox" name="off" value="' + d + '"' + (S.off.indexOf(d) >= 0 ? ' checked' : '') + '><span>' + WD[d] + '</span></label>'; }).join('') + '</div></fieldset>' +
-      '<fieldset class="sb-f"><legend>Courses and exam dates</legend>' + D.courses.map(function(c, i){ return '<div class="sb-c"><label><input type="checkbox" data-in="' + i + '"' + (S.out.indexOf(c) < 0 ? ' checked' : '') + '><span>' + esc(c) + '</span></label><input type="date" data-ex="' + i + '" value="' + esc(D.exams[c] || '') + '" aria-label="Exam date for ' + esc(c) + '"></div>'; }).join('') + '</fieldset>' +
-      '<div class="sb-b"><button type="submit" class="sb-go">Save</button><button type="button" class="sb-lk" data-sb="set">Cancel</button></div>' +
-      '<div class="sb-cal">' + (view.sure ? '<span>This changes the dates of every lesson you have not finished, in all these courses. Done lessons stay as they are.</span><button type="button" class="sb-go" data-sb="cal2">Change the dates</button><button type="button" class="sb-lk" data-sb="cal">Cancel</button>' : '<button type="button" class="sb-lk" data-sb="cal">Put these dates in my course calendars</button>') + '</div></form>';
-  }
+  function tomorrow(){ var d = R.days[1]; if(!d) return '';
+    return '<p class="sb-next"><b>Tomorrow:</b> ' + (d.tasks.length ? d.tasks.slice(0, 3).map(function(t){ return esc(t.title); }).join(' · ') + (d.tasks.length > 3 ? ' · and ' + (d.tasks.length - 3) + ' more' : '') : d.off ? 'a rest day' : 'nothing planned yet') + '</p>'; }
   function paint(){
-    var ts = S.tasks, open = ts.filter(function(t){ return !finished(t) && t.kind !== 'examday'; }), left = open.reduce(function(a, t){ return a + t.min; }, 0), did = ts.filter(function(t){ return finished(t) === 'done'; }).length;
+    var ts = S.tasks, open = ts.filter(function(t){ return !finished(t) && t.kind !== 'examday'; }), left = open.reduce(function(a, t){ return a + t.min; }, 0), did = ts.some(function(t){ return finished(t); });
     box.hidden = false;
-    box.innerHTML = '<div class="db-ph sb-h"><b>Today’s plan</b><i>' + (open.length ? mins(left) + (did ? ' left' : '') : did ? 'All done' : '') + '</i><button type="button" class="sb-lk" data-sb="set" aria-expanded="' + view.set + '">Settings</button></div>' +
-      (view.msg ? '<p class="sb-m" role="status">' + esc(view.msg) + '</p>' : '') + (view.set ? settings() : '') +
-      (ts.length ? '<ul class="sb-l">' + ts.map(line).join('') + '</ul>' : '<p class="sb-e">' + (R.days[0].off || S.off.indexOf(new Date().getDay()) >= 0 ? 'Today is a day off. Enjoy it.' : 'Nothing to do today.') + '</p>') +
-      notes() + '<button type="button" class="sb-wk" data-sb="week" aria-expanded="' + view.week + '">' + (view.week ? 'Hide the next 7 days' : 'Show the next 7 days') + '</button>' + (view.week ? week() : '');
-    view.msg = '';
+    box.innerHTML = '<div class="db-ph sb-h"><b>Today’s plan</b><i>' + (open.length ? mins(left) + (did ? ' left' : '') : did ? 'All done' : '') + '</i></div>' +
+      (ts.length ? '<ul class="sb-l">' + ts.map(line).join('') + '</ul>' : '<p class="sb-e">Nothing to do today.</p>') + notes() + tomorrow();
   }
 
   function send(m){ parent.postMessage(m, '*'); }
@@ -296,37 +327,13 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
     if(t.kind === 'quiz' && t.retake && t.quiz) return send({ nav:'quiz', loadQuizId:t.quiz, retake:true });
     if(t.kind === 'quiz') return send({ nav:'quiz', presetSubject:t.course, presetQuick:{ subject:t.course, topic:t.topic || '', src:t.topic ? 'topic' : 'all', count:t.count || 10, exam:false, qType:'mixed', diff:'medium', file:null } });
     if(t.kind === 'exam') return send({ nav:'quiz', presetSubject:t.course, presetQuick:{ paper:true, subject:t.course, topic:'', src:'all', minutes:t.minutes || 60, diff:'medium', file:null } });
+    if(t.kind === 'setup') return send({ planPopup:true, presetSubject:t.course });
     if(t.kind === 'note') return send({ summaryPopup:true, presetSubject:t.course, presetTopic:t.topic });
     if(t.kind === 'cards'){ await shLoad(); shStartReview(t.course); var w = setInterval(function(){ if(!document.getElementById('fc-overlay')){ clearInterval(w); refresh(); } }, 700); }
   }
-  async function calendars(){
-    var n = 0, r = core.build(input({ frozen:S.tasks.filter(function(t){ return !finished(t); }) })), pre = 'plan:' + D.u + ':';
-    for(var id in r.dates){ var p = await json(pre + id, null); if(!p) continue; var hit = 0;
-      (p.lessons || []).forEach(function(l){ var d = r.dates[id][l.id]; if(d && l.status !== 'done' && l.date !== d){ l.date = d; hit++; } });
-      if(hit){ p.updatedAt = Date.now(); await window.storage.set(pre + id, JSON.stringify(p), false); n += hit; } }
-    view.msg = n ? n + ' lesson date' + (n === 1 ? '' : 's') + ' updated in your course calendars.' : 'Your course calendars already match this plan.';
-    send({ syncSoon:true });
-  }
-  box.addEventListener('click', async function(e){
-    var b = e.target.closest ? e.target.closest('[data-sb]') : null; if(!b || !S) return;
-    var a = b.getAttribute('data-sb'), t = S.tasks[+b.getAttribute('data-i')];
-    if(a === 'go' && t) return go(t);
-    if(a === 'skip' && t){ t.skip = 1; await save(); return refresh(); }
-    if(a === 'plan') return send({ planPopup:true, presetSubject:b.getAttribute('data-c') });
-    if(a === 'more'){ S.min = +b.getAttribute('data-m'); await save(); return refresh(); }
-    if(a === 'cal2'){ b.disabled = true; await calendars(); view.sure = view.set = false; return refresh(); }
-    if(a === 'week') view.week = !view.week; if(a === 'set'){ view.set = !view.set; view.sure = false; } if(a === 'cal') view.sure = !view.sure;
-    paint(); var f = box.querySelector('[data-sb="' + a + '"]'); if(f) f.focus();
-  });
-  box.addEventListener('submit', async function(e){
-    e.preventDefault(); S.min = +box.querySelector('#sb-min').value; S.off = [].map.call(box.querySelectorAll('[name=off]:checked'), function(x){ return +x.value; });
-    if(S.off.length === 7){ view.msg = 'Keep at least one study day.'; S.off = []; return paint(); }
-    var ex = await json('exam:' + D.u, {}), ch = false; S.out = [];
-    D.courses.forEach(function(c, i){ if(!box.querySelector('[data-in="' + i + '"]').checked) S.out.push(c); var v = box.querySelector('[data-ex="' + i + '"]').value; if((ex[c] || '') !== v){ ch = true; if(v) ex[c] = v; else delete ex[c]; if(typeof ccSetExam === 'function') ccSetExam(c, v || null); } });
-    if(ch) await window.storage.set('exam:' + D.u, JSON.stringify(ex), false);
-    view.set = false; await save(); refresh();
-  });
+  box.addEventListener('click', function(e){ var b = e.target.closest ? e.target.closest('[data-i]') : null, t = b && S && S.tasks[+b.getAttribute('data-i')]; if(t) go(t); });
   // Coming back from a lesson or a quiz shows this page again: look at what was finished.
-  var last = 0; try{ new IntersectionObserver(function(l){ if(l[0].isIntersecting && Date.now() - last > 1500 && !view.set){ last = Date.now(); refresh(); } }).observe(document.getElementById('sb-anchor')); }catch(e){}
-  window.clBrain = { refresh:function(){ if(!view.set) refresh(); } };
+  var last = 0; try{ new IntersectionObserver(function(l){ if(l[0].isIntersecting && Date.now() - last > 1500){ last = Date.now(); refresh(); } }).observe(document.getElementById('sb-anchor')); }catch(e){}
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) refresh(); });
+  window.clBrain = { refresh:refresh };
 })();
