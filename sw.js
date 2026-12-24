@@ -57,6 +57,9 @@ self.addEventListener('fetch', e => {
     return;
   }
 
+  // Emma's video clips: left to the browser, because Safari plays video only with range requests, which this cache does not answer.
+  if (url.origin === scope.origin && /\/app\/emma\/[^/]+\.(mp4|webm|mov)$/.test(url.pathname)) return;
+
   // App pages (app/…): newest version when online, saved copy when offline.
   if (url.origin === scope.origin && url.pathname.startsWith(scope.pathname + 'app/')) {
     const key = url.origin + url.pathname;   // one copy per file, whatever query string asked for it
