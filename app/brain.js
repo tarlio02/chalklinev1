@@ -301,10 +301,10 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
     busy = false;
   }
 
-  function line(t, i){
-    var f = finished(t);
-    return '<li class="sb-t' + (f ? ' done' : '') + '"><span class="sb-ic" aria-hidden="true">' + (f ? '✓' : ICON[t.kind]) + '</span><span class="sb-tx"><b>' + esc(t.title) + '</b><small>' + esc(t.course) + (t.min ? ' · ' + mins(t.min) : '') + (f ? ' · Done' : ' · ' + esc(t.why || '')) + '</small></span>' +
-      (f || t.kind === 'examday' ? '' : '<button type="button" class="sb-go" data-i="' + i + '" aria-label="' + (t.begun ? 'Continue' : GO[t.kind]) + ': ' + esc(t.title) + '">' + (t.begun ? 'Continue' : GO[t.kind]) + '</button>') + '</li>';
+  function line(t){
+    var go = t.begun ? 'Continue' : GO[t.kind];
+    return '<li class="sb-t"><span class="sb-ic" aria-hidden="true">' + ICON[t.kind] + '</span><span class="sb-tx"><b>' + esc(t.title) + '</b><small>' + (t.kind === 'examday' ? esc(t.why) : esc(t.course) + ' · ' + mins(t.min) + '<span> · ' + esc(t.why || '') + '</span>') + '</small></span>' +
+      (t.kind === 'examday' ? '' : '<button type="button" class="sb-go" data-i="' + S.tasks.indexOf(t) + '" aria-label="' + go + ': ' + esc(t.title) + '">' + go + '</button>') + '</li>';
   }
   function notes(){   // only what the student should know; nothing here to press
     var late = R.courses.filter(function(c){ return c.missed && c.days > 0; }), h = late.map(function(c){
@@ -314,11 +314,11 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
   }
   function tomorrow(){ var d = R.days[1]; if(!d) return '';
     return '<p class="sb-next"><b>Tomorrow:</b> ' + (d.tasks.length ? d.tasks.slice(0, 3).map(function(t){ return esc(t.title); }).join(' · ') + (d.tasks.length > 3 ? ' · and ' + (d.tasks.length - 3) + ' more' : '') : d.off ? 'a rest day' : 'nothing planned yet') + '</p>'; }
-  function paint(){
-    var ts = S.tasks, open = ts.filter(function(t){ return !finished(t) && t.kind !== 'examday'; }), left = open.reduce(function(a, t){ return a + t.min; }, 0), did = ts.some(function(t){ return finished(t); });
+  function paint(){   // compact: only the next three things; a finished one makes room for the one after it
+    var next = S.tasks.filter(function(t){ return !finished(t); }), todo = next.filter(function(t){ return t.kind !== 'examday'; }), left = todo.reduce(function(a, t){ return a + t.min; }, 0);
     box.hidden = false;
-    box.innerHTML = '<div class="db-ph sb-h"><b>Today’s plan</b><i>' + (open.length ? mins(left) + (did ? ' left' : '') : did ? 'All done' : '') + '</i></div>' +
-      (ts.length ? '<ul class="sb-l">' + ts.map(line).join('') + '</ul>' : '<p class="sb-e">Nothing to do today.</p>') + notes() + tomorrow();
+    box.innerHTML = '<div class="db-ph sb-h"><b>Today’s plan</b><i>' + (todo.length ? (todo.length > 3 ? todo.length + ' things · ' : '') + mins(left) : '') + '</i></div>' +
+      (next.length ? '<ul class="sb-l">' + next.slice(0, 3).map(line).join('') + '</ul>' : '<p class="sb-e">' + (S.tasks.length ? '✓ All done for today' : 'Nothing to do today') + '</p>') + notes() + (todo.length ? '' : tomorrow());
   }
 
   function send(m){ parent.postMessage(m, '*'); }
