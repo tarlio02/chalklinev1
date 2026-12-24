@@ -2403,24 +2403,36 @@ function qResult(key, extra) {
 
 // STREAMED TUTOR REPLY. The whiteboard asks for { stream: true } so it can start teaching while the reply is still being
 // written. The worker reads DeepInfra's stream itself and sends the page, as server-sent events:
-//   1. the start of the reply up to the end of its FIRST step, as soon as that step is complete (only if it holds no quiz
-//      card, so no answer key ever leaves the worker early);
+//   1. the reply piece by piece as it is written: the spoken words of the first step as they come (so the voice of her first sentence is made
+//      while the rest is still being written), then every step the moment it is complete. It stops for good before the first step that holds a quiz
+//      card, so no answer key ever leaves the worker early. While a step with a drawing in it is still being written, { hint: "picture" } says so;
 //   2. at the end, { final: <the whole reply, after secureTutorReply has taken the answer keys out> }, then [DONE].
-// Nothing after the first step is sent until the whole reply is secured, so quiz answers stay on the server as before.
-function firstStepEnd(t) {
+// Quiz answers stay on the server as before.
+const PIC_OPS = /"add_(?:drawing|diagram|flow|scene|illustration|image|mindmap|graph)"/;
+const QUIZ_MARK = /add_quiz|quiz_cards|show_quiz_card|"answer"\s*:/;
+// how much of the unfinished reply t may be sent now, when `sent` characters already were: the new length, or -1 when nothing more may ever go early
+function safeStreamEnd(t, sent) {
   const m = /"steps"\s*:\s*\[/.exec(t);
-  if (!m) return -1;
-  const i = t.indexOf("{", m.index + m[0].length);
-  if (i < 0) return -1;
-  let d = 0, inS = false, esc = false;
-  for (let k = i; k < t.length; k++) {
-    const ch = t[k];
-    if (inS) { if (esc) esc = false; else if (ch === "\\") esc = true; else if (ch === '"') inS = false; continue; }
-    if (ch === '"') inS = true;
-    else if (ch === "{") d++;
-    else if (ch === "}") { d--; if (!d) return k + 1; }
+  if (!m) return sent;
+  let to = sent, i = m.index + m[0].length;
+  const ok = (end) => !QUIZ_MARK.test(t.slice(0, end));
+  const say = /^\s*\{\s*"say"\s*:\s*"(?:[^"\\]|\\[\s\S])*"?/.exec(t.slice(i));   // what she says first is spoken aloud anyway: it goes word by word
+  if (say) { const end = i + say[0].length; if (!ok(end)) return -1; to = Math.max(to, end); }
+  for (;;) {
+    while (i < t.length && /[\s,]/.test(t[i])) i++;
+    if (t[i] !== "{") return to;
+    let d = 0, inS = false, esc = false, end = -1;
+    for (let k = i; k < t.length; k++) {
+      const ch = t[k];
+      if (inS) { if (esc) esc = false; else if (ch === "\\") esc = true; else if (ch === '"') inS = false; continue; }
+      if (ch === '"') inS = true;
+      else if (ch === "{") d++;
+      else if (ch === "}") { d--; if (!d) { end = k + 1; break; } }
+    }
+    if (end < 0) return to;
+    if (!ok(end)) return to > sent ? to : -1;
+    to = Math.max(to, end); i = end;
   }
-  return -1;
 }
 function streamTutorReply(resp, headers, env, ctx) {
   const enc = new TextEncoder();
@@ -2429,7 +2441,7 @@ function streamTutorReply(resp, headers, env, ctx) {
   const send = (o) => w.write(enc.encode("data: " + (typeof o === "string" ? o : JSON.stringify(o)) + "\n\n"));
   const pump = async () => {
     const rd = resp.body.getReader(), dec = new TextDecoder();
-    let buf = "", content = "", model = "", finish = "", sentFirst = false;
+    let buf = "", content = "", model = "", finish = "", sent = 0, hinted = false;   // sent: how much of the reply the page already has (-1: nothing more goes early)
     const take = (line) => {
       line = line.trim();
       if (line.indexOf("data:") !== 0) return;
@@ -2450,13 +2462,11 @@ function streamTutorReply(resp, headers, env, ctx) {
         buf += dec.decode(x.value, { stream: true });
         let i;
         while ((i = buf.indexOf("\n")) >= 0) { take(buf.slice(0, i)); buf = buf.slice(i + 1); }
-        if (!sentFirst) {
-          const end = firstStepEnd(content);
-          if (end > 0) {
-            sentFirst = true;
-            const head = content.slice(0, end);
-            if (head.indexOf("add_quiz") < 0 && head.indexOf("quiz_cards") < 0) await send({ model, choices: [{ index: 0, delta: { content: head } }] });
-          }
+        if (sent >= 0) {
+          const end = safeStreamEnd(content, sent);
+          if (end > sent) await send({ model, choices: [{ index: 0, delta: { content: content.slice(sent, end) } }] });
+          if (!hinted && PIC_OPS.test(content.slice(Math.max(0, end)))) { hinted = true; await send({ hint: "picture" }); }
+          sent = end;
         }
       }
       buf += dec.decode();
