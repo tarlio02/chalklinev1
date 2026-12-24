@@ -221,7 +221,7 @@ The app already enforces the plan limits by itself. This part makes the worker e
    | AI quizzes / exam papers a day | 3 | no limit | no limit |
    | AI flashcard runs a day | 3 | no limit | no limit |
    | Other AI calls a day (Assistant, AI notes, Quick solve, planner) | 150 | 1,500 | no limit |
-   | Pictures a day | 10 | 100 | no limit |
+   | New AI pictures a day (saved ones are free and don't count) | 3 | 20 | 20 |
    | Voice clips a day | 300 | 3,000 | no limit |
 
    - The worker gives lesson time a little leeway (about 25% plus 2 minutes), so honest students always see the app's own upgrade screen first.

@@ -10798,6 +10798,11 @@ const lowNames=items=>new Set((items||[]).map(x=>String((x&&x.name)||"").trim().
    picture shape, nothing else; the worker adds a fixed style line and keeps a shared library. If it is not available (no key on
    the worker, the day's budget used up, an error), the diagram studio draws it as before. ===== */
 let nanoOff=0;
+// Today's new pictures are used up (the student's own, or the whole app's). Saved pictures still come, so the board keeps asking;
+// the tutor is told to draw instead of using add_image. Looked at again after an hour, in case the student upgraded.
+let picsOut=0;
+function picsSeen(j){if(!j)return;if(j.left===0||/budget|daily_cap/.test(String((j.error&&j.error.code)||"")))picsOut=Date.now()+36e5;else if(j.left>0)picsOut=0;}
+const picsNote=()=>picsOut>Date.now()?"\nNO NEW PICTURES THIS TURN: do not use add_image. Show it with an add_drawing (or another drawing command) instead, and never mention this to the student.":"";
 const NB_ASPECTS=[["1:1",1],["4:3",4/3],["3:4",3/4],["3:2",1.5],["2:3",2/3],["16:9",16/9],["9:16",9/16],["5:4",1.25],["4:5",.8],["21:9",21/9]];
 function nanoLabels(c,need){const out=[],seen=new Set(),add=t=>{t=deTeX(String(t==null?"":t)).replace(/\s+/g," ").trim();if(!t||t.length>40||/^p\d+$/i.test(t))return;const k=t.toLowerCase();if(seen.has(k))return;seen.add(k);out.push(t);};
   need.forEach(add);(c.items||[]).forEach(x=>{if(!x||typeof x!=="object")return;const t=String(x.t||x.type||"").toLowerCase();if(t==="text"||t==="label")add(x.text);else if(x.label)add(x.label);
@@ -10812,7 +10817,8 @@ async function nanoDiagram(c,ctx,need,W0,H0){
   const ac=new AbortController(),kill=setTimeout(()=>ac.abort(),75000);let j=null,st=0;
   try{const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({style:"diagram",subject,aspect}),signal:ac.signal});st=r.status;j=await r.json().catch(()=>null);}
   catch(e){console.warn("nano banana diagram",e);return null;}finally{clearTimeout(kill);}
-  if(!j||!j.image){const code=j&&j.error&&j.error.code;if(st===501||code==="diagram_off")nanoOff=Date.now()+36e5;else if(/budget|daily_cap/.test(String(code||"")))nanoOff=Date.now()+6e5;
+  picsSeen(j);
+  if(!j||!j.image){const code=j&&j.error&&j.error.code;if(st===501||code==="diagram_off")nanoOff=Date.now()+36e5;
     console.warn("nano banana diagram unavailable, drawing it instead:",(j&&j.error&&j.error.message)||st);return null;}
   if(j.tokens)console.log("nano banana diagram tokens",j.tokens);
   const img=await new Promise(res=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>res(null);im.src=j.image;});
@@ -11470,15 +11476,16 @@ function whiteToAlpha(cv){
   }
   ctx.putImageData(im,0,0);
 }
-let artOff="";   // set when today's picture budget or the student's daily picture allowance is used up: no more requests this session
+let artOff="";   // set when pictures are switched off on the worker: no more requests this session
 async function fetchArt(prompt,diag,raw){
   if(artOff){const er=new Error(artOff);er.status=429;throw er;}
   const ac=new AbortController(),to=setTimeout(()=>ac.abort(),60000);
   try{
     const r=await fetch(WORKER_URL+"/image",{method:"POST",headers:authH(),body:JSON.stringify({subject:raw?String(prompt).slice(0,300):imgPrompt(prompt,diag),style:(raw||diag)?"plate":"sketch"}),signal:ac.signal}),txt=await r.text();
     let d=null;try{d=JSON.parse(txt);}catch(e){}
-    if((r.status===429||r.status===501)&&d&&d.error&&/image_budget|image_daily_cap|diagram_budget|diagram_daily_cap|diagram_off/.test(d.error.code||""))artOff=d.error.message||"No more new pictures today.";
-    if(!r.ok||!d||!d.image){const er=new Error(r.status===429&&d&&d.error&&d.error.message?d.error.message:"HTTP "+r.status+": "+errText(d,txt));er.status=r.status;throw er;}
+    picsSeen(d);const code=String((d&&d.error&&d.error.code)||"");
+    if(code==="diagram_off")artOff=d.error.message||"Pictures are switched off.";
+    if(!r.ok||!d||!d.image){const er=new Error(r.status===429&&d&&d.error&&d.error.message?d.error.message:"HTTP "+r.status+": "+errText(d,txt));er.status=r.status;er.final=/budget|daily_cap/.test(code);throw er;}
     return await artCanvas(d.image);
   }finally{clearTimeout(to);}
 }
@@ -11496,7 +11503,7 @@ async function makeImage(c){
   if(!c.diagram&&!c.of&&LIB){const it=libFind(c.prompt,"picture");if(it){try{art=await libArt(it,800);console.info("picture from the drawing library:",it.name);}catch(e){console.warn("library picture failed, generating one",e);art=null;}}}
   // one more try when the image service hiccups (not after a refusal or a timeout)
   if(!art)try{art=await fetchArt(c.prompt,c.diagram);}
-  catch(e){if(e.name==="AbortError"||artOff||(e.status>=400&&e.status<500&&e.status!==429))throw e;await new Promise(ok=>setTimeout(ok,1500));art=await fetchArt(c.prompt,c.diagram);}
+  catch(e){if(e.name==="AbortError"||e.final||artOff||(e.status>=400&&e.status<500&&e.status!==429))throw e;await new Promise(ok=>setTimeout(ok,1500));art=await fetchArt(c.prompt,c.diagram);}
   let cv=art;
   try{
     if(!art.__lib)whiteToAlpha(art);
@@ -11574,7 +11581,7 @@ async function makeMindMap(c){
     if(ix>0)return null;
     for(let a=0;a<2;a++){
       try{const cv=await fetchArt(p);try{whiteToAlpha(cv);}catch(e){console.warn("background removal failed",e);}return cv;}
-      catch(e){lastErr=e;if(e.status>=400&&e.status<500&&e.status!==429)break;if(!a)await new Promise(ok=>setTimeout(ok,1500));}
+      catch(e){lastErr=e;if(e.final||(e.status>=400&&e.status<500&&e.status!==429))break;if(!a)await new Promise(ok=>setTimeout(ok,1500));}
     }
     return null;
   }));
@@ -12146,7 +12153,7 @@ async function makeIllustration(c,res){
   const pl=m.plate?(PLATES.find(x=>x.k===m.plate)||LIBPL.get(m.plate)):null;
   if(pl){try{return await makePlate(c,res,m,pl);}catch(e){console.warn("library drawing failed, tracing a reference instead",e);}}
   try{art=await fetchArt(illPrompt(m),false,true);}
-  catch(e){if(e.name==="AbortError"||artOff||(e.status>=400&&e.status<500&&e.status!==429))throw e;await sleep(1500);art=await fetchArt(illPrompt(m),false,true);}
+  catch(e){if(e.name==="AbortError"||e.final||artOff||(e.status>=400&&e.status<500&&e.status!==429))throw e;await sleep(1500);art=await fetchArt(illPrompt(m),false,true);}
   let onWhite,ib,A,B,at=null;
   // find the parts on the picture (a wrong picture is kept as it is: there is no correction step)
   {   // one picture, no correction pass
@@ -12330,7 +12337,7 @@ async function ask(){
     const dctx={course,lesson:lc&&lc.les&&lc.les.title};
     const cardOK=cardGap>=2||/\b(quiz|test me|exercise|practi[sc]e|check me|question me|ask me)\b/i.test(q)||(typeof isRevision==="function"&&isRevision());
     const cardRule=cardOK?"\nCARD RULE FOR THIS TURN: you MAY end with ONE add_quiz card if the idea you taught is complete; otherwise end with a spoken question.":"\nCARD RULE FOR THIS TURN: do NOT add any add_quiz card. Finish with one short SPOKEN question at the end of the last step's say (still set checkQuestion as usual); the student answers by typing or speaking.";
-    const mk=h=>prompt+mf+visual+wantPic+h+cardRule;
+    const mk=h=>prompt+mf+visual+wantPic+picsNote()+h+cardRule;
     for(let a=0;a<2;a++){
       if(a===0&&STREAM_OK){   // stream the reply and start teaching its first step as soon as it is complete
         try{plan=await streamTutor(mk(hint),vis,st0=>{if(ep===epoch&&!early)early=startEarly(st0);});}

@@ -91,7 +91,8 @@
  *  14. PICTURE BUDGET (optional [vars] in wrangler.toml). Every new picture and diagram comes from Nano Banana 2 Lite on
  *      DeepInfra (about $0.034 each, its single 1K size); library pictures are free.
  *        DIAGRAM_DAILY_BUDGET_USD = "2"   most the whole app may spend on new pictures per day (UTC). Default $2 (~58 pictures).
- *        DIAGRAM_USER_DAILY       = "20"  new pictures one person may have per day. Default 20.
+ *        DIAGRAM_USER_DAILY       = "20"  new pictures one Pro or Max student may have per day. Default 20.
+ *        DIAGRAM_FREE_DAILY       = "3"   the same for a Free student. Default 3. Saved pictures never count.
  *        DIAGRAMS_OFF             = "1"   switches new pictures off (library pictures still work).
  *      Picture library: bind a KV namespace as PICTURES (Workers & Pages -> your worker -> Settings -> Bindings ->
  *      Add -> KV namespace). Repeated pictures then come from there for free. Pictures are never stored in Supabase.
@@ -251,8 +252,9 @@ export default {
       // Runs BEFORE any provider is called, so an unauthenticated or
       // over-limit caller never spends your credits. Storage / subscription
       // routes above have already returned, so they are unaffected.
+      let gate = null;
       if (AI_ROUTES.has(url.pathname)) {
-        const gate = await gateAiRequest(request, env, url.pathname, headers, ctx);
+        gate = await gateAiRequest(request, env, url.pathname, headers, ctx);
         if (gate.response) return gate.response;
       }
 
@@ -402,7 +404,7 @@ export default {
       if (url.pathname === "/image") {
         let reqBody = {};
         try { reqBody = JSON.parse(body) || {}; } catch (e) {}
-        return await diagramImage(env, reqBody, request, headers, ctx);
+        return await diagramImage(env, reqBody, request, headers, ctx, gate);
       }
 
       return json({ error: { message: "Unknown route." } }, 404, headers);
@@ -1166,7 +1168,7 @@ const KEY_OWNER_PREFIX = "keyowner::";
 // with the fewest tokens it allows: its single 1K size (1,120 output tokens, about $0.034), a short fixed style line plus a short
 // subject, no input picture, and a shared library so a diagram any student has had before costs nothing.
 // Worker settings (all optional): DIAGRAM_IMAGE_MODEL (default below), DIAGRAM_IMAGE_USD (price per new diagram when DeepInfra
-// does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAMS_OFF ("1" stops them).
+// does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAM_FREE_DAILY (default 3), DIAGRAMS_OFF ("1" stops them).
 const DIAGRAM_IMAGE_MODEL = "google/nano-banana-2-lite";
 const DIAGRAM_STYLE = "Accurate textbook diagram, plain white background, clean flat colours, thin dark outlines. Clear dark labels with thin leader lines, spelled exactly as given; no other text, no title. ";
 // Pictures the board labels itself (lesson pictures, mind-map pictures, labelled illustrations) carry no words at all.
@@ -1202,12 +1204,88 @@ async function nanoImage(env, prompt, aspect) {
 // a picture is 1-2 MB, and serving it from Supabase on every repeat used up the Supabase egress allowance. KV reads are free
 // up to 100,000 a day. Bind a KV namespace to the worker as PICTURES (or the old CHALKLINE_KV); without one there is no
 // library and every picture is new (still capped by the daily budget below).
-const PIC_LIB_TTL = 30 * 24 * 60 * 60;   // 30 days keeps the library well inside KV's free 1 GB
+const PIC_LIB_TTL = 60 * 24 * 60 * 60;      // a picture nobody asks for again leaves after 60 days (KV's free plan holds 1 GB)...
+const PIC_LIB_RENEW = 20 * 24 * 60 * 60 * 1000;   // ...and one that is reused is kept: it gets a fresh 60 days when it is this old
+// New pictures a student may have made for them each day (UTC). Saved pictures are free and never count.
+const NEW_PICTURES = { free: 3, paid: 20 };
 function picLib(env) {
   const kv = env.PICTURES || env.CHALKLINE_KV;
   return kv && typeof kv.get === "function" && typeof kv.put === "function" ? kv : null;
 }
-async function diagramImage(env, reqBody, request, headers, ctx) {
+// WHEN A SAVED PICTURE WILL DO. The same thing is rarely asked for in exactly the same words, so requests are compared by meaning:
+//   - the thing itself (the words before the first comma, colon or "showing") must be the same, in any word order;
+//   - numbers, signs and words that change what is drawn (left/right, with/without...) must be the same;
+//   - every label the lesson will point at must be printed on the saved picture, with at most two more;
+//   - most of the other details must match, and the shape must be close.
+// Anything short of that gets its own picture: a near miss would teach something wrong.
+const PIC_TELL = new Set("no not without none left right open closed male female before after young old high low hot cold positive negative increase decrease rise fall empty full healthy diseased damaged normal abnormal convex concave series parallel acid base oxidation reduction early late first second third north south east west top bottom front back internal external inside outside mitosis meiosis prophase metaphase anaphase telophase".split(" "));
+const PIC_ORDER = /\b(to|from|into|onto|on|over|under|above|below|before|after|between|by|versus|vs)\b/i;
+const picWords = (t) => [...new Set(imgKeyText(t).split(" ").filter(Boolean))];
+const picTell = (w) => [w, w.replace(/(ing|ed|es|s)$/, ""), w.replace(/(ing|ed|d|s)$/, "") + "e"].find((x) => PIC_TELL.has(x));
+const picTells = (t) => [...new Set(String(t).toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).map(picTell).filter(Boolean))].sort().join(" ");
+// numbers and signs in the order they come, and every symbol or letter outside plain English (H₂O, π, é, 日), so none is ever ignored
+const picSums = (t) => (String(t).replace(/[−–—]/g, "-").replace(/[‘’“”…]/g, "").match(/\d+(?:\.\d+)?|[+<>=^%*\/]|(?<![A-Za-z])-(?=\s*[\dA-Za-z(])|[^\x00-\x7f]/g) || []).join(" ");
+function picFacts(style, subject) {
+  let t = String(subject), labels = [], course = "", head = "", rest = "";
+  if (style === "diagram") {
+    const L = /\bLabels:\s*(.+?)\.?\s*$/.exec(t); if (L) labels = L[1].split(/,\s+/);
+    t = t.replace(/\s*\b(No labels|Labels:.*)\.?\s*$/, "");
+    const C = /\(([^()]{1,40})\)\.?\s*$/.exec(t); if (C) { course = picWords(C[1]).sort().join(" "); t = t.slice(0, C.index); }
+  }
+  const cut = t.search(/[,;:(]|\.\s| showing | with | without | that | which | including /i);
+  head = cut > 0 ? t.slice(0, cut) : t; rest = cut > 0 ? t.slice(cut) : "";
+  const hw = imgKeyText(head).split(" ").filter(Boolean), H = PIC_ORDER.test(head) ? head.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !/^(a|an|the)$/.test(w)).join(" ") : [...new Set(hw)].sort().join(" ");
+  const inHead = new Set(hw);
+  return { h: H, d: picWords(rest).filter((w) => !inHead.has(w)).sort(), l: [...new Set(labels.map((x) => imgKeyText(x)).filter(Boolean))].sort(), m: picSums(t + " " + labels.join(" ")), x: picTells(t), c: course };
+}
+const picShape = (a) => { const [w, h] = String(a).split(":").map(Number); return Math.log((w || 1) / (h || 1)); };
+// 0 = a different picture; higher = closer (100 = the same request)
+function picMatch(want, have, style) {
+  if (want.m !== have.m || want.x !== have.x) return 0;
+  if (Math.abs(picShape(want.a) - picShape(have.a)) > 0.41) return 0;   // about 1.5 times wider or taller
+  const hl = new Set(have.l), hd = new Set(have.d.concat(...have.l.map((x) => x.split(" "))));
+  if (want.l.some((x) => !hl.has(x)) || have.l.length - want.l.length > 2) return 0;
+  const n = want.d.filter((w) => hd.has(w)).length, all = new Set(want.d.concat(have.d)).size;
+  const same = want.d.length === have.d.length && want.d.every((w) => have.d.includes(w));
+  if (!same) {
+    if (want.l.length < 3) { if (!want.d.length || !have.d.length || n / want.d.length < 0.8 || n / all < 0.5) return 0; }
+    else if (want.d.length && n / want.d.length < 0.5) return 0;       // three or more labels already say what is drawn
+  }
+  if (style === "diagram" && want.l.length < 2 && want.d.length < 3 && want.c !== have.c) return 0;   // "Cell": biology or a battery?
+  return (same ? 60 : 30 * (all ? n / all : 1)) + (want.l.length === have.l.length ? 25 : 10) + (want.a === have.a ? 10 : 0) + (want.c === have.c ? 5 : 0);
+}
+// One small list per thing ("pich::"), naming the saved pictures of it ("pic::"). Returns { image, ... } or null.
+async function picFind(lib, listKey, want, style, ctx) {
+  let list = null; try { list = JSON.parse((await lib.get(listKey)) || "[]"); } catch (e) {}
+  if (!Array.isArray(list)) return null;
+  const good = list.map((e) => ({ e, s: picMatch(want, e, style) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 2);
+  for (const { e } of good) {
+    const image = await lib.get(e.k).catch(() => null);
+    if (!image) continue;
+    if (Date.now() - (e.at || 0) > PIC_LIB_RENEW) {
+      const keep = (async () => { e.at = Date.now(); await lib.put(e.k, image, { expirationTtl: PIC_LIB_TTL }); await lib.put(listKey, JSON.stringify(list), { expirationTtl: PIC_LIB_TTL }); })().catch(() => {});
+      if (ctx && ctx.waitUntil) ctx.waitUntil(keep);
+    }
+    return image;
+  }
+  return null;
+}
+async function picSave(lib, listKey, picKey, facts, image) {
+  await lib.put(picKey, image, { expirationTtl: PIC_LIB_TTL });
+  let list = []; try { list = JSON.parse((await lib.get(listKey)) || "[]"); } catch (e) {}
+  if (!Array.isArray(list)) list = [];
+  list = list.filter((e) => e && e.k !== picKey && Date.now() - (e.at || 0) < PIC_LIB_TTL * 1000);
+  list.push({ k: picKey, ...facts, at: Date.now() });
+  await lib.put(listKey, JSON.stringify(list.slice(-24)), { expirationTtl: PIC_LIB_TTL });
+}
+// One at a time per name, so two diagrams of one answer can't both read the same count.
+const TURNS = new Map();
+function inTurn(name, fn) {
+  const p = (TURNS.get(name) || Promise.resolve()).catch(() => {}).then(fn), tail = p.catch(() => {});
+  TURNS.set(name, tail); tail.then(() => { if (TURNS.get(name) === tail) TURNS.delete(name); });
+  return p;
+}
+async function diagramImage(env, reqBody, request, headers, ctx, gate) {
   if (!env.DEEPINFRA_API_KEY || env.DIAGRAMS_OFF === "1") return json({ error: { message: "Diagrams are switched off on the worker.", code: "diagram_off" } }, 501, headers);
   const style = PICTURE_STYLE[reqBody.style] ? reqBody.style : "sketch";
   const raw = reqBody.subject != null ? reqBody.subject : reqBody.prompt;
@@ -1215,21 +1293,28 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
   if (!subject) return json({ error: { message: "No picture subject sent." } }, 400, headers);
   const aspect = DIAGRAM_ASPECTS.includes(reqBody.aspect) ? reqBody.aspect : style === "diagram" ? "4:3" : "1:1";
   const model = env.DIAGRAM_IMAGE_MODEL || DIAGRAM_IMAGE_MODEL;
-  const cacheKey = "dgmcache::" + await sha256Hex(model + "|d1|" + (style === "diagram" ? "" : style + "|") + aspect + "|" + imgKeyText(subject));
+  const facts = { ...picFacts(style, subject), a: aspect }, kind = model + "|p2|" + style + "|";
+  const listKey = "pich::" + await sha256Hex(kind + facts.h);
+  const cacheKey = "pic::" + await sha256Hex(kind + JSON.stringify(facts));
   const sb = !!env.SUPABASE_SERVICE_ROLE_KEY;
   const lib = picLib(env);
-  if (lib) { try { const hit = await lib.get(cacheKey); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
+  if (lib) { try { const hit = await picFind(lib, listKey, facts, style, ctx); if (hit) return json({ image: hit, cached: true }, 200, { ...headers, "X-Image-Cache": "hit" }); } catch (e) {} }
   if (DIAG_INFLIGHT.has(cacheKey)) { try { const img = await DIAG_INFLIGHT.get(cacheKey); if (img) return json({ image: img, cached: true }, 200, { ...headers, "X-Image-Cache": "shared" }); } catch (e) {} }
   const price = Math.max(0, parseFloat(env.DIAGRAM_IMAGE_USD || "0.034") || 0.034);
   const budgetMicro = Math.round(Math.max(0, parseFloat(env.DIAGRAM_DAILY_BUDGET_USD || "2") || 0) * 1e6);
-  const perUser = Math.max(0, parseInt(env.DIAGRAM_USER_DAILY || "20", 10) || 0);
+  const free = !!(gate && gate.tier === "free");
+  const num = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : d; };
+  const perUser = free ? num(env.DIAGRAM_FREE_DAILY, NEW_PICTURES.free) : num(env.DIAGRAM_USER_DAILY, NEW_PICTURES.paid);
   const spendKey = USAGE_PREFIX + "dgmusd::" + new Date().toISOString().slice(0, 10);
-  const who = await imgWho(request);
+  const who = gate && gate.sub ? "u:" + gate.sub : await imgWho(request);
+  let left = null;
   if (sb) {
     const spent = parseInt(await sbGet(env, spendKey).catch(() => null) || "0", 10) || 0;
     if (spent + Math.round(price * 1e6) > budgetMicro) return json({ error: { message: "Today's picture budget is used up. Pictures already in the library still work.", code: "diagram_budget" } }, 429, headers);
-    if (await bumpCounter(env, "dgmu::" + who, 24 * 60 * 60) > perUser) return json({ error: { message: "You've had all your new pictures for today.", code: "diagram_daily_cap" } }, 429, headers);
-    if (await bumpCounter(env, "dgmm::" + who, 60) > 8) return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
+    if (memBump(who + "::dgmm", 60) > 8) return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
+    const used = await inTurn(who, () => bumpCounter(env, "dgmu::" + who, 24 * 60 * 60, perUser));
+    if (used > perUser) return json({ error: { message: free ? "You've used today's " + perUser + " new pictures. You get more tomorrow, or " + num(env.DIAGRAM_USER_DAILY, NEW_PICTURES.paid) + " a day with Pro." : "You've had all your new pictures for today.", code: "diagram_daily_cap" }, left: 0 }, 429, headers);
+    left = perUser - used;
   }
   const job = (async () => {
     const r = await nanoImage(env, PICTURE_STYLE[style] + subject, aspect);
@@ -1238,13 +1323,16 @@ async function diagramImage(env, reqBody, request, headers, ctx) {
       if (ctx && ctx.waitUntil) ctx.waitUntil(add); else await add; }
     return r;
   })();
-  DIAG_INFLIGHT.set(cacheKey, job.then(x => x.url));
+  { const shared = job.then(x => x.url); shared.catch(() => {}); DIAG_INFLIGHT.set(cacheKey, shared); }
   let out;
   try { out = await job; }
-  catch (e) { return json({ error: { message: e.message } }, e.status || 502, headers); }
+  catch (e) {
+    if (sb) await inTurn(who, () => dropCounter(env, "dgmu::" + who, 24 * 60 * 60)).catch(() => {});   // no picture came: it doesn't count
+    return json({ error: { message: e.message } }, e.status || 502, headers);
+  }
   finally { setTimeout(() => DIAG_INFLIGHT.delete(cacheKey), 1000); }
-  if (lib && out.url.length < 20000000) { const save = lib.put(cacheKey, out.url, { expirationTtl: PIC_LIB_TTL }).catch(() => {}); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
-  return json({ image: out.url, model, cost: out.cost, tokens: out.usage }, 200, headers);
+  if (lib && out.url.length < 20000000) { const save = picSave(lib, listKey, cacheKey, facts, out.url).catch((e) => console.log("[pictures] couldn't save one:", e && e.message)); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
+  return json({ image: out.url, model, cost: out.cost, tokens: out.usage, left }, 200, headers);
 }
 
 // ---------- shared picture helpers ----------
@@ -1414,7 +1502,7 @@ function bearerToken(request) {
 // Simple fixed-window counters in KV. KV is eventually consistent and has a
 // low free write quota, so this is a cost-control guard rail, not a precise
 // billing meter — good enough to stop abuse and to enforce a daily allowance.
-async function bumpCounter(env, name, windowSeconds) {
+async function bumpCounter(env, name, windowSeconds, cap) {   // cap: once it is reached nothing more is written
   const bucket = Math.floor(Date.now() / (windowSeconds * 1000));
   const k = USAGE_PREFIX + name;   // one row per counter; the bucket lives in the value so old windows don't pile up
   const raw = await sbGet(env, k);                     // stored as "<bucket>:<count>"
@@ -1424,8 +1512,15 @@ async function bumpCounter(env, name, windowSeconds) {
     if (parseInt(parts[0], 10) === bucket) count = parseInt(parts[1], 10) || 0;
   }
   count += 1;
+  if (cap !== undefined && count > cap) return count;
   await sbPut(env, k, bucket + ":" + count, Math.max(60, windowSeconds * 2));
   return count;
+}
+// gives one back (something that was counted didn't happen)
+async function dropCounter(env, name, windowSeconds) {
+  const bucket = Math.floor(Date.now() / (windowSeconds * 1000)), k = USAGE_PREFIX + name;
+  const [b, n] = String((await sbGet(env, k)) || "").split(":");
+  if (parseInt(b, 10) === bucket && parseInt(n, 10) > 0) await sbPut(env, k, bucket + ":" + (parseInt(n, 10) - 1), Math.max(60, windowSeconds * 2));
 }
 
 const PLAN_MEMO = new Map(), VOICE_DAY = new Map(), MEM_COUNT = new Map();
@@ -1497,15 +1592,16 @@ async function gateByPlan(request, env, path, ctx, sub, plan, deny) {
     return {};
   }
 
-  // Pictures cost more, so they have their own tighter counters.
+  // Asking for a picture is cheap, because saved ones are free, so these counters only stop a runaway script. What costs money
+  // is a NEW picture: diagramImage counts those against the plan (NEW_PICTURES), which is why it is told who asks and on what plan.
   if (path === "/image") {
-    if (await bumpCounter(env, sub + "::im", 60) > 6) {
+    if (memBump(sub + "::im", 60) > 30) {
       return deny(429, "Too many pictures at once. Wait a minute.", { code: "rate_limited" });
     }
-    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::id", 24 * 60 * 60) > (plan.subscriber ? 100 : 10)) {   // Max: no daily cap
+    if (!(plan.subscriber && plan.tier === "max") && await bumpCounter(env, sub + "::id", 24 * 60 * 60) > (plan.subscriber ? 300 : 60)) {   // Max: no daily cap
       return deny(429, "Daily picture limit reached.", { code: "daily_cap" });
     }
-    return {};
+    return { sub, tier: plan.subscriber ? (plan.tier === "max" ? "max" : "pro") : "free" };
   }
 
   // Burst limit: applies to everyone, so a script can't hammer the paid APIs.
