@@ -51,6 +51,7 @@
  *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
  *   CREATOR_ACCOUNTS = "a@gmail.com" shows those accounts the whiteboard's Record lesson button (for making ads).
  *   RESEND_API_KEY (or BREVO_API_KEY) + EMAIL_FROM send a welcome email when someone subscribes (see sendWelcomeEmail).
+ *   ALERT_EMAIL (optional): who hears when the AI stops working. Default: the OWNER_ACCOUNTS addresses (see EMMA IS DOWN).
  *   Set it with:  wrangler secret put ENFORCE_AUTH   (or under [vars] in wrangler.toml)
  *   Do NOT set it to "on" until index.html has been updated to send the
  *   Authorization header (see FRONTEND_PATCH.md), or the app will stop working.
@@ -416,23 +417,81 @@ const app = {
   // Cron trigger (hourly): sends the daily study reminders. See the WEB PUSH block below.
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendDueReminders(env).catch((e) => console.log("[push] cron failed:", e && e.message)));
+    ctx.waitUntil(checkAi(env).catch((e) => console.log("[alert] check failed:", e && e.message)));   // is Emma working? (see EMMA IS DOWN)
   },
 };
 export default {
-  async fetch(request, env, ctx) { return calmAiErrors(request, await app.fetch(request, env, ctx)); },
+  async fetch(request, env, ctx) { return calmAiErrors(request, await app.fetch(request, env, ctx), env, ctx); },
   scheduled(event, env, ctx) { return app.scheduled(event, env, ctx); },
 };
+// EMMA IS DOWN: an email to the owner. Students only see a calm "try again", so without this nobody would know.
+// Every hour, and whenever a student's call fails, two tiny test calls (one word from the text model, one from the voice; far under
+// a cent a month) say whether DeepInfra really answers. No credit or a refused key is reported at once; anything else only when it
+// has lasted 10 minutes, because short hiccups pass. One email per outage, a reminder every 24 hours, and one when it works again.
+// To: ALERT_EMAIL (optional, comma-separated), else the addresses in OWNER_ACCOUNTS. Needs RESEND_API_KEY and EMAIL_FROM.
+const ALERT_KEY = "alert::ai", ALERT_WAIT_MS = 10 * 60 * 1000, ALERT_AGAIN_MS = 24 * 60 * 60 * 1000;
+let lastAiCheck = 0;
+async function aiProbe(env, url, body) {
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "Authorization": `Bearer ${env.DEEPINFRA_API_KEY}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(25000) });
+    const t = await r.text();
+    if (r.ok) return null;
+    return { why: r.status === 402 || /balance|payment|insufficient|top.?up|billing/i.test(t) ? "credit" : r.status === 401 || r.status === 403 ? "key" : "busy", status: r.status, said: t.slice(0, 200) };
+  } catch (e) { return { why: "busy", status: 0, said: "no answer" }; }
+}
+async function checkAi(env) {
+  if (!env.DEEPINFRA_API_KEY || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const [text, voice] = await Promise.all([
+    aiProbe(env, "https://api.deepinfra.com/v1/openai/chat/completions", { model: env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL, messages: [{ role: "user", content: "Say ok" }], max_tokens: 3 }),
+    aiProbe(env, "https://api.deepinfra.com/v1/inference/hexgrad/Kokoro-82M", { text: "ok", output_format: "mp3" }),
+  ]);
+  let st = null; try { st = JSON.parse((await sbGet(env, ALERT_KEY)) || "null"); } catch (e) {}
+  const now = Date.now();
+  if (!text && !voice) {
+    if (st) { if (st.mailed && !(await sendAlert(env, "back", st, null))) return; await sbDelete(env, ALERT_KEY); }   // not sent: the next check tries again
+    return;
+  }
+  const bad = [text, voice].filter(Boolean).sort((a, b) => ["credit", "key", "busy"].indexOf(a.why) - ["credit", "key", "busy"].indexOf(b.why))[0];
+  const part = text && voice ? "all" : text ? "text" : "voice", next = { since: (st && st.since) || now, mailed: (st && st.mailed) || 0, why: bad.why, part };
+  const due = !next.mailed ? bad.why !== "busy" || now - next.since >= ALERT_WAIT_MS : now - next.mailed >= ALERT_AGAIN_MS || (st.why === "busy" && bad.why !== "busy");
+  console.log("[alert] AI check failed:", part, bad.why, bad.status, due ? "(emailing the owner)" : "");
+  if (due && await sendAlert(env, bad.why, next, bad)) next.mailed = now;
+  await sbPut(env, ALERT_KEY, JSON.stringify(next), 60 * 24 * 60 * 60);
+}
+async function sendAlert(env, kind, st, bad) {
+  const to = String(env.ALERT_EMAIL || env.OWNER_ACCOUNTS || "").split(",").map((x) => x.trim()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)), from = String(env.EMAIL_FROM || "").trim();
+  if (!to.length || !from || !env.RESEND_API_KEY) { console.log("[alert] email not configured"); return false; }
+  const when = (t) => new Date(t).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false });
+  const what = st.part === "voice" ? "Emma's voice has stopped. She still teaches on the board, but silently." : st.part === "text" ? "Emma can't answer or teach. Quizzes, notes and flashcards are down too." : "Emma can't teach or speak. Quizzes, notes and flashcards are down too.";
+  const [subject, lines] = kind === "back"
+    ? ["Emma is working again", ["DeepInfra is answering again, so lessons, voice, quizzes and notes work.", "First noticed: " + when(st.since) + ".", "Nothing to do."]]
+    : [kind === "credit" ? "Emma is down: DeepInfra needs credit" : kind === "key" ? "Emma is down: DeepInfra refuses the key" : st.part === "voice" ? "Emma's voice is down" : "Emma is down: DeepInfra isn't answering",
+      [what, "First noticed: " + when(st.since) + ".",
+        kind === "credit" ? "To fix it: sign in at https://deepinfra.com/dash, open Billing, add credit and turn on automatic top-up."
+          : kind === "key" ? "To fix it: sign in at https://deepinfra.com/dash, check that the API key still exists, and put a working one in the worker setting DEEPINFRA_API_KEY."
+            : "This is a problem at DeepInfra and usually passes by itself. If it lasts for hours, check your account at https://deepinfra.com/dash.",
+        "Another email comes when she is working again, and a reminder every 24 hours until then."].concat(bad && bad.status ? ["DeepInfra's answer: " + bad.status + " " + String(bad.said).replace(/\s+/g, " ")] : [])];
+  const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = '<div style="font:16px/1.55 -apple-system,Segoe UI,sans-serif;color:#0F172A;max-width:520px">' + lines.map((l) => "<p>" + esc(l).replace(/https:\/\/[a-z.\/]+[a-z]/g, (u) => '<a href="' + u + '">' + u + "</a>") + "</p>").join("") + "</div>";
+  const r = await fetch("https://api.resend.com/emails", { method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.RESEND_API_KEY, "Idempotency-Key": ["ai", kind, Math.floor(st.since / ALERT_WAIT_MS), Math.floor((st.mailed || 0) / ALERT_WAIT_MS)].join("-") },   // two checks at the same moment send one email
+    body: JSON.stringify({ from, to, subject, text: lines.join("\n\n"), html }) });
+  if (r.status === 409) return true;   // the other check has just sent it
+  if (!r.ok) console.log("[alert] email refused", r.status, (await r.text()).slice(0, 200)); else console.log("[alert] emailed the owner:", subject);
+  return r.ok;
+}
 // WHEN AN AI PROVIDER FAILS, the page never sees the provider's own words or its status. Two reasons: students shouldn't read
 // billing or server messages, and DeepInfra's 402 ("top up your balance") is the same number this worker uses for "you've reached
 // your plan's limit", so passing it on opened the upgrade screen for students who had reached no limit at all.
 // The worker's own answers (the codes below) go through untouched. The real reason is kept in the log.
 const OWN_CODES = /^(auth_required|origin_refused|rate_limited|daily_cap|free_limit|plan_limit|diagram_\w+)$/;
-async function calmAiErrors(request, resp) {
+async function calmAiErrors(request, resp, env, ctx) {
   if (resp.status < 400 || request.method !== "POST" || !AI_ROUTES.has(new URL(request.url).pathname)) return resp;
   const text = await resp.clone().text().catch(() => "");
   let code = ""; try { code = String(JSON.parse(text).error.code || ""); } catch (e) {}
   if (OWN_CODES.test(code)) return resp;
   console.log("[ai] provider failed", resp.status, new URL(request.url).pathname, text.slice(0, 300));
+  if (ctx && ctx.waitUntil && Date.now() - lastAiCheck > 60 * 1000) { lastAiCheck = Date.now(); ctx.waitUntil(checkAi(env).catch((e) => console.log("[alert] check failed:", e && e.message))); }
   const h = new Headers(resp.headers); h.set("Content-Type", "application/json"); h.delete("Content-Length");
   // The page reacts to these four itself (it asks again without the picture, or without the thinking setting), so they keep their number.
   if ([400, 413, 415, 422].includes(resp.status)) return new Response(JSON.stringify({ error: { message: /reason/i.test(text) ? "That reasoning setting isn't accepted." : "That request couldn't be read.", code: "ai_refused" } }), { status: resp.status, headers: h });
