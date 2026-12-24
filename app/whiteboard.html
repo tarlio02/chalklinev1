@@ -8454,7 +8454,10 @@ const TMK={tasks:new Map(),raf:0,last:0,rc:null,v:null,el:null,w:null,svg:null,t
 const uiLoop=()=>TMK.wake();
 const ease2=p=>p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
 // how far (0..1) a timed stroke has got. {S,a,b}: from a to b seconds of the speech of step S. {t0,dur}: animation milliseconds (no voice to follow).
-const clockAt=c=>{if(c.t0!=null)return Math.max(0,Math.min(1,(TL.aNow()-c.t0)/Math.max(1,c.dur)));if(TL.step!==c.S)return 1;return Math.max(0,Math.min(1,(TMK.now()-c.a)/Math.max(.05,c.b-c.a)));};
+// The voice's clock for something drawn along with it. When the voice stops (its last word is over) while the stroke isn't finished yet, the clock
+// carries on at speaking pace: otherwise the stroke would wait for a moment that never comes, and the whole lesson with it.
+const onward=c=>{const n=TMK.now(),w=TL.aNow();if(c.ln!==n){c.ln=n;c.lw=w;}return c.lx=Math.max(c.lx||0,n+Math.max(0,w-c.lw-250)/1000*VOICE_SPEED);};
+const clockAt=c=>{if(c.t0!=null)return Math.max(0,Math.min(1,(TL.aNow()-c.t0)/Math.max(1,c.dur)));if(TL.step!==c.S)return 1;return Math.max(0,Math.min(1,(onward(c)-c.a)/Math.max(.05,c.b-c.a)));};
 
 // THE FOCUS OUTLINE: a fine blue line with a soft halo round exactly what the tutor is talking about. Asking for the same outline again
 // changes nothing, so repeated instructions never flicker.
@@ -8540,7 +8543,7 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
     const it={k:"hlp",tag,geo,key,style:opt.thin?"circle":"path",id:opt.id||"",g,ps,keep:true,S:TL.step,ck:opt.clock||{t0:TL.aNow(),dur:opt.dur||700},ease:true,at:-1,shown:0,full:false};
     this.room();TMK.put(g,true);this.add(it);this.fresh();this.start(it,opt.jump);return it;},
   // where the stroke should be by now (0..1): from the voice when it has one to follow
-  want(it){if(it.full)return 1;if(it.words){if(TL.step!==it.S)return 1;const t=TMK.now()+.08*VOICE_SPEED;let p=0;
+  want(it){if(it.full)return 1;if(it.words){if(TL.step!==it.S)return 1;const t=onward(it)+.08*VOICE_SPEED;let p=0;
       for(const w of it.words){const a=TL.tAtFrac(w.fa);if(t<a)break;const b=Math.max(a+.08,TL.tAtFrac(w.fb));p=w.q+(w.p-w.q)*Math.min(1,(t-a)/(b-a));}return p;}
     const k=clockAt(it.ck);return it.ease||it.ck.t0!=null?ease2(k):k;},
   start(it,jump){if(jump||calmUI())it.shown=calmUI()?1:this.want(it);this.paint(it);if(!it.full)TMK.run("marker",(now,dt)=>this.sweep(dt));},
