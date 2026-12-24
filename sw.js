@@ -6,7 +6,7 @@ const C = 'https://cdnjs.cloudflare.com/ajax/libs/';
 const APP = ['./', './index.html'];
 // The app's pages are separate files the shell fetches when they are opened; saved here too so they open offline.
 const PAGES = ['home', 'whiteboard', 'tutor', 'plan', 'summary', 'summary-history', 'summary-view', 'quiz-history', 'progress', 'notes', 'quiz']
-  .map(p => './app/' + p + '.html').concat('./app/emma.webp', './app/brain.js', './app/candy.css', ['emma', 'quiz', 'summary', 'notes', 'cards', 'exam', 'trophy', 'books', 'solve', 'fox'].map(p => './app/candy/' + p + '.webp'));
+  .map(p => './app/' + p + '.html').concat('./app/emma.webp', './app/brain.js', './app/candy.css', ['emma', 'quiz', 'summary', 'notes', 'cards', 'exam', 'trophy', 'books', 'solve', 'fox'].concat('stats maths code mind globe econ calc coins horn case dna flask atom plant temple people scales words'.split(' ').map(p => 's-' + p)).map(p => './app/candy/' + p + '.webp'));
 const LIBS = [
   C + 'react/18.2.0/umd/react.production.min.js',
   C + 'react-dom/18.2.0/umd/react-dom.production.min.js',
