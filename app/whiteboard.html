@@ -13434,4 +13434,97 @@ html .cll-search,html .cll-sortbtn,html .cll-selbtn{border-width:1px!important;b
 html .cll-search:focus-within{border-color:#93C5FD!important;box-shadow:0 0 0 3px rgba(59,130,246,.12)}
 /* primary buttons: solid blue */
 html .btn-primary{background:#2563EB!important;background-image:none!important;border-color:#2563EB!important;color:#fff!important;box-shadow:0 8px 16px -10px rgba(37,99,235,.7)!important;-webkit-text-fill-color:#fff!important}
-html .btn-primary:hover{background:#1D4ED8!important}</style></body></html>
+html .btn-primary:hover{background:#1D4ED8!important}</style>
+<style>
+/* Emma video clips: drawn on .gv over her code-animated portrait; .vid hides the portrait layers once a clip is playing */
+#chalky .ckGirl .gv{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none}
+#chalky .ckGirl.vid .gv{display:block}
+#chalky .ckGirl.vid > :not(.gv):not(video){visibility:hidden}
+#chalky .ckGirl video.gvs{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+</style>
+<script>
+/* ===== EMMA CLIPS: short looping videos of Emma (idle, talk, think, point, nod, wave) made on a flat green background.
+   app/emma/clips.json lists them; with no list, or no WebGL, or autoplay refused, nothing changes and the code-animated
+   portrait keeps running. Each frame the green is keyed out in a WebGL shader (works in iPad Safari), two clips are blended
+   for a short crossfade, and the clip follows Emma's state: speaking = talk, thinking = think, pencil moving = point.
+   nod plays once when the student finishes speaking, wave once the first time she appears. Every clip starts and ends on
+   the same pose as her portrait, so cuts and loops line up. ===== */
+(function(){
+  var root=document.getElementById("chalky");if(!root||!window.WebGLRenderingContext)return;
+  var BASE=(function(){try{if(/^https?:/.test(location.href))return new URL("emma/",location.href).href;}catch(e){}try{return new URL("app/emma/",parent.location.href).href;}catch(e){return "";}})(),calm=!!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches);
+  if(!BASE)return;var ONCE={nod:1,wave:1},FADE=260;
+  var cfg=null,V={},gl=null,prog=null,tex=[],cv=null,box=null,on=false,ready=false;
+  var cur=null,prev=null,fadeAt=0,once=null,waved=false,lastS="idle",penAt=0,blocked=false;
+  /* the pencil: chalky.aiLook is called while the tutor writes; keep its time */
+  function hookPen(){var c=window.chalky;if(!c||c._vidHook)return !!c;var f=c.aiLook;c.aiLook=function(x){if(x!=null)penAt=performance.now();return f.apply(this,arguments);};c._vidHook=1;return true;}
+  fetch(BASE+"clips.json",{cache:"no-cache"}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+    if(!j||!j.clips||!j.clips.idle)return;cfg=j;start();}).catch(function(){});
+  function start(){
+    box=root.querySelector(".ckGirl");if(!box){setTimeout(start,400);return;}
+    cv=document.createElement("canvas");cv.className="gv";box.appendChild(cv);
+    gl=cv.getContext("webgl",{premultipliedAlpha:true,alpha:true,antialias:false,preserveDrawingBuffer:false});
+    if(!gl||!shader()){cv.remove();return;}
+    Object.keys(cfg.clips).forEach(function(k){
+      if(calm&&k!=="idle")return;
+      var v=document.createElement("video");v.muted=true;v.defaultMuted=true;v.playsInline=true;v.setAttribute("playsinline","");v.setAttribute("muted","");
+      v.preload=k==="idle"?"auto":"metadata";v.loop=!ONCE[k];v.className="gvs";v.src=BASE+cfg.clips[k];box.appendChild(v);
+      if(ONCE[k])v.addEventListener("ended",function(){if(once===k)once=null;});
+      V[k]=v;});
+    V.idle.addEventListener("loadeddata",function(){ready=true;},{once:true});
+    addEventListener("pointerdown",function(){blocked=false;},{passive:true});
+    requestAnimationFrame(frame);}
+  function shader(){
+    var vs="attribute vec2 p;varying vec2 u;uniform vec4 cr;void main(){u=cr.xy+vec2(p.x*.5+.5,.5-p.y*.5)*cr.zw;gl_Position=vec4(p,0.,1.);}";
+    var fs="precision mediump float;varying vec2 u;uniform sampler2D a;uniform sampler2D b;uniform float m;uniform vec3 k;uniform vec2 th;"+
+      "vec2 cc(vec3 c){return vec2(-.169*c.r-.331*c.g+.5*c.b,.5*c.r-.419*c.g-.081*c.b);}"+
+      "vec4 key(vec3 c){float d=distance(cc(c),cc(k));float al=smoothstep(th.x,th.y,d);vec3 f=clamp(c-(1.-al)*k,0.,al);f.g=min(f.g,max(f.r,f.b));return vec4(f,al);}"+
+      "void main(){vec4 x=key(texture2D(a,u).rgb);if(m>0.){x=mix(x,key(texture2D(b,u).rgb),m);}gl_FragColor=x;}";
+    function sh(t,s){var o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return gl.getShaderParameter(o,gl.COMPILE_STATUS)?o:null;}
+    var a=sh(gl.VERTEX_SHADER,vs),b=sh(gl.FRAGMENT_SHADER,fs);if(!a||!b)return false;
+    prog=gl.createProgram();gl.attachShader(prog,a);gl.attachShader(prog,b);gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))return false;
+    gl.useProgram(prog);var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+    var lp=gl.getAttribLocation(prog,"p");gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
+    for(var i=0;i<2;i++){tex[i]=gl.createTexture();gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex[i]);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);}
+    gl.uniform1i(gl.getUniformLocation(prog,"a"),0);gl.uniform1i(gl.getUniformLocation(prog,"b"),1);
+    var k=(cfg.key||[0,177,64]).map(function(n){return n/255;});gl.uniform3f(gl.getUniformLocation(prog,"k"),k[0],k[1],k[2]);
+    var th=cfg.threshold||[.16,.30];gl.uniform2f(gl.getUniformLocation(prog,"th"),th[0],th[1]);
+    /* the part of the clip that matches her portrait's square: fractions x, y, w, h of the frame */
+    var c=cfg.crop||[16/832,32/832,800/832,800/832];gl.uniform4f(gl.getUniformLocation(prog,"cr"),c[0],c[1],c[2],c[3]);
+    return true;}
+  function want(now){
+    var s=root.dataset.s||"idle";
+    if(s!==lastS){if(lastS==="listening"&&s==="thinking"&&V.nod)once="nod";lastS=s;}
+    if(!waved&&V.wave){waved=true;once="wave";}
+    if(once&&V[once])return once;
+    if(now-penAt<600&&V.point)return "point";
+    if(s==="speaking"&&V.talk)return "talk";
+    if(s==="thinking"&&V.think)return "think";
+    return "idle";}
+  function play(v){if(!v||blocked)return;if(v.paused){var p=v.play();if(p&&p.catch)p.catch(function(){blocked=true;stop();});}}
+  function stop(){on=false;box.classList.remove("vid");}
+  function frame(now){
+    requestAnimationFrame(frame);hookPen();
+    var vis=!document.hidden&&root.dataset.t==="emma";
+    if(!vis||!ready||blocked){Object.keys(V).forEach(function(k){if(!V[k].paused)V[k].pause();});if(on)stop();return;}
+    var w=want(now);
+    if(w!==cur){prev=cur;cur=w;fadeAt=now;var v=V[cur];try{v.currentTime=0;}catch(e){}if(v.preload!=="auto"){v.preload="auto";}}
+    var a=V[cur],m=prev&&now-fadeAt<FADE?1-(now-fadeAt)/FADE:0;
+    if(!m&&prev){if(V[prev]&&!V[prev].paused)V[prev].pause();prev=null;}
+    play(a);if(m)play(V[prev]);
+    if(a.readyState<2){if(!on)return;a=V[prev]||V.idle;m=0;if(a.readyState<2)return;}
+    var r=box.getBoundingClientRect(),px=Math.min(560,Math.round(r.width*(window.devicePixelRatio||1)));if(!px)return;
+    if(cv.width!==px){cv.width=cv.height=px;}
+    gl.viewport(0,0,px,px);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex[0]);
+    try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,a);}catch(e){stop();ready=false;return;}
+    if(m){var b=V[prev];if(b&&b.readyState>=2){gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,tex[1]);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,b);}else m=0;}
+    /* m blends from the old clip (texture 1) to the new one (texture 0) */
+    gl.uniform1f(gl.getUniformLocation(prog,"m"),m);
+    if(m){gl.activeTexture(gl.TEXTURE0);}
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    if(!on&&a.currentTime>0){on=true;box.classList.add("vid");}}
+})();
+</script>
+</body></html>
