@@ -17,3 +17,7 @@ assert.equal(noteBlocks({kind:"plot"}),null);
 const n=fs.readFileSync(new URL("../../app/notes.html",import.meta.url),"utf8");
 assert(n.includes("const PAPERS_N = ['ruled', 'blank', 'dotted', 'grid']")&&n.includes('data-paper="grid"')&&n.includes(".note-page.grid::before"));
 console.log("notes export: all passed");
+// Notes: one paper for the whole note; sideways mode is a book, not a strip that slides
+assert(!n.includes("paper-all-btn")&&n.includes("if(pick) pagesN.forEach"));
+assert(n.includes("function startTurnN(")&&!n.includes("--stackw")&&!n.includes("scroll-snap-type"));
+console.log("notes book: all passed");
