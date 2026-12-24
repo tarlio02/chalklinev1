@@ -1009,6 +1009,28 @@ const SUB_LAPSED = new Set(["past_due", "unpaid", "canceled", "incomplete_expire
 // A failed payment Polar has neither recovered nor ended after this long is treated as over (in case a webhook was missed).
 const PAYMENT_FAILED_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
+// True when an order for the CURRENT period of a subscription has been refunded completely. A part refund, the refund of an upgrade's price
+// difference, or of an older period leaves the plan alone.
+function fullPlanRefund(o) {
+  if (!o || !(o.subscription_id || o.subscription) || (o.billing_reason && !["subscription_create", "subscription_cycle"].includes(o.billing_reason))) return false;
+  const start = o.subscription && Date.parse(o.subscription.current_period_start || ""), made = Date.parse(o.created_at || "");
+  if (start && made && made < start - 24 * 60 * 60 * 1000) return false;
+  if (o.status) return o.status === "refunded";
+  const net = Number(o.net_amount != null ? o.net_amount : o.amount);
+  return net > 0 && Number(o.refunded_amount) >= net;
+}
+// Ends a subscription at Polar now, so nothing more is charged. true = it is over (or already was); false = Polar couldn't be reached, try again.
+async function endAtPolar(env, id) {
+  if (!id) return true;
+  if (!env.POLAR_ACCESS_TOKEN) { console.log("[refund] CANCEL BY HAND IN POLAR: no POLAR_ACCESS_TOKEN"); return true; }
+  try {
+    const r = await fetch(String(env.POLAR_API_BASE || "https://api.polar.sh").replace(/\/+$/, "") + "/v1/subscriptions/" + encodeURIComponent(id), { method: "DELETE", headers: { "Authorization": "Bearer " + env.POLAR_ACCESS_TOKEN } });
+    if (r.status >= 500 || r.status === 429) { console.log("[refund] Polar busy", r.status); return false; }
+    console.log(r.ok ? "[refund] refunded in full, subscription ended" : "[refund] Polar answered " + r.status + ": check in Polar that this subscription has ended");
+    return true;
+  } catch (e) { console.log("[refund] Polar unreachable"); return false; }
+}
+
 // Entry point for POST /polar/webhook
 async function polarWebhook(request, env, ctx) {
   if (!env.POLAR_WEBHOOK_SECRET) {
@@ -1050,11 +1072,17 @@ async function polarWebhook(request, env, ctx) {
   const subscriptionId = isSub ? (data.id || null) : (data.subscription_id || (data.subscription && data.subscription.id) || null);
   let action = null, reason = null;
   if (type === "order.paid") action = "grant";
+  else if (type === "order.refunded" && fullPlanRefund(data)) {
+    // Money back in full: end the subscription too, or it would renew and charge them again. Polar only refunds; it doesn't cancel.
+    const done = await endAtPolar(env, subscriptionId);
+    if (!done) return new Response("couldn't cancel yet", { status: 503 });     // Polar sends the message again later
+    action = "lapse"; reason = "ended";
+  }
   else if (isSub && type === "subscription.past_due") { action = "lapse"; reason = "payment_failed"; }
   else if (isSub && type === "subscription.revoked") { action = "lapse"; reason = status === "past_due" ? "payment_failed" : "ended"; }
   else if (isSub && SUB_PAID.has(status)) action = "grant";
   else if (isSub && SUB_LAPSED.has(status)) { action = "lapse"; reason = status === "past_due" ? "payment_failed" : "ended"; }
-  // anything else ("incomplete": the first payment is still going through, checkout.*, refunds...) changes nothing
+  // anything else ("incomplete": the first payment is still going through, checkout.*, part refunds...) changes nothing
 
   if (action && resolved) {
     let old = null;

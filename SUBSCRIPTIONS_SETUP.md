@@ -47,7 +47,7 @@ This is how Polar tells the worker that someone paid, renewed or cancelled.
 2. Fill it in like this:
    - **URL:** `https://api.takundamambudzi02.workers.dev/polar/webhook`
    - **Format:** **Raw**.
-   - **Events:** tick `order.paid`, `subscription.created`, `subscription.active`, `subscription.updated`, `subscription.canceled`, `subscription.uncanceled`, `subscription.past_due`, `subscription.paused`, `subscription.resumed` and `subscription.revoked`.
+   - **Events:** tick `order.paid`, `order.refunded`, `subscription.created`, `subscription.active`, `subscription.updated`, `subscription.canceled`, `subscription.uncanceled`, `subscription.past_due`, `subscription.paused`, `subscription.resumed` and `subscription.revoked`.
    - Already made the webhook? Open it, tick the ones that are missing (`subscription.past_due` matters most) and save.
 3. Save, then copy the endpoint's **secret** into Notes.
 4. Open **Settings → General** and copy your **Organization ID** into Notes too. It's only used if you ever hand out license keys.
@@ -76,7 +76,7 @@ Nothing to switch on in Polar: every subscription **renews automatically** at th
 | Polar gives up retrying | The subscription ends; they stay on Free and can subscribe again any time. |
 | They cancel | They keep the plan until the end of the period they paid for, then move to Free. |
 
-**Refunds:** refunding an order in Polar gives the money back but does not end the subscription, which would renew again. Revoke the subscription in Polar as well; the student moves to Free at once.
+**Refunds:** when you refund a subscription payment **in full** in Polar, the worker ends that subscription too, so it never renews, and the student moves to Free at once. A part refund changes nothing. This needs the `order.refunded` event ticked on the webhook (Part 3).
 
 The **Manage subscription** button (Settings → Plan and usage → Billing) opens Polar's billing page for that student, where they update their card, see receipts or cancel. It needs the `customer_sessions:write` scope from Part 3b. If you'd rather not give the token that scope, add the Text variable `POLAR_PORTAL_URL` with your public portal page, `https://polar.sh/<your-org>/portal`; students then sign in there with their email.
 
