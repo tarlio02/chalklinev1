@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
+<head><script>/* work without a course belongs to the Quick space (older saves call it Unsorted) */window.clSubj=function(s){return !s||s==='Unsorted'?'Quick space':s;};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
 /* phones: room under the Generate button so the floating fox helper never covers it */
@@ -1210,7 +1210,7 @@ async function rvTrackAnswer(sub, subj, question, correct, meta){
 async function pgRecordAnswer(subject, question, correct, meta){
   if(!quizUser) return; // guests aren't tracked — nothing durable to write to
   const sub = quizUser.sub;
-  const subj = subject || 'Unsorted';
+  const subj = clSubj(subject);
   let xp = 0, stats = {};
   try{ const r = await window.storage.get('progress:xp:' + sub); if(r) xp = parseInt(r.value, 10) || 0; }catch(e){}
   try{ const r = await window.storage.get('progress:stats:' + sub); if(r) stats = JSON.parse(r.value) || {}; }catch(e){}
@@ -1261,7 +1261,7 @@ function clLogActivity(sub, kind, id, title, subject, at){
       const arr = days[dk] || (days[dk] = []);
       const ex = arr.find(x => x.k === kind && x.id === String(id));
       if(ex){ if(title) ex.title = title; if(subject) ex.subject = subject; ex.at = Math.max(ex.at || 0, ts); }
-      else arr.push({ k:kind, id:String(id), title:title || '', subject:subject || 'Unsorted', at:ts });
+      else arr.push({ k:kind, id:String(id), title:title || '', subject:clSubj(subject), at:ts });
       if(arr.length > 80){ arr.sort((a,b)=> (b.at||0) - (a.at||0)); arr.length = 80; }
       return window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
     }).catch(()=>{});
@@ -1304,9 +1304,9 @@ function showScreen(name){
 }
 
 /* ---------------- course list / setup screen ---------------- */
-// Quick quiz from the Dashboard: saved under the Quick space (not a course), so it goes back to the Dashboard and asks for a topic
+// Quick quiz from the Dashboard: saved under the Quick space: it asks for a topic
 const QUICK_SUBJ_QZ = 'Quick space';
-function backLabelQZ(s){ return s === QUICK_SUBJ_QZ ? 'Back to Dashboard' : 'Back to ' + s + ' tests & quizzes'; }
+function backLabelQZ(s){ return 'Back to ' + s + (s === QUICK_SUBJ_QZ ? '' : ' tests & quizzes'); }
 async function loadCourseNamesQZ(){
   if(!quizUser) return [];
   try{
@@ -1427,7 +1427,7 @@ async function loadCourseLeavesQZ(subject){
     }
   };
   await each('session:' + sub + ':', (item, key)=>{
-    if((item.subject || 'Unsorted') !== subject) return;
+    if(clSubj(item.subject) !== subject) return;
     let text = '';
     (item.conversationHistory || []).forEach(m=>{
       if(m.role === 'assistant'){ try{ const p = JSON.parse(m.content); if(p && p.speech) text += p.speech + ' '; }catch(e){} }
@@ -1446,7 +1446,7 @@ async function loadCourseLeavesQZ(subject){
       try{
         const rec = await window.storage.get('scene:' + sub + ':' + b.id, false); if(!rec) continue;
         const info = boardLessonTextQZ(rec.value); if(!info || info.text.length < 60) continue;
-        if((info.course || b.course || 'Unsorted') !== subject) continue;
+        if(clSubj(info.course || b.course) !== subject) continue;
         let title = info.title || b.name || 'Whiteboard lesson', badge = '';
         if(info.link && info.link.planId){
           try{
@@ -1466,7 +1466,7 @@ async function loadCourseLeavesQZ(subject){
       try{
         const rec = await window.storage.get(key, false); if(!rec) continue;
         const p = JSON.parse(rec.value);
-        if(!p || (p.subject || 'Unsorted') !== subject) continue;
+        if(!p || clSubj(p.subject) !== subject) continue;
         for(const l of (p.lessons || [])){
           const done = l.status === 'done', started = done || l.status === 'doing' || (l.covered || []).length > 0;
           const text = await planLessonContextQZ(p, l);
@@ -1477,19 +1477,19 @@ async function loadCourseLeavesQZ(subject){
     }
   }catch(e){}
   await each('summary:' + sub + ':', (item, key)=>{
-    if((item.subject || 'Unsorted') !== subject) return;
+    if(clSubj(item.subject) !== subject) return;
     const text = textFromHtmlQZ(item.html);
     if(text.length < 40) return;
     out.push({ id:key, group:'summary', title:item.title || 'AI note', text, covered:true });
   });
   await each('notes:' + sub + ':', (item, key)=>{
-    if((item.subject || 'Unsorted') !== subject) return;
+    if(clSubj(item.subject) !== subject) return;
     const text = item.html ? textFromHtmlQZ(item.html) : String(item.text || item.content || item.body || '').replace(/\s+/g, ' ').trim();
     if(text.length < 30) return;
     out.push({ id:key, group:'note', title:item.title || 'Note', text, covered:true });
   });
   await each('material:' + sub + ':', (m, key)=>{
-    if((m.subject || 'Unsorted') !== subject) return;
+    if(clSubj(m.subject) !== subject) return;
     (m.chunks || []).forEach(c=>{
       if(!c || !c.text) return;
       out.push({ id:key + ':' + c.n, group:'material:' + (m.title || 'Material'), title:(c.heads && c.heads[0]) ? c.heads[0] : (c.label || 'Section'), sub:c.label || '', text:c.text, covered:true });
@@ -1499,7 +1499,7 @@ async function loadCourseLeavesQZ(subject){
     const r = await window.storage.get('progress:mistakes:' + sub);
     let list = r ? JSON.parse(r.value) : [];
     if(!Array.isArray(list)) list = [];
-    list = list.filter(x => (x.subject || 'Unsorted') === subject).slice(-25);
+    list = list.filter(x => clSubj(x.subject) === subject).slice(-25);
     if(list.length){
       out.push({ id:'weak', group:'weak', title:'Questions I got wrong before', covered:true, badge:list.length + ' missed',
         text:'Questions the student got wrong earlier (test the same ideas again with fresh wording):\n' + list.map(x => '- ' + x.question + (x.correctAnswer ? ' (correct: ' + x.correctAnswer + ')' : '')).join('\n') });
@@ -1854,7 +1854,7 @@ async function populateSetupCoreQZ(){
   if(scopedSubject){
     document.getElementById('qz-subject-row').style.display = 'none';
     document.getElementById('qz-setup-title').textContent = scopedSubject === QUICK_SUBJ_QZ ? '🧠 Quick quiz' : 'New quiz for ' + scopedSubject;
-    document.getElementById('qz-setup-sub').textContent = scopedSubject === QUICK_SUBJ_QZ ? 'Type any topic, paste some text or upload a file. It is saved in your Quick space on the Dashboard.' : "I'll pull questions from what you've studied for " + scopedSubject + ' — or add a focus topic below to narrow it down.';
+    document.getElementById('qz-setup-sub').textContent = scopedSubject === QUICK_SUBJ_QZ ? 'Type any topic, paste some text or upload a file. It is saved in your Quick space.' : "I'll pull questions from what you've studied for " + scopedSubject + ' — or add a focus topic below to narrow it down.';
   } else {
     document.getElementById('qz-subject-row').style.display = '';
     document.getElementById('qz-setup-title').textContent = "Let's quiz you";
@@ -1960,14 +1960,14 @@ async function gatherPlanMaterialForQuiz(subject){
   for(const key of (pl.keys || [])){
     try{
       const rec = await window.storage.get(key, false); if(!rec) continue;
-      const p = JSON.parse(rec.value); if((p.subject || 'Unsorted') !== subject) continue;
+      const p = JSON.parse(rec.value); if(clSubj(p.subject) !== subject) continue;
       planParts.push('[Study plan: ' + (p.title || '') + '] ' + (p.lessons || []).map(l => 'Lesson ' + l.n + ' ' + l.title + ': ' + (l.objectives || []).map(o => o.text).join('; ')).join(' | '));
     } catch(e){}
   }
   const mats = [];
   const ml = await window.storage.list('material:' + quizUser.sub + ':', false);
   for(const key of (ml.keys || [])){
-    try{ const rec = await window.storage.get(key, false); if(!rec) continue; const m = JSON.parse(rec.value); if((m.subject || 'Unsorted') === subject) mats.push(m); } catch(e){}
+    try{ const rec = await window.storage.get(key, false); if(!rec) continue; const m = JSON.parse(rec.value); if(clSubj(m.subject) === subject) mats.push(m); } catch(e){}
   }
   let matText = '';
   if(mats.length){
@@ -2000,7 +2000,7 @@ async function gatherMaterialForSubject(subject){
       try{
         const rec = await window.storage.get(key, false); if(!rec) continue;
         const item = JSON.parse(rec.value);
-        if((item.subject || 'Unsorted') !== subject) continue;
+        if(clSubj(item.subject) !== subject) continue;
         let snippet = (item.title ? item.title + '. ' : '') + (item.currentTopicLabel ? item.currentTopicLabel + '. ' : '');
         (item.conversationHistory || []).forEach(m=>{
           if(m.role === 'assistant'){
@@ -2017,7 +2017,7 @@ async function gatherMaterialForSubject(subject){
       try{
         const rec = await window.storage.get(key, false); if(!rec) continue;
         const item = JSON.parse(rec.value);
-        if((item.subject || 'Unsorted') !== subject) continue;
+        if(clSubj(item.subject) !== subject) continue;
         const div = document.createElement('div'); div.innerHTML = item.html || '';
         const text = (div.textContent || '').replace(/\s+/g, ' ').trim();
         if(text) parts.push((item.title ? item.title + '. ' : '') + text);
@@ -2449,7 +2449,7 @@ async function saveQuizRecord(done){
   if(!quizUser || !currentQuestions.length) return false;
   const total = currentQuestions.length, score = scoreFromAnswers();
   const record = {
-    id: currentQuizId, title: currentQuizTitle, subject: currentSubject || 'Unsorted', savedAt: Date.now(),
+    id: currentQuizId, title: currentQuizTitle, subject: clSubj(currentSubject), savedAt: Date.now(),
     score, total, qType: selectedQType, done: !!done, idx: currentQIndex,
     answered: currentAnswers.filter(x => x !== null).length,
     questions: currentQuestions.map((q,i)=>{
@@ -2816,7 +2816,7 @@ async function loadSavedQuiz(id){
     currentQuizId = item.id;
     try{ parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId: item.id } }, '*'); }catch(e){}
     currentQuizTitle = item.title || 'Quiz';
-    currentSubject = item.subject && item.subject !== 'Unsorted' ? item.subject : null;
+    currentSubject = clSubj(item.subject);
     if(currentSubject){ scopedSubject = currentSubject; const _bl = document.getElementById('qz-back-label'); if(_bl) _bl.textContent = backLabelQZ(currentSubject); }
     currentQuestions = (item.questions||[]).map(q=>{
       if(q.type === 'written') return { type:'written', question:q.question, answer:q.answer||'', explanation:q.explanation||'' };
@@ -2859,7 +2859,7 @@ async function loadSavedQuiz(id){
 /* ---------------- navigation ---------------- */
 function goToQuizzes(){
   const subj = scopedSubject || currentSubject || null;
-  parent.postMessage(subj && subj !== QUICK_SUBJ_QZ ? { nav:'quiz-history', presetSubject: subj } : { nav:'home' }, '*');
+  parent.postMessage(subj ? { nav:'quiz-history', presetSubject: subj } : { nav:'home' }, '*');
 }
 
 /* ================= EXAM PAPER MODE (Section A tap-to-answer, Sections B and C type / upload / stylus) ================= */
@@ -3108,7 +3108,7 @@ function ppFigText(f){
 async function ppSave(done){
   if(!quizUser || !PP) return false;
   const P = PP, fin = done === undefined ? P.state === 'marked' : done, qs = ppQs(P);
-  const rec = { id:P.id, title:P.title, subject:P.subject || 'Unsorted', savedAt:Date.now(), score:P.got || 0, total:fin ? ppTotal(P) : qs.length, qType:'paper', done:fin, idx:0,
+  const rec = { id:P.id, title:P.title, subject:clSubj(P.subject), savedAt:Date.now(), score:P.got || 0, total:fin ? ppTotal(P) : qs.length, qType:'paper', done:fin, idx:0,
     answered:qs.filter(ppHas).length, questions:[],
     paper:{ title:P.title, subject:P.subject, topic:P.topic, diff:P.diff, minutes:P.minutes, sections:P.sections, ans:P.ans, res:P.res, name:P.name, endsAt:P.endsAt, state:P.state === 'marking' ? 'sit' : P.state } };
   try{

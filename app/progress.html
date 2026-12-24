@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
+<head><script>/* work without a course belongs to the Quick space (older saves call it Unsorted) */window.clSubj=function(s){return !s||s==='Unsorted'?'Quick space':s;};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Chalkline — Revision & progress</title>
@@ -225,8 +225,8 @@ const GRADES = ['Again','Hard','Good','Easy'];
 const KINDS = { lesson:{i:'🎓',l:'Lesson'}, quiz:{i:'🧠',l:'Quiz'}, summary:{i:'📄',l:'AI note'}, note:{i:'🗒️',l:'Note'} };
 
 async function getJSON(key, fb){ try{ const r = await window.storage.get(key, false); if(r && r.value != null) return JSON.parse(r.value); }catch(e){} return fb; }
-const inCourse = s => !S.course || (s || 'Unsorted') === S.course;
-const validSubj = s => !S.courses.length || S.courses.indexOf(s) >= 0 || s === 'Unsorted';
+const inCourse = s => !S.course || clSubj(s) === S.course;
+const validSubj = s => !S.courses.length || S.courses.indexOf(s) >= 0 || s === 'Quick space';
 const cards = () => S.doc.cards.filter(c => validSubj(c.s) && inCourse(c.s));
 const endToday = () => rvDayStart(Date.now()) + RV_DAY;
 function dueCards(){ return cards().filter(c => c.d < endToday()).sort((a,b) => (a.d - b.d) || ((b.l||0) - (a.l||0))); }
@@ -257,7 +257,7 @@ async function seedFromMistakes(sub){
   const have = new Set(S.doc.cards.map(c => c.id)), fresh = [], seen = new Set();
   S.mistakes.slice().sort((a,b) => (b.ts||0) - (a.ts||0)).forEach(m => {
     if(!m || !m.question || !m.correctAnswer) return;
-    const subj = m.subject || 'Unsorted', id = rvId(subj, m.question);
+    const subj = clSubj(m.subject), id = rvId(subj, m.question);
     if(have.has(id) || seen.has(id)) return; seen.add(id); fresh.push({ m, subj });
   });
   if(!fresh.length) return;
@@ -270,7 +270,7 @@ async function loadQuizzes(sub){
   try{
     const lr = await window.storage.list('quiz:'+sub+':', false);
     for(const key of ((lr && lr.keys) || [])){
-      try{ const r = await window.storage.get(key, false); const q = r && JSON.parse(r.value); if(q && q.id) out.push({ id:q.id, title:q.title, subject:q.subject || 'Unsorted', savedAt:q.savedAt, score:q.score, total:q.total, done:q.done, answered:q.answered }); }catch(e){}
+      try{ const r = await window.storage.get(key, false); const q = r && JSON.parse(r.value); if(q && q.id) out.push({ id:q.id, title:q.title, subject:clSubj(q.subject), savedAt:q.savedAt, score:q.score, total:q.total, done:q.done, answered:q.answered }); }catch(e){}
     }
   }catch(e){}
   return out;
@@ -289,7 +289,7 @@ async function scanRecords(my, sub){
     try{
       const lr = await window.storage.list(p+sub+':', false);
       for(const key of ((lr && lr.keys) || [])){
-        try{ const r = await window.storage.get(key, false); const m = r && headMeta(r.value); if(m) out.push({ k, id:String(m.id), title:m.title||'', subject:m.subject||'Unsorted', at:m.at }); }catch(e){}
+        try{ const r = await window.storage.get(key, false); const m = r && headMeta(r.value); if(m) out.push({ k, id:String(m.id), title:m.title||'', subject:clSubj(m.subject), at:m.at }); }catch(e){}
         if(my !== reqId) return;
       }
     }catch(e){}
@@ -302,7 +302,7 @@ function items(){
   const add = (k, id, title, subject, at, extra) => {
     if(!at) return; const key = k + '|' + id + '|' + rvDayKey(at), ex = map.get(key);
     if(ex){ if(at > ex.at) ex.at = at; if(title) ex.title = title; if(extra) Object.assign(ex, extra); }
-    else map.set(key, Object.assign({ k, id:String(id), title:title||'', subject:subject||'Unsorted', at }, extra || {}));
+    else map.set(key, Object.assign({ k, id:String(id), title:title||'', subject:clSubj(subject), at }, extra || {}));
   };
   Object.keys(S.log.days || {}).forEach(dk => (S.log.days[dk] || []).forEach(e => add(e.k, e.id, e.title, e.subject, e.at)));
   S.scanned.forEach(e => add(e.k, e.id, e.title, e.subject, e.at));
@@ -339,7 +339,7 @@ function accWindow(fromDaysAgo, toDaysAgo){
 function weakTopics(){
   const g = {}, now = Date.now();
   S.mistakes.forEach(m => {
-    const s = m.subject || 'Unsorted'; if(!validSubj(s) || !inCourse(s)) return;
+    const s = clSubj(m.subject); if(!validSubj(s) || !inCourse(s)) return;
     const t = (m.topic || '').trim(), key = s + '||' + t;
     const o = g[key] || (g[key] = { s, t, n:0, last:0, w:0 });
     o.n++; o.last = Math.max(o.last, m.ts || 0); o.w += Math.pow(0.5, (now - (m.ts||now)) / (14*RV_DAY));

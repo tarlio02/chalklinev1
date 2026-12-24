@@ -42,7 +42,7 @@
   function build(inp){
     var now = inp.now ? new Date(inp.now) : new Date(), t0 = addDays(now, 0), nowMs = +now;
     var budget = Math.max(15, +inp.minutes || 45), off = inp.off || [], cap = inp.lessonCap > 0 ? inp.lessonCap : Infinity;
-    var by = function(list, n){ return (list || []).filter(function(x){ return x && (x.subject || 'Unsorted') === n; }); };
+    var by = function(list, n){ return (list || []).filter(function(x){ return x && x.subject === n; }); };
     var studyDay = function(d){ return off.indexOf(d.getDay()) < 0; };
     var studyDays = function(n){ var k = 0; for(var i = 0; i < n; i++) if(studyDay(addDays(t0, i))) k++; return k; };
 
@@ -195,7 +195,7 @@
    reshuffle while they work; whatever is left over is planned again the next day. */
 if(typeof window === 'object' && document.getElementById('sb-panel')) (function(){
   'use strict';
-  var core = window.clBrainCore, box = document.getElementById('sb-panel'), S = null, D = null, R = null, seq = 0, busy = false, LEVELS = [30, 45, 60, 90];
+  var core = window.clBrainCore, box = document.getElementById('sb-panel'), S = null, D = null, R = null, C = null, seq = 0, busy = false, LEVELS = [30, 45, 60, 90];
   var GO = { cards:'Review', lesson:'Start', quiz:'Start', note:'Make it', exam:'Start', setup:'Plan them' };
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
   function sub(){ return typeof homeShellUser !== 'undefined' && homeShellUser ? homeShellUser.sub : null; }
@@ -207,7 +207,7 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
     for(var i = 0; i < l.keys.length; i++){ var o = await json(l.keys[i], null); if(o && typeof o === 'object') out.push(pick ? pick(o) : o); } }catch(e){} return out; }
 
   async function read(){
-    var u = sub(), courses = Object.keys(window.__courseStats || {}).filter(function(n){ return n !== 'Unsorted' && (typeof QUICK_SUBJ === 'undefined' || n !== QUICK_SUBJ); }).sort();
+    var u = sub(), courses = Object.keys(window.__courseStats || {}).filter(function(n){ return clSubj(n) !== 'Quick space'; }).sort();
     var cards = await json('cards:' + u, {}), miss = await json('progress:mistakes:' + u, []), act = await json('activity:' + u, {});
     return { u:u, courses:courses, exams:await json('exam:' + u, {}), plans:await all('plan'), cards:cards.cards || [], cardLog:cards.log || {}, activity:act.days || {}, mistakes:Array.isArray(miss) ? miss : [],
       quizzes:await all('quiz', function(q){ return { id:q.id, title:q.title, subject:q.subject, done:q.done, score:q.score || 0, total:q.total || 0, qType:q.qType, savedAt:q.savedAt || 0 }; }),
@@ -258,7 +258,7 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
   function sign(){ return JSON.stringify([D.courses, D.exams, D.plans.map(function(p){ return p.id + ':' + (p.lessons || []).length; }).sort()]); }
   function finished(t){
     if(t.kind === 'setup') return D.plans.some(function(p){ return p.subject === t.course; }) ? 'done' : '';
-    var since = t.at || 0, mine = function(l){ return l.filter(function(x){ return (x.subject || 'Unsorted') === t.course && x.savedAt >= since; }); };
+    var since = t.at || 0, mine = function(l){ return l.filter(function(x){ return clSubj(x.subject) === t.course && x.savedAt >= since; }); };
     if(t.kind === 'lesson'){ var p = D.plans.filter(function(p){ return p.id === t.plan; })[0], l = p && (p.lessons || []).filter(function(l){ return l.id === t.lesson; })[0]; return !l || l.status === 'done' || (t.cov != null && t.part && (l.covered || []).length > t.cov) ? 'done' : ''; }
     if(t.kind === 'quiz') return mine(D.quizzes).some(function(q){ return q.done && q.qType !== 'paper'; }) ? 'done' : '';
     if(t.kind === 'exam') return mine(D.quizzes).some(function(q){ return q.done && q.qType === 'paper'; }) ? 'done' : '';
@@ -280,7 +280,8 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
       if(!sub()){ box.hidden = true; continue; }   // continue, not break: courses may have loaded meanwhile (seq moved on), so look again
       var d = await read(); if(d.u !== sub()) continue;
       D = d; S = norm(await json('brain:' + d.u, null));
-      if(!D.courses.length){ box.hidden = true; continue; }
+      C = null; try{ C = await window.clLatest(); }catch(e){}
+      if(!D.courses.length){ R = null; S.tasks = []; if(C) paint(); else box.hidden = true; continue; }
       var today = core.ymd(new Date()), sig = sign(), keep = [], fixed = false;
       if(S.day !== today || S.sig !== sig){
         learn(today); auto(); fixed = true;
@@ -301,6 +302,12 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
     busy = false;
   }
 
+  var CK = { board:['lesson', 'Lesson'], quiz:['quiz', 'Quiz'], summary:['note', 'AI notes'], note:['note', 'Note'] };
+  // First row: the last thing the student worked on, in any course or the Quick space.
+  function contRow(c){ var k = CK[c.k] || CK.note, n = c.title || 'Untitled ' + k[1].toLowerCase();
+    return '<li class="sb-t is-cont"><span class="sb-ic k-' + k[0] + '" aria-hidden="true"></span><span class="sb-tx"><b>' + esc(n) + '</b><small>' + k[1] + ' · ' + esc(c.subject) + '</small></span>' +
+      '<button type="button" class="sb-go" data-c="1" aria-label="Continue: ' + esc(n) + '">Continue</button></li>'; }
+  function same(t, c){ return !!c && ((c.k === 'board' && (t.board === c.id || (t.kind === 'lesson' && c.link && c.link.planId === t.plan && c.link.lessonId === t.lesson))) || (c.k === 'quiz' && t.quiz === c.id)); }
   function line(t){
     var go = t.begun ? 'Continue' : GO[t.kind];
     return '<li class="sb-t"><span class="sb-ic k-' + t.kind + '" aria-hidden="true"></span><span class="sb-tx"><b>' + esc(t.title) + '</b><small>' + (t.kind === 'examday' ? esc(t.why) : esc(t.course) + ' · ' + mins(t.min)) + '</small></span>' +
@@ -315,10 +322,10 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
   function tomorrow(){ var d = R.days[1]; if(!d) return '';
     return '<p class="sb-next"><b>Tomorrow:</b> ' + (d.tasks.length ? d.tasks.slice(0, 3).map(function(t){ return esc(t.title); }).join(' · ') + (d.tasks.length > 3 ? ' · and ' + (d.tasks.length - 3) + ' more' : '') : d.off ? 'a rest day' : 'nothing planned yet') + '</p>'; }
   function paint(){   // compact: only the next three things; a finished one makes room for the one after it
-    var next = S.tasks.filter(function(t){ return !finished(t); }), todo = next.filter(function(t){ return t.kind !== 'examday'; }), left = todo.reduce(function(a, t){ return a + t.min; }, 0);
+    var next = S.tasks.filter(function(t){ return !finished(t) && !same(t, C); }), todo = next.filter(function(t){ return t.kind !== 'examday'; }), left = todo.reduce(function(a, t){ return a + t.min; }, 0);
     box.hidden = false;
     box.innerHTML = '<div class="db-ph sb-h"><b>Today’s plan</b><i>' + (todo.length ? mins(left) : '') + '</i></div>' +
-      (next.length ? '<ul class="sb-l">' + next.slice(0, 3).map(line).join('') + '</ul>' : '<p class="sb-e">' + (S.tasks.length ? '✓ All done for today' : 'Nothing to do today') + '</p>') + notes() + (todo.length ? '' : tomorrow());
+      (C || next.length ? '<ul class="sb-l">' + (C ? contRow(C) : '') + next.slice(0, C ? 2 : 3).map(line).join('') + '</ul>' : '<p class="sb-e">' + (S.tasks.length ? '✓ All done for today' : 'Nothing to do today') + '</p>') + (R ? notes() + (todo.length ? '' : tomorrow()) : '');
   }
 
   function send(m){ parent.postMessage(m, '*'); }
@@ -331,7 +338,7 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
     if(t.kind === 'note') return send({ summaryPopup:true, presetSubject:t.course, presetTopic:t.topic });
     if(t.kind === 'cards'){ await shLoad(); shStartReview(t.course); var w = setInterval(function(){ if(!document.getElementById('fc-overlay')){ clearInterval(w); refresh(); } }, 700); }
   }
-  box.addEventListener('click', function(e){ var b = e.target.closest ? e.target.closest('[data-i]') : null, t = b && S && S.tasks[+b.getAttribute('data-i')]; if(t) go(t); });
+  box.addEventListener('click', function(e){ var b = e.target.closest ? e.target.closest('.sb-go') : null; if(b && b.hasAttribute('data-c')){ if(C) window.clOpenItem(C); return; } var t = b && S && S.tasks[+b.getAttribute('data-i')]; if(t) go(t); });
   // Coming back from a lesson or a quiz shows this page again: look at what was finished.
   var last = 0; try{ new IntersectionObserver(function(l){ if(l[0].isIntersecting && Date.now() - last > 1500){ last = Date.now(); refresh(); } }).observe(document.getElementById('sb-anchor')); }catch(e){}
   document.addEventListener('visibilitychange', function(){ if(!document.hidden) refresh(); });

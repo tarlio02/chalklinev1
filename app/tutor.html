@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
+<head><script>/* work without a course belongs to the Quick space (older saves call it Unsorted) */window.clSubj=function(s){return !s||s==='Unsorted'?'Quick space':s;};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}#cl-sub:empty{display:none!important}</style>
 <title>Chalkline — Whiteboard Tutor</title>
@@ -1161,6 +1161,7 @@ function applyScope(){
     ? ''
     : '';
   document.getElementById('cl-back-name').textContent = scoped ? subject : 'Dashboard';
+  document.getElementById('cl-plan-btn').style.setProperty('display', subject === 'Quick space' ? 'none' : '', 'important');   // quick lessons are not planned
 }
 function startNewLesson(){ parent.postMessage({ nav:'whiteboard', presetSubject: subject || '', newLesson:true }, '*'); }
 function goBack(){ parent.postMessage(subject ? { nav:'home', openCourse: subject } : { nav:'home' }, '*'); }
@@ -1250,13 +1251,13 @@ async function clCoursePick(content, counts, what, onPick, getNames){
     st.textContent='.cpick-h{color:#64748B;font-size:14px;margin:4px 0 12px}.cpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}.cpick-b{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:14px 16px;border-radius:16px;border:1px solid #E2E8F0;background:#fff;cursor:pointer;font:inherit;color:#1D2330;box-shadow:0 2px 8px rgba(15,23,42,.05);transition:transform .15s,box-shadow .15s,border-color .15s}.cpick-b:hover{transform:translateY(-2px);border-color:#93C5FD;box-shadow:0 8px 18px rgba(37,99,235,.12)}.cpick-b b{font-size:15px}.cpick-b span{font-size:12.5px;color:#64748B}';
     document.head.appendChild(st);}
   let names=[];try{names=(await getNames())||[];}catch(e){}
-  const all=[...new Set((Array.isArray(names)?names:[]).concat(Object.keys(counts)))].filter(Boolean).sort((a,b)=>a==='Unsorted'?1:b==='Unsorted'?-1:a.localeCompare(b));
+  const all=[...new Set((Array.isArray(names)?names:[]).concat(Object.keys(counts)))].filter(Boolean).sort((a,b)=>a==='Quick space'?1:b==='Quick space'?-1:a.localeCompare(b));
   const e=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   if(!all.length){content.innerHTML='<div class="empty-state">Add a course on the Dashboard first: everything you make is kept inside its course.</div>';return;}
   content.innerHTML='<div class="cpick">'+all.map(n=>'<button type="button" class="cpick-b" data-n="'+e(n)+'"><b>'+e(n)+'</b><span>'+(counts[n]||0)+' '+((counts[n]||0)===1?(what==='quizzes'?'quiz':what.replace(/s$/,'')):what)+'</span></button>').join('')+'</div>';
   content.querySelectorAll('.cpick-b').forEach(b=>b.addEventListener('click',()=>onPick(b.getAttribute('data-n'))));
 }
-const clCountBy=(items,f)=>{const c={};items.forEach(i=>{const n=f(i)||'Unsorted';c[n]=(c[n]||0)+1;});return c;};
+const clCountBy=(items,f)=>{const c={};items.forEach(i=>{const n=clSubj(f(i));c[n]=(c[n]||0)+1;});return c;};
 async function refreshLessons(){
   const seq = ++refreshSeq;
   let content = document.getElementById('cl-content');
@@ -1264,15 +1265,15 @@ async function refreshLessons(){
   if(!subject){
     let pl = []; try{ pl = await loadPlans(); }catch(e){}
     if(seq !== refreshSeq) return;
-    const cnt = clCountBy(all, l => l.course); pl.forEach(p => { const n = p.subject || 'Unsorted'; cnt[n] = (cnt[n] || 0) + (p.lessons || []).length; });
+    const cnt = clCountBy(all, l => l.course); pl.forEach(p => { const n = clSubj(p.subject); cnt[n] = (cnt[n] || 0) + (p.lessons || []).length; });
     await clCoursePick(document.getElementById('cl-content'), cnt, 'lessons', n => { subject = n; applyScope(); refreshLessons();
       try{ parent.postMessage({ chalklineHistoryFilter:true, page:'tutor', subject:n }, '*'); }catch(e){} },
       async () => jget('chalkline:courses:' + sub) || []);
     return;
   }
-  const items = all.filter(l => norm(l.course) === norm(subject));
+  const items = all.filter(l => norm(clSubj(l.course)) === norm(subject));
   let plans = [];
-  try{ const want = norm(subject); plans = (await loadPlans()).filter(p => !want || norm(p.subject || 'Unsorted') === want); }catch(e){ console.warn('Loading plans failed', e); }
+  try{ const want = norm(subject); plans = (await loadPlans()).filter(p => !want || normclSubj(p.subject) === want); }catch(e){ console.warn('Loading plans failed', e); }
   if(seq !== refreshSeq) return;   // a newer refresh is already running
 
   // Boards that belong to a plan's lesson are shown under Planned lessons, not again under Other lessons.

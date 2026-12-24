@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
+<head><script>/* work without a course belongs to the Quick space (older saves call it Unsorted) */window.clSubj=function(s){return !s||s==='Unsorted'?'Quick space':s;};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}</style>
 <title>Chalkline — Notes</title>
@@ -1295,7 +1295,7 @@ function clLogActivity(sub, kind, id, title, subject, at){
       const arr = days[dk] || (days[dk] = []);
       const ex = arr.find(x => x.k === kind && x.id === String(id));
       if(ex){ if(title) ex.title = title; if(subject) ex.subject = subject; ex.at = Math.max(ex.at || 0, ts); }
-      else arr.push({ k:kind, id:String(id), title:title || '', subject:subject || 'Unsorted', at:ts });
+      else arr.push({ k:kind, id:String(id), title:title || '', subject:clSubj(subject), at:ts });
       if(arr.length > 80){ arr.sort((a,b)=> (b.at||0) - (a.at||0)); arr.length = 80; }
       return window.storage.set('activity:' + sub, JSON.stringify({ v:1, days:days }), false);
     }).catch(()=>{});
@@ -1303,7 +1303,7 @@ function clLogActivity(sub, kind, id, title, subject, at){
   }catch(e){}
 }
 
-function noteSlugN(subject){ return (subject && subject !== 'Unsorted') ? encodeURIComponent(String(subject).trim().toLowerCase()) : '__general__'; }
+function noteSlugN(subject){ return clSubj(subject) !== 'Quick space' ? encodeURIComponent(String(subject).trim().toLowerCase()) : '__general__'; }
 function noteKeyN(subject, id){ return notesKeyPrefixN() + noteSlugN(subject) + ':' + id; }
 let currentNoteSubjectN = null, currentNoteKeyN = null;   // the open note's own course, and where it is stored
 async function findNoteKeyN(id){
@@ -1349,7 +1349,7 @@ function noteMetaFromRawN(raw){
   if(!id || updatedAt === undefined) return null;   // an older / unusual note: read it the slow, full way
   const title = str('title'), subject = str('subject'), createdAt = num('createdAt');
   if(title === null || subject === null) return null;
-  return { id, title: title || '', subject: subject || 'Unsorted', createdAt: createdAt || updatedAt, updatedAt };
+  return { id, title: title || '', subject: clSubj(subject), createdAt: createdAt || updatedAt, updatedAt };
 }
 let notesReqN = 0;
 // Everything lives inside its course: with no course chosen, this page shows a course picker instead of a mixed list.
@@ -1358,13 +1358,13 @@ async function clCoursePick(content, counts, what, onPick, getNames){
     st.textContent='.cpick-h{color:#64748B;font-size:14px;margin:4px 0 12px}.cpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}.cpick-b{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:14px 16px;border-radius:16px;border:1px solid #E2E8F0;background:#fff;cursor:pointer;font:inherit;color:#1D2330;box-shadow:0 2px 8px rgba(15,23,42,.05);transition:transform .15s,box-shadow .15s,border-color .15s}.cpick-b:hover{transform:translateY(-2px);border-color:#93C5FD;box-shadow:0 8px 18px rgba(37,99,235,.12)}.cpick-b b{font-size:15px}.cpick-b span{font-size:12.5px;color:#64748B}';
     document.head.appendChild(st);}
   let names=[];try{names=(await getNames())||[];}catch(e){}
-  const all=[...new Set((Array.isArray(names)?names:[]).concat(Object.keys(counts)))].filter(Boolean).sort((a,b)=>a==='Unsorted'?1:b==='Unsorted'?-1:a.localeCompare(b));
+  const all=[...new Set((Array.isArray(names)?names:[]).concat(Object.keys(counts)))].filter(Boolean).sort((a,b)=>a==='Quick space'?1:b==='Quick space'?-1:a.localeCompare(b));
   const e=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   if(!all.length){content.innerHTML='<div class="empty-state">Add a course on the Dashboard first: everything you make is kept inside its course.</div>';return;}
   content.innerHTML='<div class="cpick">'+all.map(n=>'<button type="button" class="cpick-b" data-n="'+e(n)+'"><b>'+e(n)+'</b><span>'+(counts[n]||0)+' '+((counts[n]||0)===1?(what==='quizzes'?'quiz':what.replace(/s$/,'')):what)+'</span></button>').join('')+'</div>';
   content.querySelectorAll('.cpick-b').forEach(b=>b.addEventListener('click',()=>onPick(b.getAttribute('data-n'))));
 }
-const clCountBy=(items,f)=>{const c={};items.forEach(i=>{const n=f(i)||'Unsorted';c[n]=(c[n]||0)+1;});return c;};
+const clCountBy=(items,f)=>{const c={};items.forEach(i=>{const n=clSubj(f(i));c[n]=(c[n]||0)+1;});return c;};
 function notePrevN(raw){
   try{
     const m = String(raw).slice(0, 30000).match(/"body":"((?:[^"\\]|\\.){0,1500})/); if(!m) return '';
@@ -1415,7 +1415,7 @@ async function refreshNotesListN(){
     if(myReq !== notesReqN) return;
     const keys = (result && result.keys) ? result.keys : [];
     const items = [], prefix = notesKeyPrefixN(), wantSlug = notesSubject ? noteSlugN(notesSubject) : null;
-    const wanted = keys.filter(key => { const parts = key.slice(prefix.length).split(':'); return !(wantSlug !== null && parts.length >= 2 && parts[0] !== wantSlug); });   // another course's note: never even opened here
+    const wanted = keys.filter(key => { const parts = key.slice(prefix.length).split(':'); return !(wantSlug !== null && parts.length >= 2 && parts[0] !== wantSlug && !(wantSlug === '__general__' && parts[0] === 'quick%20space')); });   // another course's note: never even opened here
     // The list only needs a title, course and dates, so those are read straight from the start of each saved note
     // instead of parsing the whole thing (ink strokes and photos can be many MB per note). Notes are read 6 at a time.
     const q = wanted.slice();
@@ -1437,7 +1437,7 @@ async function refreshNotesListN(){
         async () => { const r = await window.storage.get('courses:' + shUserN.sub, false); return r ? JSON.parse(r.value) : []; });
       return;
     }
-    const visible = items.filter(i => (i.subject || 'Unsorted') === notesSubject);
+    const visible = items.filter(i => clSubj(i.subject) === notesSubject);
     notesListN(content, visible);
   } catch(err){
     console.error('Loading notes failed:', err);
@@ -4134,7 +4134,7 @@ function startNewNoteN(){
   if(!shUserN){ clSay('Sign in to save notes to your account.'); return; }
   currentNoteIdN = 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
   noteTitleN = '';
-  currentNoteSubjectN = notesSubject || 'Unsorted'; currentNoteKeyN = null;
+  currentNoteSubjectN = clSubj(notesSubject); currentNoteKeyN = null;
   loadedStampN = 0; noteDirtyN = false; noteLayoutWN = 0; fitStaleN = true;
   statusEl.className = 'saved'; statusEl.textContent = 'new';
   document.getElementById('note-delete-btn').style.display = 'none';
@@ -4163,7 +4163,7 @@ async function openNoteN(id, knownKey){
     if(!rec) return;
     const item = JSON.parse(rec.value);
     currentNoteIdN = id;
-    currentNoteKeyN = key; currentNoteSubjectN = item.subject || 'Unsorted';
+    currentNoteKeyN = key; currentNoteSubjectN = clSubj(item.subject);
     noteTitleN = item.title || '';
     loadedStampN = item.updatedAt || 0; noteDirtyN = false; noteLayoutWN = item.layoutW || 0; fitStaleN = true;
     statusEl.className = 'saved'; statusEl.textContent = 'saved';
@@ -4209,7 +4209,7 @@ function saveCurrentNoteN(inkOnly){
     pagesN.forEach((p, i) => { if(oldSigN[i] !== (p.html || '') + '\u0001' + (p.body || '')) textDirtyN.add(i); });
     queueTextSendN();
   }
-  const idSnap = currentNoteIdN, pagesSnap = pagesN, titleSnap = titleEl ? titleEl.value : noteTitleN, subjSnap = currentNoteSubjectN || notesSubject || 'Unsorted', oldKeySnap = currentNoteKeyN;
+  const idSnap = currentNoteIdN, pagesSnap = pagesN, titleSnap = titleEl ? titleEl.value : noteTitleN, subjSnap = clSubj(currentNoteSubjectN || notesSubject), oldKeySnap = currentNoteKeyN;
   const run = async ()=>{
     const runT0 = performance.now();
     try{
