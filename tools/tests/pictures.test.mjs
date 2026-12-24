@@ -69,7 +69,7 @@ r = await ask("ben", S("glacier")); check("another student on the same network h
 let hits = 0; for (let i = 0; i < 25; i++) { r = await ask("cat", S("heart")); if (r.s === 200 && r.d.cached) hits++; }
 check("25 saved pictures don't use up the day", hits === 25, hits); r = await ask("cat", S("owl")); check("...a new one is still allowed", r.s === 200 && r.d.left === 2, r);
 await reset(); const all = await Promise.all(topics.slice(0, 6).map((t) => ask("dan", S(t)))); check("6 asked for at once: still only 3", made.length === 3 && all.filter((x) => x.s === 200).length === 3, [made.length, all.map((x) => x.s)]);
-await reset(); fail = true; for (const t of topics.slice(0, 5)) r = await ask("eve", S(t)); check("a failed picture isn't kept, and the provider's reason isn't shown", r.s === 503 && r.d.error.code === "ai_busy" && !/payment/i.test(JSON.stringify(r.d)) && !pics.size, [r, pics.size]);
+await reset(); fail = true; for (const t of topics.slice(0, 5)) r = await ask("eve", S(t)); check("a failed picture isn't kept, and the provider's reason isn't shown", r.s === 503 && r.d.error.code === "ai_busy" && !/payment/i.test(JSON.stringify(r.d)) && ![...pics.keys()].some((k) => k.startsWith("pic")), [r, [...pics.keys()]]);
 fail = false; r = await ask("eve", S("owl")); check("...and isn't counted", r.s === 200 && r.d.left === 2, r);
 const realNow = Date.now; let shift = 0; Date.now = () => realNow() + shift;
 await reset(); ok = 0; for (const t of topics) { r = await ask("paid", S(t)); if (r.s === 200) ok++; shift += 10000; }

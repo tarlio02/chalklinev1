@@ -425,6 +425,7 @@ export default {
   scheduled(event, env, ctx) { return app.scheduled(event, env, ctx); },
 };
 // EMMA IS DOWN: an email to the owner. Students only see a calm "try again", so without this nobody would know.
+// The same check watches Supabase (sign-in and saving), because when that stops, Emma stops for everyone too.
 // Every hour, and whenever a student's call fails, two tiny test calls (one word from the text model, one from the voice; far under
 // a cent a month) say whether DeepInfra really answers. No credit or a refused key is reported at once; anything else only when it
 // has lasted 10 minutes, because short hiccups pass. One email per outage, a reminder every 24 hours, and one when it works again.
@@ -439,32 +440,59 @@ async function aiProbe(env, url, body) {
     return { why: r.status === 402 || /balance|payment|insufficient|top.?up|billing/i.test(t) ? "credit" : r.status === 401 || r.status === 403 ? "key" : "busy", status: r.status, said: t.slice(0, 200) };
   } catch (e) { return { why: "busy", status: 0, said: "no answer" }; }
 }
+// The database behind sign-in, saving and plans. (Supabase stops answering when its free allowance runs out.)
+async function dbProbe(env) {
+  try {
+    const r = await fetch(SUPABASE_URL + "/rest/v1/chalkline_kv?select=k&limit=1", { headers: sbHeaders(env), signal: AbortSignal.timeout(25000) });
+    if (r.ok) { await r.text(); return null; }
+    const t = (await r.text()).slice(0, 200);
+    return { why: r.status === 402 || /quota|restricted|upgrade/i.test(t) ? "credit" : r.status === 401 || r.status === 403 ? "key" : "busy", status: r.status, said: t };
+  } catch (e) { return { why: "busy", status: 0, said: "no answer" }; }
+}
+// What was already emailed is noted in Cloudflare KV, not in Supabase: when Supabase is the thing that is down, the note must still hold.
+async function alertGet(env, key) { const kv = picLib(env); return kv ? await kv.get(key) : env.SUPABASE_SERVICE_ROLE_KEY ? await sbGet(env, key) : null; }
+async function alertPut(env, key, v) { const kv = picLib(env); if (kv) await kv.put(key, v, { expirationTtl: 60 * 24 * 60 * 60 }); else await sbPut(env, key, v, 60 * 24 * 60 * 60); }
+async function alertDrop(env, key) { const kv = picLib(env); if (kv) await kv.delete(key); else await sbDelete(env, key); }
 async function checkAi(env) {
-  if (!env.DEEPINFRA_API_KEY || !env.SUPABASE_SERVICE_ROLE_KEY) return;
-  const [text, voice] = await Promise.all([
-    aiProbe(env, "https://api.deepinfra.com/v1/openai/chat/completions", { model: env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL, messages: [{ role: "user", content: "Say ok" }], max_tokens: 3 }),
-    aiProbe(env, "https://api.deepinfra.com/v1/inference/hexgrad/Kokoro-82M", { text: "ok", output_format: "mp3" }),
-  ]);
-  let st = null; try { st = JSON.parse((await sbGet(env, ALERT_KEY)) || "null"); } catch (e) {}
+  const jobs = [];
+  if (env.DEEPINFRA_API_KEY) jobs.push((async () => {
+    const [text, voice] = await Promise.all([
+      aiProbe(env, "https://api.deepinfra.com/v1/openai/chat/completions", { model: env.DEEPINFRA_TUTOR_MODEL || DEEPINFRA_TUTOR_MODEL, messages: [{ role: "user", content: "Say ok" }], max_tokens: 3 }),
+      aiProbe(env, "https://api.deepinfra.com/v1/inference/hexgrad/Kokoro-82M", { text: "ok", output_format: "mp3" }),
+    ]);
+    const o = ["credit", "key", "busy"], bad = [text, voice].filter(Boolean).sort((a, b) => o.indexOf(a.why) - o.indexOf(b.why))[0] || null;
+    await reportState(env, ALERT_KEY, bad, text && voice ? "all" : text ? "text" : "voice");
+  })());
+  if (env.SUPABASE_SERVICE_ROLE_KEY) jobs.push((async () => reportState(env, "alert::db", await dbProbe(env), "db"))());
+  const r = await Promise.allSettled(jobs); for (const x of r) if (x.status === "rejected") console.log("[alert] check failed:", x.reason && x.reason.message);
+}
+// bad = null when it works. Decides whether an email is due, sends it, and notes that it was sent.
+async function reportState(env, key, bad, part) {
+  let st = null; try { st = JSON.parse((await alertGet(env, key)) || "null"); } catch (e) { console.log("[alert] couldn't read the note, so no email this time:", e && e.message); return; }   // never risk an email every hour
   const now = Date.now();
-  if (!text && !voice) {
-    if (st) { if (st.mailed && !(await sendAlert(env, "back", st, null))) return; await sbDelete(env, ALERT_KEY); }   // not sent: the next check tries again
+  if (!bad) {
+    if (st) { if (st.mailed && !(await sendAlert(env, "back", st, null))) return; await alertDrop(env, key); }   // not sent: the next check tries again
     return;
   }
-  const bad = [text, voice].filter(Boolean).sort((a, b) => ["credit", "key", "busy"].indexOf(a.why) - ["credit", "key", "busy"].indexOf(b.why))[0];
-  const part = text && voice ? "all" : text ? "text" : "voice", next = { since: (st && st.since) || now, mailed: (st && st.mailed) || 0, why: bad.why, part };
+  const next = { since: (st && st.since) || now, mailed: (st && st.mailed) || 0, why: bad.why, part };
   const due = !next.mailed ? bad.why !== "busy" || now - next.since >= ALERT_WAIT_MS : now - next.mailed >= ALERT_AGAIN_MS || (st.why === "busy" && bad.why !== "busy");
-  console.log("[alert] AI check failed:", part, bad.why, bad.status, due ? "(emailing the owner)" : "");
-  if (due && await sendAlert(env, bad.why, next, bad)) next.mailed = now;
-  await sbPut(env, ALERT_KEY, JSON.stringify(next), 60 * 24 * 60 * 60);
+  console.log("[alert] check failed:", part, bad.why, bad.status, due ? "(emailing the owner)" : "");
+  await alertPut(env, key, JSON.stringify(next));   // if notes can't be saved, stop here: better no email than one every hour
+  if (due && await sendAlert(env, bad.why, next, bad)) { next.mailed = now; await alertPut(env, key, JSON.stringify(next)); }
 }
 async function sendAlert(env, kind, st, bad) {
   const to = String(env.ALERT_EMAIL || env.OWNER_ACCOUNTS || "").split(",").map((x) => x.trim()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)), from = String(env.EMAIL_FROM || "").trim();
   if (!to.length || !from || !env.RESEND_API_KEY) { console.log("[alert] email not configured"); return false; }
   const when = (t) => new Date(t).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", hour12: false });
-  const what = st.part === "voice" ? "Emma's voice has stopped. She still teaches on the board, but silently." : st.part === "text" ? "Emma can't answer or teach. Quizzes, notes and flashcards are down too." : "Emma can't teach or speak. Quizzes, notes and flashcards are down too.";
+  const db = st.part === "db", what = db ? "Students can't sign in, and lessons, notes and quizzes can't be saved or opened. Payments can't switch plans on either." : st.part === "voice" ? "Emma's voice has stopped. She still teaches on the board, but silently." : st.part === "text" ? "Emma can't answer or teach. Quizzes, notes and flashcards are down too." : "Emma can't teach or speak. Quizzes, notes and flashcards are down too.";
   const [subject, lines] = kind === "back"
-    ? ["Emma is working again", ["DeepInfra is answering again, so lessons, voice, quizzes and notes work.", "First noticed: " + when(st.since) + ".", "Nothing to do."]]
+    ? [db ? "Sign-in and saving work again" : "Emma is working again", [db ? "Supabase is answering again, so students can sign in and their work is saved." : "DeepInfra is answering again, so lessons, voice, quizzes and notes work.", "First noticed: " + when(st.since) + ".", "Nothing to do."]]
+    : db ? [kind === "credit" ? "Sign-in is down: Supabase limit reached" : kind === "key" ? "Sign-in is down: Supabase refuses the key" : "Sign-in is down: Supabase isn't answering",
+      [what, "First noticed: " + when(st.since) + ".",
+        kind === "credit" ? "To fix it: sign in at https://supabase.com/dashboard, open your organisation, then Billing, and upgrade the plan. The Usage page there shows which limit was passed and when it resets."
+          : kind === "key" ? "To fix it: sign in at https://supabase.com/dashboard, open Project Settings, then API keys, and put the working service key in the worker setting SUPABASE_SERVICE_ROLE_KEY."
+            : "This is a problem at Supabase and usually passes by itself. If it lasts, check https://supabase.com/dashboard.",
+        "Another email comes when it works again, and a reminder every 24 hours until then."].concat(bad && bad.status ? ["Supabase's answer: " + bad.status + " " + String(bad.said).replace(/\s+/g, " ")] : [])]
     : [kind === "credit" ? "Emma is down: DeepInfra needs credit" : kind === "key" ? "Emma is down: DeepInfra refuses the key" : st.part === "voice" ? "Emma's voice is down" : "Emma is down: DeepInfra isn't answering",
       [what, "First noticed: " + when(st.since) + ".",
         kind === "credit" ? "To fix it: sign in at https://deepinfra.com/dash, open Billing, add credit and turn on automatic top-up."
@@ -474,7 +502,7 @@ async function sendAlert(env, kind, st, bad) {
   const esc = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const html = '<div style="font:16px/1.55 -apple-system,Segoe UI,sans-serif;color:#0F172A;max-width:520px">' + lines.map((l) => "<p>" + esc(l).replace(/https:\/\/[a-z.\/]+[a-z]/g, (u) => '<a href="' + u + '">' + u + "</a>") + "</p>").join("") + "</div>";
   const r = await fetch("https://api.resend.com/emails", { method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.RESEND_API_KEY, "Idempotency-Key": ["ai", kind, Math.floor(st.since / ALERT_WAIT_MS), Math.floor((st.mailed || 0) / ALERT_WAIT_MS)].join("-") },   // two checks at the same moment send one email
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.RESEND_API_KEY, "Idempotency-Key": [db ? "db" : "ai", kind, Math.floor(st.since / ALERT_WAIT_MS), Math.floor((st.mailed || 0) / ALERT_WAIT_MS)].join("-") },   // two checks at the same moment send one email
     body: JSON.stringify({ from, to, subject, text: lines.join("\n\n"), html }) });
   if (r.status === 409) return true;   // the other check has just sent it
   if (!r.ok) console.log("[alert] email refused", r.status, (await r.text()).slice(0, 200)); else console.log("[alert] emailed the owner:", subject);
