@@ -106,7 +106,7 @@ gtag('js',new Date());gtag('config','G-001G07ZMMQ');</script>
 
 FOOT = '''<footer class="foot"><div><a class="brand" href="/"><img src="/icon-192.png" alt="" width="26" height="26"><span>Chalkline</span></a>
 <p>Your AI tutor on a live whiteboard. Any topic, drawn out step by step, plus quizzes, flashcards and handwritten notes.</p>
-<p class="soc"><a href="https://www.tiktok.com/@chalklinestudy.com" target="_blank" rel="noopener">TikTok</a> <a href="https://www.instagram.com/tapskal101" target="_blank" rel="noopener">Instagram</a> <a href="https://www.youtube.com/@ChalklineLiveTutor" target="_blank" rel="noopener">YouTube</a></p></div>
+<p class="soc"><a href="https://www.tiktok.com/@chalklinestudy.com" target="_blank" rel="noopener" aria-label="TikTok" title="TikTok"><img src="/social/tiktok.svg" alt="" width="44" height="44" loading="lazy"></a> <a href="https://www.instagram.com/tapskal101" target="_blank" rel="noopener" aria-label="Instagram" title="Instagram"><img src="/social/instagram.svg" alt="" width="44" height="44" loading="lazy"></a> <a href="https://www.youtube.com/@ChalklineLiveTutor" target="_blank" rel="noopener" aria-label="YouTube" title="YouTube"><img src="/social/youtube.svg" alt="" width="44" height="44" loading="lazy"></a></p></div>
 {links}
 <p class="credit">{credit}© {year} Chalkline</p></footer>
 </body>
