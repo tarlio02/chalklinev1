@@ -1774,10 +1774,11 @@ function drawFxN(c, P, fx, color, size, k, ox){   // k = canvas pixels per page 
     const gap = Math.max(4, Math.round(F.w(.5) * size * 1.12)), D = mixN(rgb, [0, 0, 0], .28); let m = 0; for(let i = 0; i < n; i += gap){ m++; const r = base * (.78 + rndN(m) * .42), q = nrm(i), o = (rndN(m + 40) - .5) * base * .5; shapeAtN(c, fx, X(i) + q[0]*o, Y(i) + q[1]*o, r, (rndN(m + 80) - .5) * .9); c.fillStyle = m % 3 === 0 ? tint(.42) : m % 3 === 1 ? 'rgb(' + rgb.join(',') + ')' : tint(.18); c.fill(); c.strokeStyle = D; c.globalAlpha = .55; c.lineWidth = Math.max(.6 * k, base * .07); c.stroke(); c.globalAlpha = 1; } }
   c.restore();
 }
-function fxAllowedN(){   /* Pro and Max only. Strokes already on a page always show, whatever the plan is now */
-  try{ const L = parent !== window && parent.clLimits; if(L) return L.allows('stylePens'); }catch(e){}
+function planHasN(what){
+  try{ const L = parent !== window && parent.clLimits; if(L) return L.allows(what); }catch(e){}
   try{ const s = JSON.parse(localStorage.getItem('chalkline_session') || 'null'); return /^(pro|max|paid|premium|active)$/i.test(String((s && s.plan) || '')); }catch(e){ return false; }
 }
+function fxAllowedN(){ return planHasN('stylePens'); }   /* Pro and Max only. Strokes already on a page always show, whatever the plan is now */
 function fxPaywallN(){ try{ toggleTrayN(false); parent.clLimits.paywall('pens'); }catch(e){} }
 function paintFxLockN(){ const ok = fxAllowedN(), t = document.getElementById('pen-tray'), h = t.querySelector('.fx-head'); t.classList.toggle('fxlock', !ok); if(h) h.textContent = ok ? 'Stylish pens' : 'Stylish pens \u00b7 Pro \ud83d\udd12'; }
 const fxIcoN = {};
@@ -1798,9 +1799,13 @@ function toggleSnapN(){
 }
 let fontTriedN = false;   // set once the handwriting font (used by older notes) has been requested
 let refineN = 'full';   // handwriting refine: 'off' | 'light' (smooth each stroke) | 'full' (also lines the words up)
+function straightenOKN(){ return planHasN('straighten'); }   /* Pro and Max only */
+function refineNowN(){ return refineN === 'full' && !straightenOKN() ? 'light' : refineN; }   // on Free, strokes are still smoothed; words are not lined up. The choice is remembered, so it switches on by itself after an upgrade
+function paintRefineN(){ const now = refineNowN(), ok = straightenOKN(); document.querySelectorAll('#pen-tray [data-rf]').forEach(el => { el.classList.toggle('active', el.dataset.rf === now); if(el.dataset.rf === 'full') el.textContent = 'Smooth + straighten' + (ok ? '' : ' \ud83d\udd12'); }); }
+function pickRefineN(l){ if(l === 'full' && !straightenOKN()){ try{ toggleTrayN(false); parent.clLimits.paywall('straighten'); }catch(e){} return; } setRefineN(l); }
 function setRefineN(l){
   refineN = l; try{ localStorage.setItem('chalkline:notes-refine', l); }catch(e){}
-  document.querySelectorAll('#pen-tray [data-rf]').forEach(el => el.classList.toggle('active', el.dataset.rf === l));
+  paintRefineN();
 }
 function objEraseActive(){ return erasingN && eraseModeN === 'object'; }
 function setEraseModeN(m){
@@ -1882,7 +1887,7 @@ function setPenColorN(color){ if(erasingN) setToolN(inkToolN); toolColorN[toolN]
 function toggleTrayN(force){
   const t = document.getElementById('pen-tray');
   t.classList.toggle('open', force === undefined ? !t.classList.contains('open') : force);
-  if(t.classList.contains('open')){ paintFxLockN(); hideTextColorN(); const sm = document.getElementById('settings-menu'); if(sm){ sm.classList.remove('open'); document.getElementById('settings-btn').classList.remove('open'); } }
+  if(t.classList.contains('open')){ paintFxLockN(); paintRefineN(); hideTextColorN(); const sm = document.getElementById('settings-menu'); if(sm){ sm.classList.remove('open'); document.getElementById('settings-btn').classList.remove('open'); } }
 }
 (function buildTrayN(){
   const t = document.getElementById('pen-tray');
@@ -1894,7 +1899,7 @@ function toggleTrayN(force){
   t.insertAdjacentHTML('beforeend', '<div class="mode-row" style="display:flex"><button type="button" class="seg-btn" id="snap-btn" onclick="toggleSnapN()"></button></div>');
   try{ snapOnN = localStorage.getItem('chalkline:notes-snap') !== '0'; }catch(e){}
   snapOnN = !snapOnN; toggleSnapN();   // paints the button for the stored state
-  t.insertAdjacentHTML('beforeend', '<div class="mode-row" style="display:flex;align-items:center;flex-wrap:wrap;row-gap:6px"><span style="font:600 10px JetBrains Mono,monospace;color:var(--muted);margin-right:6px">Auto Refine</span><button type="button" class="seg-btn" data-rf="off" onclick="setRefineN(\'off\')">Off</button><button type="button" class="seg-btn" data-rf="light" onclick="setRefineN(\'light\')">Smooth</button><button type="button" class="seg-btn" data-rf="full" onclick="setRefineN(\'full\')">Smooth + straighten</button></div>');
+  t.insertAdjacentHTML('beforeend', '<div class="mode-row" style="display:flex;align-items:center;flex-wrap:wrap;row-gap:6px"><span style="font:600 10px JetBrains Mono,monospace;color:var(--muted);margin-right:6px">Auto Refine</span><button type="button" class="seg-btn" data-rf="off" onclick="pickRefineN(\'off\')">Off</button><button type="button" class="seg-btn" data-rf="light" onclick="pickRefineN(\'light\')">Smooth</button><button type="button" class="seg-btn" data-rf="full" onclick="pickRefineN(\'full\')">Smooth + straighten</button></div>');
   let rf = 'full'; try{ rf = localStorage.getItem('chalkline:notes-refine') || 'full'; if(rf !== 'off' && !localStorage.getItem('chalkline:notes-refine-v2')) rf = 'full'; localStorage.setItem('chalkline:notes-refine-v2', '1'); }catch(e){}   // everyone moves to the new refine once; off stays off
   setRefineN(['off','light','full'].includes(rf) ? rf : 'full');
   let saved = null; try{ saved = JSON.parse(localStorage.getItem(PENS_KEY_N) || 'null'); }catch(e){}
@@ -2257,14 +2262,14 @@ let wordsNewN = [], wordsPgN = null, wordsTimerN = 0; const linesOnN = new WeakM
 const penWritesN = rec => !rec.erase && !rec.shape && !rec.line && !rec.text && !(TOOLS[rec.tn].layer && !rec.fx) && rec.fx !== 'stars' && rec.fx !== 'hearts';
 function queueWordsN(pg, rec){
   if(wordsPgN !== pg){ wordsPgN = pg; wordsNewN = []; } clearTimeout(wordsTimerN);
-  if(refineN !== 'full' || !rec.poly || !penWritesN(rec)) { if(wordsNewN.length) wordsTimerN = setTimeout(setNewWordsN, 750); return; }
+  if(refineNowN() !== 'full' || !rec.poly || !penWritesN(rec)) { if(wordsNewN.length) wordsTimerN = setTimeout(setNewWordsN, 750); return; }
   wordsNewN.push(rec); wordsTimerN = setTimeout(setNewWordsN, 750);
 }
 function setNewWordsN(){
   clearTimeout(wordsTimerN); const pg = wordsPgN; if(!pg || !wordsNewN.length) return;
   if(drawingActiveN){ wordsTimerN = setTimeout(setNewWordsN, 400); return; }
   const recs = wordsNewN.filter(r => (pg.strokes || []).includes(r)); wordsNewN = [];
-  if(refineN !== 'full' || !recs.length || pagesN.indexOf(pg) < 0 || lassoN) return;
+  if(refineNowN() !== 'full' || !recs.length || pagesN.indexOf(pg) < 0 || lassoN) return;
   const mine = new Set(recs), P = pg.paper || 'ruled', near = linesOnN.get(pg) || [];
   const block = (x0, y0, x1, y1, H) => (pg.strokes || []).some(r => { if(mine.has(r) || r.text) return false; const b = bbOfN(r), bw = b[2] - b[0], bh = b[3] - b[1], bar = bw > 1.2 * H && bh < .25 * H, hit = m => b[0] < x1 + m && b[2] > x0 - m && b[1] < y1 + m && b[3] > y0 - m;
     if(r.erase || r.shape || r.line) return hit(6); if(!penWritesN(r)) return false; if(bar) return hit(.8 * H); return bh > 3 * H && hit(4); });   // shapes, rubbed-out ink, fraction bars and big drawings
@@ -2432,8 +2437,9 @@ function commitStrokeN(){
   if(!rec || !rec.pts.length || !pg) return;
   let refined = false;
   const T = TOOLS[rec.tn]; let raw = null;
-  if(refineN !== 'off' && !rec.poly && !rec.erase && !T.layer){
-    const r = refineStrokeN(rec.pts, refineN === 'full');
+  const lvl = refineNowN();
+  if(lvl !== 'off' && !rec.poly && !rec.erase && !T.layer){
+    const r = refineStrokeN(rec.pts, lvl === 'full');
     if(r){ const live = steadyN(rec.pts), n = r.length / 3; raw = [].concat(...resampleN(live, n).slice(0, n)); if(raw.length !== r.length) raw = null; rec.pts = r; rec.poly = true; refined = true; }
   }
   snapPushN();

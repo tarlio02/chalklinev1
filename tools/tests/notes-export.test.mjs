@@ -29,5 +29,9 @@ console.log("marker lessons and stylish pens: all passed");
 // stylish pens are part of Pro and Max
 const ix=fs.readFileSync(new URL("../../index.html",import.meta.url),"utf8");
 assert(/free:.*stylePens:false/.test(ix)&&/pro:.*stylePens:true/.test(ix)&&/max:.*stylePens:true/.test(ix)&&ix.includes("pens: { emoji"));
-assert(n.includes("if(TOOLS[t].fx && !fxAllowedN()) t = 'pen';")&&n.includes("allows('stylePens')"));
+assert(n.includes("if(TOOLS[t].fx && !fxAllowedN()) t = 'pen';")&&n.includes("planHasN('stylePens')"));
 console.log("stylish pens are paid: all passed");
+// lining handwriting up is part of Pro and Max; smoothing is free
+assert(/free:.*straighten:false/.test(ix)&&/pro:.*straighten:true/.test(ix)&&/max:.*straighten:true/.test(ix)&&ix.includes("straighten: { emoji"));
+assert(n.includes("refineN === 'full' && !straightenOKN() ? 'light'")&&!/if\(refineN [!=]== 'full'/.test(n));
+console.log("straightening is paid: all passed");
