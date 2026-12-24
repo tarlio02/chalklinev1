@@ -26,3 +26,8 @@ console.log("notes book: all passed");
 assert(noteBlocks({kind:"heading",text:"Hi",num:"2",hc:0}).join("").includes("Patrick Hand"));
 assert(n.includes("const FX_N = {")&&n.includes("strokeRecN.fx = toolN")&&n.includes("tn: erasingN ? 'eraser' : baseToolN(toolN)"));
 console.log("marker lessons and stylish pens: all passed");
+// stylish pens are part of Pro and Max
+const ix=fs.readFileSync(new URL("../../index.html",import.meta.url),"utf8");
+assert(/free:.*stylePens:false/.test(ix)&&/pro:.*stylePens:true/.test(ix)&&/max:.*stylePens:true/.test(ix)&&ix.includes("pens: { emoji"));
+assert(n.includes("if(TOOLS[t].fx && !fxAllowedN()) t = 'pen';")&&n.includes("allows('stylePens')"));
+console.log("stylish pens are paid: all passed");

@@ -209,6 +209,8 @@ h1,h2,h3{ font-family:'Fraunces','Source Serif 4',Georgia,serif; margin:0; color
 .fx-opt .tool-ico{ height:32px; }
 .fx-ico{ display:block; width:56px; height:32px; pointer-events:none; }
 #tray-icon .fx-ico{ width:34px; height:20px; }
+#pen-tray.fxlock .fx-opt{ position:relative; }
+#pen-tray.fxlock .fx-opt .tool-ico{ opacity:.6; }
 #pen-tray.owncol .color-row{ opacity:.3; pointer-events:none; }
 .swatch.any{ position:relative; overflow:hidden; background:conic-gradient(#FF3B30,#FFD60A,#34C759,#00B8D9,#3B6BFF,#AF52DE,#FF3B30); }
 .swatch.any input{ position:absolute; inset:-8px; width:60px; height:60px; opacity:0; cursor:pointer; }
@@ -1772,6 +1774,12 @@ function drawFxN(c, P, fx, color, size, k, ox){   // k = canvas pixels per page 
     const gap = Math.max(4, Math.round(F.w(.5) * size * 1.12)), D = mixN(rgb, [0, 0, 0], .28); let m = 0; for(let i = 0; i < n; i += gap){ m++; const r = base * (.78 + rndN(m) * .42), q = nrm(i), o = (rndN(m + 40) - .5) * base * .5; shapeAtN(c, fx, X(i) + q[0]*o, Y(i) + q[1]*o, r, (rndN(m + 80) - .5) * .9); c.fillStyle = m % 3 === 0 ? tint(.42) : m % 3 === 1 ? 'rgb(' + rgb.join(',') + ')' : tint(.18); c.fill(); c.strokeStyle = D; c.globalAlpha = .55; c.lineWidth = Math.max(.6 * k, base * .07); c.stroke(); c.globalAlpha = 1; } }
   c.restore();
 }
+function fxAllowedN(){   /* Pro and Max only. Strokes already on a page always show, whatever the plan is now */
+  try{ const L = parent !== window && parent.clLimits; if(L) return L.allows('stylePens'); }catch(e){}
+  try{ const s = JSON.parse(localStorage.getItem('chalkline_session') || 'null'); return /^(pro|max|paid|premium|active)$/i.test(String((s && s.plan) || '')); }catch(e){ return false; }
+}
+function fxPaywallN(){ try{ toggleTrayN(false); parent.clLimits.paywall('pens'); }catch(e){} }
+function paintFxLockN(){ const ok = fxAllowedN(), t = document.getElementById('pen-tray'), h = t.querySelector('.fx-head'); t.classList.toggle('fxlock', !ok); if(h) h.textContent = ok ? 'Stylish pens' : 'Stylish pens \u00b7 Pro \ud83d\udd12'; }
 const fxIcoN = {};
 function fxIconN(t){   // a squiggle in the real ink
   const key = t + toolColorN[t]; if(fxIcoN[key]) return fxIcoN[key];
@@ -1850,6 +1858,7 @@ function penSvgN(t, color){
 }
 function iconN(t){ return TOOLS[t] && TOOLS[t].fx ? fxIconN(t) : penSvgN(t, (t === 'eraser') ? null : toolColorN[t]); }
 function setToolN(t){
+  if(TOOLS[t].fx && !fxAllowedN()) t = 'pen';
   if(t !== 'lasso' && lassoN) lassoClearN(true);
   toolN = t; erasingN = (t === 'eraser');
   if(!erasingN && t !== 'lasso'){ inkToolN = t; penColorN = toolColorN[t]; }
@@ -1868,17 +1877,18 @@ function setToolN(t){
   d.style.background = penColorN; d.style.display = (erasingN || t === 'lasso' || own) ? 'none' : 'block';
   savePensN();
 }
+function pickFxN(k){ if(!fxAllowedN()){ fxPaywallN(); return; } setToolN(k); }
 function setPenColorN(color){ if(erasingN) setToolN(inkToolN); toolColorN[toolN] = color; setToolN(toolN); }
 function toggleTrayN(force){
   const t = document.getElementById('pen-tray');
   t.classList.toggle('open', force === undefined ? !t.classList.contains('open') : force);
-  if(t.classList.contains('open')){ hideTextColorN(); const sm = document.getElementById('settings-menu'); if(sm){ sm.classList.remove('open'); document.getElementById('settings-btn').classList.remove('open'); } }
+  if(t.classList.contains('open')){ paintFxLockN(); hideTextColorN(); const sm = document.getElementById('settings-menu'); if(sm){ sm.classList.remove('open'); document.getElementById('settings-btn').classList.remove('open'); } }
 }
 (function buildTrayN(){
   const t = document.getElementById('pen-tray');
   t.innerHTML =
     '<div class="tool-row">' + Object.keys(TOOLS).filter(k => !TOOLS[k].fx).map(k => '<button type="button" class="tool-opt" data-tool="' + k + '" onclick="setToolN(\'' + k + '\')"><span class="tool-ico">' + iconN(k) + '</span>' + TOOLS[k].label + '</button>').join('') + '</div>' +
-    '<div class="fx-head">Stylish pens</div><div class="fx-row">' + Object.keys(FX_N).map(k => '<button type="button" class="tool-opt fx-opt" data-tool="' + k + '" onclick="setToolN(\'' + k + '\')"><span class="tool-ico">' + iconN(k) + '</span>' + FX_N[k].label + '</button>').join('') + '</div>' +
+    '<div class="fx-head">Stylish pens</div><div class="fx-row">' + Object.keys(FX_N).map(k => '<button type="button" class="tool-opt fx-opt" data-tool="' + k + '" onclick="pickFxN(\'' + k + '\')"><span class="tool-ico">' + iconN(k) + '</span>' + FX_N[k].label + '</button>').join('') + '</div>' +
     '<div class="color-row">' + PALETTE.map(c => '<button type="button" class="swatch" data-color="' + c + '" style="background:' + c + '" onclick="setPenColorN(\'' + c + '\')" aria-label="Colour ' + c + '"></button>').join('') + '<label class="swatch any" title="Any colour"><input type="color" id="pen-any" aria-label="Pick any colour" oninput="setPenColorN(this.value.toUpperCase())"></label></div>' +
     '<div class="mode-row"><button type="button" class="seg-btn" data-em="pixel" onclick="setEraseModeN(\'pixel\')">Pixel</button><button type="button" class="seg-btn" data-em="object" onclick="setEraseModeN(\'object\')">Object</button></div>' + '<div class="size-row">' + [[0.55,3],[1,6],[1.7,10],[2.6,15]].map(a => '<button type="button" class="size-btn" data-size="' + a[0] + '" onclick="setPenSizeN(' + a[0] + ',this)"><i style="width:' + a[1] + 'px;height:' + a[1] + 'px"></i></button>').join('') + '</div>';
   t.insertAdjacentHTML('beforeend', '<div class="mode-row" style="display:flex"><button type="button" class="seg-btn" id="snap-btn" onclick="toggleSnapN()"></button></div>');
@@ -2694,6 +2704,7 @@ onCanvasN('pointerdown', (e)=>{
     objEraseAtN((e.clientX - r0.left) / zoomN - colOffN(), (e.clientY - r0.top) / zoomN);
     e.preventDefault(); return;
   }
+  if(!erasingN && TOOLS[toolN].fx && !fxAllowedN()) setToolN('pen');   // the plan ended while a stylish pen was in hand
   if(lineModeN !== 'off' && !erasingN){ beginLineN(e); e.preventDefault(); return; }   // straight line / arrow / dotted line
   strokeRecN = { tn: erasingN ? 'eraser' : baseToolN(toolN), erase: erasingN, color: penColorN, size: penSizeN, pts: [] };
   if(!erasingN && TOOLS[toolN].fx) strokeRecN.fx = toolN;
@@ -2886,6 +2897,7 @@ function lassoBarN(){
       const op = e.target.closest && e.target.closest('.lb-opt');
       if(op){
         if(op.dataset.font) lassoFontN(op.dataset.font);
+        else if(TOOLS[op.dataset.tn].fx && !fxAllowedN()){ fxPaywallN(); return; }
         else lassoEditN(r => { if(r.text) return r; const k = op.dataset.tn, q = Object.assign({}, r, { tn:baseToolN(k) }); if(TOOLS[k].fx) q.fx = k; else delete q.fx; return q; });
         lassoPanelBuildN(); return;
       }
@@ -2915,7 +2927,7 @@ function lassoPanelBuildN(){
     }
     if(recs.some(r => !r.text)){
       const ct = new Set(recs.filter(r => !r.text).map(r => r.fx || r.tn));
-      h += '<div class="lb-lbl">Pen</div>' + Object.keys(TOOLS).filter(k => k !== 'eraser' && k !== 'lasso').map(k => '<button type="button" class="lb-opt' + (ct.size === 1 && ct.has(k) ? ' on' : '') + '" data-tn="' + k + '">' + TOOLS[k].label + '</button>').join('');
+      h += '<div class="lb-lbl">Pen</div>' + Object.keys(TOOLS).filter(k => k !== 'eraser' && k !== 'lasso').map(k => '<button type="button" class="lb-opt' + (ct.size === 1 && ct.has(k) ? ' on' : '') + '" data-tn="' + k + '">' + TOOLS[k].label + (TOOLS[k].fx && !fxAllowedN() ? ' \ud83d\udd12' : '') + '</button>').join('');
     }
   }
   pn.className = 'lb-panel show'; pn.innerHTML = h;
