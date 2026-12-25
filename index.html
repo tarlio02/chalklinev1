@@ -7377,27 +7377,25 @@ const PEN_SFX = '<script>(' + function(){
   var off = false; try{ off = localStorage.getItem('chalkline:penSound') === 'off'; }catch(e){}
   // the pen sound is part of Pro and Max: on the Free plan it stays silent whatever the setting says
   function planOK(){ try{ var L = window.parent && window.parent.clLimits; return L ? L.allows('penSound') : true; }catch(e){ return true; } }
-  // THE SOUND: a soft pencil on smooth paper. A warm, steady brush of pink noise that swells with the stroke, with a slow natural
-  // drift in it, and long, rounded "grains" (15 to 35 ms, no sharp edges) for a hint of paper. Nothing in it clicks or crackles:
-  // hard-edged clicks and loudness that jumps with every pen event are what made the first version sound rough.
+  // THE SOUND: a pencil writing on a pad that lies on a desk, matched to measurements of a real one. Each stroke is one soft swell of
+  // paper noise that follows the speed of the hand and almost closes where the hand slows down to turn; under it is the low hum of
+  // the desk; the pencil landing is a short low knock. Made on the spot: there is no recording in the app.
   var WORKLET = 'class P extends AudioWorkletProcessor{static get parameterDescriptors(){return[{name:"rate",defaultValue:0,minValue:0,maxValue:6000,automationRate:"a-rate"},{name:"amp",defaultValue:0,minValue:0,maxValue:2,automationRate:"a-rate"}]}' +
-    'constructor(){super();this.g=[];this.acc=0;this.a=0;this.b=0;this.c=0;this.d=0;this.e=0;}' +
-    'process(i,o,p){var out=o[0][0],R=p.rate,A=p.amp,sr=sampleRate,g=this.g,k1=1-Math.exp(-6.2832*7/sr);for(var n=0;n<out.length;n++){var r=R.length>1?R[n]:R[0],a=A.length>1?A[n]:A[0],w=Math.random()*2-1;' +
-    'this.a=.99765*this.a+w*.099;this.b=.963*this.b+w*.29652;this.c=.57*this.c+w*1.05269;var v=(this.a+this.b+this.c+w*.1848)*.12;' +
-    'this.d+=((Math.random()*2-1)-this.d)*k1;this.e+=(this.d-this.e)*k1;' +
-    'this.acc+=r*.06/sr;while(this.acc>=1){this.acc-=1;if(g.length<24)g.push({t:0,L:Math.floor(sr*(.015+Math.random()*.02)),a:.25+.35*Math.random()});}' +
-    'var s=0;for(var k=g.length-1;k>=0;k--){var q=g[k],h=Math.sin(3.14159*q.t/q.L);s+=h*h*q.a;if(++q.t>=q.L)g.splice(k,1);}' +
-    'out[n]=v*a*(.8+Math.max(-.25,Math.min(.25,this.e*14))+.3*s);}return true;}}registerProcessor("cl-pen-paper",P);';
+    'constructor(){super();this.d=0;this.e=0;this.acc=0;this.g=0;this.k=0;this.m=1;}' +
+    'process(i,o,p){var out=o[0][0],R=p.rate,A=p.amp,sr=sampleRate,k1=1-Math.exp(-6.2832*28/sr),k2=1-Math.exp(-1/(sr*.0007)),k3=Math.exp(-1/(sr*.0022));for(var n=0;n<out.length;n++){var r=R.length>1?R[n]:R[0],a=A.length>1?A[n]:A[0],w=Math.random()*2-1;' +
+    'this.d+=((Math.random()*2-1)-this.d)*k1;this.e+=(this.d-this.e)*k1;' +                      // slow unevenness of the paper
+    'this.acc+=r*.16/sr;if(this.acc>=1){this.acc-=1+Math.random()*.6-.3;this.g=Math.max(this.g,.5*Math.random()+.9*Math.pow(Math.random(),6));}' +   // fibres
+    'this.g*=k3;this.k+=(this.g-this.k)*k2;' +
+    'out[n]=w*a*(.5+Math.max(-.3,Math.min(.4,this.e*9))+1.4*this.k);}return true;}}registerProcessor("cl-pen-paper",P);';
   function Synth(ctx, out){
     this.ctx = ctx; this.out = out; this.tk = 0; this.node = null; this.ready = null;
-    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 600; hp.Q.value = 0.5;
-    var bp = ctx.createBiquadFilter(); bp.type = 'peaking'; bp.frequency.value = 2400; bp.Q.value = 0.5; bp.gain.value = 5;
-    var sh = ctx.createBiquadFilter(); sh.type = 'highshelf'; sh.frequency.value = 5000; sh.gain.value = -7;
-    var lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 6800; lo.Q.value = 0.5;
-    var body = ctx.createBiquadFilter(); body.type = 'lowpass'; body.frequency.value = 500;
-    var bg = ctx.createGain(); bg.gain.value = 0.1;
-    hp.connect(bp); bp.connect(sh); sh.connect(lo); lo.connect(out); body.connect(bg); bg.connect(out);
-    this.inp = hp; this.body = body; this.bp = bp;
+    function flt(type, f, q, g){ var b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = g || 0; return b; }
+    function chain(a){ for(var i = 1; i < a.length; i++) a[i - 1].connect(a[i]); return a[0]; }
+    var hg = ctx.createGain(), bg = ctx.createGain(); hg.gain.value = 0.2; bg.gain.value = 0.7;
+    var bp = flt('peaking', 9400, 1.8, 6);
+    this.inp = chain([flt('highpass', 1900, 0.6), bp, flt('peaking', 6000, 3, 3), flt('peaking', 4100, 3, 2.5), flt('lowpass', 13000, 0.7), hg, out]);   // the paper
+    this.body = chain([flt('highpass', 90, 0.7), flt('lowpass', 620, 0.5), flt('peaking', 190, 1, 3), bg, out]);   // the desk under it
+    this.bp = bp;
     var self = this;
     try{
       var url = URL.createObjectURL(new Blob([WORKLET], { type:'application/javascript' }));
@@ -7431,21 +7429,20 @@ const PEN_SFX = '<script>(' + function(){
   // v = pen speed (CSS px per ms), pr = pressure 0..1, ang = stroke direction (radians), t = audio time
   Synth.prototype.set = function(v, pr, t, ang){
     if(!this.node) return;
-    var sp = Math.min(1, Math.max(0, v) / 1.6), P = 0.45 + 0.7 * Math.min(1, pr > 0 ? pr : 0.5);
-    var rate = Math.min(5200, Math.max(0, v) * 1000 / 0.8);
-    this.node.parameters.get('rate').setTargetAtTime(rate, t, 0.04);
-    this.node.parameters.get('amp').setTargetAtTime(P * (0.5 + 0.5 * Math.sqrt(sp)), t, 0.028);   // glides: never jumps with each pen event
-    // up-and-down strokes are a touch brighter than sideways ones, and faster strokes a touch brighter still
-    this.bp.frequency.setTargetAtTime(2100 + 700 * sp + 200 * Math.abs(Math.sin(ang || 0)), t, 0.06);
+    var sp = Math.min(1, Math.max(0, v) / 1.3), P = 0.45 + 0.7 * Math.min(1, pr > 0 ? pr : 0.5);
+    this.node.parameters.get('rate').setTargetAtTime(Math.min(5200, Math.max(0, v) * 1250), t, 0.012);
+    this.node.parameters.get('amp').setTargetAtTime(P * (0.02 + 0.98 * Math.pow(sp, 1.5)), t, 0.009);   // one swell per stroke
+    this.bp.frequency.setTargetAtTime(8700 + 900 * sp + 300 * Math.abs(Math.sin(ang || 0)), t, 0.03);
   };
-  Synth.prototype.stop = function(t){ if(!this.node) return; this.node.parameters.get('rate').setTargetAtTime(0, t, 0.03); this.node.parameters.get('amp').setTargetAtTime(0, t, 0.035); };
-  // the nib landing: a soft, low tap
+  Synth.prototype.stop = function(t){ if(!this.node) return; this.node.parameters.get('rate').setTargetAtTime(0, t, 0.012); this.node.parameters.get('amp').setTargetAtTime(0, t, 0.014); };
+  // the pencil landing: a short knock on the pad (two quick turns of a low note, gone in 25 ms) with a breath of paper in it
   Synth.prototype.tick = function(t, amp){
     if(t - this.tk < 0.09) return; this.tk = t;
-    var ctx = this.ctx, o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(210, t); o.frequency.exponentialRampToValueAtTime(120, t + 0.04);
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(amp * 0.22, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
-    o.connect(g); g.connect(this.out); o.start(t); o.stop(t + 0.06);
+    var ctx = this.ctx, sr = ctx.sampleRate, len = Math.floor(sr * 0.05), b = ctx.createBuffer(1, len, sr), d = b.getChannelData(0), f = 175 + Math.random() * 25, lp = 0;
+    for(var i = 0; i < len; i++){ var x = i / sr, on = Math.min(1, x / 0.0012); lp += ((Math.random() * 2 - 1) - lp) * 0.25;
+      d[i] = on * (Math.sin(6.2832 * f * x) * Math.exp(-x / 0.0075) + 0.3 * Math.sin(6.2832 * f * 2.6 * x) * Math.exp(-x / 0.004) + 0.35 * lp * Math.exp(-x / 0.006)) * (1 - i / len); }
+    var s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = b; g.gain.value = amp * (1.5 + 1.0 * Math.random());
+    s.connect(g); g.connect(this.out); s.start(t);
   };
   window.ClPenSynth = Synth;
   var ctx = null, syn = null, last = null, idle = 0, active = null;
@@ -7454,8 +7451,8 @@ const PEN_SFX = '<script>(' + function(){
     var AC = window.AudioContext || window.webkitAudioContext; if(!AC) return false;
     try{
       ctx = new AC({ latencyHint:0.005 });
-      var comp = ctx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 2.5; comp.attack.value = 0.002; comp.release.value = 0.06;
-      var m = ctx.createGain(); m.gain.value = 0.8; comp.connect(m); m.connect(ctx.destination);
+      var comp = ctx.createDynamicsCompressor(); comp.threshold.value = -9; comp.ratio.value = 3; comp.attack.value = 0.002; comp.release.value = 0.06;
+      var m = ctx.createGain(); m.gain.value = 1.2; comp.connect(m); m.connect(ctx.destination);
       syn = new Synth(ctx, comp);
     }catch(e){ return false; }
     return true;
@@ -7476,7 +7473,7 @@ const PEN_SFX = '<script>(' + function(){
     var dt = Math.max(4, e.timeStamp - last.t), v = dist / dt, now = ctx.currentTime;
     syn.set(v, e.pressure, now, Math.atan2(ddy, ddx));
     last = { x:x, y:y, t:e.timeStamp, dx:ddx, dy:ddy };
-    clearTimeout(idle); idle = setTimeout(function(){ if(syn) syn.stop(ctx.currentTime); }, 60);   // the pen rests: it fades out (30 ms was short enough to chop the sound inside a slow stroke)
+    clearTimeout(idle); idle = setTimeout(function(){ if(syn) syn.stop(ctx.currentTime); }, 50);   // the pen rests: it fades out
   }, true);
   function up(e){ if(active !== e.pointerId) return; active = null; last = null; if(syn) syn.stop(ctx.currentTime); }
   addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
