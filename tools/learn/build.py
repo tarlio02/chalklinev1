@@ -472,6 +472,7 @@ def stamp(path, html_text, lm):
     import hashlib
     # the menu and footer are the same on every page: adding a link there does not make a page's content newer
     own = re.sub(r'<header class="top">.*?</header>|<footer class="foot">.*?</footer>', '', html_text, flags=re.S)
+    own = re.sub(r'<script>/\* light or dark.*?</script>\n', '', own, flags=re.S)   # the light/dark script is not content either
     hsh = hashlib.sha256(own.encode()).hexdigest()[:16]
     old = lm.get(path)
     date = old[1] if old and old[0] == hsh else TODAY

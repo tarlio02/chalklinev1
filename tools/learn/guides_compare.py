@@ -223,4 +223,52 @@ GUIDES = [
   'sources': [ANKIPRICE, ('AnkiMobile on the App Store', 'https://apps.apple.com/app/id373493387'), ('Dunlosky et al. (2013), Improving students\' learning with effective learning techniques', 'https://www.psychologicalscience.org/journals/pspi/1529100612453266/')],
   'related': ['quizlet-alternatives', 'spaced-repetition-schedule', 'active-recall'],
   'end': ('Cards that schedule themselves', 'Give Chalkline a topic or your notes and it writes the set and tells you what is due today. Free to start.')},
+ {
+  'slug': 'chalkline-vs-solvely', 'kind': 'compare', 'nav': 'Chalkline vs Solvely', 'published': '2026-12-25',
+  'seo_title': 'Chalkline vs Solvely: Price and Features Compared (2026)',
+  'title': 'Chalkline vs Solvely: which one should you use?',
+  'desc': 'Solvely solves the question in front of you. Chalkline teaches you the topic behind it. Prices, free plans and features compared, and when to pick each one.',
+  'card': 'Quick answers or full lessons? Prices and free plans compared.',
+  'lede': 'Both apps use AI to help you study, but they start in different places. Solvely starts with a question you are stuck on. Chalkline starts with a topic you want to understand.',
+  'answer': [
+   '<strong>Choose Solvely</strong> if you mostly want homework questions solved from a photo, or you want writing tools in the same app.',
+   '<strong>Choose Chalkline</strong> if you want to be taught: spoken lessons drawn on a whiteboard, planned around your course.',
+   '<strong>On price they are close.</strong> Both cost $12.99 a month. Chalkline is cheaper by the year, and its free plan starts again every day.'],
+  'sections': [
+   ('The short comparison',
+    '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Solvely</th></tr>'
+    '<tr><td><b>Best at</b></td><td>Teaching you a topic from the start</td><td>Solving a question, step by step</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>2 solves</td></tr>'
+    '<tr><td><b>Monthly</b></td><td>$12.99</td><td>$12.99</td></tr>'
+    '<tr><td><b>Yearly</b></td><td>$59.99</td><td>$67.99</td></tr>'
+    '<tr><td><b>Weekly</b></td><td>$1.99 the first week, then $6.99</td><td>$3.99 the first week, then $8.99</td></tr>'
+    '<tr><td><b>Limits when you pay</b></td><td>Pro: 3 hours of lessons a day. Max ($19.99 a month): none</td><td>Advertised as unlimited</td></tr>'
+    '<tr><td><b>Handwritten notes</b></td><td>Yes, with a stylus, plus writing on PDFs</td><td>Not listed on its pricing page</td></tr>'
+    '<tr><td><b>Writing tools</b></td><td>No</td><td>AI humanizer, AI detector and plagiarism check</td></tr>'
+    '<tr><td><b>Where it runs</b></td><td>Any browser. It installs to your home screen, but is not in the app stores</td><td>Browser, iPhone and Android apps</td></tr></table></div>'
+    '<p class="note">US prices in US dollars, taken from each company\'s own pricing page on 25 December 2026. Solvely\'s prices in the App Store can be different, and offers change often, so check before you pay.</p>'),
+   ('An answer or a lesson',
+    '<p>With Solvely you take a photo of a question and get the steps. That is quick, and it helps when one question is blocking you. It can then take you through that answer on a whiteboard.</p>'
+    '<p>With Chalkline you name a topic, or upload your notes. Emma, the AI tutor, teaches it out loud and draws as she goes. You can stop her at any point to ask why, and she asks you questions to check you have got it. You can also give her a photo of a question.</p>'
+    '<p>A simple test: if you could not do a similar question tomorrow without help, you need the lesson more than the answer.</p>'),
+   ('Getting ready for an exam',
+    '<p>Both make quizzes, flashcards and mock exams. Solvely also makes cheat sheets.</p>'
+    '<p>Chalkline writes timed papers with multiple choice, short and long answers, worth one mark a minute. You can type, upload a photo or write by hand, and it marks the paper. It also looks at what you got wrong and puts it in your plan for the day.</p>'),
+   ('Watch the weekly plans',
+    '<p>In both apps the weekly plan looks cheapest and costs the most. After the first week, four weeks cost $35.96 on Solvely and $27.96 on Chalkline Pro. A month costs $12.99 on either.</p>'
+    '<p>Unless you only need a few days, pick monthly or yearly. Set a reminder before it renews, too.</p>'),
+   ('Which one for you?',
+    '<ul><li><strong>One homework question, right now:</strong> Solvely, or a free solver such as Photomath for maths. See <a href="/guides/best-ai-for-maths/">the best AI for maths</a>.</li>'
+    '<li><strong>You missed the class or the topic makes no sense:</strong> Chalkline.</li>'
+    '<li><strong>You want an iPhone or Android app from the store:</strong> Solvely.</li>'
+    '<li><strong>You write notes by hand on an iPad or tablet:</strong> Chalkline.</li>'
+    '<li><strong>You do not want to pay anything:</strong> Chalkline\'s free plan does more each day. There are other free choices in <a href="/guides/best-ai-for-studying/">the best AI for studying</a>.</li></ul>')],
+  'faqs': [
+   ('Is Solvely free?', '<p>Only to try. Its pricing page lists 2 solves on the free Starter plan. After that, Pro is $12.99 a month or $67.99 a year.</p>'),
+   ('What is a good alternative to Solvely?', '<p>It depends on what you use it for. For lessons that explain the whole topic, try Chalkline, which we make. For maths steps, try Photomath. For studying your own notes, try Gemini Notebook.</p>'),
+   ('Can Chalkline solve a question from a photo?', '<p>Yes. Take a photo and Chalkline works through it with you. The aim is that you can do the next one yourself.</p>'),
+   ('Can I cancel either one at any time?', '<p>Yes, both say so. Cancel in the place where you signed up. For Solvely that is your account page or the App Store. For Chalkline it is Settings.</p>')],
+  'sources': [('Solvely pricing page, checked 25 December 2026', 'https://solvely.ai/pricing'), ('Solvely on Google Play', 'https://play.google.com/store/apps/details?id=com.solvely.photo.math.solver.calculator.ai'), ('Chalkline pricing', 'https://chalklinestudy.com/pricing/')],
+  'related': ['best-ai-for-studying', 'best-ai-for-maths', 'quizlet-alternatives'],
+  'end': ('Understand it, not just answer it', 'Pick a topic and Emma will teach it to you on the whiteboard. 20 free minutes every day, no card needed.')},
 ]

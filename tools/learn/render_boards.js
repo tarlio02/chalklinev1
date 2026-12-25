@@ -27,7 +27,7 @@ const VP = mode === 'phone' ? { width: 390, height: +(process.env.PH || 844) } :
     localStorage.setItem('chalkline:tourdone:u1', '1');
     localStorage.setItem('chalkline_session', JSON.stringify({ token: 'x', sub: 'u1', plan: 'max' })); } } catch (e) {} });
   await pg.goto('http://localhost:8766/'); await pg.waitForTimeout(2500);
-  await pg.addStyleTag({ content: '#ld-root{display:none!important}' });
+  await pg.addStyleTag({ content: '#ld-root,#profile-modal-overlay{display:none!important}' });
   await pg.evaluate(() => navTo('whiteboard', true, { presetSubject: 'Quick space' })); await pg.waitForTimeout(6000);
   const wf = await (await pg.$('#frame-whiteboard')).contentFrame();
   await wf.evaluate(() => { try { document.querySelectorAll('.tclose,#tsx').forEach(x => x.click()); } catch (e) {} });
