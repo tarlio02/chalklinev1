@@ -3274,6 +3274,14 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
   </div>
 </div>
 
+<!-- A short invitation to Pro for students on the Free plan (clUpgrade) -->
+<div id="cl-up" hidden><div class="up-card" role="dialog" aria-modal="true" aria-labelledby="up-t" tabindex="-1">
+  <button type="button" class="up-x" aria-label="Close">✕</button>
+  <h2 id="up-t"></h2>
+  <div class="up-cmp"><div><small>Free</small><b id="up-free"></b></div><i aria-hidden="true">→</i><div class="pro"><small>Pro</small><b id="up-pro"></b></div></div>
+  <button type="button" class="up-go">See plans</button>
+  <button type="button" class="up-no">Not now</button>
+</div></div>
 <div id="paywall-overlay" role="dialog" aria-modal="true" aria-labelledby="paywall-title">
   <div id="paywall-card">
     <button type="button" id="paywall-close" aria-label="Close">✕</button>
@@ -6864,6 +6872,50 @@ const ST_PAGES = {
 };
 
 // ---- Reviews: one per student, changeable any time. Shown on the website only if the student allows it AND the owner approves it. ----
+// ---- Upgrade invitation: a short card for students on the Free plan ----
+// On the Dashboard only, once a day at most (every three days after four "Not now" in a row), about what they just did.
+// Never on the first visits, over another window, or while the service is down; and only once the server has confirmed
+// the plan, so nobody who pays ever sees it. Quiz results also carry a quiet one-line link (clUpgrade.free()).
+const clUpgrade = window.clUpgrade = (function(){
+  const box = document.getElementById('cl-up'), $ = q => box.querySelector(q), HOUR = 3600000, K = () => 'chalkline_up:' + (shellUser ? shellUser.sub : '');
+  const memo = () => { try{ return JSON.parse(localStorage.getItem(K())) || {}; }catch(e){ return {}; } }, keep = m => { try{ localStorage.setItem(K(), JSON.stringify(m)); }catch(e){} };
+  const F = PLAN_LIMITS.free, P = PLAN_LIMITS.pro;
+  const TOPICS = {
+    lesson:  ['More time with Emma', 'emma', (F.lessonSec / 60) + ' min a day', (P.lessonSec / 3600) + ' hours a day'],
+    quiz:    ['Quiz as much as you like', 'quiz', F.quiz + ' a day', 'Unlimited'],
+    notes:   ['Notes that stand out', 'notes', '5 pens', '17 pens'],
+    cards:   ['More flashcards', 'cards', F.cards + ' decks a day', 'Unlimited'],
+    courses: ['Room for every course', 'books', F.courses + ' courses', 'Unlimited'],
+  }, FROM = { whiteboard:'lesson', quiz:'quiz', notes:'notes' };
+  let back = null, timer = 0;
+  function free(){ return !!(shellUser && window.clLimits && clLimits.tier() === 'free' && planInfo && !planLapse && window.clPaused !== true); }
+  function clear(){ return current === 'home' && !document.hidden && box.hidden && !document.body.classList.contains('landing-active') && !document.body.classList.contains('popup-open') && !document.body.classList.contains('home-covered') &&
+    !document.querySelector('[id$="overlay"].open,#limit-moment.open,#cl-n.on,#rev-ask.on,.cp-ask,#profile-modal-overlay.open') && !(window.ChalklineTour && ChalklineTour.isActive()) && document.getElementById('shell-install-help').hidden; }
+  function show(k){
+    const t = TOPICS[k]; back = document.activeElement;
+    $('h2').textContent = t[0]; $('h2').dataset.p = t[1]; $('#up-free').textContent = t[2]; $('#up-pro').textContent = t[3];
+    box.hidden = false; $('.up-card').focus({ preventScroll:true });
+  }
+  function close(){ if(box.hidden) return; box.hidden = true; try{ if(back) back.focus({ preventScroll:true }); }catch(e){} }
+  function no(){ const m = memo(); m.no = (m.no || 0) + 1; keep(m); close(); }
+  // from = the page the student just came back from ('' when the app has just opened)
+  function visit(from){
+    if(!shellUser) return; const m = memo(); if(!m.first) m.first = Date.now(); if(from) m.n = (m.n || 0) + 1; keep(m);
+    clearTimeout(timer); timer = setTimeout(()=>{
+      const m = memo(), gap = (m.no || 0) >= 4 ? 70 * HOUR : 20 * HOUR;
+      if(!free() || !clear() || Date.now() - (m.at || 0) < gap || ((m.n || 0) < 2 && Date.now() - m.first < 20 * HOUR)) return;
+      const all = Object.keys(TOPICS), k = FROM[from] && FROM[from] !== m.last ? FROM[from] : all[(all.indexOf(m.last) + 1) % all.length];
+      m.last = k; m.at = Date.now(); keep(m); show(k);
+    }, from ? 4000 : 9000);
+  }
+  $('.up-x').addEventListener('click', no); $('.up-no').addEventListener('click', no);
+  $('.up-go').addEventListener('click', ()=>{ const m = memo(); m.no = 0; keep(m); close(); openPaywall('default'); });
+  box.addEventListener('click', e => { if(e.target === box) no(); });
+  document.addEventListener('keydown', e => { if(box.hidden) return;
+    if(e.key === 'Escape') no();
+    else if(e.key === 'Tab'){ const b = [...box.querySelectorAll('button')], i = b.indexOf(document.activeElement); e.preventDefault(); b[(i + (e.shiftKey ? b.length - 1 : 1)) % b.length].focus(); } });
+  return { visit, free, show };
+})();
 const clReviews = (function(){
   const $ = id => document.getElementById(id), K = () => 'chalkline_rev_ask:' + (shellUser ? shellUser.sub : ''), DAY = 86400000;
   let rating = 0, busy = false, loadedFor = '';
@@ -8231,6 +8283,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   } else { pageFxTok++; }
   current = page;
   if(page === 'home' && ['whiteboard','quiz','summary-view','summary'].includes(previous)) try{ clReviews.afterStudy(); }catch(e){}
+  if(page === 'home' && (!previous || previous === 'home' || ['whiteboard','quiz','summary-view','summary','notes'].includes(previous))) try{ clUpgrade.visit(previous && previous !== 'home' ? previous : ''); }catch(e){}
   updateAccountChip(page);
   if(pushHistory !== false){
     navPos = ++navSeq; history.pushState({page, i:navPos}, '', '#' + page);
