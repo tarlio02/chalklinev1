@@ -149,7 +149,7 @@ GUIDES = [
     '<tr><td><b>Chalkline</b> (ours)</td><td>3 AI flashcard sets and 3 quizzes a day, with spaced repetition, plus 20 minutes of tutoring</td><td>$12.99 a month or $59.99 a year</td><td>Cards that come with a teacher</td></tr></table></div>' + PRICE_NOTE),
    ('Do you need to leave Quizlet at all?',
     '<p>Not always. Stay if:</p><ul><li>Your teacher shares sets through a Quizlet class. Learn and Test are free and unlimited on those when you open them from the class page.</li><li>You mostly flip cards and play Match.</li><li>The exact set you need is already there and good.</li></ul>'
-    '<p>Before you pay for Quizlet Plus, notice that the cheaper plan still limits Learn to 20 rounds a month. If unlimited Learn is what you want, that is the Plus Unlimited plan, or one of the free options above.</p>'),
+    '<p>Before you pay for Quizlet Plus, check what the cheaper plan includes. Quizlet shows different plans to different people, and one version of Plus still limits Learn to 20 rounds a month. If unlimited Learn is what you want, that is the Plus Unlimited plan, or one of the free options above.</p>'),
    ('How to choose',
     '<h3>Knowt: if you liked Quizlet and just hit the wall</h3><p>It looks and works like Quizlet did before the limits, and imports your sets. The free plan has ads, and the AI extras are what you would pay for.</p>'
     '<h3>Anki: if you need to remember it next year</h3><p>Anki decides when to show each card so that reviews land just before you forget. It is plain and takes an evening to set up. We compare the two in <a href="/guides/anki-vs-quizlet/">Anki vs Quizlet</a>.</p>'
@@ -164,7 +164,7 @@ GUIDES = [
   'faqs': [
    ('What is the best free alternative to Quizlet?', '<p>Knowt, for most people. It is the closest match and keeps every study mode free on your own sets. If you want the strongest long-term memory tool, choose Anki.</p>'),
    ('Is Quizlet still free?', '<p>Partly. Making and flipping sets is free. Learn and practice tests are limited unless you pay or your teacher shares the set through a class.</p>'),
-   ('How much is Quizlet Plus?', '<p>In December 2026, Quizlet Plus was $35.99 a year or $7.99 a month in the US, and Plus Unlimited was $44.99 a year or $9.99 a month.</p>'),
+   ('How much is Quizlet Plus?', '<p>In December 2026, Quizlet Plus was $35.99 a year or $7.99 a month in the US, and Plus Unlimited was $44.99 a year or $9.99 a month. Some visitors are shown other plans: Plus at $38.99 a year with unlimited Learn, and Premium at $59.99.</p>'),
    ('Can I use Quizlet sets in Anki?', '<p>Yes, if you made them. Export the set as text from Quizlet, then import the file into Anki.</p>')],
   'sources': [ANKIPRICE, TESTING],
   'related': ['anki-vs-quizlet', 'spaced-repetition-schedule', 'best-ai-for-studying'],
@@ -271,4 +271,105 @@ GUIDES = [
   'sources': [('Solvely pricing page, checked 25 December 2026', 'https://solvely.ai/pricing'), ('Solvely on Google Play', 'https://play.google.com/store/apps/details?id=com.solvely.photo.math.solver.calculator.ai'), ('Chalkline pricing', 'https://chalklinestudy.com/pricing/')],
   'related': ['best-ai-for-studying', 'best-ai-for-maths', 'quizlet-alternatives'],
   'end': ('Understand it, not just answer it', 'Pick a topic and Emma will teach it to you on the whiteboard. 20 free minutes every day, no card needed.')},
+ {
+  'slug': 'chalkline-vs-quizlet', 'kind': 'compare', 'nav': 'Chalkline vs Quizlet', 'published': '2026-12-25',
+  'seo_title': 'Chalkline vs Quizlet: Which One Do You Need? (2026)',
+  'title': 'Chalkline vs Quizlet: which one do you need?',
+  'desc': 'Quizlet helps you memorise with sets other students made. Chalkline teaches you the topic first. Prices, free limits and features compared, with a clear answer.',
+  'card': 'Memorise it or learn it? Prices and free limits compared.',
+  'lede': 'Quizlet is for remembering things. Chalkline is for understanding them, with flashcards to help it stick. Many students need both at different times.',
+  'answer': [
+   '<strong>Choose Quizlet</strong> if you know what you need to memorise, or your class already shares sets.',
+   '<strong>Choose Chalkline</strong> if you do not understand the topic yet, or you want lessons, notes and exam papers in one place.',
+   '<strong>Quizlet is cheaper.</strong> Paid yearly it starts at about $36. Chalkline Pro is $59.99.'],
+  'sections': [
+   ('The short comparison',
+    '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Quizlet</th></tr>'
+    '<tr><td><b>Best at</b></td><td>Teaching a topic, then testing you on it</td><td>Memorising terms and facts</td></tr>'
+    '<tr><td><b>Ready-made sets</b></td><td>None. It writes them from your topic or notes</td><td>Millions, made by other people</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>Make and flip cards. Learn and practice tests are limited, and there are ads</td></tr>'
+    '<tr><td><b>Yearly</b></td><td>Pro $59.99</td><td>$35.99 to $59.99, depending on the plan you are shown</td></tr>'
+    '<tr><td><b>Monthly</b></td><td>Pro $12.99</td><td>$7.99 to $12.99</td></tr>'
+    '<tr><td><b>Lessons</b></td><td>Spoken and drawn on a whiteboard</td><td>No. It makes study guides from your notes</td></tr>'
+    '<tr><td><b>When cards come back</b></td><td>Scheduled card by card, with a list of what is due today</td><td>Mostly when you open the set</td></tr>'
+    '<tr><td><b>Games</b></td><td>No</td><td>Match, Blocks and Quizlet Live</td></tr>'
+    '<tr><td><b>Textbook answers</b></td><td>No</td><td>Yes, on paid plans, for English textbooks</td></tr>'
+    '<tr><td><b>Where it runs</b></td><td>Any browser. Not in the app stores</td><td>Browser, iPhone and Android apps</td></tr></table></div>'
+    '<p class="note">US prices in US dollars, last checked on 25 December 2026. Offers change often, so check before you pay.</p>'),
+   ('Check which Quizlet plan you are being shown',
+    '<p>Quizlet does not show everyone the same plans. When we opened its upgrade page twice on the same day, we saw two versions:</p>'
+    '<ul><li><strong>Version one:</strong> Plus at $35.99 a year with 20 Learn rounds and 3 practice tests a month, or Plus Unlimited at $44.99.</li>'
+    '<li><strong>Version two:</strong> Plus at $38.99 a year with unlimited Learn, or Premium at $59.99, which adds audio summaries.</li></ul>'
+    '<p>So read the list under the price before you pay. The name Plus does not always mean the same thing.</p>'),
+   ('Cards cannot teach you the topic',
+    '<p>If you can say the definition of osmosis but cannot explain why a cell swells, more cards will not help. You need someone to explain it.</p>'
+    '<p>That is the gap Chalkline fills. Emma, the AI tutor, draws the idea while she talks, and you can stop her to ask why. After the lesson it can write the cards for you. If one card keeps catching you out, she can teach that part again.</p>'
+    '<p>If you already understand it and just need it to stay in your head, you may not need us. Quizlet or Anki will do.</p>'),
+   ('Using both',
+    '<p>Learn the topic on Chalkline first. Then use the Quizlet set your class shares for quick practice on the bus. If your teacher shares a set through a Quizlet class, Learn and Test are free on it when you open it from the class page.</p>'),
+   ('Which one for you?',
+    '<ul><li><strong>Vocabulary test on Friday:</strong> Quizlet.</li>'
+    '<li><strong>You missed lessons, or the notes make no sense:</strong> Chalkline.</li>'
+    '<li><strong>You like games and studying with friends:</strong> Quizlet.</li>'
+    '<li><strong>You want timed exam papers that are marked for you:</strong> Chalkline.</li>'
+    '<li><strong>You need thousands of facts for years:</strong> neither. Use Anki. See <a href="/guides/anki-vs-quizlet/">Anki vs Quizlet</a>.</li>'
+    '<li><strong>You only want free flashcards without limits:</strong> see <a href="/guides/quizlet-alternatives/">Quizlet alternatives</a>.</li></ul>')],
+  'faqs': [
+   ('Is Chalkline a good alternative to Quizlet?', '<p>Yes, if you want to be taught as well as tested. It writes flashcards from your topic or notes and schedules them. If you mainly want sets that other people made, Quizlet or Knowt is a better fit.</p>'),
+   ('Is Quizlet still free?', '<p>Partly. You can make and flip cards for free. Learn and practice tests are limited unless you pay or your teacher shares the set through a class.</p>'),
+   ('Can I use my Quizlet sets in Chalkline?', '<p>There is no import button. You can give Chalkline the same notes or topic and it will write a new set for you.</p>'),
+   ('Which is cheaper?', '<p>Quizlet, in most cases. Its yearly plans run from $35.99 to $59.99. Chalkline Pro is $59.99 a year and includes 3 hours of lessons a day.</p>')],
+  'sources': [('Quizlet upgrade page, checked 25 December 2026', 'https://quizlet.com/upgrade'), ('Quizlet Help Center: Studying on Quizlet', 'https://help.quizlet.com/hc/en-us/articles/360030841732'), ('Chalkline pricing', 'https://chalklinestudy.com/pricing/')],
+  'related': ['quizlet-alternatives', 'anki-vs-quizlet', 'active-recall'],
+  'end': ('Learn it, then remember it', 'Pick a topic. Emma teaches it on the whiteboard and Chalkline writes the cards. Free to start.')},
+
+ {
+  'slug': 'chalkline-vs-photomath', 'kind': 'compare', 'nav': 'Chalkline vs Photomath', 'published': '2026-12-25',
+  'seo_title': 'Chalkline vs Photomath: Solver or Tutor? (2026)',
+  'title': 'Chalkline vs Photomath: do you need a solver or a tutor?',
+  'desc': 'Photomath shows free steps for a maths question you photograph. Chalkline teaches the method and marks your working. Prices, limits and when to use each one.',
+  'card': 'Free steps or a full lesson? When to use each one.',
+  'lede': 'Photomath tells you how one question is done. Chalkline teaches you how to do the next one, and it covers more than maths.',
+  'answer': [
+   '<strong>Choose Photomath</strong> to check maths homework from a photo. The steps are free, and that is hard to beat.',
+   '<strong>Choose Chalkline</strong> if you read the steps and still do not get it, or you study other subjects too.',
+   '<strong>You can use both:</strong> learn the method on Chalkline, do the questions yourself, then check them with Photomath.'],
+  'sections': [
+   ('The short comparison',
+    '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Photomath</th></tr>'
+    '<tr><td><b>Best at</b></td><td>Teaching you a method</td><td>Showing the steps for one question</td></tr>'
+    '<tr><td><b>Subjects</b></td><td>Maths, sciences, economics, humanities and more</td><td>Maths only</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>Step-by-step explanations</td></tr>'
+    '<tr><td><b>Monthly</b></td><td>Pro $12.99</td><td>Plus $9.99</td></tr>'
+    '<tr><td><b>Yearly</b></td><td>Pro $59.99</td><td>Plus $69.99, as reported by reviews</td></tr>'
+    '<tr><td><b>What paying adds</b></td><td>3 hours of lessons a day, unlimited quizzes and flashcards</td><td>Animated tutorials, extra tips and textbook solutions</td></tr>'
+    '<tr><td><b>Marks your own working</b></td><td>Yes, line by line</td><td>No. It shows its own steps to compare with</td></tr>'
+    '<tr><td><b>Where it runs</b></td><td>Any browser. Not in the app stores</td><td>iPhone, iPad and Android apps</td></tr></table></div>'
+    '<p class="note">US prices in US dollars, last checked on 25 December 2026. Photomath\'s site lists only the monthly price. The yearly one was reported by a review in October 2026, and the app stores can show other offers, so check before you pay.</p>'),
+   ('The same question in each app',
+    '<p>Say you are stuck on 2x² − 5x − 3 = 0.</p>'
+    '<p><strong>In Photomath</strong> you scan it. It gives you x = 3 or x = −½ with each step, and sometimes more than one method. That takes seconds.</p>'
+    '<p><strong>In Chalkline</strong> Emma writes the question on the whiteboard, factorises it one line at a time and says why each line follows. Then you get a similar question and a box for your working. It checks every line, so you see where you went wrong. That takes minutes.</p>'
+    '<p>Ten questions to check tonight? Use the first. A test on Monday? Use the second.</p>'),
+   ('Try first, then scan',
+    '<p>A solver is most useful after you have had a go. In one study of nearly 1,000 maths students, a group that practised with a normal chatbot did 17% worse in the exam than students who never had it. They had let the tool do the thinking.</p>'
+    '<p>So do the question, scan it, and compare. If a step surprises you, that is the thing to learn next. There is more on this in <a href="/guides/best-ai-for-maths/">the best AI for maths</a>.</p>'),
+   ('Word problems and diagrams',
+    '<p>Photomath covers many word problems and geometry questions, but not all of them. It can only show a solution when it has one that matches. Some of those matches need the paid plan.</p>'
+    '<p>With Chalkline you can send a photo of any question. It is AI, so it can make mistakes. Check the answer against your book or teacher when it matters.</p>'),
+   ('Which one for you?',
+    '<ul><li><strong>Checking finished homework:</strong> Photomath.</li>'
+    '<li><strong>Learning a method for the first time:</strong> Chalkline.</li>'
+    '<li><strong>You keep making the same mistake:</strong> Chalkline, because it marks your working.</li>'
+    '<li><strong>You need an app that costs nothing for maths steps:</strong> Photomath.</li>'
+    '<li><strong>You study on a laptop or Chromebook:</strong> Chalkline.</li>'
+    '<li><strong>You have biology and economics too:</strong> Chalkline.</li></ul>')],
+  'faqs': [
+   ('Is Photomath free?', '<p>Yes, for step-by-step explanations. Photomath Plus is $9.99 a month and adds animated tutorials, extra tips and textbook solutions.</p>'),
+   ('Is Chalkline better than Photomath?', '<p>For learning a method, we think so, but we make it. For checking an answer quickly and for free, Photomath is better.</p>'),
+   ('Does Photomath work on a laptop?', '<p>It is made as a phone and tablet app. Chalkline runs in the browser on laptops, tablets and phones.</p>'),
+   ('Can I take a photo of a question in Chalkline?', '<p>Yes. Add a photo or PDF and Emma works through it with you, then gives you a similar one to try.</p>')],
+  'sources': [('Photomath: plans and monthly price, checked 25 December 2026', 'https://photomath.com/'), ('Is Photomath free? (yearly price, October 2026)', 'https://www.lilachbullock.com/is-photomath-free/'), ('Photomath Help: Plus features and word problems', 'https://support.google.com/photomath/answer/14334648'), WHARTON, ('Chalkline pricing', 'https://chalklinestudy.com/pricing/')],
+  'related': ['best-ai-for-maths', 'how-to-study-maths', 'chalkline-vs-solvely'],
+  'end': ('See the method, then try it', 'Pick a maths topic and Emma will build it line by line, then mark your working. Free to start.')},
 ]
