@@ -2053,12 +2053,21 @@ html:root{background:#FFFFFF!important}
 
 #dash-list-view #dc-browse{margin:6px 0 0!important;width:100%}
 /* chart */
-#db-chart{position:relative;min-height:200px}
-#db-chart svg{display:block;width:100%;height:auto;overflow:visible}
-#db-chart .ax{font:500 11px 'DM Sans',system-ui,sans-serif;fill:#94A3B8}
-.db-tip{position:absolute;transform:translate(-50%,-130%);background:#0F172A;color:#fff;font:700 11.5px 'DM Sans',system-ui,sans-serif;padding:4px 8px;border-radius:7px;white-space:nowrap;pointer-events:none}
-.db-cap{margin:4px 0 0;font-size:12.5px;color:var(--db-mut)}
-.db-cap b{color:var(--db-ink)}
+#db-chart{position:relative;min-height:110px;margin-top:10px}
+#db-chart svg{position:absolute;left:0;top:0;pointer-events:none}
+.sp-d{position:absolute;top:0;bottom:0;padding:0;border:0;background:none;font:inherit;color:var(--db-ink);cursor:pointer;display:block;-webkit-tap-highlight-color:transparent}
+.sp-d:disabled{cursor:default}
+.sp-m{position:absolute;left:0;right:0;margin:0 auto;border-radius:50%;background:url(app/candy/m_on.webp) center/contain no-repeat;transition:transform .16s ease}
+.sp-m.off{background-image:url(app/candy/m_off.webp)}.sp-m.now{background-image:url(app/candy/m_now.webp)}
+.sp-d:not(:disabled):hover .sp-m,.sp-d.sel .sp-m{transform:translateY(-3px) scale(1.06)}
+.sp-d>b{position:absolute;left:50%;transform:translateX(-50%);padding:3px 7px;border-radius:99px;font:600 12.5px/1.3 'DM Sans',system-ui,sans-serif;color:#5B6788;white-space:nowrap}
+.sp-d:focus-visible{outline:none}.sp-d:focus-visible .sp-m{box-shadow:0 0 0 3px #4C8DF6}
+.sp-d.now>b{background:#0B1440;color:#fff}.sp-d.sel:not(.now)>b{background:#EAF1FF;color:#0B1440}
+.sp-dots{position:absolute;left:0;right:0;display:flex;justify-content:center;gap:3px}.sp-dots i{width:6px;height:6px;border-radius:50%}
+.sp-sum{display:flex;flex-wrap:wrap;gap:7px 16px;margin-top:10px;padding-top:12px;border-top:1px solid #EDF1F7;font:500 13.5px/1.35 'DM Sans',system-ui,sans-serif;color:#48557A}
+.sp-sum span{display:inline-flex;align-items:center;gap:5px}.sp-sum i{width:9px;height:9px;border-radius:50%}.sp-sum b{color:var(--db-ink)}.sp-sum em{font-style:normal;font-weight:700;color:var(--db-ink)}
+.sp-run{margin-left:auto;padding:5px 12px;border-radius:99px;background:#FFF0C2;color:#5F4300;font:700 13px/1.3 'DM Sans',system-ui,sans-serif;white-space:nowrap}.sp-run[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.sp-m{transition:none}}
 /* recent */
 .db-row{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;padding:9px 4px;border:0;border-bottom:1px solid var(--db-line);background:none;text-align:left;font-family:inherit;cursor:pointer}
 .db-row:last-child{border-bottom:0}
@@ -2452,9 +2461,9 @@ html:root{background:#FFFFFF!important}
           </div>
         </section>
         <section class="db-panel db-chartp">
-          <div class="db-ph"><b>Study activity</b><span class="db-seg" id="db-range"><button type="button" data-r="7">Week</button><button type="button" data-r="30" class="on">Month</button></span></div>
+          <div class="db-ph"><b>This week</b><span class="sp-run" id="sp-run" hidden></span></div>
           <div id="db-chart"></div>
-          <p class="db-cap" id="db-cap"></p>
+          <div class="sp-sum" id="sp-sum" aria-live="polite"></div>
         </section>
         <section class="db-panel db-recentp">
           <div class="db-ph"><b>Recent activity</b></div>
@@ -3343,7 +3352,7 @@ html:root{background:#FFFFFF!important}
   /* ---------------- Dashboard panels: stat cards, course tabs and search, activity chart, recent work, study mix ---------------- */
   const DB_KIND = { lesson:['🧑‍🏫','Lesson'], board:['🧑‍🏫','Lesson'], quiz:['🧠','Quiz'], summary:['📄','AI note'], note:['🗒️','Note'] };
   const DB_COLS = ['#2563EB','#38BDF8','#6366F1','#0EA5E9','#93C5FD','#1E40AF','#7DD3FC'];
-  let dbDays = {}, dbRange = 30, dbTab = 'all';
+  let dbDays = {}, dbTab = 'all';
   function dbEsc(s){ return escapeHtmlHome(String(s == null ? '' : s)); }
   function dbStatCards(o){
     const box = document.getElementById('db-stats'); if(!box) return;
@@ -3362,39 +3371,40 @@ html:root{background:#FFFFFF!important}
   document.getElementById('db-stats').addEventListener('click', e => { const c = e.target.closest('[data-go]'); if(c && DB_GO[c.dataset.go]) DB_GO[c.dataset.go](); });
   function dbDayKeys(n){ const out = [], d = new Date(); d.setHours(12, 0, 0, 0); for(let i = n - 1; i >= 0; i--){ const x = new Date(d); x.setDate(d.getDate() - i); out.push(x); } return out; }
   function dbEntries(){ const all = []; Object.keys(dbDays).forEach(k => (dbDays[k] || []).forEach(e => { if(e) all.push(e); })); return all; }
+  /* This week as a path of seven medals: gold and navy for a day with study, pale for a day without.
+     Tapping a day shows what was done on it; tapping it again goes back to the whole week. */
+  const SP_KINDS = [['lesson', '#F5B400', 'lesson', 'lessons'], ['quiz', '#20B573', 'quiz', 'quizzes'], ['summary', '#FF7A64', 'AI note', 'AI notes'], ['note', '#4C8DF6', 'note', 'notes'], ['cards', '#8B6CF0', 'card review', 'card reviews']];
+  let spDay = -1;
+  function spOf(k){
+    const n = { lesson:0, quiz:0, summary:0, note:0, cards:0 };
+    (dbDays[k] || []).forEach(e => { const q = e && (e.k === 'board' ? 'lesson' : e.k); if(q in n) n[q]++; });
+    try{ if(shData.log[k]) n.cards = 1; }catch(e){}
+    n.all = n.lesson + n.quiz + n.summary + n.note + n.cards; return n;
+  }
   function dbChart(){
     const el = document.getElementById('db-chart'); if(!el) return;
-    const days = dbDayKeys(dbRange), vals = days.map(d => (dbDays[ccDateKey(d)] || []).filter(e => e).length);
-    // the line shows a gently smoothed trend (each day blended with its neighbours); the tooltip gives the real count
-    const sm = dbRange <= 7 ? vals.slice() : vals.map((v, i) => (vals[i - 1] == null ? v : vals[i - 1]) * .25 + v * .5 + (vals[i + 1] == null ? v : vals[i + 1]) * .25);
-    const W = Math.max(260, el.clientWidth || 400), H = 190, L = 28, R = 10, T = 14, B = 26;
-    const max = Math.max(4, Math.ceil(Math.max.apply(null, vals) / 4) * 4), x = i => L + (W - L - R) * (vals.length === 1 ? .5 : i / (vals.length - 1)), y = v => T + (H - T - B) * (1 - v / max);
-    const P = sm.map((v, i) => [x(i), y(v)]);
-    let d = 'M' + P[0][0].toFixed(1) + ',' + P[0][1].toFixed(1);
-    for(let i = 0; i < P.length - 1; i++){
-      const p0 = P[i - 1] || P[i], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2] || p2;
-      const c1 = [p1[0] + (p2[0] - p0[0]) / 6, Math.min(y(0), p1[1] + (p2[1] - p0[1]) / 6)], c2 = [p2[0] - (p3[0] - p1[0]) / 6, Math.min(y(0), p2[1] - (p3[1] - p1[1]) / 6)];
-      d += 'C' + c1.map(n => n.toFixed(1)).join(',') + ' ' + c2.map(n => n.toFixed(1)).join(',') + ' ' + p2[0].toFixed(1) + ',' + p2[1].toFixed(1);
-    }
-    let g = '';
-    for(let k = 0; k <= 4; k++){ const v = max * k / 4, yy = y(v).toFixed(1); g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" stroke="#E2E8F0" stroke-dasharray="4 4"/><text class="ax" x="' + (L - 8) + '" y="' + (+yy + 4) + '" text-anchor="end">' + v + '</text>'; }
-    const fmt = dt => dt.toLocaleDateString(undefined, { day:'numeric', month:'short' });
-    const step = dbRange <= 7 ? 1 : Math.ceil(vals.length / 5);
-    days.forEach((dt, i) => { if(i % step === 0 || i === days.length - 1 && dbRange <= 7) g += '<text class="ax" x="' + x(i).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + (dbRange <= 7 ? dt.toLocaleDateString(undefined, { weekday:'short' }) : fmt(dt)) + '</text>'; });
-    const last = P[P.length - 1];
-    el.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Study sessions per day"><defs><linearGradient id="db-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B82F6" stop-opacity=".28"/><stop offset="1" stop-color="#3B82F6" stop-opacity="0"/></linearGradient></defs>' + g +
-      '<path d="' + d + 'L' + last[0].toFixed(1) + ',' + y(0).toFixed(1) + 'L' + P[0][0].toFixed(1) + ',' + y(0).toFixed(1) + 'Z" fill="url(#db-fill)"/>' +
-      '<path d="' + d + '" fill="none" stroke="#2563EB" stroke-width="2.5" stroke-linecap="round"/>' +
-      '<line id="db-cur" x1="0" x2="0" y1="' + T + '" y2="' + y(0) + '" stroke="#94A3B8" stroke-width="1" opacity="0"/><circle id="db-dot" r="5" fill="#fff" stroke="#2563EB" stroke-width="2.5" cx="' + last[0] + '" cy="' + last[1] + '"/></svg><div class="db-tip" id="db-tip"></div>';
-    const tip = el.querySelector('#db-tip'), dot = el.querySelector('#db-dot'), cur = el.querySelector('#db-cur'), svg = el.querySelector('svg');
-    const show = i => { const p = P[i]; dot.setAttribute('cx', p[0]); dot.setAttribute('cy', p[1]); cur.setAttribute('x1', p[0]); cur.setAttribute('x2', p[0]); cur.setAttribute('opacity', 1);
-      const s = svg.getBoundingClientRect().width / W; tip.style.left = Math.max(70, Math.min(el.clientWidth - 70, p[0] * s)) + 'px'; tip.style.top = (p[1] * s) + 'px'; tip.textContent = fmt(days[i]) + ' · ' + vals[i] + (vals[i] === 1 ? ' session' : ' sessions'); };
-    show(P.length - 1); cur.setAttribute('opacity', 0);
-    svg.addEventListener('pointermove', e => { const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width; let i = Math.round((px - L) / ((W - L - R) / Math.max(1, vals.length - 1))); i = Math.max(0, Math.min(vals.length - 1, i)); show(i); });
-    svg.addEventListener('pointerleave', () => { show(P.length - 1); cur.setAttribute('opacity', 0); });
-    const tot = vals.reduce((a, b) => a + b, 0), act = vals.filter(v => v).length;
-    const cap = document.getElementById('db-cap'); if(cap) cap.innerHTML = '<b>' + tot + '</b> ' + (tot === 1 ? 'session' : 'sessions') + ' on <b>' + act + '</b> ' + (act === 1 ? 'day' : 'days') + (dbRange <= 7 ? ' this week' : ' in the last 30 days');
+    const days = dbDayKeys(7), D = days.map(d => spOf(ccDateKey(d))), W = Math.max(240, el.clientWidth || 340), cell = W / 7;
+    const m = Math.min(74, Math.round(cell * .84)), amp = Math.round(m * .34), up = [.75, 1, .55, .85, .35, .65, 0], big = Math.round(m * 1.14), H = big + amp + 4;
+    const x = i => cell * (i + .5), y = i => big / 2 + 2 + amp * up[i];
+    const line = (from, to) => { let d = 'M' + x(from).toFixed(1) + ' ' + y(from).toFixed(1); for(let i = from; i < to; i++){ const h = (x(i + 1) - x(i)) / 2; d += 'C' + (x(i) + h).toFixed(1) + ' ' + y(i).toFixed(1) + ' ' + (x(i + 1) - h).toFixed(1) + ' ' + y(i + 1).toFixed(1) + ' ' + x(i + 1).toFixed(1) + ' ' + y(i + 1).toFixed(1); } return d; };
+    let gold = ''; for(let i = 0; i < 6; i++) if(D[i].all && D[i + 1].all) gold += line(i, i + 1);
+    const sw = Math.max(4, Math.round(m * .09)), svg = (c, d, col) => '<svg class="' + c + '" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="' + sw + '" stroke-linecap="round"/></svg>';
+    if(spDay >= 0 && !D[spDay].all) spDay = -1;
+    el.style.height = (H + 46) + 'px';
+    el.innerHTML = svg('sp-t', line(0, 6), '#E3E9F5') + (gold ? svg('sp-g', gold, '#FFC533') : '') + days.map((d, i) => {
+      const n = D[i], q = i === 6 ? big : m, dots = SP_KINDS.filter(k => n[k[0]]).map(k => '<i style="background:' + k[1] + '"></i>').join('');
+      const name = d.toLocaleDateString(undefined, { weekday:'short' }), full = d.toLocaleDateString(undefined, { weekday:'long' });
+      return '<button type="button" class="sp-d' + (i === 6 ? ' now' : '') + (i === spDay ? ' sel' : '') + '" data-i="' + i + '" style="left:' + (x(i) - cell / 2).toFixed(1) + 'px;width:' + cell.toFixed(1) + 'px"' + (n.all ? ' aria-pressed="' + (i === spDay) + '"' : ' disabled') + ' aria-label="' + full + ': ' + (n.all ? n.all + (n.all === 1 ? ' session' : ' sessions') : 'no study') + '">' +
+        '<span class="sp-m ' + (n.all ? 'on' : i === 6 ? 'now' : 'off') + '" style="width:' + q + 'px;height:' + q + 'px;top:' + (y(i) - q / 2).toFixed(1) + 'px"></span>' +
+        '<b style="top:' + (H + 1) + 'px">' + dbEsc(name) + '</b><span class="sp-dots" style="top:' + (H + 28) + 'px">' + dots + '</span></button>'; }).join('');
+    let run = 0; const c = new Date(); c.setHours(12, 0, 0, 0); if(!spOf(ccDateKey(c)).all) c.setDate(c.getDate() - 1);
+    while(run < 400 && spOf(ccDateKey(c)).all){ run++; c.setDate(c.getDate() - 1); }
+    const pill = document.getElementById('sp-run'); pill.hidden = run < 2; pill.textContent = run + '-day streak';
+    const t = {}; SP_KINDS.forEach(k => { t[k[0]] = spDay >= 0 ? D[spDay][k[0]] : D.reduce((a, n) => a + n[k[0]], 0); });
+    const bits = SP_KINDS.filter(k => t[k[0]]).map(k => '<span><i style="background:' + k[1] + '"></i><b>' + t[k[0]] + '</b> ' + (t[k[0]] === 1 ? k[2] : k[3]) + '</span>').join('');
+    document.getElementById('sp-sum').innerHTML = bits ? (spDay >= 0 ? '<em>' + dbEsc(days[spDay].toLocaleDateString(undefined, { weekday:'long' })) + '</em>' : '') + bits : '<span>Study today to earn your first star.</span>';
   }
+  document.getElementById('db-chart').addEventListener('click', e => { const b = e.target.closest('.sp-d'); if(!b || b.disabled) return; const i = +b.dataset.i; spDay = spDay === i ? -1 : i; dbChart(); const n = document.querySelector('#db-chart .sp-d[data-i="' + i + '"]'); if(n) n.focus(); });
   function dbOpenItem(e){
     if(!e) return;
     if(e.k === 'quiz') parent.postMessage({ nav:'quiz', loadQuizId:e.id }, '*');
@@ -3470,7 +3480,6 @@ html:root{background:#FFFFFF!important}
   document.getElementById('db-q').addEventListener('keydown', e => { if(e.key === 'Enter'){ const q = e.target.value.trim(); const vis = document.querySelector('#course-grid .dash-card.course:not(.db-hide)'); if(vis && q) vis.click(); else if(q) dbToCatalog(q); } });
   document.getElementById('course-grid').addEventListener('click', e => { if(e.target.closest('[data-cat]')){ e.stopPropagation(); dbToCatalog(document.getElementById('db-q').value.trim()); } });
   function dbToCatalog(q){ try{ window.dcExpand(); const s = document.getElementById('dc-search'); if(s){ s.value = q; s.dispatchEvent(new Event('input', { bubbles:true })); } }catch(e){} }
-  document.getElementById('db-range').addEventListener('click', e => { const b = e.target.closest('button[data-r]'); if(!b) return; dbRange = +b.dataset.r; document.querySelectorAll('#db-range button').forEach(x => x.classList.toggle('on', x === b)); dbChart(); });
   let dbRz = 0; window.addEventListener('resize', () => { clearTimeout(dbRz); dbRz = setTimeout(dbChart, 150); });
   let dbReq = 0;
   async function dbRefresh(d, streak){
@@ -6857,7 +6866,7 @@ async function courseChapterProgress(name){
     let turns = 0;
     if(l.boardId){ try{ turns = (JSON.parse(localStorage.getItem('chalkline:scene:' + sub + ':' + l.boardId)).turns || []).length; }catch(e){} }
     const toks = new Set(rdToks(l.title).concat(...objs.map(o => rdToks(o.text))));
-    return { planId:plan.id, lessonId:l.id, boardId:l.boardId || null, title:l.title || 'Chapter', status:l.status || 'todo',
+    return { planId:plan.id, lessonId:l.id, boardId:l.boardId || null, title:l.title || 'Lesson', ch:l.scope && l.scope.chapterTitle || '', status:l.status || 'todo',
              objs:objs.map(o => ({ text:o.text || '', done:!!o.id && cov.has(o.id) })), turns, toks, missed:0 };
   });
   mistakes.forEach(m => {
@@ -6874,22 +6883,24 @@ async function courseChapterProgress(name){
   });
   return chs;
 }
+// "Describing data: Variance" reads as Variance, with its chapter underneath
+function rdTitle(c){ let t = c.title, k = c.ch; if(k && t.indexOf(k + ': ') === 0) t = t.slice(k.length + 2); else k = ''; return catEsc(t.charAt(0).toUpperCase() + t.slice(1)) + (k ? '<small>' + catEsc(k) + '</small>' : ''); }
 function progressRoadHTML(name, chs){
   const done = chs.filter(c => c.status === 'done').length, avg = Math.round(chs.reduce((a, c) => a + c.score, 0) / (chs.length || 1));
-  const nx = chs.findIndex(c => c.status !== 'done');
+  const nx = chs.findIndex(c => c.status !== 'done'), from = Math.max(0, Math.min(chs.length - 5, (nx < 0 ? 0 : nx) - 1));   // five rows around the next lesson
   const rows = chs.map((c, i) => {
     const objs = c.objs.map(o => '<span class="rd-obj">' + (o.done ? '✓' : '○') + ' ' + catEsc(o.text) + '</span>').join('');
     const bits = [c.objs.length ? c.objs.filter(o => o.done).length + ' of ' + c.objs.length + ' objectives covered' : '', c.turns ? c.turns + (c.turns === 1 ? ' question' : ' questions') + ' asked' : ''].filter(Boolean).join(' · ');
-    return '<div class="rd-row' + (i >= 5 ? ' rd-extra' : '') + (c.status === 'done' ? ' is-done' : i === nx ? ' is-next' : '') + '"><div class="rd-line" role="button" tabindex="0"><i class="rd-n" style="--l:' + c.lvl.color + '">' + (i + 1) + '</i><span class="rd-t">' + catEsc(c.title) + '</span>' +
-      '<span class="rd-mini"><i style="width:' + c.cov + '%;background:' + c.lvl.color + '"></i></span><span class="rd-lvl" style="--l:' + c.lvl.color + '">' + (i === nx && !c.started ? 'Up next' : c.lvl.name) + '</span></div>' +
+    return '<div class="rd-row' + (i < from || i >= from + 5 ? ' rd-extra' : '') + (c.status === 'done' ? ' is-done' : i === nx ? ' is-next' : '') + '"><div class="rd-line" role="button" tabindex="0"><i class="rd-n" style="--l:' + c.lvl.color + '">' + (i + 1) + '</i><span class="rd-t">' + rdTitle(c) + '</span>' +
+      '<span class="rd-mini"><i style="width:' + c.cov + '%;background:' + c.lvl.color + '"></i></span>' + (i === nx ? '<button type="button" class="rd-go rd-now" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '">' + (c.started ? 'Continue' : 'Start') + '</button>' : c.started ? '<span class="rd-lvl" style="--l:' + c.lvl.color + '">' + c.lvl.name + '</span>' : '') + '</div>' +
       '<div class="rd-more">' + (bits ? '<div>' + bits + '</div>' : '') + objs +
       (c.missed ? '<p class="rd-note">' + c.missed + ' related quiz ' + (c.missed === 1 ? 'question' : 'questions') + ' missed, worth another look.</p>' : '') +
       '<button type="button" class="rd-go" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '">' + (c.status === 'done' ? 'Review' : c.started ? 'Continue' : 'Start') + ' →</button>' +
       (c.status === 'done' ? ' <button type="button" class="rd-go rd-q" data-t="quiz" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '" data-title="' + catEsc(c.title) + '">🧠 Quiz me</button> <button type="button" class="rd-go rd-q" data-t="exam" data-plan="' + catEsc(c.planId) + '" data-lesson="' + catEsc(c.lessonId) + '" data-board="' + catEsc(c.boardId || '') + '" data-title="' + catEsc(c.title) + '">⏱️ Exam</button>' : '') + '</div></div>';
   }).join('');
-  return '<div class="cm-box rd-box"><div class="rd-head"><h4>📖 ' + chs.length + ' chapters</h4><span class="rd-sum">' + done + ' done</span></div>' +
+  return '<div class="cm-box rd-box"><div class="rd-head"><h4>Syllabus</h4><span class="rd-sum">' + done + ' of ' + chs.length + ' done</span></div>' +
     '<div class="rd-bar" title="Overall understanding"><i style="width:' + Math.max(avg, 2) + '%"></i></div>' + rows +
-    (chs.length > 5 ? '<button type="button" class="rd-all">Show all ' + chs.length + ' chapters ▾</button>' : '') + '</div>';
+    (chs.length > 5 ? '<button type="button" class="rd-all">Show all ' + chs.length + ' lessons ▾</button>' : '') + '</div>';
 }
 function rdBind(){
   const box = catEl('course-map'); if(!box || box._rdBound) return; box._rdBound = true;
@@ -6909,7 +6920,7 @@ function rdBind(){
       parent.postMessage(m, '*'); return;
     }
     const all = e.target.closest('.rd-all');
-    if(all){ const b = all.closest('.rd-box'); b.classList.toggle('all'); all.textContent = b.classList.contains('all') ? 'Show fewer ▴' : 'Show all ' + b.querySelectorAll('.rd-row').length + ' chapters ▾'; return; }
+    if(all){ const b = all.closest('.rd-box'); b.classList.toggle('all'); all.textContent = b.classList.contains('all') ? 'Show fewer ▴' : 'Show all ' + b.querySelectorAll('.rd-row').length + ' lessons ▾'; return; }
     const line = e.target.closest('.rd-line'); if(line) line.parentElement.classList.toggle('open');
   });
   box.addEventListener('keydown', e => { if((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('rd-line')){ e.preventDefault(); e.target.parentElement.classList.toggle('open'); } });
