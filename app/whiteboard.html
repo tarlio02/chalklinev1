@@ -1920,6 +1920,34 @@ function hwAccent(kind,B,fs,c,y){
 }
 
 // Thousands separators: LaTeX writes 1{,}000 (or 1\{,\}000); drawn literally that shows brackets around the comma. Always draw a plain comma.
+// A dollar sign is either money or the mark around maths. moneySafe swaps every money sign for a stand-in (MNY), so "$35.99 to $59.99" is
+// never read as maths, while $x^2$, $5$ and $3x + 2$ still are. noMath takes the maths marks away and keeps the money.
+const MNY="\uE024",MNY_G=/\uE024/g,MNY_FN=/^(?:sin|cos|tan|sec|csc|cot|log|ln|lim|max|min|mod|exp)$/;
+function isMoney(c,next){
+  if(/(?:[-–—−+×÷*\/=(<>≤≥≈→]|\\(?:times|div|cdot|pm|approx|leq?|geq?|to|rightarrow))\s*$/.test(c))return true;   // maths never stops on an operator: "$5 + $10", "$5-$10"
+  if(c.indexOf("\\")>=0)return false;                                    // LaTeX commands: maths
+  const digit=/^\d|^\.\d/.test(next)||/^\s/.test(c)&&/^\s\d/.test(next);
+  if(/[,;:]$/.test(c)&&digit)return true;                                // "$5,$10"
+  if(/(?:^|[^A-Za-z])(?:US|AU|CA|NZ|HK|A|C|S)$/.test(c)&&digit)return true;   // "$5 or US$10"
+  const word=(c.match(/[A-Za-z]{2,}/g)||[]).some(w=>!MNY_FN.test(w));
+  return /\s$/.test(c)?digit||word||/^[\w\\(]/.test(next):digit&&word;   // "$35.99 to $59.99", "$5 for $n$ people"
+}
+function moneySafe(t,tex){
+  let s=String(t==null?"":t);if(s.indexOf("$")<0)return s;
+  s=tex?s.replace(/(^|[^\\])\\\$/g,"$1"+MNY):s.replace(/\\+\$/g,MNY);
+  s=s.replace(/\((US|AU|CA|NZ|HK|A|C|S)?\$(?=\)|\/[A-Za-z]|\s?(?:m|mn|bn|k|per|thousands?|millions?|billions?|000s?|'000s?)\b[^$()]*\))/g,(m,a)=>"("+(a||"")+MNY);   // "Price ($)", "Cost ($ million)"
+  let out="",i=0;
+  while(i<s.length){
+    if(s[i]!=="$"){out+=s[i++];continue;}
+    if(s[i+1]==="$"){const e=s.indexOf("$$",i+2);if(e>i+2){out+=s.slice(i,e+2);i=e+2;continue;}}
+    const j=s.indexOf("$",i+1);
+    if(/^\s?\.?\d/.test(s.slice(i+1,i+4))&&(j<0||isMoney(s.slice(i+1,j),s.slice(j+1,j+4)))){out+=MNY;i++;continue;}
+    if(j<0)return out+s.slice(i);
+    out+=s.slice(i,j+1);i=j+1;
+  }
+  return out;
+}
+const noMath=(t,tex)=>moneySafe(t,tex).replace(/\$/g,"").replace(MNY_G,tex?"\\$$":"$$");
 const NUMFIX=s=>{s=String(s);return s.indexOf(",")<0?s:s.replace(/(\d)\s*(?:\\?\{+\s*,\s*\\?\}+|\(\s*,\s*\)|\[\s*,\s*\])\s*(?=\d)/g,"$1,");};
 function numFixDeep(v){
   if(typeof v==="string")return NUMFIX(v);
@@ -1950,7 +1978,7 @@ const FNS=new Set(["sin","cos","tan","cot","sec","csc","arcsin","arccos","arctan
 const SKIP=new Set(["displaystyle","textstyle","scriptstyle","big","Big","bigg","Bigg","bigl","bigr","Bigl","Bigr","limits","nolimits","nonumber","notag","middle","strut","relax"]);
 
 function parseTeX(src){
-  const s=NUMFIX(src);let i=0;
+  const s=moneySafe(NUMFIX(src),1);let i=0;
   const ws=()=>{while(i<s.length&&/\s/.test(s[i]))i++;};
   function cmdName(){const j=i+1;if(/[A-Za-z]/.test(s[j]||"")){let k=j;while(/[A-Za-z]/.test(s[k]||""))k++;const n=s.slice(j,k);i=k;return n;}const n=s[j]||"";i=j+1;return n;}
   function group(){const out=[];while(i<s.length&&s[i]!=="}"){const n=atom();if(n)out.push(n);}return out;}
@@ -2015,6 +2043,7 @@ function parseTeX(src){
     if(ch==="\\")return command();
     if(ch==="^"||ch==="_")return{t:"grp",c:[]};
     if(ch==="&"){i++;return{t:"amp"};}
+    if(ch===MNY){i++;return{t:"txt",v:"$"};}
     if(ch==="$"){i++;return{t:"grp",c:[]};}
     if(/[0-9]/.test(ch)){let v="";while(i<s.length&&(/[0-9]/.test(s[i])||((s[i]==="."||s[i]===",")&&/[0-9]/.test(s[i+1]||""))))v+=s[i++];return{t:"txt",v};}
     if(/[A-Za-z]/.test(ch)){let v="";while(i<s.length&&/[A-Za-z]/.test(s[i]))v+=s[i++];if(v.length>1&&(s[i]==="^"||s[i]==="_")){i--;v=v.slice(0,-1);}return{t:"txt",v};}
@@ -2158,14 +2187,14 @@ function layMath(tex,fs,c,o){
 const KEYC="#c2410c";
 function inlineItems(line,fs,c,uAll){
   const out=[];let u=!!uAll,st=false,sp=false;
-  String(line).split(/(\$\$[^$]+\$\$|\$[^$]+\$)/).forEach(seg=>{
+  moneySafe(line).split(/(\$\$[^$]+\$\$|\$[^$]+\$)/).forEach(seg=>{
     if(!seg)return;
     const m=/^\$\$?([^$]+)\$\$?$/.exec(seg);
     if(m){const q0=QF;QF=false;try{out.push({b:layMath(m[1],q0?fs*1.14:fs,q0?QN:MC),sb:sp});}finally{QF=q0;}sp=false;return;}
     seg.split(/(__|\*\*)/).forEach(tk=>{
       if(tk==="__"){u=!u;return;}if(tk==="**"){st=!st;return;}
       tk.split(/(\s+)/).forEach(w=>{if(!w)return;if(/^\s+$/.test(w)){sp=true;return;}
-        out.push({b:txt(w,fs,st&&!QF?KEYC:c,QF?u:u||st),sb:sp,u:QF?u:u||st});sp=false;});
+        out.push({b:txt(w.replace(MNY_G,"$$"),fs,st&&!QF?KEYC:c,QF?u:u||st),sb:sp,u:QF?u:u||st});sp=false;});
     });
   });
   if(out.length)out[0].sb=false;
@@ -3387,7 +3416,7 @@ const dgItem = x => { if(x == null) return { title:"", body:"", emoji:"", points
 const dgTitleOf = d => (d.emoji && d.title.indexOf(d.emoji) !== 0 ? d.emoji + " " : "") + d.title;
 // word wrap to a width, with an ellipsis after maxL lines; maths ($...$) is kept on one line
 function dgWrap(s, fs, maxW, maxL){
-  s = dgT(s); if(!s) return []; if(s.indexOf("$") >= 0) return [s];
+  s = dgT(s); if(!s) return []; if(moneySafe(s).indexOf("$") >= 0) return [s];
   const out = []; let cur = "";
   s.split(" ").forEach(w => { const t = cur ? cur + " " + w : w; if(!cur || tw(deTeX(t), fs) <= maxW) cur = t; else { out.push(cur); cur = w; } });
   if(cur) out.push(cur);
@@ -6927,7 +6956,7 @@ function layChart(d){
 function layTable(d){
   const rows=(d.rows||[]).slice(0,12).map(r=>(Array.isArray(r)?r:[r]).slice(0,6).map(x=>String(x==null?"":x).slice(0,90))),nC=Math.max(1,...rows.map(r=>r.length));
   const PAD=38,sum=a=>a.reduce((x,y)=>x+y,0),colOf=ri=>d.header&&ri===0?TITLEC:INK,cols=Array.from({length:nC},(_,i)=>i);
-  const wordW=(s,fs)=>Math.max(0,...(s.replace(/\*\*|__/g,"").match(/\$[^$]+\$|\S+/g)||[]).map(w=>lblBox(w,fs,INK).w));
+  const wordW=(s,fs)=>Math.max(0,...(moneySafe(s.replace(/\*\*|__/g,"")).match(/\$[^$]+\$|\S+/g)||[]).map(w=>lblBox(w,fs,INK).w));
   let fs=26,nat,min;
   for(;;){
     nat=cols.map(ci=>Math.max(84,...rows.map((r,ri)=>lblBox(r[ci]||"",fs,colOf(ri)).w+PAD)));
@@ -7620,13 +7649,13 @@ function emit(sp,col){
 // plain-text fallback so LaTeX never shows raw in labels, headings and diagram boxes
 const SUPS={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹","n":"ⁿ","+":"⁺","-":"⁻"};
 function deTeX(s){
-  s=NUMFIX(s==null?"":s);if(!/[\\$^{}]/.test(s))return s;
+  s=moneySafe(NUMFIX(s==null?"":s));if(!/[\\$^{}]/.test(s))return s.replace(MNY_G,"$$");
   for(let k=0;k<3;k++)s=s.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,"$1/$2");
   s=s.replace(/\\sqrt\s*\{([^{}]*)\}/g,"√($1)").replace(/\\text\w*\s*\{([^{}]*)\}/g," $1 ").replace(/\s+([,.;:!?)])/g,"$1").replace(/\(\s+/g,"(").replace(/\^\{?([0-9n+\-]+)\}?/g,(m,a)=>a.split("").map(x=>SUPS[x]||x).join(""));
   s=s.replace(/\\([A-Za-z]+)/g,(m,n)=>SYM[n]||REL[n]||BINC[n]||n).replace(/\\([%$&#_{}])/g,"$1").replace(/[${}]/g,"").replace(/\\[,;:! ]/g," ");
-  return s.replace(/\s{2,}/g," ").trim();
+  return s.replace(/\s{2,}/g," ").trim().replace(MNY_G,"$$");
 }
-const cleanTeX=l=>String(l==null?"":l).replace(/^\s*(\$\$?|\\\[|\\\()\s*/,"").replace(/\s*(\$\$?|\\\]|\\\))\s*$/,"").slice(0,300);
+const cleanTeX=l=>moneySafe(l,1).replace(/^\s*(\$\$?|\\\[|\\\()\s*/,"").replace(/\s*(\$\$?|\\\]|\\\))\s*$/,"").replace(MNY_G,"\\$$").slice(0,300);
 const toLines=(v,n,m)=>(Array.isArray(v)?v:String(v==null?"":v).split("\n")).slice(0,n).map(x=>String(x).slice(0,m));
 const INKS={red:"#b91c1c",blue:"#1d4ed8",green:"#15803d",orange:"#c2410c",purple:"#7e22ce",black:"#1d2b2a",gray:"#64748b",teal:"#0f766e",yellow:"#ca8a04",pink:"#be185d",brown:"#92400e"};
 // vertical rhythm: [space before, space after] by kind; the gap between two items is the larger of the two
@@ -8056,9 +8085,9 @@ function op(c,S,ch,del,tc){sdConvert(c);
     case"add_quiz":{let data;try{data=mkQuizData(c);}catch(e){const q=String(c.question||c.text||"").trim();if(!q)throw e;console.warn("quiz card kept as a written answer:",e.message);data=mkQuizData({type:"open",question:q});}
       add({kind:"quiz",data,label:quizLabel(data)});break;}
     case"add_replies":case"add_reply":case"add_hook":{
-      const seen=new Set();let opts=(Array.isArray(c.options)?c.options:[]).map(o=>String(o==null?"":o).replace(/\$/g,"").trim().slice(0,70)).filter(o=>{const k=o.toLowerCase();if(!o||seen.has(k))return false;seen.add(k);return true;}).slice(0,4);
+      const seen=new Set();let opts=(Array.isArray(c.options)?c.options:[]).map(o=>noMath(o).trim().slice(0,70)).filter(o=>{const k=o.toLowerCase();if(!o||seen.has(k))return false;seen.add(k);return true;}).slice(0,4);
       if(opts.length<2)opts=["Got it, test me","Explain like I'm five","I don't understand this part","Show me another example"];
-      const q=String(c.question||c.text||"How is this landing?").replace(/\$/g,"").trim().slice(0,160)||"How is this landing?";
+      const q=noMath(c.question||c.text||"How is this landing?").trim().slice(0,160)||"How is this landing?";
       const data={q,opts,answer:-1,picked:[],reply:true};add({kind:"quiz",data,label:quizLabel(data)});break;}
     case"add_divider":add({kind:"rule"});break;
     case"add_graph":{const p=Object.assign({},PRESET[c.preset]||{},c.props||{});if(!Array.isArray(p.curves))throw new Error("preset or curves required");add({kind:"graph",props:p});break;}
@@ -8176,9 +8205,9 @@ function addDiagramPics(plan){
         have.add(c.id);i++;continue;}
       const labs=[];(Array.isArray(c.items)?c.items:[]).forEach(p=>{
         if(!p||typeof p!=="object")return;let t=p.t==="text"?p.text:p.label;if(t==null)return;
-        t=String(t).replace(/\$[^$]*\$/g,"").replace(/[\\{}^_]/g,"").replace(/\s+/g," ").trim();
+        t=moneySafe(t).replace(/\$[^$]*\$/g,"").replace(MNY_G,"$$").replace(/[\\{}^_]/g,"").replace(/\s+/g," ").trim();
         if(t.length>=2&&t.length<=30&&!/^[\d.\-+=\s]+$/.test(t)&&!labs.includes(t))labs.push(t);});
-      const title=String(c.title||"").replace(/[$\\]/g,"").trim().slice(0,60);
+      const title=noMath(c.title).replace(/\\/g,"").trim().slice(0,60);
       cm.splice(i+1,0,{op:"add_image",id:c.id.slice(0,35)+"_pic",of:c.id,diagram:true,label:title?(title.slice(0,36)+" in detail"):"The real thing in detail",
         prompt:title||"The diagram",labels:labs.slice(0,12)});
       have.add(c.id);i++;
@@ -8262,7 +8291,7 @@ const NUM_W=/\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirt
    card, and the working box opens for it after the turn. Exercise worksheets keep their own cards. */
 const MATH_ASK=/^(?:(?:ok(?:ay)?|right|so|now|alright|and)\s*,?\s*)*(?:(?:your turn|you try|over to you|have a go|try (?:this|one|it)|quick one|challenge)\b.*?(?:\d|[=+−×÷^²³√]).*|(?:solve|work out|calculate|compute|find|simplify|expand|factori[sz]e|differentiate|integrate|evaluate|convert|estimate|round|rearrange|make \w+ the subject)\b.*?(?:\d|[=+−×÷^²³√]).*)$/i;
 function isMathsQ(q){const t=String(q||""),m=spokenMath(t.replace(/\$/g,""));
-  return /\$[^$]+\$|\\(frac|sqrt|int)/.test(t)||(/\d|[=+−×÷^²³√∫π]/.test(m)||NUM_W.test(m))&&(MATH_Q.test(m)||MATH_Q2.test(m));}
+  return /\$[^$]+\$|\\(frac|sqrt|int)/.test(moneySafe(t))||(/\d|[=+−×÷^²³√∫π]/.test(m)||NUM_W.test(m))&&(MATH_Q.test(m)||MATH_Q2.test(m));}
 function mathsOneTemplate(plan){if(typeof exState!=="undefined"&&exState)return;
   (plan.steps||[]).forEach(st=>{if(!Array.isArray(st.commands))return;
     st.commands=st.commands.map(c=>{if(!c||c.op!=="add_quiz")return c;let t="";try{t=qzType(c);}catch(e){return c;}
@@ -10003,7 +10032,7 @@ const workBox=(()=>{
     const readP=retry(()=>aiCall(visionBody(READ_SYS,"The question was: "+qText+"\nWrite down exactly what the student wrote.",snap.url,1400),t=>{const o=jsonOf(t);if(!Array.isArray(o.lines))throw new Error("no lines");return o;}),3);
     const solveP=retry(a=>aiCall(a<2?{purpose:"tutor",max_tokens:3000,temperature:0,reasoning_effort:"medium",messages:[{role:"system",content:SOLVE_SYS},{role:"user",content:ctxt+"QUESTION: "+qText}]}
         :{purpose:"diagram",effort:"medium",max_tokens:6000,temperature:0,messages:[{role:"system",content:SOLVE_SYS},{role:"user",content:ctxt+"QUESTION: "+qText}]},
-      t=>{const o=jsonOf(t);if(!Array.isArray(o.steps)||!o.steps.length||!String(o.answer||"").trim())throw new Error("no solution");o.steps=o.steps.map(x=>unCtl(x).replace(/\$+/g,"").replace(/^\\\[|\\\]$/g,"").replace(/\\(text|mathrm|textbf)\{([^{}]*)\}/g,(m,c,x)=>{x=x.trim();return x?"\\"+c+"{ "+x+" }":"";}).trim()).filter(Boolean).slice(0,12);if(o.answer_tex)o.answer_tex=unCtl(o.answer_tex).replace(/\$+/g,"").trim();return o;}),3);
+      t=>{const o=jsonOf(t);if(!Array.isArray(o.steps)||!o.steps.length||!String(o.answer||"").trim())throw new Error("no solution");o.steps=o.steps.map(x=>noMath(unCtl(x),1).replace(/^\\\[|\\\]$/g,"").replace(/\\(text|mathrm|textbf)\{([^{}]*)\}/g,(m,c,x)=>{x=x.trim();return x?"\\"+c+"{ "+x+" }":"";}).trim()).filter(Boolean).slice(0,12);if(o.answer_tex)o.answer_tex=noMath(unCtl(o.answer_tex),1).trim();return o;}),3);
     let rd,sv;
     try{[rd,sv]=await Promise.all([readP,solveP]);}
     catch(e){console.warn("working box: marking failed",e);fail("Hmm, I couldn't see your working properly just now, so I haven't marked it. Tap Done to try again.");return;}
@@ -13096,8 +13125,9 @@ $("eqb").onclick=()=>{const l=prompt("LaTeX, e.g. E=mc^2");if(l)localTurn([{op:"
 const NOTE_MUTED="#475569";   // the slate the board writes its reasons and side notes in
 const nDec=(c,st)=>"text-decoration:underline;text-decoration-color:"+c+(st?";text-decoration-style:"+st:"");
 function noteInline(t){   // board marks (**bold**, __underline__, $maths$) as the note's own formatting, in the board's colours: key words orange and underlined, maths blue
-  return String(t==null?"":t).split(/(\$[^$\n]+\$)/).map(p=>{
-    if(p.length>2&&p[0]==="$"&&p[p.length-1]==="$"){const x=p.slice(1,-1).trim();if(x&&!/^[\d\s.,]*$/.test(x))return '<span style="color:'+MC+'">'+noteTex(x)+"</span>";return hx(x);}
+  return moneySafe(t).split(/(\$[^$\n]+\$)/).map(p=>{
+    if(p.length>2&&p[0]==="$"&&p[p.length-1]==="$"){const x=p.slice(1,-1).trim();if(x&&!/^[\d\s.,\uE024]*$/.test(x))return '<span style="color:'+MC+'">'+noteTex(x.replace(MNY_G,"\\$$"))+"</span>";return hx(x.replace(MNY_G,"$$"));}
+    p=p.replace(MNY_G,"$$");
     return hx(p).replace(/\*\*([^*]+)\*\*/g,'<span style="color:'+KEYC+";"+nDec(KEYC)+'">$1</span>').replace(/__([^_]+)__/g,"<u>$1</u>").replace(/\*\*|__|`/g,"");}).join("");}
 const NOTE_HAND="font-family:'Patrick Hand', cursive;";
 const noteLine=(h,px,c)=>h?'<div style="'+NOTE_HAND+"font-size:"+(px||24)+"px;color:"+(c||INK)+'">'+h+"</div>":"<div><br></div>";
