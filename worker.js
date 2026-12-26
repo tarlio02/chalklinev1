@@ -47,7 +47,7 @@
  *     ENFORCE_AUTH = "log"        -> checks run and are logged, nothing blocked
  *     ENFORCE_AUTH = "on"         -> unauthenticated / over-limit calls are rejected
  *   With it "log" or "on", the plan limits run too (PLAN_ALLOWANCE: Free 20 lesson minutes, 3 quizzes and 3 flashcard runs a
- *   day; Pro 3 hours of lessons; Max no limits). PLAN_LIMITS = "off" keeps the sign-in check and switches the limits off.
+ *   day; Pro 2 hours of lessons; Max no limits). PLAN_LIMITS = "off" keeps the sign-in check and switches the limits off.
  *   COMP_ACCOUNTS = "a@gmail.com, b@gmail.com:pro" gives those accounts Max (or Pro) for free, e.g. testers.
  *   CREATOR_ACCOUNTS = "a@gmail.com" shows those accounts the whiteboard's Record lesson button (for making ads).
  *   RESEND_API_KEY (or BREVO_API_KEY) + EMAIL_FROM send a welcome email when someone subscribes (see sendWelcomeEmail).
@@ -892,7 +892,7 @@ function welcomeEmailContent(tier, name, back, appUrl) {
   const hi = name ? "Hi " + name.split(/\s+/)[0] + "," : "Hi there,";
   const perks = [
     tier === "max" ? ["♾️", "Unlimited lesson time", "Learn with Emma for as long as you like, every day."]
-                   : ["⏱️", "3 hours of lessons a day", "9 times the free plan's lesson time with Emma, across all your courses."],
+                   : ["⏱️", "Much more lesson time", "Far longer with Emma every day than on the free plan, across all your courses."],
     ["🧠", "Unlimited AI quizzes and exam papers", "Quick quizzes, full quizzes and exam papers, as many as you need."],
     ["🃏", "Unlimited AI flashcards", "Turn any topic, lesson or file into a deck in seconds."],
     ["📚", "Unlimited courses", "Add as many courses as you like, plus everything in the course catalogue."],
@@ -1500,7 +1500,7 @@ const FREE_LIMITS = {
 // Whiteboard calls (purpose "tutor" / "diagram") count as lesson time even without the tag.
 const PLAN_ALLOWANCE = {
   free: { lessonSec: 1200,     quiz: 3,        cards: 3 },
-  pro:  { lessonSec: 3 * 3600, quiz: Infinity, cards: Infinity },
+  pro:  { lessonSec: 2 * 3600, quiz: Infinity, cards: Infinity },
 };
 const LESSON_SLACK = (sec) => Math.round(sec * 1.25) + 120;   // the app's clock runs first; the worker only stops clear overuse
 const LESSON_GAP_SEC = 180;                                    // longest pause between two tutor calls still counted as lesson time
@@ -1779,7 +1779,7 @@ async function meterCall(env, ctx, sub, tier, kind, meter) {
     let rec = null; try { rec = JSON.parse((await sbGet(env, k)) || "null"); } catch (e) {}
     if (!rec || rec.day !== day) rec = { day, sec: 0, last: 0 };
     if (rec.sec >= LESSON_SLACK(A.lessonSec)) {
-      return { status: 402, code: "plan_limit", message: tier === "pro" ? "You've used today's 3 hours of lessons. Max has no limit." : "You've used today's free lesson time. Upgrade to keep learning." };
+      return { status: 402, code: "plan_limit", message: tier === "pro" ? "You've used today's Pro lesson time. Max has no limit." : "You've used today's free lesson time. Upgrade to keep learning." };
     }
     const now = Date.now();
     if (rec.last) rec.sec += Math.min(LESSON_GAP_SEC, Math.max(0, (now - rec.last) / 1000));

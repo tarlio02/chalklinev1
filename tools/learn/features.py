@@ -273,7 +273,7 @@ FEATURES = [
   ('Plan for the spring 2027 test dates', '<p>Open your SAT course and tap <strong>March 6</strong>, <strong>May 1</strong> or <strong>June 5, 2027</strong> as your test date, and your lessons are fitted in before it. Registration closes weeks earlier, so check dates and deadlines with the College Board.</p>'),
  ],
  'faqs': [
-  ('Is the SAT tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons and 3 quizzes a day, and you can add both SAT courses. Pro gives you 3 hours of lessons a day and unlimited practice tests. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the SAT tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons and 3 quizzes a day, and you can add both SAT courses. Pro gives you much more lesson time and unlimited practice tests. See <a href="/pricing/">pricing</a>.</p>'),
   ('Are these real SAT questions?', '<p>No. The questions are written by AI in the style of the digital SAT, so check anything that looks wrong. For official questions, use the free practice tests from the College Board alongside Chalkline.</p>'),
   ('Does it give me an SAT score?', '<p>No. You see how many you got right overall and in each skill area. A real SAT score comes from the College Board\'s own scoring, so we do not guess one.</p>'),
   ('Is Chalkline linked to the College Board?', '<p>No. SAT is a trademark of the College Board, which is not affiliated with Chalkline and does not endorse it.</p>'),
@@ -314,7 +314,7 @@ FEATURES = [
   ('Built around your course', '<p>Upload your specification, lecture slides or textbook chapters and Emma teaches from them. Set your exam dates and Chalkline spreads the work into a day-by-day plan.</p>'),
  ],
  'faqs': [
-  ('Is the A level AI tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day. Pro gives you 3 hours a day. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the A level AI tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day. Pro gives you much more. See <a href="/pricing/">pricing</a>.</p>'),
   ('Which A level subjects does it cover?', '<p>Maths and further maths, biology, chemistry, physics, economics and many more. Tell Emma your subject and exam board.</p>'),
   ('Can it help with essay subjects?', '<p>Yes. Emma can explain theories, plan essays and give evaluation points for subjects like economics, history and psychology.</p>'),
  ],
@@ -399,7 +399,7 @@ PRICING = {
  'lede': 'Start learning free, no credit card needed. Upgrade when you want more time with Emma.',
  'plans': [
   ('Free', '$0', 'forever', ['20 minutes of whiteboard lessons a day', '3 AI quizzes or exam papers a day', '3 AI flashcard sets a day', 'Handwritten notes and PDF annotation', 'Up to 3 courses']),
-  ('Pro', '$12.99', 'a month, or $59.99 a year', ['3 hours of whiteboard lessons a day', 'Unlimited quizzes and exam papers', 'Unlimited flashcard sets', 'Unlimited courses', 'Weekly plan also available']),
+  ('Pro', '$12.99', 'a month, or $59.99 a year', ['Much more whiteboard lesson time (a daily limit applies)', 'Unlimited quizzes and exam papers', 'Unlimited flashcard sets', 'Unlimited courses', 'Weekly plan also available']),
   ('Max', '$19.99', 'a month, or $89.99 a year', ['No usage limits', 'Unlimited lessons, quizzes and flashcards', 'Everything in Pro', 'Weekly plan also available']),
  ],
  'faqs': [

@@ -217,7 +217,7 @@ The app already enforces the plan limits by itself. This part makes the worker e
 
    | | Free | Pro | Max |
    |---|---|---|---|
-   | Lesson time a day | 20 min | 3 hours | no limit |
+   | Lesson time a day | 20 min | 2 hours (shown as "much more") | no limit |
    | AI quizzes / exam papers a day | 3 | no limit | no limit |
    | AI flashcard runs a day | 3 | no limit | no limit |
    | Other AI calls a day (Assistant, AI notes, Quick solve, planner) | 150 | 1,500 | no limit |

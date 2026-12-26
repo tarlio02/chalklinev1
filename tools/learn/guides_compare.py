@@ -242,7 +242,7 @@ GUIDES = [
     '<tr><td><b>Monthly</b></td><td>$12.99</td><td>$12.99</td></tr>'
     '<tr><td><b>Yearly</b></td><td>$59.99</td><td>$67.99</td></tr>'
     '<tr><td><b>Weekly</b></td><td>$1.99 the first week, then $6.99</td><td>$3.99 the first week, then $8.99</td></tr>'
-    '<tr><td><b>Limits when you pay</b></td><td>Pro: 3 hours of lessons a day. Max ($19.99 a month): none</td><td>Advertised as unlimited</td></tr>'
+    '<tr><td><b>Limits when you pay</b></td><td>Pro: a daily limit on lesson time. Max ($19.99 a month): none</td><td>Advertised as unlimited</td></tr>'
     '<tr><td><b>Handwritten notes</b></td><td>Yes, with a stylus, plus writing on PDFs</td><td>Not listed on its pricing page</td></tr>'
     '<tr><td><b>Writing tools</b></td><td>No</td><td>AI humanizer, AI detector and plagiarism check</td></tr>'
     '<tr><td><b>Where it runs</b></td><td>Any browser. It installs to your home screen, but is not in the app stores</td><td>Browser, iPhone and Android apps</td></tr></table></div>'
@@ -318,7 +318,7 @@ GUIDES = [
    ('Is Chalkline a good alternative to Quizlet?', '<p>Yes, if you want to be taught as well as tested. It writes flashcards from your topic or notes and schedules them. If you mainly want sets that other people made, Quizlet or Knowt is a better fit.</p>'),
    ('Is Quizlet still free?', '<p>Partly. You can make and flip cards for free. Learn and practice tests are limited unless you pay or your teacher shares the set through a class.</p>'),
    ('Can I use my Quizlet sets in Chalkline?', '<p>There is no import button. You can give Chalkline the same notes or topic and it will write a new set for you.</p>'),
-   ('Which is cheaper?', '<p>Quizlet, in most cases. Its yearly plans run from $35.99 to $59.99. Chalkline Pro is $59.99 a year and includes 3 hours of lessons a day.</p>')],
+   ('Which is cheaper?', '<p>Quizlet, in most cases. Its yearly plans run from $35.99 to $59.99. Chalkline Pro is $59.99 a year and includes much more daily lesson time than the free plan.</p>')],
   'sources': [('Quizlet upgrade page, checked 25 December 2026', 'https://quizlet.com/upgrade'), ('Quizlet Help Center: Studying on Quizlet', 'https://help.quizlet.com/hc/en-us/articles/360030841732'), ('Chalkline pricing', 'https://chalklinestudy.com/pricing/')],
   'related': ['quizlet-alternatives', 'anki-vs-quizlet', 'active-recall'],
   'end': ('Learn it, then remember it', 'Pick a topic. Emma teaches it on the whiteboard and Chalkline writes the cards. Free to start.')},
@@ -342,7 +342,7 @@ GUIDES = [
     '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>Step-by-step explanations</td></tr>'
     '<tr><td><b>Monthly</b></td><td>Pro $12.99</td><td>Plus $9.99</td></tr>'
     '<tr><td><b>Yearly</b></td><td>Pro $59.99</td><td>Plus $69.99, as reported by reviews</td></tr>'
-    '<tr><td><b>What paying adds</b></td><td>3 hours of lessons a day, unlimited quizzes and flashcards</td><td>Animated tutorials, extra tips and textbook solutions</td></tr>'
+    '<tr><td><b>What paying adds</b></td><td>Much more daily lesson time, unlimited quizzes and flashcards</td><td>Animated tutorials, extra tips and textbook solutions</td></tr>'
     '<tr><td><b>Marks your own working</b></td><td>Yes, line by line</td><td>No. It shows its own steps to compare with</td></tr>'
     '<tr><td><b>Where it runs</b></td><td>Any browser. Not in the app stores</td><td>iPhone, iPad and Android apps</td></tr></table></div>'
     '<p class="note">US prices in US dollars, last checked on 25 December 2026. Photomath\'s site lists only the monthly price. The yearly one was reported by a review in October 2026, and the app stores can show other offers, so check before you pay.</p>'),
