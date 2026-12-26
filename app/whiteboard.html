@@ -134,6 +134,7 @@ body.wb-ink #dink{display:flex}
 #log.pop{z-index:31;bottom:calc(var(--bo) + var(--ph) + var(--caph) + 14px + var(--kb, 0px));max-height:min(62vh,560px,calc(100vh - var(--kb, 0px) - 130px))}
 @media (max-width:640px){body:has(#log.pop[style*="block"]) #bar{visibility:hidden}#log.pop{left:8px;right:8px;width:auto;bottom:calc(var(--bo) + var(--kb, 0px) + 2px);height:min(72vh,560px,calc(100vh - var(--kb, 0px) - 56px));max-height:none}}
 @media (max-height:520px){#log.pop{bottom:calc(var(--bo) + var(--kb, 0px) + 2px);max-height:calc(100vh - var(--kb, 0px) - 46px);height:auto}}
+@media (max-height:520px){#again#again{left:calc(var(--sx) + 14px);transform:none}body:has(#again) #say{visibility:hidden}}   /* a phone held sideways: beside the answers, not on top of them */
 #again{position:fixed;z-index:30;left:50%;transform:translateX(-50%);bottom:calc(var(--bo) + var(--ph) + var(--caph) + 12px + var(--kb, 0px));font:600 15px -apple-system,'Segoe UI',system-ui,sans-serif;color:#fff;background:#2563EB;border:0;border-radius:999px;padding:11px 18px;min-height:44px;box-shadow:0 10px 24px -8px rgba(37,99,235,.7);cursor:pointer}
 /* ===== Lesson-complete card: recap / exercise / next lesson / pause ===== */
 #lessondone{position:fixed;left:50%;bottom:calc(var(--bo,0px) + 16px);transform:translateX(-50%);z-index:2147482000;width:min(520px,calc(100vw - 24px));max-height:calc(100% - 24px);overflow:auto;box-sizing:border-box;background:#fff;border:2px solid var(--ring,#cbd5e1);border-radius:20px;padding:16px;box-shadow:0 14px 38px rgba(30,52,90,.28);color:var(--ink,#1D2330);font:13px/1.45 system-ui,sans-serif;animation:ldIn .28s ease both}
@@ -1543,7 +1544,7 @@ const SW=2000,HS0=1.5,TW0=1246,M=64,GX=40,GY=16,BG=48,CW=SW-2*M,MAXZ=3,SHEET_H=1
 // amount so the column still fills the sheet exactly (TW*HS never changes).
 let HS=HS0,TW=TW0;
 const PORT_HS=1.08;   // tablets held upright: everything written is 8% bigger (the column wraps a little sooner, so it still fills the sheet)
-const PHONE_HS=1.6;   // phones: everything written is 60% bigger so it can be read on a small screen; the column wraps sooner, so it still fills the sheet exactly
+const PHONE_HS=1.9;   // phones: everything written is 90% bigger (about 13 pixels on the screen; it was 60% and 11) so it can be read on a small screen; the column wraps sooner, so it still fills the sheet exactly
 function setHS(vw,vh){if(PHONE_WB){HS=HS0*PHONE_HS;TW=Math.round(TW0/PHONE_HS);return;}const land=!(vh>vw*1.05); /* iPads and laptops follow their screen shape */HS=land?HS0*.85:HS0*PORT_HS;TW=land?Math.round(TW0/.85):Math.round(TW0/PORT_HS);}
 try{setHS(innerWidth,innerHeight);}catch(e){}
 const BOARD_SCALE=(()=>{let k=1;try{if(parent!==window&&parent.__clIsComputer&&parent.__clIsComputer())k=.86;}catch(e){}return()=>k;})();   /* on a laptop or desktop the sheet is drawn a little smaller (86% of the width, centred), so the writing is not oversized on a wide screen; phones and tablets: edge to edge */   // the sheet now fills the screen edge to edge (it used to be drawn at ~70% of the screen width held sideways, leaving the right side blank)
@@ -2689,7 +2690,7 @@ function layoutLabels(srcs,cv,W,H){
 }
 function layDrawing(d){
   const W=nz(d.w,560,200,d.tpl?1080:900),H=nz(d.h,380,120,d.tpl?1000:640);let top=[],y0=0,cv=[];const groups=[];
-  if(d.title||d.fig){const tb=figHead(d,30);top=mv(tb.it,0,tb.a);y0=tb.a+tb.d+14;}
+  if(d.title||d.fig){const tb=figHead(d,PHONE_WB?Math.round(Math.max(18,Math.min(44,15/(Math.min(screen.width,screen.height)/SW*Math.min(HS*FIG_K,COLW/W))))):30);top=mv(tb.it,0,tb.a);y0=tb.a+tb.d+14;}
   const srcs=[],all=d.items||[],defer=[];
   const add=(p,nm)=>{const lb=[],its=[];
     dPrim(p||{},W,H).forEach(i=>{i.nm=nm;cv.push(i);its.push(i);if(i.lb)lb.push(i);});
@@ -2704,7 +2705,23 @@ function layDrawing(d){
   if(defer.length){try{placeCallouts(defer,cv,W,H).forEach(x=>add(x.p,x.nm));}catch(e){console.warn("callout labels failed",e);}}
   if(!d.tpl){try{layoutLabels(srcs,cv,W,H);}catch(e){console.warn("label layout failed",e);try{placeLabels(groups,W,H);}catch(e2){}}}   // a template places its own labels exactly
   if(!d.tpl&&!d.ill&&!d.scene&&!d.clean){try{cv=dPencil(srcs,cv);}catch(e){console.warn("pencil finish failed, plain strokes kept",e);}}
+  if(PHONE_WB&&d.tpl){try{growLabels(cv,W,H);}catch(e){console.warn("label size",e);}}
   return mk(W,0,y0+H,top.concat(mv(cv,0,y0)));
+}
+/* SMALL LABELS ON A PHONE: a laid-out diagram is fitted to the narrow screen, which left its labels at 5 to 8 pixels. Each small label grows towards 10.5
+   as far as the free space round it allows: it never leaves the picture or the box it is written in, and never touches another label, a line or a box. */
+function growLabels(cv,W,H){
+  const px=Math.min(screen.width,screen.height)/SW*Math.min(HS*FIG_K,COLW/W),want=10.5/px,ts=cv.filter(i=>i.k==="t"&&String(i.s||"").trim());
+  const bx=(x,y,w,fs)=>[x,y-.74*fs,x+w,y+.2*fs],hit=(a,b,g)=>a[0]<b[2]+g&&a[2]>b[0]-g&&a[1]<b[3]+g&&a[3]>b[1]-g,inn=(a,b)=>a[0]>=b[0]&&a[1]>=b[1]&&a[2]<=b[2]&&a[3]<=b[3];
+  const box=new Map(ts.map(t=>[t,bx(t.x,t.y,tw(t.s,t.fs),t.fs)])),rs=[],ls=[];
+  cv.forEach(i=>{if(i.k==="r"||i.k==="e")rs.push([i.x,i.y,i.x+i.w,i.y+i.h]);else if(i.k==="l"&&i.pts)for(let q=1;q<i.pts.length;q++)ls.push([i.pts[q-1],i.pts[q]]);});
+  const cut=(l,b)=>{let t0=0,t1=1;const [p,q]=l,dx=q[0]-p[0],dy=q[1]-p[1];for(const [e,f] of [[-dx,p[0]-b[0]],[dx,b[2]-p[0]],[-dy,p[1]-b[1]],[dy,b[3]-p[1]]]){if(!e){if(f<0)return false;}else{const u=f/e;if(e<0)t0=Math.max(t0,u);else t1=Math.min(t1,u);if(t0>t1)return false;}}return true;};
+  ts.slice().sort((a,b)=>a.fs-b.fs).forEach(t=>{if(t.fs>=want*.97)return;const b0=box.get(t),cx=(b0[0]+b0[2])/2,cy=(b0[1]+b0[3])/2;
+    const free=ls.filter(l=>!cut(l,b0)),home=rs.filter(r=>inn([cx,cy,cx,cy],r)),out=rs.filter(r=>!hit(b0,r,0)),others=ts.filter(o=>o!==t).map(o=>box.get(o)).filter(o=>!hit(b0,o,-1));
+    for(let fs=Math.min(want,t.fs*2);fs>t.fs*1.06;fs-=t.fs*.06){const w=tw(t.s,fs),y=cy+.27*fs;
+      for(const x of [cx-w/2,b0[0],b0[2]-w]){const b=bx(x,y,w,fs);
+        if(b[0]<2||b[2]>W-2||b[1]<0||b[3]>H||home.some(r=>!inn(b,[Math.min(r[0]+3,b0[0]),Math.min(r[1]+2,b0[1]),Math.max(r[2]-3,b0[2]),Math.max(r[3]-2,b0[3])]))||out.some(r=>hit(b,r,1))||others.some(o=>hit(b,[o[0]-4,o[1],o[2]+4,o[3]],2))||free.some(l=>cut(l,b)))continue;
+        t.x=x;t.y=y;t.fs=fs;box.set(t,b);return;}}});
 }
 /* ---- COLOURED-PENCIL FINISH for hand-drawn diagrams (the same finish as the scene library): the shapes of each part become one
    picture with ink-dark outlines, a slight hand wobble and pencil streaks in the colour. Labels, leader lines, arrows, angle marks,
@@ -3224,7 +3241,7 @@ TPL.ppc = o => {
     it.push({ t:"text", x:c[0] - 8, y:(a.p[1] + c[1]) / 2, text:"give up " + dy + "(ΔY)", size:13.5, anchor:"right", color:"#DC2626" });
     it.push({ t:"text", x:(c[0] + b.p[0]) / 2, y:c[1] + 18, text:"gain " + dx + "(ΔX)", size:13.5, color:"#16A34A" });
     const gn = g => g.replace(/\s*\([^)]*\)/g, "").trim().toLowerCase(), r = a.v && b.v && b.v[0] !== a.v[0] ? Math.abs(a.v[1] - b.v[1]) / Math.abs(b.v[0] - a.v[0]) : 0;
-    const oc = r ? "Opportunity cost of 1 more unit of " + gn(gx) + " = " + nice(r) + (r === 1 ? " unit of " : " units of ") + gn(gy) + " given up (" + a.label + " to " + b.label + ")"
+    const oc = r ? "1 more unit of " + gn(gx) + " costs " + nice(r) + (r === 1 ? " unit of " : " units of ") + gn(gy) + " (" + a.label + " to " + b.label + ")"
       : "Opportunity cost of moving from " + a.label + " to " + b.label + " = the " + gn(gy) + " given up";
     it.push({ t:"text", x:W / 2 + 20, y:H - 18, text:oc.slice(0, 90), size:13.5, color:"#334155" });
   }
@@ -3696,6 +3713,13 @@ TPL.mindmap = o => {
 TPL.timeline = o => {
   const ev = dgArr(o.events || o.items, 12).map(e => { const d = dgItem(e); d.date = dgT(e && typeof e === "object" ? (e.date != null ? e.date : e.year != null ? e.year : e.when) : "").slice(0, 24); return d; });
   if(!ev.length) ev.push(Object.assign(dgItem("Event"), { date:"" }));
+  if(PHONE_WB){   // on a phone it runs down the screen: the date on the left, its card on the right
+    const nm = dgNamer(), it = [], W = 410, dl = ev.map(e => dgWrap(e.date, 14.5, 92, 3)), dw = Math.min(96, Math.max(0, ...dl.flat().map(l => dgW(l, 14.5)))), ax = 12 + (dw ? dw + 18 : 4), cx = ax + 22, cw = W - 10 - cx; let y = 14;
+    const ms = ev.map(e => dgMeasure({ title:e.title, body:e.body, emoji:e.emoji }, cw, 16, 14)), ys = ms.map((m, i) => { const h = Math.max(m.h, dl[i].length * 19 + 6), at = y; y += h + 14; return { at, h }; }), H = Math.round(y + 14);
+    it.push({ t:"arrow", name:"timeline", from:[ax, 6], to:[ax, H - 6], color:"#334155", width:3, head:14 });
+    ev.forEach((e, i) => { const pal = dgPal(i, e.color), q = ys[i], yc = q.at + q.h / 2; it.push({ t:"line", pts:[[ax, yc], [cx, yc]], color:pal.m, width:2 }); dgCard(it, cx, q.at, cw, q.h, ms[i], pal, nm(e.title || e.date || "event"));
+      it.push({ t:"circle", x:ax, y:yc, r:7.5, fill:pal.s, color:"#FFFFFF", width:2.5 }); if(dl[i].length) dgLines(it, dl[i], ax - 16, yc, 14.5, pal.s, "right", nm(e.date), 1.25); });
+    return { w:W, h:H, items:it }; }
   const n = ev.length, nm = dgNamer(), it = [], slot = Math.min(220, 1050 / (n + 1)), cw = Math.min(210, slot * 2 - 20), mg = Math.max(30, cw / 2 - slot / 2 + 16), W = Math.round(Math.max(640, slot * n + 2 * mg));
   const ms = ev.map(e => dgMeasure({ title:e.title, body:e.body, emoji:e.emoji }, cw, 15.5, 13)), up = ms.filter((m, i) => i % 2 === 0), dn = ms.filter((m, i) => i % 2 === 1);
   const tH = up.length ? Math.max(...up.map(m => m.h)) : 0, bH = dn.length ? Math.max(...dn.map(m => m.h)) : 0, ay = 24 + tH + 52, H = Math.round(ay + 52 + bH + 24);
@@ -3713,7 +3737,8 @@ TPL.timeline = o => {
 TPL.pyramid = o => {
   const lv = dgArr(o.levels || o.stages, 7).map(dgItem); if(!lv.length) lv.push(dgItem("Level"));
   const n = lv.length, nm = dgNamer(), it = [], inv = !!o.inverted, Wb = 540, bandH = n <= 4 ? 78 : 64, Hp = n * bandH, gap = 5;
-  const hasT = lv.some(l => l.body), tw0 = 250, top = 24, left = 24, cx = left + Wb / 2, W = left + Wb + (hasT ? 40 + tw0 : 24) + 10, H = top + Hp + 30;
+  const hasT = lv.some(l => l.body) || lv.some((l, i) => { const f = ((i + .5) * bandH - gap / 2 + (inv ? -.2 : .2) * bandH) / Hp, w = (inv ? 1 - f : f) * Wb - 24; return Math.max(...dgWrap(dgTitleOf(l), 16, Math.max(60, w), 2).map(t => dgW(t, 16))) > w; }), tw0 = 250,   // (a name too long for its level is written beside it, so it needs the room too)
+    top = 24, left = 24, cx = left + Wb / 2, W = left + Wb + (hasT ? 40 + tw0 : 24) + 10, H = top + Hp + 30;
   const hw = y => { const f = (y - top) / Hp; return (inv ? 1 - f : f) * Wb / 2; };
   lv.forEach((l, i) => { const y0 = top + i * bandH, y1 = y0 + bandH - gap, pal = dgPal(i, l.color), name = nm(l.title || "level " + (i + 1)), ym = (y0 + y1) / 2;
     const pts = [[cx - hw(y0), y0], [cx + hw(y0), y0], [cx + hw(y1), y1], [cx - hw(y1), y1]];
@@ -3745,6 +3770,17 @@ TPL.funnel = o => {
 /* ---- compare: 2 to 4 side-by-side columns of points (pros and cons, two theories, mitosis vs meiosis) ---- */
 TPL.compare = o => {
   const cols = dgArr(o.columns || o.sides || o.items, 4).map(dgItem); while(cols.length < 2) cols.push(dgItem(null));
+  if(PHONE_WB){   // on a phone: two short sides next to each other, anything longer (or three and four sides) one under the other
+    const nm = dgNamer(), it = [], W = 410, M = 6, fs = 14.5, lh = fs * 1.4, both = dgArr(o.both || o.similar, 6).map(dgT), pts = cols.map(c => c.points.length ? c.points : c.body ? [c.body] : []);
+    const wrap = (ps, w) => { const ls = []; ps.forEach(p => dgWrap(p, fs, w - 36, 5).forEach((l, k) => ls.push({ l, b:k === 0 }))); return ls; };
+    const side = cols.length === 2 && pts.every(ps => wrap(ps, 194).length <= 10 && ps.every(p => dgT(p).length <= 48)), cw = side ? 194 : W - 2 * M, hd = cols.map(c => dgWrap(dgTitleOf(c), 17, cw - 20, 2)), bd = pts.map(ps => wrap(ps, cw));
+    const HH = hd.map(h => h.length * 22 + 14), BH = bd.map(b => Math.max(1, b.length) * lh + 20); if(side){ HH.fill(Math.max(...HH)); BH.fill(Math.max(...BH)); } let y = 6;
+    const blk = (x, y0, w, hh, bh, h, b, pal, name) => { it.push({ t:"rect", name, x, y:y0 + hh - 8, w, h:bh + 8, fill:pal.f, color:pal.s, width:2 }, { t:"rect", name, x, y:y0, w, h:hh, fill:pal.s, color:pal.s, width:2 });
+      dgLines(it, h, x + w / 2, y0 + hh / 2, 17, "#FFFFFF", "center", name, 1.3);
+      b.forEach((p, k) => { const yy = y0 + hh + 10 + lh * (k + .5); if(p.b) it.push({ t:"circle", x:x + 13, y:yy, r:3, fill:pal.s, color:pal.s, width:1 }); it.push({ t:"text", name, x:x + 24, y:yy, text:p.l, size:fs, anchor:"left", color:DG_INK }); }); };
+    cols.forEach((c, i) => { blk(side ? M + i * (cw + 10) : M, y, cw, HH[i], BH[i], hd[i], bd[i], dgPal(i === 1 && cols.length === 2 ? 6 : i, c.color), nm(c.title || "column " + (i + 1))); if(!side || i) y += HH[i] + BH[i] + 12; });
+    if(both.length){ const b = wrap(both, W - 2 * M), h = b.length * lh + 20; blk(M, y, W - 2 * M, 36, h, [dgT(o.bothTitle || "🤝 In common")], b, dgPal(9), "both"); y += 36 + h + 12; }
+    return { w:W, h:Math.round(y), items:it }; }
   const n = cols.length, nm = dgNamer(), it = [], cw = n === 2 ? 330 : n === 3 ? 270 : 220, gap = n === 2 ? 70 : 26, fsB = 14.5, M = 24;
   const heads = cols.map(c => dgWrap(dgTitleOf(c), 18, cw - 24, 2)), hh = Math.max(...heads.map(h => h.length)) * 24 + 22;
   const bodies = cols.map(c => { const ls = []; (c.points.length ? c.points : (c.body ? [c.body] : [])).forEach(p => dgWrap(p, fsB, cw - 44, 4).forEach((l, k) => ls.push({ l, b:k === 0 }))); return ls; });
@@ -7720,7 +7756,7 @@ const NEWK=new Set(["equation","rich","callout","heading","rule","drawing","plot
 // FIGURES FILL THE COLUMN: a graph or a diagram drawn at the size of the writing left up to half of the column empty, with labels too small to read. It is
 // drawn up to 40% bigger, never wider than the column and never taller than about three quarters of the view (a sheet held upright shows far more of its
 // height, so there the limit is higher). The size is kept with the figure (fk), so a figure on an older board stays exactly as it was drawn.
-const FIG_K=1.4,FIG_H=860,FIG_HP=1400;
+const FIG_K=PHONE_WB?1.75:1.4,FIG_H=860,FIG_HP=PHONE_WB?2300:1400;   // (a phone needs its figures as large as the screen allows)
 function figScale(sp){try{if(!/^(plot|drawing|flow|numline)$/.test(sp.kind)||sp.data&&sp.data.scn)return 0;const up=innerHeight>innerWidth*1.05;if(PHONE_WB&&!up)return 0;
   const f=lay(Object.assign({},sp,{fk:0})),k=Math.min(FIG_K,(up?FIG_HP:FIG_H)/Math.max(1,f.h),COLW/Math.max(1,f.w));return k>1.04?+k.toFixed(3):0;}catch(e){return 0;}}
 // QUIZ CARDS held sideways: a short, wide screen made the card taller than the view, so in landscape it is as large as the writing around it only while
@@ -7735,7 +7771,7 @@ function scaleF(f,quiz,fk,qv,kh){const HK=HS*(fk>1?fk:1);let K=f.w*HK>COLW?Math.
   else{c.x*=K;c.y*=K;if(c.k==="t")c.fs*=K;else{if(c.w!=null)c.w*=K;if(c.h!=null)c.h*=K;}}
   return c;})};}
 function lay(s){
-  const key=JSON.stringify([s.kind,s.mw,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data,s.fig,s.hc,s.card||s.kind==="callout"?[s.card,TW,s.ci,s.plain,s.sib,s.mh]:0,s.fk||0,s.qv||0].concat(s.cv?["cv"+s.cv]:[]));
+  const key=JSON.stringify([HS,s.kind,s.mw,s.size,s.text,s.lines,s.latex,s.tag,s.note,s.num,s.title,s.ck,s.color,s.u,s.lvl,s.data,s.fig,s.hc,s.card||s.kind==="callout"?[s.card,TW,s.ci,s.plain,s.sib,s.mh]:0,s.fk||0,s.qv||0].concat(s.cv?["cv"+s.cv]:[]));
   const key2=s.kind==="quiz"?key+"|"+innerWidth+"x"+innerHeight:key;let f=lcache.get(key2);if(f)return f;
   let b;const cdy0=CDY;CDY=s.cv&&s.kind!=="quiz"?1:0;try{
   if(s.kind==="equation")b=layEq(s);
@@ -7799,7 +7835,7 @@ function ringOf(sp){
   const part=typeof sp.ring==="string"?sp.ring.trim():"";
   if(part&&NEWK.has(sp.kind)){try{
     const want=part.toLowerCase().replace(/\s+/g,""),flat=s=>String(s).replace(/\s+/g,"");
-    const ts=lay(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
+    const ts=layP(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
     ts.forEach(i=>{const r=rows.find(r=>Math.abs(r.y-i.y)<i.fs*.3);if(r)r.t.push(i);else rows.push({y:i.y,t:[i]});});
     for(const r of rows){r.t.sort((a,b)=>a.x-b.x);
       let cat="";const map=[];r.t.forEach((i,ti)=>{const f=flat(i.s);for(let k=0;k<f.length;k++)map.push([ti,k]);cat+=f.toLowerCase();});
@@ -7814,6 +7850,10 @@ function ringOf(sp){
   if(sp.w>520&&sp.h>220)return null;   // a whole graph, picture or table is never boxed in red: the pointer's soft outline shows what is meant
   const p=14;return Object.assign({type:"rectangle",x:sp.x-p,y:sp.y-p,width:sp.w+2*p,height:sp.h+2*p,roundness:{type:3}},red);
 }
+// A board can hold things written at another size (on a laptop, a tablet, or on a phone before its writing grew). To point at a word in one of them,
+// it is laid out at the size that gives exactly the box it was drawn in.
+function layP(sp){const f=lay(sp);if(sp.kind==="quiz"||!(sp.w>0)||Math.abs(f.w-sp.w)<3&&Math.abs(f.h-sp.h)<3)return f;
+  const h0=HS,t0=TW;try{for(const k of [1.6,1.9,.85,PORT_HS,1]){HS=HS0*k;TW=Math.round(TW0/k);const g=lay(sp);if(Math.abs(g.w-sp.w)<3&&Math.abs(g.h-sp.h)<3)return g;}}catch(e){}finally{HS=h0;TW=t0;}return f;}
 const nmOk=(nm,pt)=>{if(!nm)return false;nm=String(nm).toLowerCase();pt=String(pt).trim().toLowerCase();return nm===pt||(nm.indexOf("/")>0&&pt.length>1&&(nm.indexOf(pt+"/")===0||nm.indexOf(pt+"s/")===0))||(/^r\d+$/.test(pt)&&nm.indexOf(pt+"c")===0)||(/^c\d+$/.test(pt)&&/^r\d+c\d+$/.test(nm)&&nm.slice(-pt.length)===pt);};
 // Where a spoken word/number sits inside a text-based object, in scene coordinates (null if it is not found).
 function wordBox(sp,part){
@@ -7822,7 +7862,7 @@ function wordBox(sp,part){
     const px=pSentX(sp,part);if(px){const b=px.box;return{x1:sp.x+b.x1,y1:sp.y+b.y1,x2:sp.x+b.x2,y2:sp.y+b.y2,pd:Math.max(3,(b.y2-b.y1)*.12),words:px.words,rows:px.rows.map(r=>({x1:sp.x+r.x1,y1:sp.y+r.y1,x2:sp.x+r.x2,y2:sp.y+r.y2}))};}
     const ps=pSpan(sp,part);if(ps)return{x1:sp.x+ps.x1,y1:sp.y+ps.y1,x2:sp.x+ps.x2,y2:sp.y+ps.y2,pd:Math.max(3,(ps.y2-ps.y1)*.18)};
     const want=String(part).toLowerCase().replace(/\s+/g,""),flat=s=>String(s).replace(/\s+/g,"");if(!want)return null;
-    const ts=lay(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
+    const ts=layP(sp).it.filter(i=>i.k==="t"&&flat(i.s)),rows=[];
     ts.forEach(i=>{const r=rows.find(r=>Math.abs(r.y-i.y)<i.fs*.3);if(r)r.t.push(i);else rows.push({y:i.y,t:[i]});});
     for(const r of rows){r.t.sort((a,b)=>a.x-b.x);
       let cat="";const map=[];r.t.forEach((i,ti)=>{const f=flat(i.s);for(let k=0;k<f.length;k++)map.push([ti,k]);cat+=f.toLowerCase();});
@@ -7842,7 +7882,7 @@ const normP=s=>String(s==null?"":s).toLowerCase().replace(/[^a-z0-9\u00c0-\uffff
 function labelShapes(sp,pt){
   try{
     const want=normP(pt);if(want.length<2||!NEWK.has(sp.kind))return[];
-    const all=lay(sp).it,tx=all.filter(i=>i.k==="t"&&i.nm!=null&&normP(i.s));
+    const all=layP(sp).it,tx=all.filter(i=>i.k==="t"&&i.nm!=null&&normP(i.s));
     let hit=tx.filter(i=>normP(i.s)===want);
     if(!hit.length)hit=tx.filter(i=>{const m=normP(i.s);return m.length>=3&&want.length>=3&&(m.indexOf(want)>=0||want.indexOf(m)>=0);});
     const nms=new Set(hit.map(i=>i.nm));
@@ -7855,7 +7895,7 @@ function ptrShapes(sp,pt){
   if(!pt&&sp.ptrLines&&sp.ptrLines.length){sp.ptrLines.forEach(l=>out.push({k:"line",pts:l.map(q=>[sp.x+q[0],sp.y+q[1]]),w:3}));return out;}   // a curve or an axis of a graph: the stroke itself
   if(!pt&&sp.ptrBox){const b=sp.ptrBox;out.push({k:"box",x1:sp.x+b[0],y1:sp.y+b[1],x2:sp.x+b[2],y2:sp.y+b[3],pd:Math.max(5,Math.min(14,(b[3]-b[1])*.2)),words:sp.ptrWords,rows:sp.ptrRows?sp.ptrRows.map(r=>({x1:sp.x+r.x1,y1:sp.y+r.y1,x2:sp.x+r.x2,y2:sp.y+r.y2})):undefined});return out;}   // an exact word / number / cell measured on the board
   if(!pt&&sp.ptrXY){const cx=sp.x+sp.ptrXY[0]*sp.w,cy=sp.y+sp.ptrXY[1]*sp.h,r=Math.max(26,Math.min(60,Math.min(sp.w,sp.h)*.1));out.push({k:"box",x1:cx-r,y1:cy-r,x2:cx+r,y2:cy+r,pd:2});return out;}
-  let its=pt?lay(sp).it.filter(i=>nmOk(i.nm,pt)):[];
+  let its=pt?layP(sp).it.filter(i=>nmOk(i.nm,pt)):[];
   if(pt&&!its.length)its=labelShapes(sp,pt);
   if(pt&&!its.length){const wb=wordBox(sp,pt);if(wb){out.push({k:"box",x1:wb.x1,y1:wb.y1,x2:wb.x2,y2:wb.y2,pd:wb.pd,rows:wb.rows,words:wb.words});return out;}}
   if(!its.length){out.push({k:"box",x1:sp.x,y1:sp.y,x2:sp.x+sp.w,y2:sp.y+sp.h,pd:10});return out;}
@@ -10849,13 +10889,14 @@ function tutorStat(t){   // called by stat(): the mic button says "Tap to interr
   const sp=t==="speaking",on=sp||(!!busy&&!/^(idle|error|listening|tap to hear)/.test(t));
   if(sp){if(!tutSpeakAt)tutSpeakAt=performance.now();}else tutSpeakAt=0;
   if(on!==tutTalk){tutTalk=on;const b=$("mic");if(b&&!b.classList.contains("on")&&!b.classList.contains("work"))micState("idle");
-    try{$("q").placeholder=on?"Type to interrupt…":"Ask a follow-up...";}catch(e){}}
+    try{const nar=innerWidth<520;$("q").placeholder=on?(nar?"Interrupt…":"Type to interrupt…"):(nar?"Ask anything":"Ask a follow-up...");}catch(e){}}
 }
 /* An answer that never came: no error text, just one quiet button that asks the same thing again. It goes when anything else is asked. */
 function askAgain(q,auto,out){askAgainOff();try{stopVoice();TL.end();TL.turn=null;tlUi();}catch(e){}const b=document.createElement("button");b.type="button";b.id="again";b.textContent="↻ Try that again";
   if(out)try{parent.postMessage({needSignIn:true},"*");}catch(e){}   // the sign-in has ended: asking again can only work after signing in
   setTimeout(()=>{if(b.isConnected)$("saytxt").textContent=out?"Sign in and I'll carry on.":"I lost my train of thought there.";},80);
   b.onclick=async()=>{askAgainOff();if(busy)return;const d=$("q").value;$("q").value=q;viaAuto=!!auto;try{const p=ask();$("q").value=d;await p;}finally{viaAuto=false;}};document.body.appendChild(b);}
+try{if(innerWidth<520)$("q").placeholder="Ask anything";}catch(e){}   // the longer hint is cut off on a phone
 function askAgainOff(){const b=document.getElementById("again");if(b)b.remove();}
 function userSend(){if(busy&&$("q").value.trim())interruptTurn();ask();}   // typing and sending while the tutor talks cuts her off
 /* talk over the tutor (optional): the microphone listens while she speaks, and a real voice (well above the speaker echo that

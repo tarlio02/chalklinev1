@@ -594,8 +594,9 @@ html body.pp-on:not(#_):not(#_) .main-area{padding-top:0!important}
 .pp-q{border:1px solid #E6ECF6;border-radius:28px;background:#fff;padding:20px 22px 22px;margin:0 0 14px;scroll-margin-top:136px}
 .pp-qh{display:flex;align-items:center;justify-content:space-between;margin:0 0 12px}
 .pp-qn{min-width:38px;height:38px;box-sizing:border-box;padding:0 8px;border-radius:13px;display:grid;place-items:center;background:var(--co);font:800 17px/1 var(--f)}
+.pp-later{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0;padding:10px 10px 10px 18px;border-radius:99px;background:#F1EDFF;font:700 15px/1.3 var(--f)}.pp-later button{flex:none;min-height:42px;padding:0 18px;border:0;border-radius:99px;background:var(--nv);color:#fff;font:800 14px/1 var(--f);cursor:pointer}.pp-later.on button{visibility:hidden}
 .pp-mk{font:700 13px/1 var(--f);background:var(--sf);color:var(--mu);border-radius:99px;padding:8px 12px}
-.pp-mk.ok{background:#D3F6E5;color:#0A4A30}.pp-mk.mid{background:#FFF0C2;color:#5F4300}.pp-mk.no{background:#FFE1DA;color:#7A1F10}
+.pp-mk.ok{background:#D3F6E5;color:#0A4A30}.pp-mk.mid{background:#FFF0C2;color:#5F4300}.pp-mk.no{background:#FFE1DA;color:#7A1F10}.pp-mk.later,.pp-nav button.later{background:#E8E0FF;color:#3B2A78}
 .pp-qt{font:700 18px/1.5 var(--f);white-space:pre-wrap;overflow-wrap:break-word}
 .pp-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;margin-top:16px}
 .pp-opt{display:flex;gap:12px;align-items:center;text-align:left;width:100%;border:2px solid var(--ln);border-bottom-width:5px;background:#fff;border-radius:20px;padding:11px 14px 11px 11px;font:600 16px/1.35 var(--f);cursor:pointer;color:var(--nv);transition:background .12s,border-color .12s,transform .12s}
@@ -3312,25 +3313,41 @@ function ppFigText(f){
 async function ppSave(done){
   if(!quizUser || !PP) return false;
   const P = PP, fin = done === undefined ? P.state === 'marked' : done, qs = ppQs(P);
-  const rec = { id:P.id, title:P.title, subject:clSubj(P.subject), savedAt:Date.now(), score:P.got || 0, total:fin ? ppTotal(P) : qs.length, qType:'paper', done:fin, idx:0,
+  const rec = { id:P.id, title:P.title, subject:clSubj(P.subject), savedAt:Date.now(), score:P.got || 0, total:fin ? ppOutOf(P) || ppTotal(P) : qs.length, qType:'paper', done:fin, idx:0,
     answered:qs.filter(ppHas).length, questions:[],
-    paper:{ title:P.title, sat:P.sat, want:P.want, subject:P.subject, topic:P.topic, diff:P.diff, minutes:P.minutes, sections:P.sections, ans:P.ans, res:P.res, name:P.name, endsAt:P.endsAt, state:P.state === 'marking' ? 'sit' : P.state } };
+    paper:{ title:P.title, sat:P.sat, want:P.want, subject:P.subject, topic:P.topic, diff:P.diff, minutes:P.minutes, sections:P.sections, ans:P.ans, res:P.res, name:P.name, endsAt:P.endsAt, handed:P.state === 'marking' || undefined, state:P.state === 'marking' ? 'sit' : P.state } };
   try{
     const ok = await window.storage.set('quiz:' + quizUser.sub + ':' + P.id, JSON.stringify(rec, (k, v) => k[0] === '_' ? undefined : v), false);
     if(ok){ if(fin) clLogActivity(quizUser.sub, 'quiz', P.id, P.title, rec.subject, rec.savedAt); try{ parent.postMessage({ syncSoon:true }, '*'); parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId:P.id } }, '*'); }catch(e){} }
     return !!ok;
   }catch(e){ console.error('Saving exam paper failed', e); return false; }
 }
-function ppDirty(){ clearTimeout(ppSaveT); ppSaveT = setTimeout(()=> ppSave(), 1800); }
+// Every answer is written down twice: tapped and typed answers at once in a tiny draft on the device (it survives the app being closed the same second),
+// and the whole paper, with photos and handwriting, a moment later.
+const PP_DRAFT = 'chalkline_paper_draft';
+function ppDraft(){
+  if(!quizUser || !PP || PP.state !== 'sit') return;
+  try{ const A = {}; Object.keys(PP.ans).forEach(k => { const a = PP.ans[k]; if(typeof a.choice === 'number' || a.choice === null || a.text != null) A[k] = { choice:a.choice, text:a.text }; });
+    localStorage.setItem(PP_DRAFT, JSON.stringify({ id:PP.id, sub:quizUser.sub, at:Date.now(), ans:A })); }catch(e){}
+}
+function ppDraftBack(item){
+  try{ const d = JSON.parse(localStorage.getItem(PP_DRAFT) || 'null'); if(!d || d.id !== item.id || !quizUser || d.sub !== quizUser.sub || !(d.at >= (item.savedAt || 0) - 1000)) return;
+    Object.keys(d.ans).forEach(k => { const a = ppAns(k), n = d.ans[k]; if(n.choice !== undefined) a.choice = n.choice; if(n.text != null) a.text = n.text; }); }catch(e){}
+}
+function ppDirty(){ ppDraft(); clearTimeout(ppSaveT); ppSaveT = setTimeout(()=>{ ppSaveT = null; ppSave(); }, 700); }
+function ppFlush(){ if(ppSaveT){ clearTimeout(ppSaveT); ppSaveT = null; ppSave(); } }
+addEventListener('pagehide', ppFlush); document.addEventListener('visibilitychange', () => { if(document.hidden) ppFlush(); });
 function openSavedPaperPP(item){
   const p = item.paper || {};
   PP = Object.assign({ ans:{}, res:null, got:0, name:'' }, p, { id:item.id, subject:p.subject || null });
   PP.got = Object.keys(PP.res || {}).reduce((t, k) => t + (PP.res[k].got || 0), 0);
+  if(PP.state === 'sit') ppDraftBack(item);
   scopedSubject = PP.subject; ppTabs = {};
   const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = backLabelQZ(scopedSubject);
   try{ parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId:item.id } }, '*'); }catch(e){}
   showScreen('qz-paper'); ppRender();
-  if(PP.state === 'sit'){ if(Date.now() >= PP.endsAt) ppSubmit(true); else ppStart(); }
+  if(PP.state === 'sit'){ if(PP.handed || Date.now() >= PP.endsAt) ppSubmit(!PP.handed); else ppStart(); }
+  else if(PP.state === 'marked') ppMarkWaiting();   // answers that could not be marked last time
 }
 
 /* ---------- the paper itself ---------- */
@@ -3344,7 +3361,8 @@ const PP_I = (() => { const w = d => '<svg width="20" height="20" viewBox="0 0 2
   more:w('<path d="M12 5v14M5 12h14"/>'), only:w('<path d="M7 12.500V7a1.500 1.500 0 0 1 3 0v4-6a1.500 1.500 0 0 1 3 0v6-5a1.500 1.500 0 0 1 3 0v6-3a1.500 1.500 0 0 1 3 0v6a6 6 0 0 1-6 6h-1c-2.500 0-3.800-1-5-3l-2.600-4.300A1.500 1.500 0 0 1 7 12.500zM3 3l18 18"/>'), fs:w('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') }; })();
 const ppName = P => String(P.title || '').replace(/ · Exam paper$/, ''), ppMax = s => s.questions.reduce((t, q) => t + q.marks, 0);
 const ppSecGot = s => s.questions.reduce((t, q) => t + ((PP.res && PP.res[q.id] && PP.res[q.id].got) || 0), 0);
-const ppHow = q => { const g = ((PP.res || {})[q.id] || {}).got || 0; return g >= q.marks ? 'ok' : g > 0 ? 'mid' : 'no'; };
+const ppWaits = q => !!(PP.res && PP.res[q.id] && PP.res[q.id].wait), ppOutOf = P => ppQs(P).reduce((t, q) => t + (P.res && P.res[q.id] && P.res[q.id].wait ? 0 : q.marks), 0);   // marks of the answers that are marked so far
+const ppHow = q => { if(ppWaits(q)) return 'later'; const g = ((PP.res || {})[q.id] || {}).got || 0; return g >= q.marks ? 'ok' : g > 0 ? 'mid' : 'no'; };
 function ppGo(id){ const e = document.getElementById('q-' + id); if(e) e.scrollIntoView({ behavior:matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block:'start' }); }
 function ppSecHTML(s, marked){
   if(s.kind === 'sat') return '<section class="pp-sec pp-k-' + s.id + '"><div class="pp-sh"><b>' + ppE(s.title) + '</b><span>' + (marked ? ppSecGot(s) + ' / ' + ppMax(s) + ' right' : ppCount(s.questions.length)) + '</span></div>' + s.questions.map(q => ppQHTML(q, marked)).join('') + '</section>';
@@ -3352,7 +3370,7 @@ function ppSecHTML(s, marked){
 }
 function ppQHTML(q, marked){
   const r = (PP.res && PP.res[q.id]) || null, a = PP.ans[q.id] || {};
-  let h = '<div class="pp-q" id="q-' + q.id + '"><div class="pp-qh"><div class="pp-qn">' + q.n + '</div>' + (PP.sat ? (marked ? '<div class="pp-mk ' + ppHow(q) + '">' + ppE(q.dom || '') + '</div>' : '') : '<div id="pm-' + q.id + '" class="pp-mk' + (marked ? ' ' + ppHow(q) + '">' + ((r && r.got) || 0) + ' / ' : '">') + q.marks + (q.marks === 1 ? ' mark' : ' marks') + '</div>') + '</div>'
+  let h = '<div class="pp-q" id="q-' + q.id + '"><div class="pp-qh"><div class="pp-qn">' + q.n + '</div>' + (PP.sat ? (marked ? '<div class="pp-mk ' + ppHow(q) + '">' + ppE(q.dom || '') + '</div>' : '') : '<div id="pm-' + q.id + '" class="pp-mk' + (marked ? ' ' + ppHow(q) + '">' + (ppWaits(q) ? 'Not marked yet · ' : ((r && r.got) || 0) + ' / ') : '">') + q.marks + (q.marks === 1 ? ' mark' : ' marks') + '</div>') + '</div>'
     + (q.passage ? ppFigHTML(q.figure) + '<div class="pp-psg">' + ppE(q.passage) + '</div>' : '') + '<div class="pp-qt">' + ppE(q.q) + '</div>' + (q.passage ? '' : ppFigHTML(q.figure));
   if(q.kind === 'mc'){
     h += '<div class="pp-opts">' + q.options.map((o, i) => {
@@ -3373,10 +3391,10 @@ function ppQHTML(q, marked){
       + (a.files || []).map(f => f.dataUrl ? '<img src="' + f.dataUrl + '" alt="">' : '<p><i>📄 ' + ppE(f.name) + '</i></p>').join('')
       + ppInkURLs(a).map(u => '<img src="' + u + '" alt="">').join('')
       + (!ppHas(q) ? '<p class="pp-none">No answer given.</p>' : '') + '</div>'
-      + '<div class="pp-mark"><div class="pp-got"><button onclick="ppAdj(\'' + q.id + '\',-1)" aria-label="One mark less">−</button><span id="pg-' + q.id + '">' + rr.got + '</span><small>/ ' + q.marks + '</small><button onclick="ppAdj(\'' + q.id + '\',1)" aria-label="One mark more">+</button></div>'
+      + (rr.wait ? '<div class="pp-mark"><p style="margin:0">Your answer is saved. It gets marked as soon as the connection is back.</p><details><summary>Model answer &amp; mark scheme</summary><p style="white-space:pre-wrap">' + ppE(q.model) + '</p><ul>' + q.scheme.map(x => '<li>' + ppE(x) + '</li>').join('') + '</ul></details></div>' : '<div class="pp-mark"><div class="pp-got"><button onclick="ppAdj(\'' + q.id + '\',-1)" aria-label="One mark less">−</button><span id="pg-' + q.id + '">' + rr.got + '</span><small>/ ' + q.marks + '</small><button onclick="ppAdj(\'' + q.id + '\',1)" aria-label="One mark more">+</button></div>'
       + (rr.fb && rr.fb !== 'No answer given.' ? '<p>' + ppE(rr.fb) + '</p>' : '') + (rr.self ? '<p><b>Self-mark this one:</b> compare your work with the model answer and use − / + to set your marks.</p>' : '')
       + '<details><summary>Model answer &amp; mark scheme</summary><p style="white-space:pre-wrap">' + ppE(q.model) + '</p><ul>' + q.scheme.map(x => '<li>' + ppE(x) + '</li>').join('') + '</ul></details>'
-      + (rr.tr ? '<details><summary>What I read from your handwriting</summary><p style="white-space:pre-wrap">' + ppE(rr.tr) + '</p></details>' : '') + '</div>';
+      + (rr.tr ? '<details><summary>What I read from your handwriting</summary><p style="white-space:pre-wrap">' + ppE(rr.tr) + '</p></details>' : '') + '</div>');
   }
   return h + '</div>';
 }
@@ -3399,7 +3417,8 @@ function ppRender(){
       + '<button class="pp-go" onclick="ppBegin()">Begin ' + (P.sat ? 'test' : 'exam') + '</button><p class="pp-fine">' + (P.sat === 'math' ? 'Have a calculator and paper ready. ' : '') + 'Once you begin, the clock can’t be paused.' + (P.sat ? '<br>SAT is a trademark of the College Board, which has no part in this test.' : '') + '</p>';
   } else if(st === 'marking') h += '<div class="pp-wait"><p id="pp-mk-note">Marking your paper…</p><div class="pp-pg"><span><i id="pp-mkf"></i></span></div></div>';
   else {
-    if(marked) h += '<div class="pp-hero won" id="pp-won"><div class="pp-ring" id="pp-ring"></div><div><h1 id="pp-grade"></h1><p><span id="pp-score"></span> / ' + tot + (P.sat ? ' right' : ' marks') + '</p></div></div>'
+    if(marked) h += '<div class="pp-hero won" id="pp-won"><div class="pp-ring" id="pp-ring"></div><div><h1 id="pp-grade"></h1><p><span id="pp-score"></span> / <span id="pp-out">' + tot + '</span>' + (P.sat ? ' right' : ' marks') + '</p></div></div>'
+        + (qs.some(ppWaits) ? '<div class="pp-later"><span id="pp-lt">' + ppCount(qs.filter(ppWaits).length) + ' not marked yet</span><button type="button" onclick="ppMarkWaiting()">Mark now</button></div>' : '')
         + (P.sat ? satTiles(P) : '<div class="pp-tiles sec" style="grid-template-columns:repeat(' + P.sections.length + ',minmax(0,1fr))">' + P.sections.map(s => '<div class="pp-t pp-k-' + s.id + '"><b><span id="pt-' + s.id + '"></span>/' + ppMax(s) + '</b><small>' + (PP_KIND[s.id] || ppE(s.title)) + '</small></div>').join('') + '</div>')
         + '<button class="pp-go" onclick="ppRetake()">' + (P.sat ? 'New practice test' : 'New paper, same topic') + '</button>';
     h += P.sections.map(s => ppSecHTML(s, marked)).join('');
@@ -3410,12 +3429,12 @@ function ppRender(){
   if(st === 'sit'){ ppQs(P).filter(q => q.kind === 'w').forEach(q => { const a = PP.ans[q.id] || {}; if(!ppTabs[q.id]) ppTabs[q.id] = (a.ink && a.ink.s.length && !(a.text || '').trim()) ? 'draw' : ((a.files || []).length && !(a.text || '').trim()) ? 'file' : 'type'; ppPane(q.id); }); ppRefresh(); ppTick(); }
 }
 function ppScoreUI(){
-  const tot = ppTotal(PP), pct = tot ? Math.round(PP.got / tot * 100) : 0, $ = i => document.getElementById(i);
+  const waits = ppQs(PP).some(ppWaits), tot = ppOutOf(PP), pct = tot ? Math.round(PP.got / tot * 100) : 0, $ = i => document.getElementById(i);
   if(!$('pp-ring')) return;
-  $('pp-ring').style.setProperty('--p', pct); $('pp-ring').textContent = pct + '%'; $('pp-score').textContent = PP.got; $('pp-won').classList.toggle('low', pct < 50);
+  $('pp-ring').style.setProperty('--p', pct); $('pp-ring').textContent = pct + '%'; $('pp-score').textContent = PP.got; $('pp-out').textContent = tot; $('pp-won').classList.toggle('low', pct < 50 && !waits);
   if(PP.sat){ $('pp-grade').textContent = pct >= 85 ? 'Excellent' : pct >= 65 ? 'Strong work' : pct >= 45 ? 'Getting there' : 'Keep practicing'; return; }
-  $('pp-grade').textContent = pct >= 80 ? 'Distinction' : pct >= 65 ? 'Merit' : pct >= 50 ? 'Pass' : 'Keep practising';
-  PP.sections.forEach(s => { $('pt-' + s.id).textContent = ppSecGot(s); $('ps-' + s.id).textContent = ppSecGot(s); });
+  $('pp-grade').textContent = waits ? 'Marks so far' : pct >= 80 ? 'Distinction' : pct >= 65 ? 'Merit' : pct >= 50 ? 'Pass' : 'Keep practising';
+  PP.sections.forEach(s => { $('pt-' + s.id).textContent = s.questions.every(ppWaits) ? '–' : ppSecGot(s); $('ps-' + s.id).textContent = ppSecGot(s); });
 }
 function ppRefresh(id){
   const qs = ppQs(PP), n = qs.filter(ppHas).length, p = document.getElementById('pp-prog'); if(p) p.textContent = n + ' of ' + qs.length; const pf = document.getElementById('pp-pgf'); if(pf) pf.style.width = (qs.length ? n / qs.length * 100 : 0) + '%';
@@ -3587,20 +3606,44 @@ async function ppTranscribe(urls){
     const r = await cfetch(WORKER_URL + '/deepinfra', { method:'POST', headers:Object.assign({ 'Content-Type':'application/json' }, quizAuthHeaders()), body:JSON.stringify({ max_tokens:2600, temperature:0, messages:[
       { role:'system', content:'You are a careful transcriber of handwritten exam answers.' },
       { role:'user', content:[{ type:'text', text:'Transcribe ALL the writing in these pages exactly as written (they are consecutive parts of one answer). Keep equations in plain text and describe any diagram or sketch in one line inside [square brackets]. Do not correct, explain or summarise. If nothing is readable, reply exactly: NO TEXT' }].concat(urls.map(u => ({ type:'image_url', image_url:{ url:u } }))) }] }) });
-    const d = await r.json(), t = String(r.ok && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content || '').trim();
+    if(!r.ok) return null;
+    const d = await r.json(), t = String(d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content || '').trim();
     return (!t || /^\s*no text\b/i.test(t)) ? '' : t;
-  }catch(e){ return ''; }
+  }catch(e){ return null; }
 }
+// Marking needs the connection. A call that fails is tried again after 2 and 5 seconds; if it still fails the answer waits, without a score, and is marked later.
+let ppDown = false;
+const ppLater = q => ({ got:0, max:q.marks, wait:1, fb:'' });
+async function ppTry(f){
+  for(let k = 0; ; k++){
+    const r = navigator.onLine === false ? null : await f(); if(r !== null){ ppDown = false; return r; }
+    if(k >= 2 || ppDown || navigator.onLine === false){ ppDown = true; return null; }
+    await new Promise(x => setTimeout(x, k ? 5000 : 2000));
+  }
+}
+async function ppMarkAll(jobs, each){ const it = jobs[Symbol.iterator](), P = PP; ppDown = false; await Promise.all([1, 2, 3].map(async () => { for(let r = it.next(); !r.done; r = it.next()){ P.res[r.value.id] = await ppMark(r.value); if(each) each(); } })); }
+const ppCountUp = () => { PP.got = Object.keys(PP.res).reduce((t, k) => t + (PP.res[k].got || 0), 0); };
+async function ppRecord(qs){ const P = PP; for(const q of qs){ const r = P.res[q.id]; if(!r || r.wait) continue; try{ await pgRecordAnswer(P.subject, (q.passage ? q.passage.slice(0, 400) + '\n\n' : '') + q.q, r.got >= q.marks * .6, P.sat ? { topic:q.dom, correctAnswer:q.passage ? undefined : q.kind === 'n' ? q.answers.join(' or ') : q.options[q.correctIndex] } : {}); }catch(e){} } }
+// The answers that are still waiting: when the paper is opened again, when the connection returns, or when "Mark now" is tapped.
+async function ppMarkWaiting(){
+  if(!PP || PP.state !== 'marked' || ppBusy) return; const P = PP, jobs = ppQs(P).filter(ppWaits); if(!jobs.length) return;
+  ppBusy = true; const l = document.getElementById('pp-lt'); if(l){ l.textContent = 'Marking ' + ppCount(jobs.length) + '…'; l.parentNode.classList.add('on'); }
+  await ppMarkAll(jobs); ppBusy = false; if(PP !== P) return;
+  const done = jobs.filter(q => !ppWaits(q)); ppCountUp(); const y = document.documentElement.scrollTop || document.body.scrollTop; ppRender(); window.scrollTo(0, y);
+  if(done.length){ await ppSave(true); ppRecord(done); } else ppToast('Still no connection. Your answers are safe.');
+}
+addEventListener('online', () => setTimeout(ppMarkWaiting, 800));
 async function ppMark(q){
   const a = PP.ans[q.id] || {}, ev = [], imgs = [];
   if((a.text || '').trim()) ev.push(a.text.trim());
   (a.files || []).forEach(f => { if(f.dataUrl) imgs.push(f.dataUrl); else if(f.text) ev.push('[File: ' + f.name + ']\n' + f.text.slice(0, 3500)); });
   ppInkURLs(a).forEach(u => imgs.push(u));
-  let tr = ''; if(imgs.length){ tr = await ppTranscribe(imgs.slice(0, 6)); if(tr) ev.push('[Read from the student\'s handwriting / photos]\n' + tr); }
+  let tr = ''; if(imgs.length){ tr = await ppTry(() => ppTranscribe(imgs.slice(0, 6))); if(tr === null) return ppLater(q); if(tr) ev.push('[Read from the student\'s handwriting / photos]\n' + tr); }
   if(!ev.length) return imgs.length ? { got:0, max:q.marks, self:1, fb:'I could not read your handwriting automatically. Compare your work with the model answer below and set your own marks with − / +.' } : { got:0, max:q.marks, fb:'No answer given.' };
   const sys = 'You are a strict but fair ' + levelQZ(PP.subject).marker + ' examiner marking one exam answer out of ' + q.marks + '. Award marks only for creditworthy points from the scheme, or equally correct ones; accept different wording and ignore spelling and handwriting-transcription slips. Whole marks only. Reply with ONLY JSON: {"marks":0,"feedback":"2-3 sentences to the student: what earned marks and what was missing"}';
   const user = 'Question (' + q.marks + ' marks):\n' + q.q + ppFigText(q.figure) + '\n\nModel answer:\n' + q.model + '\n\nMark scheme:\n- ' + q.scheme.join('\n- ') + '\n\nStudent answer:\n' + ev.join('\n\n').slice(0, 6000);
-  const o = parseObjQZ(await callQuizAI(sys, user, 900));
+  const raw = await ppTry(() => callQuizAI(sys, user, 900)); if(raw === null) return ppLater(q);
+  const o = parseObjQZ(raw) || parseObjQZ(await callQuizAI(sys, user, 900));
   if(!o || isNaN(+o.marks)) return { got:0, max:q.marks, self:1, tr, fb:'I could not mark this one automatically. Compare your answer with the model answer below and set your own marks with − / +.' };
   return { got:Math.max(0, Math.min(q.marks, Math.round(+o.marks))), max:q.marks, tr, fb:String(o.feedback || '').slice(0, 500) };
 }
@@ -3612,11 +3655,11 @@ async function ppSubmit(auto){
   qs.filter(q => q.kind === 'mc').forEach(q => { const c = (PP.ans[q.id] || {}).choice; PP.res[q.id] = { got:c === q.correctIndex ? 1 : 0, max:1 }; });
   qs.filter(q => q.kind === 'n').forEach(q => { PP.res[q.id] = { got:satRight((PP.ans[q.id] || {}).text, q.answers) ? 1 : 0, max:1 }; });
   const note = () => { const n = document.getElementById('pp-mk-note'); if(n) n.textContent = (auto ? 'Time is up. ' : '') + 'Marking your answers… ' + done + ' of ' + jobs.length; const f = document.getElementById('pp-mkf'); if(f) f.style.width = (jobs.length ? done / jobs.length * 100 : 0) + '%'; };
-  note(); const it = jobs[Symbol.iterator]();
-  await Promise.all([1, 2, 3].map(async () => { for(let r = it.next(); !r.done; r = it.next()){ PP.res[r.value.id] = await ppMark(r.value); done++; note(); } }));
-  PP.got = Object.keys(PP.res).reduce((t, k) => t + PP.res[k].got, 0); PP.state = 'marked'; ppBusy = false; try{ const m = ppTotal(PP); clSfx(m && PP.got / m >= .6 ? 'win' : 'done'); }catch(e){}
-  ppRender(); window.scrollTo(0, 0); await ppSave(true);
-  (async () => { for(const q of qs){ const r = PP.res[q.id]; try{ await pgRecordAnswer(PP.subject, (q.passage ? q.passage.slice(0, 400) + '\n\n' : '') + q.q, r.got >= q.marks * .6, PP.sat ? { topic:q.dom, correctAnswer:q.passage ? undefined : q.kind === 'n' ? q.answers.join(' or ') : q.options[q.correctIndex] } : {}); }catch(e){} } })();
+  note(); ppSave(false); const P0 = PP; await ppMarkAll(jobs, () => { done++; note(); });
+  ppBusy = false; if(PP !== P0) return;
+  ppCountUp(); PP.state = 'marked'; try{ localStorage.removeItem(PP_DRAFT); }catch(e){}
+  if(!qs.some(ppWaits)) try{ const m = ppTotal(PP); clSfx(m && PP.got / m >= .6 ? 'win' : 'done'); }catch(e){}
+  ppRender(); window.scrollTo(0, 0); await ppSave(true); ppRecord(qs);
 }
 function ppAdj(id, d){
   const q = ppQs(PP).find(x => x.id === id), r = PP.res[id]; r.got = Math.max(0, Math.min(q.marks, r.got + d)); r.self = 0;
