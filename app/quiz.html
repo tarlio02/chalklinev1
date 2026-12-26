@@ -2081,6 +2081,27 @@ function planTypesQZ(qType, n){
 }
 
 let quizSubjQZ = '';   // the course the quiz being written belongs to
+/* The level of every question and every mark comes from the course: "Biology (IGCSE)" is asked and marked like IGCSE Biology.
+   A course with no exam in its name goes by the student's own school year; everything else stays at university level.
+   level: what the questions are pitched at · board: who writes them · marker: who marks them */
+function levelQZ(subj, user){
+  const c = String(subj || '').trim(), u = user === undefined ? quizUser : user, L = (name, who, more) => ({ name, level:'the standard of the ' + name + ' exam' + (who ? ', for ' + who : '') + '. Stay inside what that exam covers for this course, ask in the way it asks (its command words, its usual kinds of question, its difficulty) and never go beyond it into university work.' + (more ? ' ' + more : ''), board:name + ' exam', marker:name });
+  if(satKind(c)) return { name:'SAT', level:'the level of the digital SAT ' + (satKind(c) === 'math' ? 'Math' : 'Reading and Writing') + ' section, for high school students (American spelling; give the student a short passage of your own to work on wherever the skill needs one).', board:'high school', marker:'high school' };
+  if(/\(University\)$/i.test(c)) return LEVEL_UNI;
+  const g = (/\bgrade\s*(\d{1,2})\b/i.exec(c) || [])[1];
+  if(/\bIGCSE\b/i.test(c)) return L('Cambridge IGCSE', 'students aged about 14 to 16', 'British spelling.');
+  if(/\bGCSE\b/i.test(c)) return L('GCSE', 'students aged about 14 to 16', 'British spelling.');
+  if(/\bIB\b/.test(c)) return L('IB Diploma', 'students aged about 16 to 18', 'Write for Standard Level unless the material or topic says Higher Level (HL). British spelling.');
+  if(/\bAP\b/.test(c)) return L('AP', 'high school students', 'An AP course is a first college course taught in high school: keep that depth. American spelling.');
+  if(/\bAS\b[ -]?level/i.test(c)) return L('AS-Level', 'students aged about 16 to 17', 'British spelling.');
+  if(/\bA[ -]?levels?\b/i.test(c)) return L('A-Level', 'students aged about 16 to 18', 'British spelling.');
+  if(/\b(CAPS|NSC|matric)\b/i.test(c)) return L('South African CAPS Grade ' + (g || '12'), 'Grade ' + (g || '12') + ' students', 'British spelling, and rand (R) for money.');
+  const y = g ? 'Grade ' + g : ({ elementary:'primary school', middle:'middle school', high:'high school' })[u && u.eduLevel];
+  if(!y) return LEVEL_UNI;
+  const who = !g && u.grade ? u.grade + ' (' + y + ')' : y;
+  return { name:who, level:'the level of a ' + who + ' student. Use what is normally taught in that school year, in words that student knows, and never go beyond it into university work.', board:'school', marker:'school' };
+}
+const LEVEL_UNI = { name:'', level:'genuine university level.', board:'university', marker:'university' };
 function buildQuizSystemPrompt(qType, n, part, parts){
   const plan = planTypesQZ(qType, n);
   const spec = [];
@@ -2091,7 +2112,7 @@ function buildQuizSystemPrompt(qType, n, part, parts){
   const partNote = parts > 1
     ? `\n\nThis is part ${part} of ${parts} of one larger quiz, written in parallel with the other parts. Spread across the whole subject and avoid the most obvious questions: concentrate on the ${part === 1 ? 'first' : part === parts ? 'last' : 'middle'} portion of the material or topic list, so the parts do not overlap.`
     : '';
-  return `You are Chalkline's quiz generator. Given study material and/or a topic, write a quiz at ${satKind(quizSubjQZ) ? 'the level of the digital SAT ' + (satKind(quizSubjQZ) === 'math' ? 'Math' : 'Reading and Writing') + ' section, for high school students (American spelling; give the student a short passage of your own to work on wherever the skill needs one)' : 'genuine university level'}: precise, unambiguous, testing real understanding (concepts, application, calculation, interpretation) rather than trivia.\n\nProduce exactly ${n} questions. Base them on the study material when material is given. If only a bare topic is given, draw on solid general knowledge of that subject at course level. Keep each question concise.${partNote}\n\nQuestion types and counts:\n${spec.join('\n')}\n\nInterleave the types rather than grouping them. Write ALL maths in LaTeX: inline as \\( ... \\), for example \\( x^2 + \\frac{1}{2} \\), and a long formula on its own as \\[ ... \\]. Inside the JSON strings every backslash is doubled (\\\\frac, \\\\( ). Use LaTeX only for maths (symbols, formulas, calculations), never for ordinary words, and no markdown. Never use $ signs for maths ($ means money).\n\nReturn ONLY a JSON object, no markdown fences, no prose outside the JSON, in this shape: {"questions":[ ... ]}`;
+  return `You are Chalkline's quiz generator. Given study material and/or a topic, write a quiz at ${levelQZ(quizSubjQZ).level} Make it precise and unambiguous, testing real understanding (concepts, application, calculation, interpretation) rather than trivia.\n\nProduce exactly ${n} questions. Base them on the study material when material is given. If only a bare topic is given, draw on solid general knowledge of that subject at course level. Keep each question concise.${partNote}\n\nQuestion types and counts:\n${spec.join('\n')}\n\nInterleave the types rather than grouping them. Write ALL maths in LaTeX: inline as \\( ... \\), for example \\( x^2 + \\frac{1}{2} \\), and a long formula on its own as \\[ ... \\]. Inside the JSON strings every backslash is doubled (\\\\frac, \\\\( ). Use LaTeX only for maths (symbols, formulas, calculations), never for ordinary words, and no markdown. Never use $ signs for maths ($ means money).\n\nReturn ONLY a JSON object, no markdown fences, no prose outside the JSON, in this shape: {"questions":[ ... ]}`;
 }
 
 function stripFencesQZ(t){
@@ -2643,7 +2664,7 @@ function pendingOrOverriddenQZ(i){ return !!overriddenQZ[currentQuizId + ':' + i
 
 /* ---- written (short-answer) questions: AI-marked, with a self-grade fallback ---- */
 async function aiGradeWrittenQZ(q, text){
-  const sys = 'You are a fair, encouraging university marker. Compare the student\'s answer with the model answer and judge on meaning, not wording: accept correct answers phrased differently and ignore spelling slips. Use "correct" when the key ideas are all there, "partial" when something important is missing or wrong, "incorrect" otherwise. Reply with ONLY a JSON object, no markdown: {"verdict":"correct"|"partial"|"incorrect","feedback":"one or two sentences speaking to the student: what they got right and what is missing"}';
+  const sys = 'You are a fair, encouraging ' + levelQZ(currentSubject).marker + ' marker. Compare the student\'s answer with the model answer and judge on meaning, not wording: accept correct answers phrased differently and ignore spelling slips. Use "correct" when the key ideas are all there, "partial" when something important is missing or wrong, "incorrect" otherwise. Reply with ONLY a JSON object, no markdown: {"verdict":"correct"|"partial"|"incorrect","feedback":"one or two sentences speaking to the student: what they got right and what is missing"}';
   const user = 'Question: ' + q.question + '\nModel answer: ' + (q.answer || '') + (q.explanation ? '\nMarking notes: ' + q.explanation : '') + '\nStudent answer: ' + String(text).slice(0, 1500);
   const obj = parseObjQZ(await callQuizAI(sys, user, 1500));
   if(!obj) return null;
@@ -3051,7 +3072,8 @@ function ppWrittenPrompt(kind, marks, noFig, part){
   const what = kind === 'B'
     ? 'structured short-answer question' + (n > 1 ? 's' : '') + ' (where natural, use parts (a) and (b) on separate lines)'
     : 'extended-response question' + (n > 1 ? 's' : '') + ' (analyse, evaluate, derive, solve a multi-step problem or discuss)';
-  return 'You are a university exam-board question writer. Write exactly ' + n + ' ' + what + ' for a formal exam paper. ' + (n > 1 ? 'They must be worth exactly ' + marks.join(', ') + ' marks, in that order' : 'It must be worth exactly ' + marks[0] + ' marks') + ', and each must ask for enough work to earn its marks at about one mark a minute. Never write the marks inside the question text.' + (part || '') + ' Test real understanding at genuine university level. Plain text, with ALL maths in LaTeX: inline as \\( ... \\) and a long formula on its own as \\[ ... \\], with every backslash doubled inside the JSON strings (\\\\frac). LaTeX only for maths, never for ordinary words; never $ signs for maths ($ means money). Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":' + marks[0] + ',"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks.' + (noFig ? ' Do not include a figure field.' : ' FIGURES (mandatory): EVERY question must have a figure, so add a "figure" field to ALL of them and refer to it in the question as Figure 1. Pick the kind that suits the subject (data tables, graphs, experiments, circuits, anatomy, geometry, financial tables); where the subject has no natural data, use a labelled concept map, flowchart, timeline, process diagram or a comparison or case-data table. Never put the answer in the figure. Keep each SVG compact (under about 2000 characters). ' + PP_FIG_RULES);
+  const lv = levelQZ(quizSubjQZ);
+  return 'You are an experienced question writer for ' + (lv.board === 'university' ? 'a university exam board' : lv.board === 'school' ? 'school exams' : 'the ' + lv.board) + '. Write exactly ' + n + ' ' + what + ' for a formal exam paper. ' + (n > 1 ? 'They must be worth exactly ' + marks.join(', ') + ' marks, in that order' : 'It must be worth exactly ' + marks[0] + ' marks') + ', and each must ask for enough work to earn its marks at about one mark a minute. Never write the marks inside the question text.' + (part || '') + ' Test real understanding at ' + lv.level + ' Plain text, with ALL maths in LaTeX: inline as \\( ... \\) and a long formula on its own as \\[ ... \\], with every backslash doubled inside the JSON strings (\\\\frac). LaTeX only for maths, never for ordinary words; never $ signs for maths ($ means money). Reply with ONLY JSON, no markdown: {"questions":[{"question":"...","marks":' + marks[0] + ',"answer":"the full model answer a top student would write","scheme":["creditworthy point (1 mark)","..."]}]}. The scheme points must add up to the marks.' + (noFig ? ' Do not include a figure field.' : ' FIGURES (mandatory): EVERY question must have a figure, so add a "figure" field to ALL of them and refer to it in the question as Figure 1. Pick the kind that suits the subject (data tables, graphs, experiments, circuits, anatomy, geometry, financial tables); where the subject has no natural data, use a labelled concept map, flowchart, timeline, process diagram or a comparison or case-data table. Never put the answer in the figure. Keep each SVG compact (under about 2000 characters). ' + PP_FIG_RULES);
 }
 async function ppGenWritten(kind, marks, userMsg){
   // long lists are written in smaller batches, side by side, so no reply gets cut off
@@ -3112,7 +3134,7 @@ async function callDiagramAI(sys, user, maxTokens, ms){
   }catch(e){ console.warn('Exam diagram: the diagram model failed', e); return null; }
   finally{ clearTimeout(to); }
 }
-const PP_DIAG_SYS = 'You are a senior exam-board illustrator. You draw ONE figure for a formal university exam paper as a single hand-written SVG, to the standard of a printed exam paper or textbook. It must be VERY DETAILED and PRECISE.\n' +
+const PP_DIAG_SYS = 'You are a senior exam-board illustrator. You draw ONE figure for a formal exam paper as a single hand-written SVG, to the standard of a printed exam paper or textbook. It must be VERY DETAILED and PRECISE.\n' +
   'OUTPUT: reply with ONLY the SVG, starting with <svg and ending with </svg>, no markdown, no comments, no explanation.\n' +
   'CANVAS: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 480">. Start with a white <rect> covering the whole canvas. Keep 24 px clear at every edge. Use the whole canvas: the figure fills it, nothing tiny in a corner.\n' +
   'ALLOWED: rect, circle, ellipse, line, polyline, polygon, path, text, tspan, g, defs, marker, linearGradient, radialGradient, stop, pattern, clipPath. NEVER script, image, use, foreignObject, style, a, animate or any href. Use attributes only (no CSS), double quotes.\n' +
@@ -3576,7 +3598,7 @@ async function ppMark(q){
   ppInkURLs(a).forEach(u => imgs.push(u));
   let tr = ''; if(imgs.length){ tr = await ppTranscribe(imgs.slice(0, 6)); if(tr) ev.push('[Read from the student\'s handwriting / photos]\n' + tr); }
   if(!ev.length) return imgs.length ? { got:0, max:q.marks, self:1, fb:'I could not read your handwriting automatically. Compare your work with the model answer below and set your own marks with − / +.' } : { got:0, max:q.marks, fb:'No answer given.' };
-  const sys = 'You are a strict but fair university examiner marking one exam answer out of ' + q.marks + '. Award marks only for creditworthy points from the scheme, or equally correct ones; accept different wording and ignore spelling and handwriting-transcription slips. Whole marks only. Reply with ONLY JSON: {"marks":0,"feedback":"2-3 sentences to the student: what earned marks and what was missing"}';
+  const sys = 'You are a strict but fair ' + levelQZ(PP.subject).marker + ' examiner marking one exam answer out of ' + q.marks + '. Award marks only for creditworthy points from the scheme, or equally correct ones; accept different wording and ignore spelling and handwriting-transcription slips. Whole marks only. Reply with ONLY JSON: {"marks":0,"feedback":"2-3 sentences to the student: what earned marks and what was missing"}';
   const user = 'Question (' + q.marks + ' marks):\n' + q.q + ppFigText(q.figure) + '\n\nModel answer:\n' + q.model + '\n\nMark scheme:\n- ' + q.scheme.join('\n- ') + '\n\nStudent answer:\n' + ev.join('\n\n').slice(0, 6000);
   const o = parseObjQZ(await callQuizAI(sys, user, 900));
   if(!o || isNaN(+o.marks)) return { got:0, max:q.marks, self:1, tr, fb:'I could not mark this one automatically. Compare your answer with the model answer below and set your own marks with − / +.' };
