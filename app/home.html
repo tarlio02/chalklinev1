@@ -2780,7 +2780,9 @@ html:root{background:#FFFFFF!important}
   window.sbAutoClose = function(){ if(!document.documentElement.classList.contains('sb-dock')) closeSidebar(); };   // a docked sidebar (bigger screens) stays open
   // scrolled down: the shell's top-right buttons (Install app, plan tag, offer) step aside so they never sit on the page's cards
   (function(){ let was = null; const ma = document.querySelector('.main-area'); if(!ma) return;
-    const send = () => { const sc = ma.scrollTop > 40; if(sc === was) return; was = sc; try{ parent.postMessage({ homeScrolled:sc }, '*'); }catch(e){} };
+    let down = false, turn = 0;   // reading down the page: the fox steps aside, so it never sits on a button; it is back as soon as you scroll up
+    const dir = () => { const y = ma.scrollTop, d = y < 40 ? false : y > turn + 12 ? true : y < turn - 12 ? false : down; if(y < 40 || Math.abs(y - turn) > 12) turn = y; if(d === down) return; down = d; try{ parent.postMessage({ homeDown:d }, '*'); }catch(e){} };
+    const send = () => { dir(); const sc = ma.scrollTop > 40; if(sc === was) return; was = sc; try{ parent.postMessage({ homeScrolled:sc }, '*'); }catch(e){} };
     ma.addEventListener('scroll', send, { passive:true }); send(); })();
   // The shell's Install / offer buttons float above this page: tell it when the menu or a pop-up covers the page, so they hide under it.
   (function(){
@@ -3556,11 +3558,17 @@ html:root{background:#FFFFFF!important}
       el.animate([{ opacity:0, transform:'translate3d(' + x + 'px,' + y + 'px,0)' }, { opacity:1, transform:'translate3d(0,0,0)' }], { duration:340, easing:'cubic-bezier(.22,.8,.24,1)' });
     }catch(e){}
   }
+  // A course opens at its top, and going back lands where you were on the Dashboard.
+  let listTop = 0;
+  const mainTop = y => { const m = document.querySelector('.main-area'); if(!m) return 0; const was = m.scrollTop; if(y !== undefined) m.scrollTop = y; return was; };
   function openCourseDetail(name, noFx){
     name = clSubj(name);
+    const shown = dashCourseView.style.display === 'block', fresh = !shown || openCourseName !== name;
+    if(!shown) listTop = mainTop();
+    if(fresh) requestAnimationFrame(() => mainTop(0));
     openCourseName = name; dashCourseView.classList.toggle('is-quick', name === QUICK_SUBJ);
     try{ parent.postMessage({ chalklineView:true, page:'home', payload:{ openCourse:name } }, '*'); }catch(_){}
-    document.getElementById('course-detail-title').textContent = name;
+    { const t = document.getElementById('course-detail-title'); t.textContent = name; t.classList.toggle('cv-long', name.length > 11); }
     // Match the color this course already has on its dashboard card, so the hero
     // reads as "the same course" rather than picking an arbitrary new color.
     const heroNames = Object.keys(currentCourseStats).sort((a,b)=>{
@@ -4509,29 +4517,22 @@ html:root{background:#FFFFFF!important}
       else if(go === 'practise') shOpenPractise(course);
       else shOpenFlashcards(course);
     });
-    // exams sat on set days: tap one instead of finding it in the calendar.
-    // SAT: satsuite.collegeboard.org/sat/dates-deadlines · GCSE: aqa.org.uk timetable, May/June 2027 (Edexcel and OCR sit these on the same days)
-    const EXAM_DAYS = [
-      [/\bSAT\b/, [['2027-03-06'], ['2027-05-01'], ['2027-06-05']]],
-      [/^(?=.*\bGCSE\b).*math/i, [['2027-05-14', 'Paper 1'], ['2027-05-27', 'Paper 2'], ['2027-06-14', 'Paper 3']]],
-      [/^(?=.*\bGCSE\b).*biolog/i, [['2027-05-11', 'Paper 1'], ['2027-06-10', 'Paper 2']]],
-      [/^(?=.*\bGCSE\b).*chemis/i, [['2027-05-17', 'Paper 1'], ['2027-06-15', 'Paper 2']]],
-      [/^(?=.*\bGCSE\b).*physics/i, [['2027-05-25', 'Paper 1'], ['2027-06-18', 'Paper 2']]] ];
-    const examDays = ((EXAM_DAYS.find(x => x[0].test(course)) || [])[1] || []).filter(d => d[0] >= catYmd(new Date()));
+    // exams sat on set days: tap one instead of finding it in the calendar
+    const examDays = examDaysFor(course).filter(d => d[0] >= catYmd(new Date()));
     const askDate = async () => {
       const card = exBox; if(!card) return;
       card.innerHTML = '<div class="sh-row"><div class="sh-grow"><div class="sh-eyebrow">Exam date</div><input type="date" id="sh-date" value="' + (iso || '') + '" min="' + new Date().toISOString().slice(0,10) + '" style="margin-top:6px;padding:8px 10px;border:1px solid rgba(29,35,48,.2);border-radius:10px;font:inherit"></div><button class="sh-btn" id="sh-date-save">Save</button><button class="sh-btn ghost" id="sh-date-cancel">Cancel</button></div>' +
         (examDays.length ? '<div class="sh-sat">' + examDays.map(d => '<button type="button" data-d="' + d[0] + '">' + new Date(d[0] + 'T00:00:00').toLocaleDateString(undefined, { day:'numeric', month:'short' }) + (d[1] ? '<small>' + d[1] + '</small>' : '') + '</button>').join('') + '</div>' : '');
       const inp = card.querySelector('#sh-date'); if(!examDays.length) try{ inp.focus(); }catch(e){}
       card.querySelector('#sh-date-cancel').onclick = () => renderStudyHub(course);
-      const saveDate = async v => { if(!v) return; exams[course] = v; await shSaveExams(exams); ccSetExam(course, v, true); renderStudyHub(course); };
+      const saveDate = async v => { if(!v) return; exams[course] = v; await shSaveExams(exams); ccSetExam(course, v, true); renderStudyHub(course); catRespace(); };
       card.querySelector('#sh-date-save').onclick = () => saveDate(inp.value);
       card.querySelectorAll('.sh-sat button').forEach(b => { b.onclick = () => saveDate(b.dataset.d); });
     };
     const ex$ = id => exBox ? exBox.querySelector(id) : null;
     ['#sh-exam-set', '#sh-exam-edit'].forEach(s => { if(ex$(s)) ex$(s).onclick = askDate; });
     hub._askDate = askDate;
-    if(ex$('#sh-exam-clear')) ex$('#sh-exam-clear').onclick = async () => { delete exams[course]; await shSaveExams(exams); ccSetExam(course, null); renderStudyHub(course); };
+    if(ex$('#sh-exam-clear')) ex$('#sh-exam-clear').onclick = async () => { delete exams[course]; await shSaveExams(exams); ccSetExam(course, null); renderStudyHub(course); catRespace(); };
   }
   window.renderStudyHub = renderStudyHub;
 
@@ -5389,6 +5390,7 @@ html:root{background:#FFFFFF!important}
     dashCourseView.style.display = 'none';
     dashListView.style.display = 'block';
     openCourseName = null;
+    if(wasCourse) mainTop(noFx ? 0 : listTop);
     try{ parent.postMessage({ chalklineView:true, page:'home', payload:null }, '*'); }catch(_){}
     if(wasCourse && !noFx) viewFx(dashListView, 'back');
   }
@@ -5511,6 +5513,7 @@ html:root{background:#FFFFFF!important}
       await deleteItemsForSubject('plan:' + sub + ':', name);
       await deleteItemsForSubject('material:' + sub + ':', name);
       await ccPurgeSubject(sub, name);
+      catRespace();   // its evenings are free again
     } catch(e){
       console.error('Could not delete course:', e);
     } finally {
@@ -6462,6 +6465,93 @@ function catOpen(i){
   catEl('cat-browse').classList.add('detail');
 }
 function catYmd(d){ return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+/* EXAMS SAT ON SET DAYS in 2027, by course: [date, what it is]. Add each new year's dates here.
+   SAT: satsuite.collegeboard.org/sat/dates-deadlines · AP: apcentral.collegeboard.org, exam dates · GCSE and A-Level: aqa.org.uk timetables, May/June 2027
+   (Edexcel and OCR sit these GCSE papers on the same days; A-Level days can differ by board, so those say AQA). */
+const EXAM_DAYS = (() => {
+  const P = (...d) => d.map((x, i) => ['2027-' + x, 'Paper ' + (i + 1)]), Q = (...d) => P(...d).map(x => [x[0], x[1] + ' · AQA']), A = d => [['2027-' + d, 'AP exam']];
+  return [
+    [/\bSAT\b/, [[/./, [['2027-03-06'], ['2027-05-01'], ['2027-06-05']]]]],
+    [/\bGCSE\b/i, [[/math/i, P('05-14', '05-27', '06-14')], [/biolog/i, P('05-11', '06-10')], [/chemis/i, P('05-17', '06-15')], [/physics/i, P('05-25', '06-18')]]],
+    [/\bAP\b/, [[/calculus ab/i, A('05-10')], [/statistic/i, A('05-11')], [/biolog/i, A('05-03')], [/microecon/i, A('05-04')], [/macroecon/i, A('05-07')], [/human geo/i, A('05-03')],
+      [/computer science a\b/i, A('05-12')], [/psycholog/i, A('05-14')], [/world history/i, A('05-06')], [/environmental/i, A('05-13')], [/chemis/i, A('05-06')], [/physics 1/i, A('05-05')]]],
+    [/\bA[ -]?levels?\b/i, [[/further/i, []], [/math/i, Q('05-26', '06-09', '06-16')], [/physics/i, Q('05-21', '05-27', '06-08')], [/biolog/i, Q('06-07', '06-14', '06-18')], [/chemis/i, Q('05-28', '06-10', '06-17')],
+      [/econom/i, Q('05-10', '05-17', '06-07')], [/geograph/i, Q('05-11', '05-20')], [/comput/i, Q('06-07', '06-15')], [/psycholog/i, Q('05-18', '05-25', '06-09')], [/business/i, Q('05-13', '05-19', '06-08')]]] ];
+})();
+function examDaysFor(course){
+  const c = String(course || ''), g = EXAM_DAYS.find(x => x[0].test(c)), r = g && g[1].find(x => x[0].test(c));
+  return r ? r[1] : [];
+}
+/* SPACING THE LESSONS. Course plans from the catalogue share one timetable: no two lessons at the same time, at most two a day while that is enough,
+   every plan finished a week before its exam (the date the student set, else the first paper of that exam in 2027), and never a lesson moved that was
+   started, finished or is for today. A plan the student dated by hand (plan.hand) is left alone, and the others are fitted around it. */
+const CAT_SLOTS = [1080, 1125, 1170, 1035, 990, 945, 900, 1215];   // 18:00, 18:45, 19:30, then earlier in the afternoon
+const catUntouched = l => !((l.status && l.status !== 'todo') || l.boardId || (l.covered || []).length || l.outlined);
+function catAuto(p){
+  const s = p.settings || {}, d = (p.lessons || []).filter(catUntouched).map(l => l.date).filter(Boolean);
+  return p.kind === 'catalog' && !!p.catalog && !p.hand && (!s.days || String(s.days) === '1,2,3,4,5') && (s.perDay || 1) === 1 && (s.time || '18:00') === '18:00' && d.every((x, i) => !i || x >= d[i - 1]);
+}
+function catDeadline(p, exams, today){
+  const set = exams && exams[p.subject]; if(set) return set > today ? set : null;
+  if(/\bSAT\b/.test(p.subject)) return null;   // three dates to choose from: wait for the student
+  const d = examDaysFor(p.subject)[0]; return d && d[0] > today ? d[0] : null;
+}
+// Works out the dates on the plans it is given and returns the plans that changed.
+function catSpace(plans, exams, now){
+  const t0 = new Date(now); t0.setHours(12, 0, 0, 0); const today = catYmd(t0), mins = t => { const m = /^(\d+):(\d+)/.exec(t || '18:00'); return m ? +m[1] * 60 + +m[2] : 1080; }, taken = {};
+  const C = plans.filter(catAuto).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(p => ({ p, q:p.lessons.filter(l => catUntouched(l) && l.date !== today), exam:catDeadline(p, exams, today) })).filter(c => c.q.length);
+  if(!C.length) return [];
+  const moving = new Set(C.flatMap(c => c.q));
+  plans.forEach(p => (p.lessons || []).forEach(l => { if(l.date && l.date > today && l.status !== 'done' && !moving.has(l)) (taken[l.date] = taken[l.date] || []).push(mins(l.time)); }));
+  const days = []; { const d = new Date(t0); for(let i = 0; i < 900; i++){ d.setDate(d.getDate() + 1); days.push([catYmd(d), d.getDay() % 6 === 0]); } }
+  const before = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - n); return catYmd(d); };
+  const run = (weekends, cap, buffer) => {
+    const use = days.filter(d => weekends || !d[1]), end = C.map(c => c.exam ? before(c.exam, buffer) : null), left = C.map(c => c.q.length), last = C.map(() => -1), out = [];
+    const room = end.map(e => e ? use.filter(d => d[0] <= e).length : Infinity);   // study days up to each deadline
+    for(let k = 0; k < use.length && left.some(Boolean); k++){
+      let free = cap - (taken[use[k][0]] || []).length; const got = [];
+      const need = i => left[i] / Math.max(1, room[i] - k), push = i => { got.push(i); left[i]--; last[i] = k; free--; };
+      const order = C.map((c, i) => i).filter(i => left[i]).sort((a, b) => { const x = need(a) >= 1 ? need(a) : 0, y = need(b) >= 1 ? need(b) : 0; return y - x || last[a] - last[b] || a - b; });
+      order.forEach(i => { if(free > 0) push(i); });
+      for(let more = true; more && free > 0;){ more = false; order.forEach(i => { if(free > 0 && left[i] && left[i] > Math.max(0, room[i] - k - 1)){ push(i); more = true; } }); }   // behind: a second one the same day
+      got.sort((a, b) => a - b).forEach(i => out.push([i, use[k][0]]));
+    }
+    const done = C.map(() => ''); out.forEach(([i, d]) => { done[i] = d; });
+    return { out, ok:!left.some(Boolean) && end.every((e, i) => !e || done[i] <= e) };
+  };
+  const n = Math.min(2, C.length), tries = [[false, n, 7], [false, 2, 7], [false, 2, 1], [true, 2, 1], [true, 3, 1], [true, 4, 1], [true, 5, 1], [true, 6, 1], [true, 8, 1]]; let r = null;
+  for(const t of tries){ r = run(...t); if(r.ok) break; }
+  const byDay = {}; r.out.forEach(([i, d]) => (byDay[d] = byDay[d] || []).push(i));
+  const at = C.map(() => 0), changed = new Set();
+  Object.keys(byDay).sort().forEach(d => {
+    const had = taken[d] || [], slots = CAT_SLOTS.filter(m => had.every(x => Math.abs(x - m) >= 45)).slice(0, byDay[d].length).sort((a, b) => a - b);
+    byDay[d].forEach((i, j) => {
+      const l = C[i].q[at[i]++], m = slots[j] === undefined ? 1260 + j : slots[j], time = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+      if(l.date !== d || l.time !== time){ l.date = d; l.time = time; changed.add(C[i].p); }
+    });
+  });
+  return [...changed];
+}
+// Is anything wrong with the dates as they stand? Two lessons at once, a plan that ends after its exam, or three days of missed lessons.
+function catNeedsSpace(plans, exams, now){
+  const today = catYmd(new Date(now)), late = new Date(now); late.setDate(late.getDate() - 2); const from = catYmd(late), seen = new Set(), A = plans.filter(catAuto);
+  return A.some(p => { const ex = catDeadline(p, exams, today); return p.lessons.some(l => {
+    if(!catUntouched(l)) return false; if(!l.date || l.date < from || (ex && l.date >= ex)) return true;
+    const k = l.date + ' ' + l.time; if(l.date <= today) return false; if(seen.has(k)) return true; seen.add(k); return false; }); });
+}
+let catSpacing = Promise.resolve();
+function catRespace(onlyIfNeeded){   // one at a time; saves only the plans whose dates changed
+  return catSpacing = catSpacing.then(async () => {
+    const sub = homeShellUser && homeShellUser.sub; if(!sub || !window.storage) return;
+    const ls = await window.storage.list('plan:' + sub + ':', false), plans = [], keyOf = new Map(); let exams = {};
+    for(const key of ((ls && ls.keys) || [])){ try{ const r = await window.storage.get(key, false), p = r && JSON.parse(r.value); if(p && p.id){ plans.push(p); keyOf.set(p, key); } }catch(e){} }
+    try{ const r = await window.storage.get('exam:' + sub, false); exams = r ? JSON.parse(r.value) || {} : {}; }catch(e){}
+    if(onlyIfNeeded && !catNeedsSpace(plans, exams, Date.now())) return;
+    const ch = catSpace(plans, exams, Date.now()); if(!ch.length) return;
+    for(const p of ch){ p.updatedAt = Date.now(); await window.storage.set(keyOf.get(p), JSON.stringify(p), false); }
+    try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} try{ ccRefreshPlanned(); }catch(e){}
+  }).catch(e => console.warn('catRespace', e));
+}
 /* After every 3 chapters (and at the end) add a revision lesson where the tutor mainly asks questions. */
 function addRevisionLessons(lessons){
   const core = lessons.filter(l => l.type !== 'revision'); if(!core.length) return lessons;
@@ -6555,7 +6645,7 @@ async function catSeedPlan(s, name){
       try{ const r = await window.storage.get(key, false); if(r && catPlanDupKey(JSON.parse(r.value)) === want){ try{ ccRefreshPlanned(); }catch(e){} return; } }catch(e){}
     }
   }catch(e){}
-  // one lesson per weekday from tomorrow, evenings; the student can reschedule from the plan page
+  // one lesson per weekday from tomorrow, evenings, then spaced with the other courses (catSpace); the student can reschedule from the plan page
   const d = new Date(); d.setHours(0, 0, 0, 0); const start = new Date(d); start.setDate(start.getDate() + 1);
   const cur = new Date(start);
   const lessons = catMakeLessons(s, sys, cur);
@@ -6566,6 +6656,7 @@ async function catSeedPlan(s, name){
     brief, lessons, settings:{ days:[1, 2, 3, 4, 5], perDay:1, time:'18:00', startDate:catYmd(start) }, opts:{ depth:'standard' },
     catalog:{ system:s.sys, subject:s.name }, createdAt:Date.now() };
   await window.storage.set('plan:' + sub + ':' + plan.id, JSON.stringify(plan), false);
+  await catRespace();   // share the evenings with the other courses and fit the exam date
   try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){}
   try{ ccRefreshPlanned(); }catch(e){}
 }
@@ -6639,7 +6730,7 @@ async function catUpgradePlans(){
     if(changed){ try{ parent.postMessage({ syncSoon:true }, '*'); }catch(e){} try{ ccRefreshPlanned(); }catch(e){} }
   }catch(e){ console.warn('catUpgradePlans', e); }
 }
-setTimeout(catUpgradePlans, 5000);
+setTimeout(() => catUpgradePlans().then(() => catRespace(true)), 5000);
 async function catAdd(){
   if(!catSel) return;
   // Catalog courses are not renamed here: the name is the subject plus its exam system. Naming a course is what "Type a name" is for.

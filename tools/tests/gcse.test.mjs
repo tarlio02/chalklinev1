@@ -3,7 +3,7 @@ import fs from "fs";
 const home = fs.readFileSync(new URL("../../app/home.html", import.meta.url), "utf8");
 const cut = (s, a, b) => { const i = s.indexOf(a), j = s.indexOf(b, i); if (i < 0 || j < 0) throw new Error("not found: " + a); return s.slice(i, j); };
 const CAT = new Function("return " + cut(home, "const CL_CATALOG = {", "\n};").slice("const CL_CATALOG = ".length) + "\n}")();
-const DAYS = new Function(cut(home, "const EXAM_DAYS = [", "const examDays") + "return EXAM_DAYS")(), days = c => ((DAYS.find(x => x[0].test(c)) || [])[1] || []).map(d => d[0]);
+const daysFor = new Function(cut(home, "const EXAM_DAYS = (", "/* SPACING THE LESSONS") + "return examDaysFor")(), days = c => daysFor(c).map(d => d[0]);
 let bad = 0; const no = m => { bad++; console.log("FAIL " + m); };
 const g = CAT.subjects.filter(x => x[0] === "gcse"); if (g.map(x => x[1]).join() !== "Maths,Biology,Chemistry,Physics") no("subjects");
 for (const [, name, desc, chs, how] of g) {
@@ -15,5 +15,9 @@ for (const [, name, desc, chs, how] of g) {
   if (day.toISOString().slice(0, 10) >= d[0]) no(name + " plan ends " + day.toISOString().slice(0, 10) + ", after the first paper");
   d.concat(days("Math (SAT)")).forEach(x => { const w = new Date(x + "T12:00:00").getDay(); if (!w) no(x + " is a Sunday"); });
 }
-for (const [c, n] of [["GCSE Maths", 3], ["Math (SAT)", 3], ["Reading and Writing (SAT)", 3], ["Biology (IGCSE)", 0], ["Mathematics (IGCSE)", 0], ["Biology (AP)", 0], ["Physics (GCSE)", 2], ["History", 0]]) if (days(c).length !== n) no("days for " + c);
+for (const [c, n] of [["GCSE Maths", 3], ["Math (SAT)", 3], ["Reading and Writing (SAT)", 3], ["Biology (IGCSE)", 0], ["Mathematics (IGCSE)", 0], ["Biology (AP)", 1], ["Physics (GCSE)", 2], ["History", 0]]) if (days(c).length !== n) no("days for " + c);
+// AP and A-Level: every course in the list has its 2027 dates, in order and on a weekday; the rest have none
+for (const x of CAT.subjects) { const sys = CAT.systems.find(y => y.id === x[0]).label, d = days(x[1] + " (" + sys + ")"), n = { ap: 1, alevel: x[1] === "Geography" || x[1] === "Computer Science" ? 2 : 3, gcse: x[1] === "Maths" ? 3 : 2, sat: 3 }[x[0]] || 0;
+  if (d.length !== n || d.some((y, i) => i && y <= d[i - 1])) no("exam days for " + x[1] + " (" + sys + "): " + d); if (x[0] !== "sat" && d.some(y => new Date(y + "T12:00:00").getDay() % 6 === 0)) no("weekend exam " + x[1]); }
+for (const [c, n] of [["AP Biology", 1], ["A level Further Maths", 0], ["AS Level Maths", 0], ["Statistics (University)", 0], ["AP Calculus BC", 0], ["A-Level Maths", 3]]) if (days(c).length !== n) no("days for " + c);
 console.log(bad ? bad + " failed" : "gcse: all passed"); process.exit(bad ? 1 : 0);
