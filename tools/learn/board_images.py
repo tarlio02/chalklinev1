@@ -38,6 +38,9 @@ def share(im, path):
     s.save(path, 'JPEG', quality=86, optimize=False, progressive=True)
 
 
+TRIM = ('ai-study-tools', 'ai-exam-preparation', 'ai-math-tutor')   # feature boards cut to their writing, like the guides
+
+
 def main(desk, phone):
     import boards
     os.makedirs(OUT, exist_ok=True)
@@ -49,7 +52,7 @@ def main(desk, phone):
         im = Image.open(os.path.join(desk, f)).convert('RGB')
         im = im.resize((1600, round(1600 * im.height / im.width)), Image.LANCZOS)
         im = im.crop((0, 0, 1600, 1036)) if im.height >= 1036 else im.resize((1600, 1036), Image.LANCZOS)
-        guide = slug in boards.G
+        guide = slug in boards.G or slug in TRIM
         if guide:
             share(im, os.path.join(OUT, 'og', slug + '.jpg'))
             im = trim(im, (.84, .985, 290))

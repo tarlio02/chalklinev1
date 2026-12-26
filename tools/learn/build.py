@@ -4,7 +4,8 @@
     python3 tools/learn/build.py
 
 Writes learn/<slug>/index.html for every topic, a page per subject (learn/<subject>/), the learn/index.html hub,
-the feature pages (/<slug>/, from features.py), the guides (/guides/<slug>/, from guides_*.py), the pricing page, 404.html, llms.txt and the sitemap.xml at the repo root.
+the feature pages (/<slug>/, from features.py), the guides (/guides/<slug>/, from guides_*.py), the blog (/blog/<slug>/, from blog.py), the pricing, about,
+privacy and terms pages (the last two copied from the text in index.html), 404.html, llms.txt and the sitemap.xml at the repo root.
 A page's "last updated" date only changes when its content changes (kept in lastmod.json), so Google can trust it.
 To add a topic, add an entry to one of the topics_*.py files (see the existing ones) and run this again.
 Every page needs real, checked teaching content: Google ranks pages that genuinely help, and penalises sites
@@ -104,7 +105,7 @@ gtag('js',new Date());gtag('config','G-001G07ZMMQ');</script>
 </head>
 <body>
 <header class="top"><a class="brand" href="/"><img src="/icon-192.png" alt="" width="34" height="34"><span>Chalkline</span></a>
-<nav><a href="/learn/">Topics</a><a class="hide-s" href="/guides/">Guides</a><a class="hide-s" href="/ai-tutor/">AI tutor</a><a class="hide-s" href="/pricing/">Pricing</a><a class="btn" href="/">Open the app</a></nav></header>
+<nav><a href="/learn/">Topics</a><a class="hide-s" href="/guides/">Guides</a><a class="hide-s" href="/blog/">Blog</a><a class="hide-s" href="/ai-tutor/">AI tutor</a><a class="hide-s" href="/pricing/">Pricing</a><a class="btn" href="/">Try Chalkline</a></nav></header>
 '''
 
 FOOT = '''<footer class="foot"><div><a class="brand" href="/"><img src="/icon-192.png" alt="" width="26" height="26"><span>Chalkline</span></a>
@@ -123,8 +124,8 @@ def foot_links():
     feat = ''.join('<a href="/%s/">%s</a>' % (f['slug'], E(f['nav'])) for f in FEATURES)
     gd = ''.join('<a href="/guides/%s/">%s</a>' % (g['slug'], E(g['nav'])) for g in guides())
     return ('<div class="fl"><b>Topics</b><a href="/learn/">All topics</a>%s</div>'
-            '<div class="fl"><b>Guides</b><a href="/guides/">All guides</a>%s</div>'
-            '<div class="fl"><b>Chalkline</b>%s<a href="/pricing/">Pricing</a><a href="/">Open the app</a><a href="mailto:hello@chalklinestudy.com">Contact</a></div>') % (subj, gd, feat)
+            '<div class="fl"><b>Guides</b><a href="/guides/">All guides</a><a href="/blog/">Blog</a>%s</div>'
+            '<div class="fl"><b>Chalkline</b>%s<a href="/pricing/">Pricing</a><a href="/">Open the app</a><a href="/about/">About</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="mailto:hello@chalklinestudy.com">Contact</a></div>') % (subj, gd, feat)
 
 
 def foot(credit=''):
@@ -281,7 +282,19 @@ def subject_page(name, col, emo, topics):
 
 
 def feature_fig(f):
-    return wb(f['nav'], [E(l) for l in f['board']], '/', 'Try it free', 'No credit card · works in your browser', 'Ask Emma anything…', slug=f['slug'])
+    return wb(f['nav'], [E(l) for l in f['board']], '/', 'Try Chalkline', 'No credit card · works in your browser', 'Ask Emma anything…', slug=f['slug'])
+
+
+READ = {   # articles shown at the end of a feature page, when others fit better than the three blog posts
+    'ai-exam-preparation': ['how-to-study-for-exams', 'how-to-study-for-an-exam-in-one-day', 'spaced-repetition-schedule'],
+    'study-planner': ['revision-timetable', 'how-to-study-for-exams', 'spaced-repetition-schedule'],
+    'ai-flashcard-maker': ['spaced-repetition-schedule', 'active-recall', 'anki-vs-quizlet'],
+    'ai-quiz-generator': ['active-recall', 'how-to-study-for-exams', 'blurting-method'],
+    'ai-math-tutor': ['worked-examples', 'how-to-study-maths', 'best-ai-for-maths'],
+    'ai-maths-tutor': ['worked-examples', 'how-to-study-maths', 'best-ai-for-maths'],
+    'ai-study-tools': ['how-to-study-with-ai', 'best-ai-for-studying', 'active-recall'],
+    'note-taking-app': ['draw-to-remember', 'blurting-method', 'active-recall'],
+}
 
 
 def feature_page(f, topics=()):
@@ -293,18 +306,31 @@ def feature_page(f, topics=()):
               'about': {'@type': 'SoftwareApplication', 'name': 'Chalkline', 'url': SITE + '/', 'applicationCategory': 'EducationalApplication',
                         'operatingSystem': 'Web browser (iPad, Windows, Mac, Chromebook, Android)',
                         'offers': {'@type': 'Offer', 'price': '0', 'priceCurrency': 'USD', 'description': 'Free plan'}}},
-             {'@type': 'BreadcrumbList', 'itemListElement': [
-                 {'@type': 'ListItem', 'position': 1, 'name': 'Chalkline', 'item': SITE + '/'},
-                 {'@type': 'ListItem', 'position': 2, 'name': f['nav'], 'item': url}]}]
+             {'@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': n, 'item': u} for i, (n, u) in enumerate(
+                 [('Chalkline', SITE + '/')] + ([] if f.get('hub') else [('AI study tools', SITE + '/ai-study-tools/')]) + [(f['nav'], url)])]}]
+    v = f.get('video')
+    if v:   # (heading, description, file in /press/, length, upload date); the still is learn/assets/sample-lesson.webp
+        graph.append({'@type': 'VideoObject', 'name': v[0], 'description': v[1], 'contentUrl': '%s/press/%s' % (SITE, v[2]), 'thumbnailUrl': SITE + '/learn/assets/sample-lesson.webp',
+                      'duration': v[3], 'uploadDate': v[4] + 'T12:00:00+02:00'})
     if faqs:
         graph.append({'@type': 'FAQPage', 'mainEntity': [
             {'@type': 'Question', 'name': q, 'acceptedAnswer': {'@type': 'Answer', 'text': strip(a)}} for q, a in faqs]})
     h = HEAD.format(title=E(f['seo_title']), desc=E(f['desc']), url=url, ogtitle=E(f['title']), site=SITE,
                     schema=json.dumps({'@context': 'https://schema.org', '@graph': graph}, ensure_ascii=False).replace('</', '<\\/'))
     h = h.replace('<meta property="og:type" content="article">', '<meta property="og:type" content="website">')
-    body = ['<main class="art feat">', '<h1>%s</h1>' % E(f['title']), '<p class="lede">%s</p>' % f['lede'], feature_fig(f)]
+    if os.path.exists(os.path.join(ROOT, 'learn', 'boards', 'og', f['slug'] + '.jpg')):   # its own picture when the link is shared
+        h = h.replace(SITE + '/og-image.jpg', '%s/learn/boards/og/%s.jpg' % (SITE, f['slug']))
+    if f.get('pair'):   # the same subject written for US and Canadian students, and for UK, Australian and other students
+        us, uk = ('%s/%s/' % (SITE, x) for x in ((f['slug'], f['pair']) if f['lang'] == 'en-US' else (f['pair'], f['slug'])))
+        alt = ''.join('<link rel="alternate" hreflang="%s" href="%s">\n' % x for x in [('en-US', us), ('en-CA', us), ('en-GB', uk), ('en-AU', uk), ('en', uk), ('x-default', uk)])
+        h = h.replace('<html lang="en">', '<html lang="%s">' % f['lang']).replace('<meta name="theme-color"', alt + '<meta name="theme-color"', 1)
+    crumb = '<nav class="crumb" aria-label="Breadcrumb"><a href="/">Chalkline</a> › %s%s</nav>' % ('' if f.get('hub') else '<a href="/ai-study-tools/">AI study tools</a> › ', E(f['nav']))
+    body = ['<main class="art feat">', crumb, '<h1>%s</h1>' % E(f['title']), '<p class="lede">%s</p>' % f['lede'], feature_fig(f)]
+    if v:
+        body.append('<section><h2>Watch a one-minute lesson</h2><p>A nerve cell firing, drawn and explained. We made this sample to show how a lesson looks.</p>'
+                    '<video class="vid" controls preload="none" playsinline poster="/learn/assets/sample-lesson.webp" width="1920" height="1080" aria-label="%s"><source src="/press/%s" type="video/mp4"></video></section>' % (E(v[1]), v[2]))
     for hd, content in f['sections']:
-        body.append('<section><h2>%s</h2>%s</section>' % (E(hd), content))
+        body.append('<section><h2>%s</h2>%s</section>' % (E(hd), stack(content)))
     if faqs:
         body.append('<section class="faq"><h2>Common questions</h2>%s</section>' % ''.join(
             '<details><summary>%s</summary><div>%s</div></details>' % (E(q), a) for q, a in faqs))
@@ -312,16 +338,19 @@ def feature_page(f, topics=()):
         k = f['topics']
         ts = [t for t in topics if t['subject'] == k or (k in ('GCSE', 'A level') and k.lower() in t['lvl'].lower())]
         if ts:
-            body.append('<section class="rel"><h2>%s topics explained</h2><div class="cards">%s</div></section>' % (E(k), ''.join(card(t) for t in ts[:9])))
-    body.append('<section class="end"><h2>Start learning free</h2><p>No credit card. Just you, Emma and a blank whiteboard.</p><a class="cta" href="/">▶ Open Chalkline</a></section>')
+            body.append('<section class="rel"><h2>%s</h2><div class="cards">%s</div></section>' % (E(f.get('topics_title') or k + ' topics explained'), ''.join(card(t) for t in ts[:9])))
+    body.append('<section class="end"><h2>Start learning free</h2><p>No credit card. Just you, Emma and a blank whiteboard.</p><a class="cta" href="/">▶ Try Chalkline</a></section>')
+    rd = f.get('read') or READ.get(f['slug'], ['how-to-study-with-ai', 'worked-examples', 'draw-to-remember'])
+    by = {g['slug']: g for g in articles()}
+    body.append('<section class="rel"><h2>Worth reading</h2><div class="cards">%s</div></section>' % ''.join(guide_card(by[x]) for x in rd))
     others = [x for x in FEATURES if x['slug'] != f['slug']]
-    body.append('<section class="rel"><h2>More in Chalkline</h2><div class="pills">%s<a class="pill" href="/pricing/">Pricing</a><a class="pill" href="/learn/">Study topics</a></div></section>' % ''.join(
+    body.append('<section class="rel"><h2>More in Chalkline</h2><div class="pills">%s<a class="pill" href="/pricing/">Pricing</a><a class="pill" href="/learn/">Study topics</a><a class="pill" href="/blog/">Blog</a></div></section>' % ''.join(
         '<a class="pill" href="/%s/">%s</a>' % (x['slug'], E(x['nav'])) for x in others))
     body.append('</main>')
     return h + '\n'.join(body) + foot()
 
 
-GUIDE_KIND = {'study': ('How to study', '#2563EB'), 'compare': ('Comparisons', '#9333EA')}
+GUIDE_KIND = {'study': ('How to study', '#2563EB'), 'compare': ('Comparisons', '#9333EA'), 'blog': ('Study blog', '#0F766E')}
 
 
 def guides():
@@ -330,9 +359,18 @@ def guides():
     return a + b
 
 
+def posts():
+    from blog import POSTS
+    return POSTS
+
+
+def articles():
+    return guides() + posts()
+
+
 def guide_card(g):
     k, col = GUIDE_KIND[g['kind']]
-    return '<a class="card" href="/guides/%s/" style="--c:%s"><span class="cs">%s</span><b>%s</b><span class="cd">%s</span></a>' % (g['slug'], col, k, E(g['nav']), E(g['card']))
+    return '<a class="card" href="/%s/%s/" style="--c:%s"><span class="cs">%s</span><b>%s</b><span class="cd">%s</span></a>' % (g.get('base', 'guides'), g['slug'], col, k, E(g['nav']), E(g['card']))
 
 
 def guide_board(g):
@@ -367,26 +405,27 @@ def stack(c):
 
 
 def guide_page(g):
-    by = {x['slug']: x for x in guides()}
+    by = {x['slug']: x for x in articles()}
+    base = g.get('base', 'guides')
     kind, col = GUIDE_KIND[g['kind']]
-    path = 'guides/%s/' % g['slug']
+    path = '%s/%s/' % (base, g['slug'])
     url = '%s/%s' % (SITE, path)
     pic = '%s/learn/boards/og/%s.jpg' % (SITE, g['slug'])
     org = {'@type': 'Organization', 'name': 'Chalkline', 'url': SITE + '/', 'logo': SITE + '/icon-512.png'}
     text = ' '.join([g['lede']] + g['answer'] + [c for _, c in g['sections']] + [a for _, a in g['faqs']])
     words = len(strip(text).split())
     schema = {'@context': 'https://schema.org', '@graph': [
-        {'@type': 'Article', 'headline': g['title'], 'description': g['desc'], 'url': url, 'mainEntityOfPage': url, 'image': pic, 'inLanguage': 'en',
+        {'@type': 'BlogPosting' if base == 'blog' else 'Article', 'headline': g['title'], 'description': g['desc'], 'url': url, 'mainEntityOfPage': url, 'image': pic, 'inLanguage': 'en',
          'wordCount': words, 'datePublished': g.get('published', '2026-12-23'), 'dateModified': '%%DATE%%', 'author': org, 'publisher': org,
          'citation': [u for _, u in g['sources']], 'isPartOf': {'@type': 'WebSite', 'name': 'Chalkline', 'url': SITE + '/'}},
         {'@type': 'BreadcrumbList', 'itemListElement': [
-            {'@type': 'ListItem', 'position': 1, 'name': 'Guides', 'item': SITE + '/guides/'},
+            {'@type': 'ListItem', 'position': 1, 'name': base.capitalize(), 'item': '%s/%s/' % (SITE, base)},
             {'@type': 'ListItem', 'position': 2, 'name': g['nav'], 'item': url}]},
         {'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', 'name': q, 'acceptedAnswer': {'@type': 'Answer', 'text': strip(a)}} for q, a in g['faqs']]}]}
     h = HEAD.format(title=E(g['seo_title']), desc=E(g['desc']), url=url, ogtitle=E(g['title']), site=SITE, schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
     h = h.replace(SITE + '/og-image.jpg', pic)
     title, lines = guide_board(g)
-    body = ['<main class="art guide" style="--c:%s">' % col, '<p class="crumb"><a href="/guides/">Guides</a> › %s</p>' % kind,
+    body = ['<main class="art guide" style="--c:%s">' % col, '<nav class="crumb" aria-label="Breadcrumb"><a href="/%s/">%s</a> › %s</nav>' % (base, base.capitalize(), E(g['nav']) if base == 'blog' else kind),
             '<h1>%s</h1>' % E(g['title']), '<p class="lede">%s</p>' % g['lede'],
             '<p class="by">By the Chalkline team · Updated <time datetime="%%%%DATE%%%%">%%%%DATEH%%%%</time> · %d min read</p>' % max(2, round(words / 220))]
     if g['kind'] == 'compare':
@@ -396,7 +435,7 @@ def guide_page(g):
     for hd, c in g['sections']:
         body.append('<section><h2>%s</h2>%s</section>' % (E(hd), stack(c)))
     body.append('<section class="faq"><h2>Common questions</h2>%s</section>' % ''.join('<details><summary>%s</summary><div>%s</div></details>' % (E(q), a) for q, a in g['faqs']))
-    body.append('<section class="end"><h2>%s</h2><p>%s</p><a class="cta" href="/">▶ Open Chalkline</a></section>' % (E(g['end'][0]), g['end'][1]))
+    body.append('<section class="end"><h2>%s</h2><p>%s</p><a class="cta" href="/">▶ Try Chalkline</a></section>' % (E(g['end'][0]), g['end'][1]))
     body.append('<section class="src"><h2>Sources</h2><ul>%s</ul></section>' % ''.join('<li><a href="%s" rel="noopener">%s</a></li>' % (E(u), E(n)) for n, u in g['sources']))
     body.append('<section class="rel"><h2>Read next</h2><div class="cards">%s</div></section></main>' % ''.join(guide_card(by[x]) for x in g['related']))
     return h + '\n'.join(body) + foot()
@@ -411,10 +450,70 @@ def guides_hub():
     h = HEAD.format(title='Study Guides: How to Study, and Which Tools Are Worth It | Chalkline', desc=E(desc), url=url, ogtitle='Study guides that get to the point', site=SITE,
                     schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
     parts = ['<main class="art hub"><h1>Study guides that get to the point</h1><p class="lede">How to study so it sticks, and which tools are worth your time. Short answers first, with links to the research.</p>']
-    for k, (name, col) in GUIDE_KIND.items():
+    for k in ('study', 'compare'):
+        name, col = GUIDE_KIND[k]
         parts.append('<section class="subj" style="--c:%s"><h2>%s</h2><div class="cards">%s</div></section>' % (col, name, ''.join(guide_card(g) for g in gs if g['kind'] == k)))
-    parts.append('<section class="end"><h2>Looking for a topic?</h2><p>We also explain over 50 biology, chemistry, physics, maths and economics topics, with diagrams and exam-style questions.</p><a class="cta" href="/learn/">See all topics</a></section></main>')
+    parts.append('<section class="end"><h2>Looking for a topic?</h2><p>We also explain over 50 biology, chemistry, physics, maths and economics topics, with diagrams and exam-style questions.</p><a class="cta" href="/learn/">See all topics</a></section>')
+    parts.append('<section class="subj" style="--c:%s"><h2><a href="/blog/">From the blog</a></h2><div class="cards">%s</div></section></main>' % (GUIDE_KIND['blog'][1], ''.join(guide_card(g) for g in posts())))
     return h + '\n'.join(parts) + foot()
+
+
+def blog_hub():
+    ps = sorted(posts(), key=lambda g: g['published'], reverse=True)
+    url = SITE + '/blog/'
+    desc = 'Practical articles on learning: how to study with AI, how to get from worked examples to exam questions, and how to make things stick. With the research linked.'
+    schema = {'@context': 'https://schema.org', '@graph': [
+        {'@type': 'Blog', 'name': 'The Chalkline blog', 'url': url, 'description': desc, 'inLanguage': 'en', 'publisher': {'@type': 'Organization', 'name': 'Chalkline', 'url': SITE + '/', 'logo': SITE + '/icon-512.png'},
+         'blogPost': [{'@type': 'BlogPosting', 'headline': g['title'], 'url': '%s/blog/%s/' % (SITE, g['slug']), 'datePublished': g['published']} for g in ps]},
+        {'@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': 1, 'name': 'Chalkline', 'item': SITE + '/'}, {'@type': 'ListItem', 'position': 2, 'name': 'Blog', 'item': url}]}]}
+    h = HEAD.format(title='Study Blog: Learn Faster, Remember Longer | Chalkline', desc=E(desc), url=url, ogtitle='The Chalkline study blog', site=SITE,
+                    schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
+    h = h.replace('<meta property="og:type" content="article">', '<meta property="og:type" content="website">')
+    gs = {g['slug']: g for g in guides()}
+    parts = ['<main class="art hub"><nav class="crumb" aria-label="Breadcrumb"><a href="/">Chalkline</a> › Blog</nav><h1>The Chalkline study blog</h1>'
+             '<p class="lede">Ways to learn that hold up when you check the research, with examples you can try tonight.</p>',
+             '<section class="subj" style="--c:%s"><h2>Latest</h2><div class="cards">%s</div></section>' % (GUIDE_KIND['blog'][1], ''.join(guide_card(g) for g in ps)),
+             '<section class="subj" style="--c:%s"><h2><a href="/guides/">Study guides</a></h2><div class="cards">%s</div></section>' % (GUIDE_KIND['study'][1], ''.join(
+                 guide_card(gs[x]) for x in ('how-to-study-for-exams', 'active-recall', 'spaced-repetition-schedule', 'best-ai-for-studying'))),
+             '<section class="end"><h2>Rather be taught?</h2><p>Pick any topic and Emma teaches it on a live whiteboard, one step at a time.</p><a class="cta" href="/">▶ Try Chalkline</a></section></main>']
+    return h + '\n'.join(parts) + foot()
+
+
+ABOUT = '''<p class="lede">Chalkline is an AI tutor that teaches on a whiteboard. You ask about a topic, and Emma draws it out step by step while she explains it.</p>
+<section><h2>Why we built it</h2><p>Chalkline was started by a university student who was looking for a more interactive way to learn, and one app for all their school work. So it is built around a whiteboard you can interrupt, with your notes, quizzes and flashcards next to it.</p></section>
+<section><h2>What it does</h2><ul><li><a href="/ai-whiteboard-tutor/">Whiteboard lessons</a> on almost any topic, which you can interrupt</li><li><a href="/ai-quiz-generator/">Quizzes and exam-style papers</a>, marked with explanations</li><li><a href="/ai-flashcard-maker/">Flashcards</a> that come back when you need them</li><li><a href="/note-taking-app/">Handwritten notes</a> and a <a href="/study-planner/">study plan</a></li></ul></section>
+<section><h2>What to know about the AI</h2><p>Emma is an AI, not a person, and she can be wrong. Check anything important against your textbook, your teacher or a mark scheme. Chalkline is not connected to any exam board or school.</p></section>
+<section><h2>How we write our guides</h2><p>When a page says what research found, it links to the study and says where the study falls short. When we compare Chalkline with other apps, we say so at the top, and we say when another app is the better choice.</p></section>
+<section><h2>Talk to us</h2><p>Found a mistake, or have an idea? Write to <a href="mailto:hello@chalklinestudy.com">hello@chalklinestudy.com</a>.</p></section>'''
+
+
+def plain_page(slug, name, title, desc, inner, kind='WebPage'):
+    url = '%s/%s/' % (SITE, slug)
+    schema = {'@context': 'https://schema.org', '@graph': [
+        {'@type': kind, 'name': name, 'url': url, 'description': desc, 'inLanguage': 'en', 'dateModified': '%%DATE%%', 'isPartOf': {'@type': 'WebSite', 'name': 'Chalkline', 'url': SITE + '/'},
+         'publisher': {'@type': 'Organization', 'name': 'Chalkline', 'url': SITE + '/', 'logo': SITE + '/icon-512.png', 'email': 'hello@chalklinestudy.com'}},
+        {'@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': 1, 'name': 'Chalkline', 'item': SITE + '/'}, {'@type': 'ListItem', 'position': 2, 'name': name, 'item': url}]}]}
+    h = HEAD.format(title=E(title), desc=E(desc), url=url, ogtitle=E(name), site=SITE, schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
+    h = h.replace('<meta property="og:type" content="article">', '<meta property="og:type" content="website">')
+    return h + '<main class="art feat"><nav class="crumb" aria-label="Breadcrumb"><a href="/">Chalkline</a> › %s</nav><h1>%s</h1>%s</main>' % (E(name), E(name), inner) + foot()
+
+
+def legal(which):
+    """The Privacy Policy or Terms text, taken from the box in index.html so there is one copy to keep up to date."""
+    s = open(os.path.join(ROOT, 'index.html')).read()
+    m = re.search(r'<div id="ld-legal-%s" class="ld-legal-panel"[^>]*>(.*?)\n      </div>' % which, s, re.S)
+    t = re.sub(r'\s*<h2>.*?</h2>', '', m[1], count=1, flags=re.S)
+    t = re.sub(r'<(/?)h3>', r'<\1h2>', t).replace('<p class="ld-legal-updated">', '<p class="by">')
+    if len(strip(t)) < 3000 or '<div' in t:
+        sys.exit('Could not read the %s text from index.html' % which)
+    return re.sub(r'\n\s*', '\n', t)
+
+
+def moved_page(new):
+    """Left at a page's old address. GitHub Pages cannot send a 301; Google treats an instant refresh as a permanent redirect."""
+    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="UTF-8"><title>This page has moved | Chalkline</title>\n<link rel="canonical" href="%s/%s/">\n'
+            '<meta http-equiv="refresh" content="0; url=/%s/">\n<meta name="viewport" content="width=device-width, initial-scale=1"></head>\n'
+            '<body><p>This page has moved to <a href="/%s/">chalklinestudy.com/%s/</a>.</p></body></html>\n') % (SITE, new, new, new, new)
 
 
 def pricing_page(pr):
@@ -463,7 +562,9 @@ def llms_txt(topics):
         out += ['  - [%s](%s/learn/%s/): %s' % (t['title'], SITE, t['slug'], t['desc']) for t in topics if t['subject'] == name]
     out += ['', '## Study guides', '- [All guides](%s/guides/)' % SITE]
     out += ['- [%s](%s/guides/%s/): %s' % (g['title'], SITE, g['slug'], g['desc']) for g in guides()]
-    out += ['', '## Contact', '- hello@chalklinestudy.com']
+    out += ['', '## Blog', '- [All posts](%s/blog/)' % SITE]
+    out += ['- [%s](%s/blog/%s/): %s' % (g['title'], SITE, g['slug'], g['desc']) for g in posts()]
+    out += ['', '## Contact', '- [About Chalkline](%s/about/)' % SITE, '- hello@chalklinestudy.com']
     return '\n'.join(out) + '\n'
 
 
@@ -495,13 +596,19 @@ def main():
         pages.append(('learn/%s/' % t['slug'], page(t, by_slug), '0.7'))
     for f in FEATURES:
         pages.append(('%s/' % f['slug'], feature_page(f, topics), '0.9'))
-    slugs = [g['slug'] for g in guides()]
-    for g in guides():
+        if len(f['desc']) > 165 or len(f['seo_title']) > 72:
+            sys.exit('%s: description or title too long' % f['slug'])
+    slugs = [g['slug'] for g in articles()]
+    for g in articles():
         if len(g['desc']) > 165 or len(g['seo_title']) > 62 or any(x not in slugs for x in g['related']):
             sys.exit('%s: description or title too long, or a related guide that does not exist' % g['slug'])
-        pages.append(('guides/%s/' % g['slug'], guide_page(g), '0.8'))
+        pages.append(('%s/%s/' % (g.get('base', 'guides'), g['slug']), guide_page(g), '0.8'))
     pages.append(('guides/', guides_hub(), '0.8'))
+    pages.append(('blog/', blog_hub(), '0.8'))
     pages.append(('pricing/', pricing_page(PRICING), '0.8'))
+    pages.append(('about/', plain_page('about', 'About Chalkline', 'About Chalkline: Who We Are and How It Works', 'Why Chalkline was built, what the AI whiteboard tutor does, what to know about the AI, and how to reach us.', ABOUT, 'AboutPage'), '0.5'))
+    pages.append(('privacy/', plain_page('privacy', 'Privacy Policy', 'Privacy Policy | Chalkline', 'What Chalkline collects when you use the app, why, who it is shared with, and how to see or delete your data.', legal('privacy')), '0.3'))
+    pages.append(('terms/', plain_page('terms', 'Terms of Service', 'Terms of Service | Chalkline', 'The terms for using Chalkline: your account, AI-generated content, acceptable use, plans and billing.', legal('terms')), '0.3'))
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     home = lm.get('', [None, TODAY])[1]
     sm.append('  <url><loc>%s/</loc><lastmod>%s</lastmod><priority>1.0</priority></url>' % (SITE, home))
@@ -514,13 +621,17 @@ def main():
         open(os.path.join(d, 'index.html'), 'w').write(text)
         sm.append('  <url><loc>%s/%s</loc><lastmod>%s</lastmod><priority>%s</priority></url>' % (SITE, path, date, pri))
     sm.append('</urlset>')
+    for f in FEATURES:
+        if f.get('moved_from'):
+            os.makedirs(os.path.join(ROOT, f['moved_from']), exist_ok=True)
+            open(os.path.join(ROOT, f['moved_from'], 'index.html'), 'w').write(moved_page(f['slug']))
     open(os.path.join(ROOT, 'sitemap.xml'), 'w').write('\n'.join(sm) + '\n')
     open(os.path.join(ROOT, '404.html'), 'w').write(not_found())
     open(os.path.join(ROOT, 'llms.txt'), 'w').write(llms_txt(topics))
     lm = {k: v for k, v in lm.items() if k in keep}
     lm.setdefault('', [None, TODAY])
     json.dump(lm, open(lmf, 'w'), indent=0, sort_keys=True)
-    print('Built %d topic pages, %d subject pages, %d feature pages, %d guides, pricing, the hub, 404, llms.txt and sitemap.xml' % (
+    print('Built %d topic pages, %d subject pages, %d feature pages, %d guides, the blog, pricing, about, legal, the hub, 404, llms.txt and sitemap.xml' % (
         len(topics), len(SUBJECTS), len(FEATURES), len(guides())))
 
 

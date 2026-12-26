@@ -185,7 +185,7 @@ TOPICS += [
 },
 {
  'slug': 'market-failure-and-externalities', 'name': 'Market failure and externalities', 'title': 'Market failure and externalities explained',
- 'desc': 'Market failure explained: negative and positive externalities, public goods, merit and demerit goods, information failure, and government solutions such as taxes and subsidies.',
+ 'desc': 'Market failure explained: negative and positive externalities, public goods, merit and demerit goods, information failure, and government solutions such as taxes.',
  'card': 'Externalities, public goods and government intervention.',
  'learn': 'Market failure, externalities and government intervention',
  'lede': 'Free markets often allocate resources well, but not always. When they produce too much of some goods and too little of others, economists call it market failure.',
