@@ -2,10 +2,10 @@
 import fs from "node:fs";import assert from "node:assert";
 const s=fs.readFileSync(new URL("../../app/whiteboard.html",import.meta.url),"utf8");
 const a=s.indexOf('const NOTE_MUTED='),b=s.indexOf("async function boardToNote()");assert(a>0&&b>a);
-const m0=s.indexOf("function moneySafe(t,tex){"),moneySafe=new Function(s.slice(m0,s.indexOf("\n}",m0)+2)+";return moneySafe")();
+const money=s.slice(s.indexOf("const MNY="),s.indexOf("\n}",s.indexOf("function moneySafe(t,tex){"))+2);   // the dollar-sign helpers the notes code uses
 const MC="#1d4ed8",KEYC="#c2410c",INK="#1d2b2a",TITLEC="#3730a3",HEADC=TITLEC,SECPAL=[{c:"#1d4ed8",u:"#93c5fd"}],palOf=s=>s.hc!=null?SECPAL[s.hc%1]:null,deTeX=t=>String(t);
 const hx=t=>String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"),CK={key:{t:"KEY",c:"#000"},def:{t:"DEFINITION",c:"#077"}};
-const {noteInline,noteBlocks}=new Function("moneySafe","hx","CK","MC","KEYC","INK","TITLEC","HEADC","SECPAL","palOf","deTeX",s.slice(a,b)+";return{noteInline,noteBlocks}")(moneySafe,hx,CK,MC,KEYC,INK,TITLEC,HEADC,SECPAL,palOf,deTeX);
+const {noteInline,noteBlocks}=new Function("hx","CK","MC","KEYC","INK","TITLEC","HEADC","SECPAL","palOf","deTeX",money+"\n"+s.slice(a,b)+";return{noteInline,noteBlocks}")(hx,CK,MC,KEYC,INK,TITLEC,HEADC,SECPAL,palOf,deTeX);
 assert.equal(noteInline("**hi** $x^2$ costs $5"),'<span style="color:#c2410c;text-decoration:underline;text-decoration-color:#c2410c">hi</span> <span style="color:#1d4ed8"><span class="mj" data-tex="x^2"></span></span> costs $5');
 assert(!noteInline("<img onerror=x>").includes("<img"));
 assert(noteInline('$a"b$').includes("&quot;"));
