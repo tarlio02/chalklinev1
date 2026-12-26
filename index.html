@@ -7668,18 +7668,27 @@ const NEW_QUIZ_KIT = '<script>(' + function(){
   function clearFile(){ file = null; $('qn-drop').classList.remove('has'); $('qn-drop-t').textContent = 'Drop a file here, or tap to choose'; $('qn-drop-s').textContent = 'PDF, Word, .txt or .md'; try{ $('qn-file').value = ''; }catch(e){} }
   // one Exam mode with two formats: a timed quiz, or a full exam paper (sections A, B and C)
   var EXT = { quiz:[10, 15, 20, 30, 45, 60, 90], paper:[30, 60, 90, 120] };
+  // an SAT course gets a test shaped like the real one: these lengths match SAT_PLAN in app/quiz.html
+  function satOf(){ var s = subject(); return !/\bSAT\b/.test(s) ? null : /read|writ|english|verbal/i.test(s) ? { t:[14, 32, 64], n:[12, 27, 54] } : { t:[16, 35, 70], n:[10, 22, 44] }; }
   function tl(v){ return v === 90 ? '1½ hours' : v >= 60 && v % 60 === 0 ? (v / 60) + (v === 60 ? ' hour' : ' hours') : v + ' min'; }
   function paintEx(){
-    var ex = pick.ex;
+    var ex = pick.ex, sat = ex === 'paper' ? satOf() : null, was = $('qn-modal') && m.dataset.sat === '1';
+    m.dataset.sat = sat ? '1' : '';
+    var all = m.querySelector('[data-k="src"] [data-v="all"]'); all.textContent = sat ? 'The whole test' : 'Everything I\'ve covered';
+    if(!!sat !== was && !opts.topic && !file && !$('qn-topic').value){   // an SAT test covers the whole test unless something else is chosen
+      pick.src = sat ? 'all' : 'topic'; m.querySelectorAll('[data-k="src"] button').forEach(function(x){ x.classList.toggle('on', x.dataset.v === pick.src); }); showSrc();
+    }
+    $('qn-topic').placeholder = 'e.g. ' + (!satOf() ? 'cellular respiration' : satOf().n[0] === 12 ? 'transitions' : 'circles');
+    m.querySelector('[data-k="ex"] [data-v="paper"]').textContent = satOf() ? '📄 SAT practice test' : '📄 Full exam paper';
     m.querySelectorAll('.qn-chips[data-k="ex"] button').forEach(function(x){ x.classList.toggle('on', x.dataset.v === ex); });
     $('qn-ex-opts').style.display = ex === 'off' ? 'none' : ''; $('qn-quiz-opts').style.display = ex === 'paper' ? 'none' : '';
     if(ex !== 'off'){
-      var L = EXT[ex]; if(L.indexOf(+pick.min) < 0) pick.min = String(ex === 'paper' ? 60 : 20);
-      $('qn-min').innerHTML = L.map(function(v){ return '<button type="button" data-v="' + v + '"' + (String(v) === pick.min ? ' class="on"' : '') + '>' + tl(v) + '</button>'; }).join('');
-      $('qn-ex-note').textContent = ex === 'paper' ? 'A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.' : 'Your quiz with a cover page and a countdown. It cannot be paused and hands itself in when time runs out.';
+      var L = sat ? sat.t : EXT[ex]; if(L.indexOf(+pick.min) < 0) pick.min = String(sat ? sat.t[1] : ex === 'paper' ? 60 : 20);
+      $('qn-min').innerHTML = L.map(function(v){ return '<button type="button" data-v="' + v + '"' + (String(v) === pick.min ? ' class="on"' : '') + '>' + (sat ? ['Mini', 'One module', 'Both modules'][L.indexOf(v)] + ' · ' + v + ' min' : tl(v)) + '</button>'; }).join('');
+      $('qn-ex-note').textContent = sat ? sat.n[L.indexOf(+pick.min)] + ' questions in ' + pick.min + ' minutes, ' + (+pick.min === sat.t[0] ? 'at the pace of the real test.' : +pick.min === sat.t[1] ? 'like one module of the real test.' : 'like the full section of the real test.') : ex === 'paper' ? 'A real paper: Section A multiple choice you tap, then Sections B and C where you type, upload a file or write with a stylus. Marked out of the total marks when you hand in.' : 'Your quiz with a cover page and a countdown. It cannot be paused and hands itself in when time runs out.';
     }
     $('qn-title').textContent = ex === 'off' ? (opts.quick ? 'Quick quiz' : 'New quiz') : 'Exam mode'; $('qn-ico').textContent = ex === 'off' ? '🧠' : '📝';
-    $('qn-go').textContent = ex === 'paper' ? '📄 Generate exam paper' : ex === 'quiz' ? 'Generate timed quiz' : 'Generate quiz';
+    $('qn-go').textContent = sat ? 'Make my practice test' : ex === 'paper' ? '📄 Generate exam paper' : ex === 'quiz' ? 'Generate timed quiz' : 'Generate quiz';
   }
   function err(t){ var e = $('qn-err'); e.textContent = t || ''; e.style.display = t ? 'block' : 'none'; }
   function close(){ if(m) m.classList.remove('open'); var cb = opts.onClose; opts.onClose = null; if(cb) try{ cb(); }catch(e){} }
@@ -7693,9 +7702,9 @@ const NEW_QUIZ_KIT = '<script>(' + function(){
       var b = e.target.closest('.qn-chips button'); if(!b) return;
       var g = b.parentNode; pick[g.dataset.k] = b.dataset.v;
       g.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
-      err(''); if(g.dataset.k === 'src') showSrc(); if(g.dataset.k === 'ex') paintEx();
+      err(''); if(g.dataset.k === 'src') showSrc(); if(g.dataset.k === 'ex' || (g.dataset.k === 'min' && satOf())) paintEx();
     });
-    $('qn-course').addEventListener('change', function(){ err(''); if(pick.src === 'lesson') fillLessons(); });
+    $('qn-course').addEventListener('change', function(){ err(''); paintEx(); if(pick.src === 'lesson') fillLessons(); });
     var qf = $('qn-file'), qd = $('qn-drop');
     qd.onclick = function(){ qf.click(); };
     qf.addEventListener('change', function(){ setFile(qf.files && qf.files[0]); err(''); });
