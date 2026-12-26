@@ -90,8 +90,8 @@ HEAD = '''<!DOCTYPE html>
 <meta name="twitter:image" content="{site}/og-image.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Patrick+Hand&display=swap" rel="stylesheet">
-<script>/* light or dark: the choice made in Chalkline's settings; without one, the device's own (same rule as the homepage) */
-(function(){{var K='chalkline_theme',q=window.matchMedia?matchMedia('(prefers-color-scheme: dark)'):null;function a(){{var m=null;try{{m=localStorage.getItem(K);}}catch(e){{}}var d=m==='dark'||(m!=='light'&&!!(q&&q.matches)),t=document.querySelector('meta[name="theme-color"]');document.documentElement.classList.toggle('dk',d);if(t)t.setAttribute('content',d?'#0F1115':'#FFFFFF');}}
+<script>/* light or dark: the choice made in Chalkline's settings; without one, light (same rule as the homepage) */
+(function(){{var K='chalkline_theme',q=window.matchMedia?matchMedia('(prefers-color-scheme: dark)'):null;function a(){{var m=null;try{{m=localStorage.getItem(K);}}catch(e){{}}var d=m==='dark'||(m==='auto'&&!!(q&&q.matches)),t=document.querySelector('meta[name="theme-color"]');document.documentElement.classList.toggle('dk',d);if(t)t.setAttribute('content',d?'#0F1115':'#FFFFFF');}}
 a();if(q&&q.addEventListener)q.addEventListener('change',a);addEventListener('storage',function(e){{if(e.key===K)a();}});addEventListener('pageshow',a);}})();</script>
 <link rel="stylesheet" href="/learn/assets/learn.css">
 <script type="application/ld+json">{schema}</script>
