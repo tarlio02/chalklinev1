@@ -29,6 +29,22 @@ def trim(im, box):
     return im.crop((0, 0, im.width, min(h, im.height)))
 
 
+def clear(im, box):
+    """Boards in the app's own shape: white added at the bottom until the corner where Emma stands is free of writing."""
+    a = np.asarray(im).astype(int)
+    ink = (np.abs(a - np.array([255, 254, 250])).sum(2) > 60)
+    ink[:, :12] = ink[:, -12:] = False
+    ink[-12:] = ink[:12] = False
+    x0, x1 = int(box[0] * im.width), int(box[1] * im.width)
+    rows = np.nonzero(ink[:, x0:x1].any(1))[0]
+    h = max(im.height, int(rows[-1]) + 14 + box[2]) if len(rows) else im.height
+    if h == im.height:
+        return im
+    o = Image.new('RGB', (im.width, h), im.getpixel((im.width // 2, im.height - 14)))
+    o.paste(im.crop((0, 0, im.width, im.height - 10)), (0, 0))
+    return o
+
+
 def share(im, path):
     """The picture shown when a guide's link is shared (1200 x 630), with the Chalkline logo in the corner."""
     s = im.crop((0, 0, 1600, 840)).resize((1200, 630), Image.LANCZOS)
@@ -51,11 +67,19 @@ def main(desk, phone):
         slug = f[:-4]
         im = Image.open(os.path.join(desk, f)).convert('RGB')
         im = im.resize((1600, round(1600 * im.height / im.width)), Image.LANCZOS)
-        im = im.crop((0, 0, 1600, 1036)) if im.height >= 1036 else im.resize((1600, 1036), Image.LANCZOS)
         guide = slug in boards.G or slug in TRIM
+        if im.height > 1045 and not guide:   # drawn in a taller window: scaled down onto the usual shape, so nothing is cut off
+            s = im.crop((6, 6, im.width - 6, im.height - 6))   # without the board's own edge line
+            s = s.resize((round(s.width * 1036 / s.height), 1036), Image.LANCZOS)
+            im = Image.new('RGB', (1600, 1036), im.getpixel((1590, 600)))
+            im.paste(s, (round((1600 - s.width) * .4), 0))
+        elif im.height < 1045:
+            im = im.resize((1600, 1036), Image.LANCZOS)
         if guide:
             share(im, os.path.join(OUT, 'og', slug + '.jpg'))
-            im = trim(im, (.84, .985, 290))
+            im = trim(clear(im, (.84, .985, 290)), (.84, .985, 290))
+        else:
+            im = clear(im, (.84, .985, 290))
         im.save(os.path.join(OUT, slug + '.webp'), 'WEBP', quality=82, method=6)
         p = os.path.join(phone, f)
         if os.path.exists(p):
@@ -65,7 +89,9 @@ def main(desk, phone):
             if m.height < 1170:
                 m = m.resize((764, 1170), Image.LANCZOS)
             if guide:
-                m = trim(m, (.66, .975, 320))
+                m = trim(clear(m, (.66, .975, 330)), (.66, .975, 320))
+            else:
+                m = clear(m, (.66, .975, 330))
             m.save(os.path.join(OUT, slug + '-m.webp'), 'WEBP', quality=82, method=6)
         n += 1
     print('wrote', n, 'boards to', os.path.normpath(OUT))
