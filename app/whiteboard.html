@@ -2694,6 +2694,10 @@ const CLAY='<defs><filter id="cl" x="-12%" y="-12%" width="124%" height="130%" c
 function dPencilBox(ps){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;const a=(x,y,p)=>{if(!isFinite(x)||!isFinite(y))return;x0=Math.min(x0,x-p);y0=Math.min(y0,y-p);x1=Math.max(x1,x+p);y1=Math.max(y1,y+p);};
   ps.forEach(i=>{const p=((i.k==="l"?i.w:i.sw)||2)*1.8+3;if(i.k==="l")(i.pts||[]).forEach(q=>a(q[0],q[1],p));else{a(i.x,i.y,p);a(i.x+i.w,i.y+i.h,p);}});
   return x1>x0?{x:Math.floor(x0),y:Math.floor(y0),w:Math.ceil(x1)-Math.floor(x0),h:Math.ceil(y1)-Math.floor(y0)}:null;}
+// The finish is a filter sized from the shape it sits on, so a flat or upright line on its own has no height or width to size it from and
+// disappears. For thin runs of lines an invisible rectangle the size of the picture gives the filter its room.
+function dPencilRoom(ps,b){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const i of ps){if(i.k!=="l")return"";(i.pts||[]).forEach(q=>{x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1]);});}
+  return Math.min(x1-x0,y1-y0)<80?'<rect x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'" fill="none" stroke="none"/>':"";}
 function dPencil(srcs,cv){
   if(typeof api==="undefined"||!api||!api.addFiles||typeof btoa!=="function")return cv;
   const runs=[];let cur=null;
@@ -2705,7 +2709,7 @@ function dPencil(srcs,cv){
   runs.forEach(r=>{const b=dPencilBox(r.prims);if(!b)return;
     const res=b.w*b.h>120000?2:SC_SVGX,cx=scN(b.x+b.w/2),cy=scN(b.y+b.h/2);
     const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+b.x+" "+b.y+" "+b.w+" "+b.h+'" width="'+Math.round(b.w*res)+'" height="'+Math.round(b.h*res)+'" stroke-linejoin="round" stroke-linecap="round">'+
-      (CDY?CLAY+'<g filter="url(#cl)">'+r.prims.map(dPencilSvg).join("")+"</g></svg>":"")+(CDY?"":scPencilDefs(scHash(r.nm+b.x+b.y)%997,1)+'<g transform="rotate(-34 '+cx+" "+cy+')" filter="url(#p)"><g transform="rotate(34 '+cx+" "+cy+')">'+r.prims.map(dPencilSvg).join("")+"</g></g></svg>");
+      (CDY?CLAY+'<g filter="url(#cl)">'+dPencilRoom(r.prims,b)+r.prims.map(dPencilSvg).join("")+"</g></svg>":"")+(CDY?"":scPencilDefs(scHash(r.nm+b.x+b.y)%997,1)+'<g transform="rotate(-34 '+cx+" "+cy+')" filter="url(#p)"><g transform="rotate(34 '+cx+" "+cy+')">'+dPencilRoom(r.prims,b)+r.prims.map(dPencilSvg).join("")+"</g></g></svg>");
     const id="pcl"+scHash(svg).toString(36)+svg.length.toString(36);
     files.push({id,dataURL:"data:image/svg+xml;base64,"+btoa(unescape(encodeURIComponent(svg))),mimeType:"image/svg+xml",created:Date.now()});
     r.img={k:"img",x:b.x,y:b.y,w:b.w,h:b.h,fileId:id,nm:r.nm};});
