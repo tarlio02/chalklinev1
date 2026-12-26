@@ -6,7 +6,7 @@
    Take it out at once, before analytics or the app's page router can see or record it, and keep it for the sign-in code (ldHandleAuthLink). */
 (function(){try{var h=location.hash||'';if(/(^#|&)(access_token|error_code|error)=/.test(h)){sessionStorage.setItem('cl_auth_link',h.slice(1));history.replaceState(null,'',location.pathname+location.search);}}catch(e){}})();</script>
 <!-- Phones use the app's narrow-screen layout at the phone's own width (large, zoomed-in UI, at most two buttons per row; see the cl-phone rules). -->
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=overlays-content"><style>html{touch-action:manipulation}#profile-modal-sub:empty{display:none!important}</style><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-visual"><style>html{touch-action:manipulation}#profile-modal-sub:empty{display:none!important}</style><style>@media (display-mode: standalone){*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}</style>
 <meta name="theme-color" content="#FFFFFF">
 <style id="cl-theme-css">
 /* DARK MODE: the whole app (every page inside it too) is drawn through one colour-inverting filter on this root; photos, pictures, the fox and
@@ -144,6 +144,10 @@ window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); w
   .shell-page:not(#frame-whiteboard){ height:var(--shell-h, 100%); }
   /* full screen or installed: the whiteboard covers the WHOLE screen, top edge to bottom edge */
   html.cl-nobars #frame-whiteboard{ top:0; height:max(var(--shell-h, 100%), 100vh); height:max(var(--shell-h, 100%), 100dvh); }
+  /* ON-SCREEN KEYBOARD up (html.cl-kb, see the script below): --shell-h is then the room left above the keyboard, so every page and
+     pop-up fits inside it. The whiteboard keeps its full size (--shell-full); only its own type boxes rise. */
+  html.cl-kb .shell-page{ top:var(--kb-top, 0px); }
+  html.cl-kb:not(.cl-nobars) #frame-whiteboard{ height:var(--shell-full, 100%); }
   /* Hidden probe pinned to BOTH the top and bottom of the screen. The browser itself decides where "bottom:0" is,
      so its height is the truest reading of the visible area, even in browsers where innerHeight / visualViewport /
      100vh come back too tall while the toolbar is showing. The script below reads it into --shell-h. */
@@ -290,6 +294,11 @@ window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); w
   #fa-send{ border:none; width:40px; height:40px; border-radius:50%; background:linear-gradient(135deg,#3B82F6,#2563EB); color:#fff; font-size:15px; cursor:pointer; flex:none; }
   #fa-send:disabled{ opacity:.5; cursor:default; }
   @media (max-width:640px){ #shell-fox{ width:76px; height:76px; } #fa-pill{ display:none; }   /* on a phone the speech bubble covered the page under it (course tabs): the fox alone opens the chat */ #fa-panel{ height:min(520px, calc(var(--shell-h, 100vh) - 120px)); } }
+  html.cl-kb #fox-assistant:not(.open), html.cl-kb #fa-row{ display:none !important; }   /* typing: the fox makes room, its chat uses the space above the keyboard */
+  html.cl-kb #fox-assistant.open #fa-panel{ height:min(540px, calc(var(--shell-h, 100vh) - 28px)); }
+  html.cl-kb #shell-install, html.cl-kb #shell-gift-btn, html.cl-kb #shell-plan-tag{ visibility:hidden !important; }   /* and nothing floats over what is being typed */
+  html.cl-kb-low #assistant-head{ display:none !important; }
+  html.cl-kb-low #assistant-form{ padding-top:6px; padding-bottom:6px; }
   #shell-fox svg{ width:100%; height:100%; overflow:visible; display:block; }
   #shell-fox{ --lx:0px; --ly:0px; --hd:8deg; }
   #shell-fox .fx-all{ transform-origin:60px 114px; }
@@ -2860,16 +2869,125 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
       }catch(e){ return 0; }
     }
     window.__clAutoInset = autoInset;
-    // is the on-screen keyboard up? (something you type into has focus, here or inside the page's frame)
-    function kbOpen(){ try{
-      var a=document.activeElement; if(a && a.tagName==='IFRAME'){ try{ a=a.contentDocument && a.contentDocument.activeElement; }catch(e){ a=null; } }
-      if(!a) return false; var t=(a.tagName||'').toUpperCase();
-      if(!(t==='INPUT'&&!/^(button|checkbox|radio|range|submit|file|color)$/i.test(a.type||'') || t==='TEXTAREA' || a.isContentEditable)) return false;
-      var vv=window.visualViewport; return !vv || vv.height < window.innerHeight - 100;
-    }catch(e){ return false; } }
-    window.__clKbOpen = kbOpen;
+    // ---- ON-SCREEN KEYBOARD --------------------------------------------------------------------------------------------
+    // Phones and tablets slide the keyboard over the page and then push the whole app up to reach the box being typed in.
+    // Instead: the app shrinks to the room left above the keyboard, the box is scrolled into view inside its own page or
+    // pop-up, and any pushing the browser did is undone. One place, for every page and every type box.
+    var kb = null, kbSize = {}, kbGuessAt = 0, kbGoneAt = 0, kbPushedAt = 0, kbLast = '', kbEl = null, touchAt = 0, lastW = window.innerWidth, lifts = [];
+    try{ kbSize = JSON.parse(localStorage.getItem('chalkline_kb') || '{}') || {}; }catch(e){}
+    function typeBox(a){
+      if(!a) return false; var t = (a.tagName || '').toUpperCase();
+      return !!((t === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|file|color|image|hidden|date|time|month|week|datetime-local)$/i.test(a.type || '')) || t === 'TEXTAREA' || a.isContentEditable);
+    }
+    function typingIn(){ try{
+      var a = document.activeElement; if(a && a.tagName === 'IFRAME'){ try{ a = a.contentDocument && a.contentDocument.activeElement; }catch(e){ a = null; } }
+      return typeBox(a) ? a : null;
+    }catch(e){ return null; } }
+    // the part of the screen left above the keyboard: { top, h }, or null when no keyboard is up
+    function kbView(){
+      var a = typingIn(), vv = window.visualViewport, k = 0; if(!a || !last) return null;
+      [navigator, a.ownerDocument.defaultView && a.ownerDocument.defaultView.navigator].forEach(function(n){ try{ k = Math.max(k, n.virtualKeyboard.boundingRect.height || 0); }catch(e){} });
+      if(k > 90) return { top:0, h:Math.min(last, window.innerHeight - k) };
+      if(!vv || vv.scale > 1.05 || vv.height > last - 100) return null;
+      return { top:vv.offsetTop || 0, h:Math.min(last, vv.height) };
+    }
+    function unpush(){ try{
+      window.scrollTo(0, 0); document.documentElement.scrollTop = 0; if(document.body) document.body.scrollTop = 0;
+    }catch(e){} }
+    function put(n, k, v){ lifts.push([n, k, n.style.getPropertyValue(k), n.style.getPropertyPriority(k)]); n.style.setProperty(k, v, 'important'); }
+    function unlift(){ lifts.reverse().forEach(function(l){ try{ if(l[2]) l[0].style.setProperty(l[1], l[2], l[3]); else l[0].style.removeProperty(l[1]); }catch(e){} }); lifts = []; }
+    // where the typing itself is: the whole box, or the line with the caret when the box is taller than the room there is
+    function typeRect(a, room){
+      var r = a.getBoundingClientRect(), d = a.ownerDocument, w = d.defaultView; if(r.height <= room) return { top:r.top, bottom:r.bottom };
+      try{
+        if(a.isContentEditable){ var c = w.getSelection().getRangeAt(0).getBoundingClientRect(); if(c.height) return { top:c.top - 30, bottom:c.bottom + 30 }; }
+        else if(a.selectionEnd != null){
+          var m = d.createElement('div'), cs = w.getComputedStyle(a);
+          ['boxSizing','width','fontFamily','fontSize','fontWeight','fontStyle','letterSpacing','lineHeight','paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','textTransform'].forEach(function(k){ m.style[k] = cs[k]; });
+          m.style.position = 'absolute'; m.style.visibility = 'hidden'; m.style.whiteSpace = 'pre-wrap'; m.style.overflowWrap = 'break-word'; m.style.left = '-9999px'; m.style.top = '0';
+          m.textContent = a.value.slice(0, a.selectionEnd) + '\u200b'; d.body.appendChild(m); var y = r.top + m.offsetHeight - a.scrollTop; m.remove();
+          return { top:Math.max(r.top, y - 60), bottom:Math.min(r.bottom, y + 30) };
+        }
+      }catch(e){}
+      return { top:r.top, bottom:Math.min(r.bottom, r.top + room) };
+    }
+    // bring the box being typed in into the free part of its page
+    function reveal(){
+      var a = typingIn(); if(!a || !kb) return;
+      var d = a.ownerDocument, w = d.defaultView, f = w.frameElement, board = !!f && f.id === 'frame-whiteboard';
+      if(a.classList && a.classList.contains('note-body')) return;                                    // a note page follows the caret itself
+      if(board && a.closest && a.closest('#bar,#qin,#qinl,#log')) return;                              // these already sit on the keyboard
+      var top = f ? 0 : kb.top, bot = f ? (board ? kb.h : w.innerHeight) : kb.top + kb.h, n, r;
+      // full-screen layers that still reach under the keyboard end above it, and a card inside one is never taller than it
+      var inner = null;
+      for(n = a; n && n !== d.body && n !== d.documentElement; inner = n, n = n.parentElement){
+        if(w.getComputedStyle(n).position !== 'fixed') continue;
+        r = n.getBoundingClientRect(); if(r.height < w.innerHeight * .6 && r.bottom <= bot + 1) continue;
+        if(r.top <= top + 40 && r.bottom > bot + 1){ put(n, 'top', Math.max(top, r.top) + 'px'); put(n, 'bottom', 'auto'); put(n, 'height', (bot - Math.max(top, r.top)) + 'px'); put(n, 'max-height', 'none'); r = n.getBoundingClientRect(); }
+        if(inner && r.height >= (bot - top) * .8 && inner.getBoundingClientRect().height > r.height){ put(inner, 'max-height', Math.max(80, r.height - 12) + 'px'); if(!/auto|scroll/.test(w.getComputedStyle(inner).overflowY)) put(inner, 'overflow-y', 'auto'); }
+      }
+      // scroll each scrolling part around it, inside out
+      var search = a.type === 'search' || /^search/i.test(a.placeholder || '');
+      for(n = a.parentElement; n; n = n.parentElement){
+        var root = n === d.documentElement || n === d.body, o = w.getComputedStyle(n).overflowY;
+        if(n.scrollHeight <= n.clientHeight + 1 || (!root && !/auto|scroll/.test(o))) continue;
+        r = root ? { top:0, bottom:w.innerHeight } : n.getBoundingClientRect();
+        var t0 = Math.max(top, r.top) + 10, b0 = Math.min(bot, r.bottom) - 10, x = typeRect(a, b0 - t0 - 20), dy = 0;
+        if(search && x.top > t0 + (b0 - t0) * .35) dy = x.top - t0 - 54;                               // results show under a search box: give them the room
+        else { var gap = Math.min(64, Math.max(0, (b0 - t0) - (x.bottom - x.top)) / 2); if(x.bottom > b0 - gap) dy = x.bottom - b0 + gap; else if(x.top < t0) dy = x.top - t0; }
+        if(dy) n.scrollTop += dy;
+      }
+      // still under the keyboard (a small floating card): move the card up
+      x = typeRect(a, bot - top - 20);
+      if(x.bottom > bot - 4){ for(n = a, inner = null; n && n !== d.body; n = n.parentElement) if(w.getComputedStyle(n).position === 'fixed') inner = n; if(inner) put(inner, 'translate', '0 -' + Math.ceil(x.bottom - bot + 14) + 'px'); }
+    }
+    function kbShow(v){
+      var root = document.documentElement, a = typingIn(), key;
+      // the browser pushed the app up: put it back. If it insists for a moment, move the app to where the person is looking.
+      if(v.top > .5){ unpush(); if(!kbPushedAt) kbPushedAt = Date.now(); if(Date.now() - kbPushedAt < 350) v.top = 0; } else kbPushedAt = 0;
+      if(window.scrollY || window.scrollX) unpush();
+      v = { top:Math.round(v.top), h:Math.round(v.h) }; key = v.top + '/' + v.h; if(kb && key === kbLast && a === kbEl) return;
+      unlift(); kb = v; kbLast = key; kbEl = a;
+      root.style.setProperty('--shell-full', last + 'px'); root.style.setProperty('--shell-h', v.h + 'px'); root.style.setProperty('--kb-top', v.top + 'px');
+      root.classList.add('cl-kb'); root.classList.toggle('cl-kb-low', v.h < 260);
+      try{ document.getElementById('frame-whiteboard').contentWindow.__kbUpd(); }catch(e){}
+      reveal(); requestAnimationFrame(reveal);
+      if(a && a.id === 'assistant-input'){ var m = document.getElementById('assistant-msgs'); if(m && !document.getElementById('assistant-empty')) m.scrollTop = m.scrollHeight; }
+      if(a && a.id === 'fa-input'){ var fm = document.getElementById('fa-msgs'); if(fm) fm.scrollTop = fm.scrollHeight; }
+    }
+    function kbHide(){
+      if(!kb) return; var root = document.documentElement; kb = null; kbLast = ''; kbEl = null; kbPushedAt = 0; kbGoneAt = Date.now(); unlift(); unpush();
+      root.classList.remove('cl-kb', 'cl-kb-low'); root.style.setProperty('--shell-h', last + 'px'); root.style.removeProperty('--kb-top');
+      try{ document.getElementById('frame-whiteboard').contentWindow.__kbUpd(); }catch(e){}
+    }
+    window.__clKb = function(){ return kb; };
+    function kbCheck(){ [0, 60, 140, 260, 420, 700, 1000].forEach(function(ms){ setTimeout(setShellH, ms); }); }
+    function kbHook(d){ try{
+      if(!d || d.__clKbOn) return; d.__clKbOn = 1;
+      d.addEventListener('pointerdown', function(){ touchAt = Date.now(); }, true);
+      d.addEventListener('focusin', function(e){ if(!typeBox(e.target)) return;
+        // this device's keyboard has been seen before: make the room at once, so nothing jumps
+        setTimeout(function(){ var k = kbSize[window.innerWidth]; if(k && last && !kb && !isComputer() && Date.now() - touchAt < 900 && typingIn()){ kbGuessAt = Date.now(); kbShow({ top:0, h:last - k }); } }, 0);
+        kbCheck(); });
+      d.addEventListener('focusout', function(){ [120, 300, 800].forEach(function(ms){ setTimeout(setShellH, ms); }); });
+      d.addEventListener('input', function(){ if(kb) requestAnimationFrame(reveal); });
+      try{ d.defaultView.navigator.virtualKeyboard.addEventListener('geometrychange', setShellH); }catch(e){}
+    }catch(e){} }
+    function kbHookAll(){ kbHook(document); var f = document.querySelectorAll('iframe.shell-page'); for(var i = 0; i < f.length; i++){ try{ if(f[i].contentDocument && f[i].contentDocument.body) kbHook(f[i].contentDocument); }catch(e){} } }
+    document.addEventListener('load', kbHookAll, true); document.addEventListener('DOMContentLoaded', kbHookAll);
+    try{ window.visualViewport.addEventListener('scroll', function(){ if(typingIn() || kb) setShellH(); }); }catch(e){}
     function setShellH(){
-      if(last && kbOpen()){ try{ if(window.scrollY) window.scrollTo(0,0); }catch(e){} return; }   // the keyboard slides OVER the page: keep its size and position
+      kbHookAll();
+      if(last){
+        var turned = window.innerWidth !== lastW;
+        if(turned && typingIn() && !isComputer()){ var pr = document.getElementById('vh-probe'); last = Math.max(200, Math.round(Math.max(pr ? pr.offsetHeight : 0, window.innerHeight) - fitInset())); kbLast = ''; }   // turned while typing: the full height is not what is left above the keyboard
+        lastW = window.innerWidth;
+        var v = kbView();
+        if(v){ if(!isComputer() && kbSize[lastW] !== Math.round(last - v.h)){ kbSize[lastW] = Math.round(last - v.h); try{ localStorage.setItem('chalkline_kb', JSON.stringify(kbSize)); }catch(e){} } kbGuessAt = 0; kbShow(v); return; }
+        if(kb && kbGuessAt && Date.now() - kbGuessAt < 900 && typingIn()) return;   // room already made, the keyboard is still sliding in
+        if(kb) kbHide();
+        if(!isComputer() && (typingIn() || Date.now() - kbGoneAt < 700)) return;    // sliding in or out: these heights are not the page's
+      }
       // Real visible height = the smallest of every reading we have. Browser toolbars / address bars and the
       // installed-app status bar can make innerHeight, 100vh and 100% taller than what is really on screen, which
       // hides the bottom of the app. The #vh-probe reading (an element pinned to top:0 + bottom:0) comes from the
