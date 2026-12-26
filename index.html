@@ -8960,7 +8960,14 @@ window.addEventListener('popstate', (e)=>{
 // sessionStorage lives exactly as long as the app/tab session, so a missing flag means this is a new launch.
 let freshLaunch = true;
 try{ freshLaunch = sessionStorage.getItem('chalkline_launched') !== '1'; sessionStorage.setItem('chalkline_launched', '1'); }catch(e){}
-const initial = (!freshLaunch && location.hash) ? location.hash.slice(1) : 'home';
+// The one exception: an exam or a lesson that was going on when the app was closed (chalkline_open_now, written by those pages). It paused itself, and the app goes straight back to it.
+let openNow = null;
+try{
+  const n = JSON.parse(localStorage.getItem('chalkline_open_now') || 'null'), to = (location.hash || '').slice(1);
+  if(n && shellUser && n.sub === shellUser.sub && n.id && Date.now() - n.at < (n.k === 'exam' ? 7 * 864e5 : 12 * 36e5) && (!to || to === 'home' || to === 'quiz' || to === 'whiteboard')) openNow = n;
+  if(n && n.k === 'lesson') localStorage.removeItem('chalkline_open_now');
+}catch(e){}
+const initial = openNow ? (openNow.k === 'exam' ? 'quiz' : 'whiteboard') : (!freshLaunch && location.hash) ? location.hash.slice(1) : 'home';
 history.replaceState({page: initial, i:0}, '', clAddr(initial));
 // "Learn this with Emma" links from the topic pages (chalklinestudy.com/learn/...): ?learn=<topic>. The topic is kept until the
 // person is signed in and in the app, then a new Quick lesson opens with the topic already typed into its intake box.
@@ -8991,6 +8998,7 @@ if(initial === 'summary' && shellUser){
   if(rememberedSubject) initialPayload = { presetSubject: rememberedSubject };
 }
 { const vs = readViewState(initial); if(vs && (!initialPayload || vs.loadNoteId)) initialPayload = vs; }
+if(openNow) initialPayload = openNow.k === 'exam' ? { loadQuizId:openNow.id } : { openBoard:openNow.id, presetSubject:openNow.course || '' };
 navTo(initial, false, initialPayload, true);
 setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }catch(e){} }, 900);
 

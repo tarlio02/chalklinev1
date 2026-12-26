@@ -2424,6 +2424,7 @@ function startExamTimer(minutes){
     const el = document.getElementById('qz-timer');
     document.getElementById('qz-timer-text').textContent = formatTimer(remaining);
     el.classList.toggle('low', remaining <= 60);
+    if(remaining % 3 === 0) nowNote(currentQuizId, remaining * 1000);
     if(remaining <= 0){
       stopExamTimer();
       finishQuiz();
@@ -2510,7 +2511,7 @@ async function saveQuizRecord(done){
   const total = currentQuestions.length, score = scoreFromAnswers();
   const record = {
     id: currentQuizId, title: currentQuizTitle, subject: clSubj(currentSubject), savedAt: Date.now(),
-    score, total, qType: selectedQType, done: !!done, idx: currentQIndex,
+    score, total, qType: selectedQType, done: !!done, idx: currentQIndex, examLeft: !done && examMode ? examLeftMs() || undefined : undefined,
     answered: currentAnswers.filter(x => x !== null).length,
     questions: currentQuestions.map((q,i)=>{
       if(q.type === 'written') return { type:'written', question:q.question, answer:q.answer||'', explanation:q.explanation||'', chosen: currentAnswers[i], writtenText: currentWritten[i] || '', feedback: currentFeedback[i] || null, skipped: !!currentSkipped[i] };
@@ -2841,7 +2842,7 @@ function renderReviewList(){
   });
 }
 async function finishQuiz(){
-  stopExamTimer();
+  stopExamTimer(); qzHeld = 0; nowClear();
   flushRecordQZ();
   // time ran out: grade any fill-in the student had typed but not yet checked
   currentQuestions.forEach((q,i)=>{
@@ -2876,9 +2877,12 @@ async function finishQuiz(){
 async function loadSavedQuiz(id){
   showScreen('qz-loading');
   document.getElementById('qz-loading-line').textContent = 'Loading your quiz…';
+  // Right after the app starts, who is signed in and the saved work arrive a moment later than this request: wait for them instead of giving up and leaving
+  for(let k = 0; k < 40 && !quizUser; k++) await new Promise(x => setTimeout(x, 200));
   if(!quizUser){ goToQuizzes(); return; }
   try{
-    const rec = await window.storage.get('quiz:' + quizUser.sub + ':' + id, false);
+    let rec = null;
+    for(let k = 0; ; k++){ try{ rec = await window.storage.get('quiz:' + quizUser.sub + ':' + id, false); }catch(e){ rec = null; } if(rec || k >= 12 || performance.now() > 15000) break; await new Promise(x => setTimeout(x, 400)); }
     if(!rec) throw new Error('not found');
     const item = JSON.parse(rec.value);
     if(item.qType === 'paper'){ openSavedPaperPP(item); return; }
@@ -2900,11 +2904,13 @@ async function loadSavedQuiz(id){
     lastGenParams = { subject: currentSubject, topic: currentQuizTitle !== currentSubject ? currentQuizTitle : '', count: currentQuestions.length || 8, qType: selectedQType };
     currentHints = []; currentSkipped = (item.questions||[]).map(q=>!!q.skipped);
     if(item.done === false){
-      isReviewOfSaved = false; examMode = false;
+      isReviewOfSaved = false; examMode = !!item.examLeft;
       currentQIndex = Math.min(item.idx || 0, currentQuestions.length - 1);
       currentQuizId = item.id;
-      showScreen('qz-play'); document.getElementById('qz-timer').style.display = 'none';
+      stopExamTimer(); heldOff(); qzHeld = 0;
+      showScreen('qz-play'); document.getElementById('qz-timer').style.display = examMode ? '' : 'none';
       renderQuestion();
+      if(examMode){ const n = nowGet(item.id); qzHeld = Math.max(1, Math.round(Math.min(item.examLeft, n && n.left != null ? n.left : Infinity) / 1000)); document.getElementById('qz-timer-text').textContent = formatTimer(qzHeld); if(n) qzHoldCard(); else qzCarryOn(); }
       return;
     }
     isReviewOfSaved = true;
@@ -2927,6 +2933,7 @@ async function loadSavedQuiz(id){
 
 /* ---------------- navigation ---------------- */
 function goToQuizzes(){
+  examPause(true, true);
   const subj = scopedSubject || currentSubject || null;
   parent.postMessage(subj ? { nav:'quiz-history', presetSubject: subj } : { nav:'home' }, '*');
 }
@@ -3315,7 +3322,7 @@ async function ppSave(done){
   const P = PP, fin = done === undefined ? P.state === 'marked' : done, qs = ppQs(P);
   const rec = { id:P.id, title:P.title, subject:clSubj(P.subject), savedAt:Date.now(), score:P.got || 0, total:fin ? ppOutOf(P) || ppTotal(P) : qs.length, qType:'paper', done:fin, idx:0,
     answered:qs.filter(ppHas).length, questions:[],
-    paper:{ title:P.title, sat:P.sat, want:P.want, subject:P.subject, topic:P.topic, diff:P.diff, minutes:P.minutes, sections:P.sections, ans:P.ans, res:P.res, name:P.name, endsAt:P.endsAt, handed:P.state === 'marking' || undefined, state:P.state === 'marking' ? 'sit' : P.state } };
+    paper:{ title:P.title, sat:P.sat, want:P.want, subject:P.subject, topic:P.topic, diff:P.diff, minutes:P.minutes, sections:P.sections, ans:P.ans, res:P.res, name:P.name, endsAt:P.left != null ? Date.now() + P.left : P.endsAt, left:P.state === 'sit' ? ppLeftMs(P) : undefined, handed:P.state === 'marking' || undefined, state:P.state === 'marking' ? 'sit' : P.state } };
   try{
     const ok = await window.storage.set('quiz:' + quizUser.sub + ':' + P.id, JSON.stringify(rec, (k, v) => k[0] === '_' ? undefined : v), false);
     if(ok){ if(fin) clLogActivity(quizUser.sub, 'quiz', P.id, P.title, rec.subject, rec.savedAt); try{ parent.postMessage({ syncSoon:true }, '*'); parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId:P.id } }, '*'); }catch(e){} }
@@ -3336,8 +3343,9 @@ function ppDraftBack(item){
 }
 function ppDirty(){ ppDraft(); clearTimeout(ppSaveT); ppSaveT = setTimeout(()=>{ ppSaveT = null; ppSave(); }, 700); }
 function ppFlush(){ if(ppSaveT){ clearTimeout(ppSaveT); ppSaveT = null; ppSave(); } }
-addEventListener('pagehide', ppFlush); document.addEventListener('visibilitychange', () => { if(document.hidden) ppFlush(); });
+addEventListener('pagehide', ppFlush);
 function openSavedPaperPP(item){
+  stopExamTimer(); heldOff(); qzHeld = 0;
   const p = item.paper || {};
   PP = Object.assign({ ans:{}, res:null, got:0, name:'' }, p, { id:item.id, subject:p.subject || null });
   PP.got = Object.keys(PP.res || {}).reduce((t, k) => t + (PP.res[k].got || 0), 0);
@@ -3346,7 +3354,13 @@ function openSavedPaperPP(item){
   const bl = document.getElementById('qz-back-label'); if(scopedSubject && bl) bl.textContent = backLabelQZ(scopedSubject);
   try{ parent.postMessage({ chalklineView:true, page:'quiz', payload:{ loadQuizId:item.id } }, '*'); }catch(e){}
   showScreen('qz-paper'); ppRender();
-  if(PP.state === 'sit'){ if(PP.handed || Date.now() >= PP.endsAt) ppSubmit(!PP.handed); else ppStart(); }
+  if(PP.state === 'sit'){
+    if(PP.handed) ppSubmit(false);
+    else {   // it was paused when it was left: the time it had then is the time it has now
+      const n = nowGet(PP.id); PP.left = Math.max(1000, Math.min(p.left != null ? p.left : (p.endsAt || 0) - (item.savedAt || 0), n && n.left != null ? n.left : Infinity));
+      ppTick(); if(n) ppHold(); else ppCarryOn();
+    }
+  }
   else if(PP.state === 'marked') ppMarkWaiting();   // answers that could not be marked last time
 }
 
@@ -3583,19 +3597,56 @@ function ppInkURLs(a){
   });
 }
 
+/* ---------- THE CLOCK STOPS WHEN THE APP IS LEFT ----------
+   Closing the app, locking the phone, switching to another tab or opening another page pauses an exam paper and a timed quiz by itself. The questions are
+   covered until "Continue" is tapped, so a pause is never extra reading time. What is open, and the time left, is kept in one small note on the device
+   (chalkline_open_now): the app reads it when it starts and goes straight back to the exam. */
+const NOW_KEY = 'chalkline_open_now';
+let qzHeld = 0, qzPick = 0;      // qzHeld: seconds left while paused
+const ppRunning = () => !!(ppTimer && PP && PP.state === 'sit'), qzRunning = () => !!examTimerId;
+const ppLeftMs = P => P.left != null ? P.left : Math.max(0, (P.endsAt || 0) - Date.now());
+const examLeftMs = () => qzHeld ? qzHeld * 1000 : examTimerId ? Math.max(0, examEndAt - Date.now()) : 0;
+function nowNote(id, left){ try{ if(quizUser) localStorage.setItem(NOW_KEY, JSON.stringify({ k:'exam', sub:quizUser.sub, id, left, at:Date.now() })); }catch(e){} }
+function nowGet(id){ try{ const n = JSON.parse(localStorage.getItem(NOW_KEY) || 'null'); return n && n.k === 'exam' && n.id === id ? n : null; }catch(e){ return null; } }
+function nowClear(){ try{ const n = JSON.parse(localStorage.getItem(NOW_KEY) || 'null'); if(n && n.k === 'exam') localStorage.removeItem(NOW_KEY); }catch(e){} }
+function heldOff(){ const h = document.getElementById('cl-held'); if(h) h.remove(); }
+function heldOn(title, left, go){
+  heldOff(); const h = document.createElement('div'); h.id = 'cl-held'; h.setAttribute('role', 'dialog'); h.setAttribute('aria-label', title);
+  h.innerHTML = '<div><h2>' + title + '</h2><p>' + ppFmt(Math.round(left / 1000)) + ' left</p><button type="button">Continue</button></div>';
+  h.querySelector('button').onclick = () => { heldOff(); go(); }; document.body.appendChild(h); try{ h.querySelector('button').focus({ preventScroll:true }); }catch(e){}
+}
+const ppHold = () => heldOn('Exam paused', PP.left, ppCarryOn), qzHoldCard = () => heldOn('Quiz paused', qzHeld * 1000, qzCarryOn);
+function ppCarryOn(){ if(!PP || PP.state !== 'sit') return; PP.endsAt = Date.now() + ppLeftMs(PP); PP.left = null; ppStart(); }
+function qzCarryOn(){ const s = qzHeld; qzHeld = 0; if(s) startExamTimer(s / 60); }
+function examPause(quiet, leaving){      // quiet: no card (the student left on purpose, or is taking a photo for an answer)
+  if(ppRunning()){ PP.left = ppLeftMs(PP); ppStop(); if(leaving) nowClear(); else nowNote(PP.id, PP.left); clearTimeout(ppSaveT); ppSaveT = null; ppDraft(); ppSave(); if(!quiet) ppHold(); return true; }
+  if(qzRunning()){ qzHeld = Math.max(1, Math.round(examLeftMs() / 1000)); stopExamTimer(); if(leaving) nowClear(); else nowNote(currentQuizId, qzHeld * 1000); flushRecordQZ(); saveQuizRecord(false); if(!quiet) qzHoldCard(); return true; }
+  return false;
+}
+document.addEventListener('click', e => { if(e.target && e.target.type === 'file') qzPick = Date.now(); }, true);      // the camera or the file picker hides the app too: the clock waits, and goes on by itself
+document.addEventListener('pointerdown', () => { qzPick = 0; }, true);
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden){ if(!examPause(!!qzPick)) ppFlush(); return; }
+  if(qzPick && !document.getElementById('cl-held')){ if(PP && PP.state === 'sit' && PP.left != null) ppCarryOn(); else if(qzHeld) qzCarryOn(); }
+});
+addEventListener('pagehide', () => examPause(true));
+try{ const fe = window.frameElement; if(fe){ let was = fe.classList.contains('active'); new MutationObserver(() => { const now = fe.classList.contains('active'); if(was && !now) examPause(false, true); was = now; }).observe(fe, { attributes:true, attributeFilter:['class'] }); } }catch(e){}
+
 /* ---------- timer, handing in and marking ---------- */
 function ppStop(){ if(ppTimer){ clearInterval(ppTimer); ppTimer = null; } }
 function ppStart(){ ppStop(); ppTick(); ppTimer = setInterval(ppTick, 1000); }
 function ppTick(){
   if(!PP || PP.state !== 'sit' || !PP.endsAt) return;
-  const left = Math.max(0, Math.round((PP.endsAt - Date.now()) / 1000)), c = document.getElementById('pp-clock');
+  const left = Math.round(ppLeftMs(PP) / 1000), c = document.getElementById('pp-clock');
   if(c){ c.textContent = ppFmt(left); c.classList.toggle('low', left <= 300); }
+  if(PP.left != null) return;
+  if(left % 3 === 0) nowNote(PP.id, left * 1000);
   if(left <= 0){ ppStop(); ppSubmit(true); }
 }
-function ppBegin(){ PP.state = 'sit'; PP.endsAt = Date.now() + PP.minutes * 60000; ppRender(); ppStart(); ppSave(false); window.scrollTo(0, 0); }
+function ppBegin(){ PP.state = 'sit'; PP.left = null; PP.endsAt = Date.now() + PP.minutes * 60000; ppRender(); ppStart(); ppSave(false); window.scrollTo(0, 0); }
 async function ppLeave(){
-  if(PP && PP.state === 'sit' && !await clAsk({ t:'Leave the exam?', p:'Your answers are saved, but the clock keeps running.', yes:'Leave' })) return;
-  clearTimeout(ppSaveT); if(PP && PP.state !== 'marking') ppSave(); goToQuizzes();
+  if(PP && PP.state === 'sit' && !await clAsk({ t:'Leave the exam?', p:'It pauses, and you can carry on later.', yes:'Leave' })) return;
+  clearTimeout(ppSaveT); ppSaveT = null; if(!examPause(true, true) && PP && PP.state !== 'marking') ppSave(); goToQuizzes();
 }
 async function ppHandIn(){
   const un = ppQs(PP).filter(q => !ppHas(q)).length;
@@ -3655,9 +3706,9 @@ async function ppSubmit(auto){
   qs.filter(q => q.kind === 'mc').forEach(q => { const c = (PP.ans[q.id] || {}).choice; PP.res[q.id] = { got:c === q.correctIndex ? 1 : 0, max:1 }; });
   qs.filter(q => q.kind === 'n').forEach(q => { PP.res[q.id] = { got:satRight((PP.ans[q.id] || {}).text, q.answers) ? 1 : 0, max:1 }; });
   const note = () => { const n = document.getElementById('pp-mk-note'); if(n) n.textContent = (auto ? 'Time is up. ' : '') + 'Marking your answers… ' + done + ' of ' + jobs.length; const f = document.getElementById('pp-mkf'); if(f) f.style.width = (jobs.length ? done / jobs.length * 100 : 0) + '%'; };
-  note(); ppSave(false); const P0 = PP; await ppMarkAll(jobs, () => { done++; note(); });
+  heldOff(); PP.left = null; note(); ppSave(false); nowNote(PP.id); const P0 = PP; await ppMarkAll(jobs, () => { done++; note(); });
   ppBusy = false; if(PP !== P0) return;
-  ppCountUp(); PP.state = 'marked'; try{ localStorage.removeItem(PP_DRAFT); }catch(e){}
+  ppCountUp(); PP.state = 'marked'; nowClear(); try{ localStorage.removeItem(PP_DRAFT); }catch(e){}
   if(!qs.some(ppWaits)) try{ const m = ppTotal(PP); clSfx(m && PP.got / m >= .6 ? 'win' : 'done'); }catch(e){}
   ppRender(); window.scrollTo(0, 0); await ppSave(true); ppRecord(qs);
 }

@@ -624,6 +624,7 @@ function loadSolo(r){soloPlan=r&&r.solo&&r.solo.id&&Array.isArray(r.solo.lessons
 let exState="",recapBack=false,pendQ="",pendRestore="",vpWant=null;   // exercise mode text for the tutor, and "show the finish card again after the recap"
 let epoch=0;   // bumped every time another lesson/board opens: anything started under an older epoch must stop touching the page
 function resetTutorSession(){
+  try{awayOff();}catch(e){}
   epoch++;try{if(micRec)micStop(false);}catch(e){}
   try{if(IN.open)inClose(true);}catch(e){}
   exState="";recapBack=false;pendQ="";pendRestore="";try{fillerStop();}catch(e){}try{const c=document.getElementById("lessondone");if(c)c.remove();}catch(e){}
@@ -1380,7 +1381,7 @@ function showResumeCard(o){
 }
 async function welcomeBack(){
   try{
-    if(!api||!boardId||busy)return;
+    if(!api||!boardId||busy||awayP)return;
     const now=Date.now();if(lastWelcome.id===boardId&&now-lastWelcome.t<20000)return;lastWelcome={id:boardId,t:now};
     const nm=me?", "+me:"";
     let txt,card;
@@ -9015,7 +9016,23 @@ const ptr={el:null,on:false,tgt:null,cx:0,cy:0,sx:null,sy:null,vx:0,vy:0,side:"b
 let curFinish=null;
 // Leaving the lesson (Exit Lesson, going to another page, closing it): the tutor stops talking AT ONCE, nothing it had planned
 // carries on in the background, and the board is left complete.
+/* THE LESSON PAUSES ITSELF: closing the app, locking the phone, switching tabs or opening another page while the tutor is teaching stops her voice, her
+   pen and the lesson minutes at once. "Continue" goes on from the same word. If the app is really closed, the note in chalkline_open_now brings it back to
+   this lesson the next time it is opened. */
+const OPEN_NOW="chalkline_open_now";
+let awayP=false,awayVoice=false;
+const teaching=()=>!!(busy||autoNext||TL.turn);
+function awayNote(on){try{if(on)localStorage.setItem(OPEN_NOW,JSON.stringify({k:"lesson",sub,id:boardId,course,at:Date.now()}));else{const n=JSON.parse(localStorage.getItem(OPEN_NOW)||"null");if(n&&n.k==="lesson")localStorage.removeItem(OPEN_NOW);}}catch(e){}}
+function awayOff(){const c=$("cl-held");if(c)c.remove();if(!awayP)return;awayP=false;awayVoice=false;try{if(TL.paused)TL.resume();}catch(e){}}
+function lessonAway(){
+  if(awayP)return true;if(!api||!boardId||!teaching())return false;
+  awayP=true;try{awayVoice=!player.paused&&!player.ended;TL.pause();if(!player.paused)player.pause();}catch(e){}
+  try{if(micRec)micStop(false);}catch(e){}try{brgStop();brgArm();}catch(e){}saveNow();
+  const h=document.createElement("div");h.id="cl-held";h.setAttribute("role","dialog");h.setAttribute("aria-label","Lesson paused");h.innerHTML='<div><h2>Lesson paused</h2><button type="button">Continue</button></div>';
+  h.querySelector("button").onclick=()=>{const v=awayVoice;awayOff();try{if(v&&player.src&&player.paused&&!player.ended)player.play().catch(()=>{});}catch(e){}};document.body.appendChild(h);return true;
+}
 function hushTutor(){
+  try{awayOff();awayNote(false);}catch(e){}
   const fin=curFinish;curFinish=null;if(fin)try{fin();}catch(e){}
   autoNext=false;viaAuto=false;pendingPick=null;try{clearInterval(pickTimer);}catch(e){}
   try{if(micRec)micStop(false);}catch(e){}try{brgStop();brgArm();}catch(e){}
@@ -9025,7 +9042,7 @@ function hushTutor(){
 }
 let turnSeq=0,lastTurn=null;
 const sceneSig=()=>{try{return live().filter(e=>!e.isDeleted).map(e=>e.id+":"+(isQuizEl(e)?"q":Math.round(e.x))+","+Math.round(e.y)).sort().join("|");}catch(e){return"";}};   // what is on the board and where (a student's own ink or a moved piece changes it)
-async function playTurn(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
+async function playTurn(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused&&!awayP)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
   catch(e){console.error("a step of this turn failed while playing: the rest is written out at once",e);try{if(curFinish)curFinish();}catch(_){}}finally{LT.sig=sceneSig();pen.hide();const e0=epoch;
   setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
 /* ===== MATHS SYNC: every number / symbol of an equation is written at the moment the voice says it =====
@@ -12876,7 +12893,7 @@ window.__clMeter={k:"lesson"};   /* every AI call from this page is lesson time,
 addEventListener("pointermove",e=>{if(e.buttons||e.pointerType==="pen")wbLastInput=Date.now();},true);
 function lessonLeft(){try{const L=parent!==window&&parent.clLimits;return L?L.left("lessonSec"):Infinity;}catch(e){return Infinity;}}
 function lessonGate(strict){if(lessonLeft()>0){limGrace=Date.now()+300000;return true;}if(!strict&&(busy||Date.now()<limGrace))return true;try{parent.clLimits.check("lessonSec");}catch(e){}return false;}
-window.__lessonActive=()=>{const n=Date.now();if(busy)wbLastAI=n;if(!api||!boardId)return false;return busy||n-wbLastAI<180000||(n-wbLastAI<900000&&n-wbLastInput<60000);};
+window.__lessonActive=()=>{if(awayP)return false;const n=Date.now();if(busy)wbLastAI=n;if(!api||!boardId)return false;return busy||n-wbLastAI<180000||(n-wbLastAI<900000&&n-wbLastInput<60000);};
 window.__lessonTimeUp=()=>{const go=()=>{if(busy){setTimeout(go,1500);return;}if(lessonLeft()<=0)lessonGate(true);};go();};
 async function ask(){
   // a turn that is still playing without holding the board (the greeting): finish it at once, silently, so two turns never
@@ -13205,7 +13222,7 @@ $("drawbtn").onclick=()=>{mode=mode==="scroll"?lastDrawMode:"scroll";penId=0;bar
   const fmt=n=>{const h=Math.floor(n/3600),m=Math.floor(n%3600/60),x=n%60;return "⏱ "+(h?h+":"+(m<10?"0":""):"")+m+":"+(x<10?"0":"")+x;};
   setInterval(()=>{if(!boardId)return;
     const k=key();if(k!==cur){cur=k;secs=0;try{secs=+localStorage.getItem(k)||0;}catch(e){}}
-    if(document.hidden||innerWidth<2)return;
+    if(document.hidden||innerWidth<2||awayP)return;
     secs++;el.textContent=fmt(secs);if(++since>=5){since=0;try{localStorage.setItem(k,String(secs));}catch(e){}}},1000);
   addEventListener("pagehide",()=>{try{if(cur)localStorage.setItem(cur,String(secs));}catch(e){}});
 })();
@@ -13805,10 +13822,12 @@ function adoptSub(ns,nm){
 new Promise(res=>{addEventListener("message",e=>{const d=e.data;if(!d||!d.chalklineAuth)return;
   const ns=(d.user&&d.user.sub)||"anon",nm=(d.user&&(d.user.given_name||(d.user.name||"").split(" ")[0]))||"";
   if(!mounted){sub=ns;me=nm;res();}else adoptSub(ns,nm);});setTimeout(res,8000);}).then(hydrateScenes).then(mount).then(()=>{});
-window.addEventListener("pagehide",()=>{try{hushTutor();}catch(e){}saveNow();cloudSoon(true);});
+const wbShown=()=>{try{return !window.frameElement||window.frameElement.classList.contains("active");}catch(e){return true;}};
+const awayMark=()=>{if(wbShown()&&boardId&&(awayP||teaching()||(wbLastAI&&Date.now()-wbLastAI<900000)))awayNote(true);};   // only a lesson that was really going on
+window.addEventListener("pagehide",()=>{let m=null;try{awayMark();m=localStorage.getItem(OPEN_NOW);hushTutor();if(m)localStorage.setItem(OPEN_NOW,m);}catch(e){}saveNow();cloudSoon(true);});
 // the app keeps this page loaded in the background when another page is opened: the tutor must fall silent the moment it is hidden
 try{const fe=window.frameElement;if(fe&&window.MutationObserver){let was=fe.classList.contains("active");
-  new MutationObserver(()=>{const now=fe.classList.contains("active");if(was&&!now)try{hushTutor();}catch(e){}was=now;}).observe(fe,{attributes:true,attributeFilter:["class","style","hidden"]});}}catch(e){}document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){saveNow();cloudSoon(true);}});
+  new MutationObserver(()=>{const now=fe.classList.contains("active");if(was&&!now)try{if(!lessonAway())hushTutor();}catch(e){}was=now;}).observe(fe,{attributes:true,attributeFilter:["class","style","hidden"]});}}catch(e){}document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){try{if(wbShown()){awayMark();lessonAway();}}catch(e){}saveNow();cloudSoon(true);}else try{if(wbShown()){awayNote(false);if(awayP&&!teaching())awayOff();}}catch(e){}});
 try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("pagehide",()=>parent.removeEventListener("pagehide",bye));}catch(e){}   // "unload" is blocked in embedded pages by newer browsers; pagehide is not
 window.chalkWB={localTurn,specs};
 
