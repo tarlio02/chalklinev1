@@ -2688,7 +2688,7 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
 
       <div id="ld-legal-privacy" class="ld-legal-panel">
         <h2>Privacy Policy</h2>
-        <p class="ld-legal-updated">Last updated: 24 December 2026</p>
+        <p class="ld-legal-updated">Last updated: 26 December 2026</p>
 
         <p>This Privacy Policy explains what information Chalkline ("Chalkline", "we", "us") collects when you use the app, why we collect it, and what choices you have. By using Chalkline you agree to the practices described here.</p>
 
@@ -2697,7 +2697,7 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
         <p><strong>Content you create or upload.</strong> This includes topics you type in, notes or chapters you upload, and the lessons, whiteboard sessions, AI notes, quizzes and course lists Chalkline generates for you. This content is stored so your work is saved across devices.</p>
         <p><strong>Reviews.</strong> If you rate or review Chalkline, we store your stars and comments. We show a review on our website, with your first name, last initial and level of study, only if you tick the box that allows it. You can change your review in Settings, and it is removed if you delete your account.</p>
         <p><strong>Usage and device data.</strong> We store app settings and session data locally on your device (using your browser's localStorage) so the app works offline and loads quickly. Signed-in data is synced to our servers so it follows you between devices.</p>
-        <p><strong>Analytics and cookies.</strong> With your permission, we use Google Analytics to understand how Chalkline is used: for example, which screens are opened, roughly where visitors are in the world (country or city level), the type of device and browser, and how people found the site. Google Analytics uses cookies to do this. We only send the name of the screen you are on; we never send your lessons, notes, uploads, quiz answers, name or email address to Google Analytics, and we do not use advertising cookies. You can accept or decline analytics cookies when you first visit, and change your choice at any time in Settings → Usage analytics. In the EU/EEA, the UK and Switzerland, analytics cookies stay off unless you accept them.</p>
+        <p><strong>Analytics and cookies.</strong> With your permission, we use Google Analytics to understand how Chalkline is used: for example, which screens are opened, roughly where visitors are in the world (country or city level), the type of device and browser, and how people found the site. Google Analytics uses cookies to do this. We send the name of the screen you are on and a few milestones: that an account was created, that a first lesson was started or finished, and that a paid plan was opened or chosen. We never send your lessons, notes, uploads, quiz answers, name or email address to Google Analytics, and we do not use advertising cookies. You can accept or decline analytics cookies when you first visit, and change your choice at any time in Settings → Usage analytics. In the EU/EEA, the UK and Switzerland, analytics cookies stay off unless you accept them.</p>
         <p><strong>Plan and billing information.</strong> If you upgrade to a paid plan, our payment provider processes your payment details directly — Chalkline itself never sees or stores your full card number.</p>
 
         <h3>2. How we use your information</h3>
@@ -3785,6 +3785,7 @@ async function refreshPlan(){
       const s1 = readWorkerSession();
       if(!s1 || !shellUser || (s0.sub && s1.sub !== s0.sub)) return;   // signed out, or someone else signed in, while we asked
       planInfo = { activeUntil: Number(j && j.activeUntil) || 0, endsAt: Number(j && j.endsAt) || 0, cycle: (j && j.cycle) || '', comp: !!(j && j.comp) };
+      clCountUpgrade(plan, planInfo.comp);
       const wasPaid = isProPlan();
       const next = plan;
       const creator = !!(j && j.creator);
@@ -4050,6 +4051,41 @@ function openPlanWelcome(tier, back){
   lmConfetti();
   try{ $('lm-card').focus({ preventScroll:true }); }catch(e){}
 }
+/* ---- COUNTING WHAT THE ADS BRING IN ----
+   Five things go to Google Analytics, once each per account and under the same cookie choice as the page views: sign_up, first_lesson_start,
+   first_lesson_done, checkout_start and upgrade. Never who the person is, what they study or what they paid.
+   Only accounts made since this was added are followed to their first lesson: progress:first:<sub> marks them, and travels with the account. */
+function clCount(name, more){ try{ if(typeof gtag === 'function') gtag('event', name, more || {}); }catch(e){} }
+const clFirstKey = sub => 'chalkline:progress:first:' + sub;
+// u: the account as the sign-in service returned it. A Google sign-in is a new account only when it was made in that same moment; the email paths know.
+function clCountSignUp(u, method, sub){
+  try{
+    if(!u || !u.id || !sub) return;
+    if(method === 'google'){ const made = Date.parse(u.created_at || ''), last = Date.parse(u.last_sign_in_at || '') || Date.now(); if(!made || Math.abs(last - made) > 120000) return; }
+    if(localStorage.getItem(clFirstKey(sub))) return;
+    localStorage.setItem(clFirstKey(sub), JSON.stringify({ made:Date.now() }));
+    clCount('sign_up', { method });
+  }catch(e){}
+}
+function clCountLesson(step){   // 'start' after the first thing Emma teaches, 'done' when every part has been covered
+  try{
+    if(!shellUser || !shellUser.sub) return;
+    const k = clFirstKey(shellUser.sub), m = JSON.parse(localStorage.getItem(k) || 'null'); if(!m || m[step] || (step !== 'start' && step !== 'done')) return;
+    if(step === 'done' && !m.start){ m.start = Date.now(); clCount('first_lesson_start'); }
+    m[step] = Date.now(); localStorage.setItem(k, JSON.stringify(m)); scheduleSync(2000);
+    clCount('first_lesson_' + step);
+  }catch(e){}
+}
+function clCountCheckout(tier, cycle){ try{ localStorage.setItem('chalkline_buying', JSON.stringify({ sub:String(shellUser.sub), tier, cycle, at:Date.now() })); }catch(e){} clCount('checkout_start', { plan:tier, billing:cycle }); }
+// An upgrade counts when the server says the plan is on, after a checkout from this browser. Plans given for free never count.
+function clCountUpgrade(plan, comp){
+  try{
+    const b = JSON.parse(localStorage.getItem('chalkline_buying') || 'null'); if(!b || !shellUser || b.sub !== String(shellUser.sub)) return;
+    if(Date.now() - b.at > 7 * 864e5 || comp){ localStorage.removeItem('chalkline_buying'); return; }
+    if(plan !== b.tier) return;
+    localStorage.removeItem('chalkline_buying'); clCount('upgrade', { plan:b.tier, billing:b.cycle });
+  }catch(e){}
+}
 // Called whenever the plan may have changed: welcomes the account the first time it is seen on a higher plan.
 function checkPlanWelcome(){
   try{
@@ -4159,6 +4195,7 @@ async function startCheckout(){
     });
     const j = await r.json().catch(()=>null);
     if(r.ok && j && j.upgraded){   // Pro -> Max on the subscription already paid for: no second checkout
+      clCountCheckout(paywallTier, paywallCycle);
       try{ if(tab) tab.close(); }catch(e2){}
       await refreshPlan();
       if(j.tier === 'max'){ const s1 = readWorkerSession(); if(s1 && s1.plan !== 'max'){ saveWorkerSession(Object.assign({}, s1, { plan:'max' })); } }
@@ -4182,6 +4219,7 @@ async function startCheckout(){
       throw new Error((j && j.error && j.error.message) || 'Checkout is unavailable right now. Please try again shortly.');
     }
     try{ localStorage.setItem('chalkline_checkout_pending', String(Date.now())); }catch(e){}   // so the plan welcome shows when it lands
+    clCountCheckout(paywallTier, paywallCycle);
     if(tab && !tab.closed){ tab.location.href = j.url; } else { window.location.href = j.url; }
     delete cta.dataset.busy;
     cta.textContent = tab ? 'Finish checkout in the new tab…' : 'Finish on the payment page…';
@@ -4773,6 +4811,7 @@ async function exchangeCredential(credential){
   const token = data && data.session && data.session.access_token;
   if(!token) throw new Error('sign-in exchange failed (no session returned)');
   saveWorkerSession({ token, refresh: data.session.refresh_token, sub: shellUser && shellUser.sub });
+  clCountSignUp(data.user, 'google', shellUser && shellUser.sub);
   return { token };
 }
 
@@ -4872,7 +4911,7 @@ function syncKeyRegex(sub){
   const esc = String(sub).replace(/[^\w]/g,'\\$&');
   // Also synced: XP / accuracy stats / mistakes log / per-subject concept meta
   // ("chalkline:progress:<name>:<sub>") and the first-lesson feedback record.
-  return new RegExp('^chalkline:(?:(?:courses|catcourses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|brain|plan|material|tourdone|solve|activity|chap|lesson-meta|pins|prefs|wb:intake|wb:last):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review|usage):|firstLessonFeedback:)' + esc + '(:|$)');
+  return new RegExp('^chalkline:(?:(?:courses|catcourses|scene|session|summary|quiz|notes|notes-settings|tutorial|profile|assistant|cards|exam|brain|plan|material|tourdone|solve|activity|chap|lesson-meta|pins|prefs|wb:intake|wb:last):|progress:(?:xp|stats|mistakes|concept-meta|prestige|daily|review|usage|first):|firstLessonFeedback:)' + esc + '(:|$)');
 }
 function fnv(str){
   let h = 2166136261;
@@ -7308,6 +7347,7 @@ window.addEventListener('message', (e)=>{
   if(typeof d.homeCovered === 'boolean') document.body.classList.toggle('home-covered', d.homeCovered);
   if(typeof d.homeScrolled === 'boolean') document.body.classList.toggle('home-scrolled', d.homeScrolled);
   // A page just saved something worth uploading right away (lessons autosave often).
+  if(d.clLesson) clCountLesson(String(d.clLesson));
   if(d.syncSoon) scheduleSync(100);   // progress / lesson saves go straight to the cloud (tiny delay just batches a burst of writes)
   if(d.flushSync) flushSync();
   if(d.pushNote && typeof d.key === 'string'){ pushOneKey(d.key); }
@@ -9195,6 +9235,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
             given_name: (name || '').split(' ')[0] || (u.email ? u.email.split('@')[0] : ''),
             picture: null
           };
+          clCountSignUp(u, 'email', u.id);
           ldSaveSessionAndEnter(user, data.session);
         } else {
           // Email confirmation is on: no session yet. Switch to log-in mode so the
@@ -9257,6 +9298,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
       const { data, error } = await supabaseClient.auth.setSession({ access_token: at, refresh_token: rt });
       if(error || !data || !data.session || !data.user) throw error || new Error('no session');
       if(shellUser && shellUser.sub === data.user.id) return;
+      if(type === 'signup') clCountSignUp(data.user, 'email', data.user.id);
       ldSaveSessionAndEnter(ldUserFrom(data.user), data.session);
     }catch(e){
       openLdModal(true); ldSetMode('login');
