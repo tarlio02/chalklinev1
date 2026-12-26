@@ -93,7 +93,7 @@
  *      DeepInfra (about $0.034 each, its single 1K size); library pictures are free.
  *        DIAGRAM_DAILY_BUDGET_USD = "2"   most the whole app may spend on new pictures per day (UTC). Default $2 (~58 pictures).
  *        DIAGRAM_USER_DAILY       = "20"  new pictures one Pro or Max student may have per day. Default 20.
- *        DIAGRAM_FREE_DAILY       = "3"   the same for a Free student. Default 3. Saved pictures never count.
+ *        DIAGRAM_FREE_DAILY       = "1"   the same for a Free student. Default 1. Saved pictures never count.
  *        DIAGRAMS_OFF             = "1"   switches new pictures off (library pictures still work).
  *      Picture library: bind a KV namespace as PICTURES (Workers & Pages -> your worker -> Settings -> Bindings ->
  *      Add -> KV namespace). Repeated pictures then come from there for free. Pictures are never stored in Supabase.
@@ -1275,7 +1275,7 @@ const KEY_OWNER_PREFIX = "keyowner::";
 // with the fewest tokens it allows: its single 1K size (1,120 output tokens, about $0.034), a short fixed style line plus a short
 // subject, no input picture, and a shared library so a diagram any student has had before costs nothing.
 // Worker settings (all optional): DIAGRAM_IMAGE_MODEL (default below), DIAGRAM_IMAGE_USD (price per new diagram when DeepInfra
-// does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAM_FREE_DAILY (default 3), DIAGRAMS_OFF ("1" stops them).
+// does not report it, default 0.034), DIAGRAM_DAILY_BUDGET_USD (default 2), DIAGRAM_USER_DAILY (default 20), DIAGRAM_FREE_DAILY (default 1), DIAGRAMS_OFF ("1" stops them).
 const DIAGRAM_IMAGE_MODEL = "google/nano-banana-2-lite";
 const DIAGRAM_STYLE = "Accurate textbook diagram, plain white background, clean flat colours, thin dark outlines. Clear dark labels with thin leader lines, spelled exactly as given; no other text, no title. ";
 // Pictures the board labels itself (lesson pictures, mind-map pictures, labelled illustrations) carry no words at all.
@@ -1311,10 +1311,10 @@ async function nanoImage(env, prompt, aspect) {
 // a picture is 1-2 MB, and serving it from Supabase on every repeat used up the Supabase egress allowance. KV reads are free
 // up to 100,000 a day. Bind a KV namespace to the worker as PICTURES (or the old CHALKLINE_KV); without one there is no
 // library and every picture is new (still capped by the daily budget below).
-const PIC_LIB_TTL = 60 * 24 * 60 * 60;      // a picture nobody asks for again leaves after 60 days (KV's free plan holds 1 GB)...
-const PIC_LIB_RENEW = 20 * 24 * 60 * 60 * 1000;   // ...and one that is reused is kept: it gets a fresh 60 days when it is this old
+const PIC_LIB_TTL = 120 * 24 * 60 * 60;     // a picture nobody asks for again leaves after 120 days (KV's free plan holds 1 GB)...
+const PIC_LIB_RENEW = 40 * 24 * 60 * 60 * 1000;   // ...and one that is reused is kept: it gets a fresh 120 days when it is this old
 // New pictures a student may have made for them each day (UTC). Saved pictures are free and never count.
-const NEW_PICTURES = { free: 3, paid: 20 };
+const NEW_PICTURES = { free: 1, paid: 20 };
 function picLib(env) {
   const kv = env.PICTURES || env.CHALKLINE_KV;
   return kv && typeof kv.get === "function" && typeof kv.put === "function" ? kv : null;
@@ -1377,13 +1377,29 @@ async function picFind(lib, listKey, want, style, ctx) {
   }
   return null;
 }
-async function picSave(lib, listKey, picKey, facts, image) {
+// Every new picture a student gets is kept for everyone else. It is saved as it came, then swapped for a WebP copy (many times
+// smaller, same size on screen), so the free 1 GB holds thousands. Uses Cloudflare Images through the IMAGES binding (5,000 a month
+// are free); without the binding, or if it fails, the picture simply stays as it came.
+async function picShrink(env, image) {
+  const at = image.indexOf(";base64,");
+  if (!env.IMAGES || typeof env.IMAGES.input !== "function" || at < 0 || image.startsWith("data:image/webp")) return null;
+  const b64 = image.slice(at + 8), bytes = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(b64) : b64ToBytes(b64);
+  const out = await env.IMAGES.input(new Blob([bytes]).stream()).output({ format: "image/webp", quality: 82 });
+  const small = new Uint8Array(await out.response().arrayBuffer());
+  if (!small.length || small.length > bytes.length * 0.9) return null;
+  let t = ""; if (typeof small.toBase64 === "function") t = small.toBase64();
+  else { let bin = ""; for (let i = 0; i < small.length; i += 0x8000) bin += String.fromCharCode.apply(null, small.subarray(i, i + 0x8000)); t = btoa(bin); }
+  return "data:image/webp;base64," + t;
+}
+async function picSave(env, lib, listKey, picKey, facts, image) {
   await lib.put(picKey, image, { expirationTtl: PIC_LIB_TTL });
   let list = []; try { list = JSON.parse((await lib.get(listKey)) || "[]"); } catch (e) {}
   if (!Array.isArray(list)) list = [];
   list = list.filter((e) => e && e.k !== picKey && Date.now() - (e.at || 0) < PIC_LIB_TTL * 1000);
   list.push({ k: picKey, ...facts, at: Date.now() });
   await lib.put(listKey, JSON.stringify(list.slice(-24)), { expirationTtl: PIC_LIB_TTL });
+  const small = await picShrink(env, image).catch((e) => { console.log("[pictures] kept at full size:", e && e.message); return null; });
+  if (small) await lib.put(picKey, small, { expirationTtl: PIC_LIB_TTL });
 }
 // One at a time per name, so two diagrams of one answer can't both read the same count.
 const TURNS = new Map();
@@ -1420,7 +1436,7 @@ async function diagramImage(env, reqBody, request, headers, ctx, gate) {
     if (spent + Math.round(price * 1e6) > budgetMicro) return json({ error: { message: "Today's picture budget is used up. Pictures already in the library still work.", code: "diagram_budget" } }, 429, headers);
     if (memBump(who + "::dgmm", 60) > 8) return json({ error: { message: "Too many pictures at once. Wait a minute.", code: "rate_limited" } }, 429, headers);
     const used = await inTurn(who, () => bumpCounter(env, "dgmu::" + who, 24 * 60 * 60, perUser));
-    if (used > perUser) return json({ error: { message: free ? "You've used today's " + perUser + " new pictures. You get more tomorrow, or " + num(env.DIAGRAM_USER_DAILY, NEW_PICTURES.paid) + " a day with Pro." : "You've had all your new pictures for today.", code: "diagram_daily_cap" }, left: 0 }, 429, headers);
+    if (used > perUser) return json({ error: { message: free ? "You've used today's " + (perUser === 1 ? "new picture" : perUser + " new pictures") + ". You get more tomorrow, or " + num(env.DIAGRAM_USER_DAILY, NEW_PICTURES.paid) + " a day with Pro." : "You've had all your new pictures for today.", code: "diagram_daily_cap" }, left: 0 }, 429, headers);
     left = perUser - used;
   }
   const job = (async () => {
@@ -1438,7 +1454,7 @@ async function diagramImage(env, reqBody, request, headers, ctx, gate) {
     return json({ error: { message: e.message } }, e.status || 502, headers);
   }
   finally { setTimeout(() => DIAG_INFLIGHT.delete(cacheKey), 1000); }
-  if (lib && out.url.length < 20000000) { const save = picSave(lib, listKey, cacheKey, facts, out.url).catch((e) => console.log("[pictures] couldn't save one:", e && e.message)); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
+  if (lib && out.url.length < 20000000) { const save = picSave(env, lib, listKey, cacheKey, facts, out.url).catch((e) => console.log("[pictures] couldn't save one:", e && e.message)); if (ctx && ctx.waitUntil) ctx.waitUntil(save); else await save; }
   return json({ image: out.url, model, cost: out.cost, tokens: out.usage, left }, 200, headers);
 }
 

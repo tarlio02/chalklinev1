@@ -7,7 +7,7 @@ const tmp = join(mkdtempSync(join(tmpdir(), "cl-")), "w.mjs"); writeFileSync(tmp
 let worker, load = 0; const fresh = async () => { worker = (await import(pathToFileURL(tmp) + "?" + (++load))).default; };   // a server with nothing in its memory
 const T = "2026-12-01T00:00:00Z", ids = {};
 const user = (name) => { const id = ids[name] ||= String(100000000000000000000n + BigInt(Object.keys(ids).length + 1)); return { id: "0000000" + (Object.keys(ids).indexOf(name) % 10) + "-1111-4222-8333-44444444444" + (Object.keys(ids).indexOf(name) % 10), email: name + "@x.com", email_confirmed_at: T, user_metadata: { sub: id }, identities: [{ provider: "google", id, identity_data: { sub: id } }] }; };
-let kv, pics, made, fail, clock = 0;
+let kv, pics, made, fail, clock = 0, big = "";
 const lib = { get: async (k) => { const e = pics.get(k); return e && e.until > Date.now() ? e.v : null; }, put: async (k, v, o) => { pics.set(k, { v, until: Date.now() + o.expirationTtl * 1000 }); } };
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
 globalThis.fetch = async (url, o = {}) => {
@@ -18,7 +18,7 @@ globalThis.fetch = async (url, o = {}) => {
     if (m === "POST") { for (const r of JSON.parse(o.body)) kv.set(r.k, r.v); return new Response(null, { status: 201 }); }
     return new Response(null, { status: 204 });
   }
-  if (u.hostname === "api.deepinfra.com") { await new Promise((r) => setTimeout(r, 5)); if (fail) return J({ detail: "Payment required" }, 402); made.push(JSON.parse(o.body).prompt); return J({ images: ["data:image/png;base64,PIC" + made.length], inference_status: { cost: 0.0336 } }); }
+  if (u.hostname === "api.deepinfra.com") { await new Promise((r) => setTimeout(r, 5)); if (fail) return J({ detail: "Payment required" }, 402); made.push(JSON.parse(o.body).prompt); return J({ images: [big || "data:image/png;base64,PIC" + made.length], inference_status: { cost: 0.0336 } }); }
   if (/user_content|push_/.test(u.pathname)) return J([]);
   throw new Error("unexpected call " + url);
 };
@@ -61,25 +61,33 @@ await pair("a dog / a dog and a cat", S("a dog on a beach"), S("a dog and a cat 
 await pair("different parts asked for", P("flower, showing petal, sepal, stamen, stigma"), P("flower, showing root, leaf, stem"), false);
 // ---- how many new ones
 const topics = ["volcano", "heart", "lung", "river delta", "glacier", "ribosome", "kidney", "bridge", "castle", "lighthouse", "camel", "owl", "cactus", "tractor", "piano", "anchor", "windmill", "pyramid", "canoe", "telescope", "beehive", "saddle", "violin", "kettle"];
-await reset(); let r, ok = 0; for (const t of topics.slice(0, 6)) { r = await ask("ann", S(t)); if (r.s === 200) ok++; if (t === "volcano") check("the app is told how many are left", r.d.left === 2, r.d); }
-check("Free: 3 new pictures a day", ok === 3 && made.length === 3, [ok, made.length]);
-check("...then a clear message and nothing spent", r.s === 429 && r.d.error.code === "diagram_daily_cap" && r.d.left === 0 && /today's 3 new pictures/.test(r.d.error.message) && /20 a day with Pro/.test(r.d.error.message), r);
+await reset(); let r, ok = 0; for (const t of topics.slice(0, 6)) { r = await ask("ann", S(t)); if (r.s === 200) ok++; if (t === "volcano") check("the app is told how many are left", r.d.left === 0, r.d); }
+check("Free: 1 new picture a day", ok === 1 && made.length === 1, [ok, made.length]);
+check("...then a clear message and nothing spent", r.s === 429 && r.d.error.code === "diagram_daily_cap" && r.d.left === 0 && /today's new picture\./.test(r.d.error.message) && /20 a day with Pro/.test(r.d.error.message), r);
 r = await ask("ann", S("the volcano")); check("...but saved pictures still come", r.s === 200 && r.d.cached, r);
-r = await ask("ben", S("glacier")); check("another student on the same network has their own 3", r.s === 200, r);
-let hits = 0; for (let i = 0; i < 25; i++) { r = await ask("cat", S("heart")); if (r.s === 200 && r.d.cached) hits++; }
-check("25 saved pictures don't use up the day", hits === 25, hits); r = await ask("cat", S("owl")); check("...a new one is still allowed", r.s === 200 && r.d.left === 2, r);
-await reset(); const all = await Promise.all(topics.slice(0, 6).map((t) => ask("dan", S(t)))); check("6 asked for at once: still only 3", made.length === 3 && all.filter((x) => x.s === 200).length === 3, [made.length, all.map((x) => x.s)]);
+r = await ask("ben", S("glacier")); check("another student on the same network has their own", r.s === 200, r);
+await ask("eve", S("heart")); let hits = 0; for (let i = 0; i < 25; i++) { r = await ask("cat", S("heart")); if (r.s === 200 && r.d.cached) hits++; }
+check("25 saved pictures don't use up the day", hits === 25, hits); r = await ask("cat", S("owl")); check("...a new one is still allowed", r.s === 200 && r.d.left === 0, r);
+await reset(); const all = await Promise.all(topics.slice(0, 6).map((t) => ask("dan", S(t)))); check("6 asked for at once: still only 1", made.length === 1 && all.filter((x) => x.s === 200).length === 1, [made.length, all.map((x) => x.s)]);
 await reset(); fail = true; for (const t of topics.slice(0, 5)) r = await ask("eve", S(t)); check("a failed picture isn't kept, and the provider's reason isn't shown", r.s === 503 && r.d.error.code === "ai_busy" && !/payment/i.test(JSON.stringify(r.d)) && ![...pics.keys()].some((k) => k.startsWith("pic")), [r, [...pics.keys()]]);
-fail = false; r = await ask("eve", S("owl")); check("...and isn't counted", r.s === 200 && r.d.left === 2, r);
+fail = false; r = await ask("eve", S("owl")); check("...and isn't counted", r.s === 200 && r.d.left === 0, r);
 const realNow = Date.now; let shift = 0; Date.now = () => realNow() + shift;
 await reset(); ok = 0; for (const t of topics) { r = await ask("paid", S(t)); if (r.s === 200) ok++; shift += 10000; }
 check("Pro and Max: 20 new pictures a day", ok === 20 && made.length === 20, [ok, made.length, r]);
 await reset(); env.DIAGRAM_FREE_DAILY = "0"; r = await ask("fay", S("owl")); check("the Free number can be set on the worker, 0 included", r.s === 429, r); delete env.DIAGRAM_FREE_DAILY;
 await reset(); env.DIAGRAM_DAILY_BUDGET_USD = "0.1"; for (const t of topics.slice(0, 4)) r = await ask("paid", S(t)); check("the whole app's daily budget still holds", r.s === 429 && r.d.error.code === "diagram_budget", r); delete env.DIAGRAM_DAILY_BUDGET_USD;
 // ---- how long they are kept
-const day = 864e5; await reset(); await ask("paid", S("owl")); shift += 50 * day; await fresh(); r = await ask("paid", S("owl")); check("still there after 50 days", r.d.cached, r);
-shift += 50 * day; await fresh(); r = await ask("paid", S("owl")); check("a reused one is kept for longer", r.d.cached, r); shift += 61 * day; await fresh(); r = await ask("paid", S("owl")); check("one nobody asks for leaves after 60 days", !r.d.cached && r.s === 200, r);
+const day = 864e5; await reset(); await ask("paid", S("owl")); shift += 100 * day; await fresh(); r = await ask("paid", S("owl")); check("still there after 100 days", r.d.cached, r);
+shift += 100 * day; await fresh(); r = await ask("paid", S("owl")); check("a reused one is kept for longer", r.d.cached, r); shift += 121 * day; await fresh(); r = await ask("paid", S("owl")); check("one nobody asks for leaves after 60 days", !r.d.cached && r.s === 200, r);
 Date.now = realNow;
 r = await ask("nobody", S("owl")); check("signed out: refused", r.s === 401, r);
+// ---- saved pictures are shrunk for everyone after the first student
+const png = (n) => "data:image/png;base64," + Buffer.alloc(n, 7).toString("base64"); let shrunk = 0;
+const images = (size) => ({ input: () => ({ output: async (o) => ({ response: () => { shrunk++; if (size < 0) throw new Error("9422"); return new Response(Buffer.alloc(size, 1), { headers: { "Content-Type": o.format } }); } }) }) });
+await reset(); big = png(90000); env.IMAGES = images(9000); await ask("ann", S("owl")); await fresh(); r = await ask("bob", S("owl"));
+check("another student gets the small copy, free", r.d.cached && r.d.image.startsWith("data:image/webp;base64,") && r.d.image.length < 13000 && made.length === 1 && shrunk === 1, [r.s, String(r.d.image).slice(0, 40), made.length, shrunk]);
+r = await ask("bob", S("volcano")); check("...and it didn't use up their own new picture", r.s === 200 && made.length === 2, r.s);
+await reset(); env.IMAGES = images(-1); await ask("ann", S("owl")); await fresh(); r = await ask("bob", S("owl")); check("shrinking fails: the full picture is still shared", r.d.cached && r.d.image === big, r.s);
+delete env.IMAGES; big = "";
 await reset(); delete env.PICTURES; await ask("paid", S("owl")); await fresh(); r = await ask("paid", S("owl")); check("no library bound: still works", r.s === 200 && made.length === 2, r);
 console.log(bad ? bad + " FAILED" : "all passed"); process.exit(bad ? 1 : 0);

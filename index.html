@@ -4745,12 +4745,10 @@ async function workerStorage(action, params, _retried){
   const killer = setTimeout(() => ctrl.abort(), action === 'set' ? 90000 : action === 'list' ? 30000 : 60000);
   let r;
   try{
-    r = await fetch(WORKER_URL + '/storage/' + action, {
-      method: 'POST',
-      headers: { 'Content-Type':'application/json' },
-      body: JSON.stringify(Object.assign({ idToken: s.token }, params)),
-      signal: ctrl.signal,
-    });
+    const req = { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify(Object.assign({ idToken: s.token }, params)), signal: ctrl.signal };
+    const last = action === 'set' && document.visibilityState === 'hidden' && req.body.length < 50000;   // the app is closing: let a small save finish by itself
+    try{ r = await fetch(WORKER_URL + '/storage/' + action, last ? Object.assign({ keepalive:true }, req) : req); }
+    catch(e){ if(!last || (e && e.name === 'AbortError')) throw e; r = await fetch(WORKER_URL + '/storage/' + action, req); }   // browsers allow only a little of this at once
   } catch(e){
     if(e && e.name === 'AbortError') throw new Error('storage/' + action + ' timed out');
     throw e;
@@ -4794,6 +4792,12 @@ async function gzipToB64(str){
   let bin = '';
   for(let i=0;i<bytes.length;i+=0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+0x8000));
   return GZ_PREFIX + btoa(bin);
+}
+// Everything saved to the cloud (lessons, AI notes, written notes, quizzes, plans) goes up compressed when that makes it smaller:
+// text and ink shrink several times, which keeps the database small. Every download path unpacks it, so pages never see this.
+async function packForCloud(v){
+  if(typeof v !== 'string' || v.length < 1500 || v.indexOf(GZ_PREFIX) === 0 || typeof CompressionStream === 'undefined') return v;
+  try{ const z = await gzipToB64(v); return z.length < v.length * 0.9 ? z : v; }catch(e){ return v; }
 }
 async function gunzipFromB64(v){
   const bin = atob(v.slice(GZ_PREFIX.length));
@@ -5225,7 +5229,8 @@ async function pullCloud(sub, authoritative){
     pulledH.set(key, h);
     if(authoritative){                                    // first load after sign-in/startup: the cloud copy replaces this device's
       const here = await lsGet(key);
-      const keep = here !== null && here !== value ? await newerHere(key, here, value, sub, meta, cloudKeys) : null;
+      const m0 = meta[key], onlyHere = !!(m0 && !m0.skip && m0.h && m0.h === h);   // the cloud still holds what this device last agreed on, so the change here is the newer one
+      const keep = here !== null && here !== value ? (onlyHere ? here : await newerHere(key, here, value, sub, meta, cloudKeys)) : null;
       if(keep !== null){                                  // ...unless this device has newer lesson work, which is uploaded next
         if(keep !== here){ await lsSet(key, keep); changed = true; }
         meta[key] = { h }; continue;
@@ -5290,18 +5295,32 @@ async function pullCloud(sub, authoritative){
   return changed;
 }
 
+// FEWER UPLOADS: a lesson board, plan or progress record changes every second or so while Emma teaches, and each change used to
+// send the whole thing up again. Now the first change goes up at once and the next ones wait, so one item is uploaded at most
+// twice a minute. Nothing is lost: the newest copy is always on this device, and it goes up straight away when the app is
+// hidden or the lesson is left (flushSync).
+const HOLD_MS = 30000, HOLD_RE = /^chalkline:(?:scene|plan|progress|activity|brain):/;
+const sentAt = {};
+let flushWanted = false, heldFor = 0;
+function holdLeft(k){ return HOLD_RE.test(k) && sentAt[k] ? Math.max(0, sentAt[k] + HOLD_MS - Date.now()) : 0; }
+function flushSync(){ flushWanted = true; return syncNow(false); }
+
 // Send local changes up (new/edited keys, and keys deleted here).
 let pushMerged = false;
 // True while pushOneKey() is mid-upload for this note. The background sync used to see the note as "changed"
 // (its hash is only recorded when the upload lands) and upload the same multi-MB note a second time in parallel,
 // which fought the fast lane for bandwidth and made the cross-device copy arrive later.
 function liveUploadBusy(k){ try{ const st = pnState[k]; return !!(st && st.busy); }catch(e){ return false; } }
+function noteWaiting(k){ try{ return !!(pnState[k] && pnState[k].timer); }catch(e){ return false; } }
 async function pushLocal(sub){
-  const meta = loadSyncMeta(sub), keys = localSyncKeys(sub), jobs = [];
+  const meta = loadSyncMeta(sub), keys = localSyncKeys(sub), jobs = [], all = flushWanted;
+  flushWanted = false; heldFor = 0;
   { const re = syncKeyRegex(sub); for(const k of await clOv.keys()){ if(re.test(k) && keys.indexOf(k) < 0) keys.push(k); } }   // big notes kept in the overflow store
   const keySet = new Set(keys);
   for(const k of keys){
     if(liveUploadBusy(k)) continue;   // the fast lane is uploading this note right now: the next pass will confirm it
+    if(!all && noteWaiting(k)) continue;   // the fast lane sends this note in a moment
+    const left = all ? 0 : holdLeft(k); if(left){ heldFor = heldFor ? Math.min(heldFor, left) : left; continue; }   // uploaded moments ago: its turn comes
     const v = await lsGet(k), m = meta[k];
     if(!m || m.h !== fnv(v)) jobs.push({ k, v });
   }
@@ -5311,6 +5330,7 @@ async function pushLocal(sub){
   const failed = [];
   async function run(job){
     try{
+      if(HOLD_RE.test(job.k)) sentAt[job.k] = Date.now();   // set before sending, so a refused upload waits its turn too
       if(job.del){
         await workerStorage('delete', { key: job.k });
         delete meta[job.k];
@@ -5329,16 +5349,9 @@ async function pushLocal(sub){
           }
         } catch(err){ if(err && err.message === 'session expired') throw err; }
       }
-      let res = null;
-      try{
-        res = await workerStorage('set', { key: job.k, value: job.v });
-      } catch(err){
-        if(err && err.message === 'session expired') throw err;
-        // Too big / refused as plain text: retry once compressed before giving up.
-        if(job.v.length < 30000 || typeof CompressionStream === 'undefined') throw err;
-        res = await workerStorage('set', { key: job.k, value: await gzipToB64(job.v) });
-      }
-      meta[job.k] = { h: fnv(job.v) }; if(res && res.t) meta[job.k].t = res.t;   // saved at t: the next start need not download it nmSaveBase(job.k, job.v);
+      const res = await workerStorage('set', { key: job.k, value: await packForCloud(job.v) });
+      meta[job.k] = { h: fnv(job.v) }; if(res && res.t) meta[job.k].t = res.t;   // saved at t: the next start need not download it
+      nmSaveBase(job.k, job.v);
       if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true; else pushedData.k.push(job.k);
     } catch(e){
       if(e && e.message === 'session expired') throw e;    // stop the batch, don't mark as skip
@@ -5392,16 +5405,24 @@ async function syncNow(pullFirst){
     setSyncStatus('paused. It will try again by itself', true);
   } finally {
     syncBusy = false;
-    if(syncAgain){ syncAgain = false; scheduleSync(); }
+    if(syncAgain){ syncAgain = false; scheduleSync(flushWanted ? 0 : undefined); }
+    else if(heldFor){ scheduleSync(heldFor + 50); }
+    heldFor = 0;
   }
 }
-function scheduleSync(ms){ clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), ms === undefined ? 2500 : ms); }
+let syncDue = 0;
+function scheduleSync(ms){   // keeps the soonest time asked for, so a waiting item never pushes back one that is due now
+  const at = Date.now() + (ms === undefined ? 2500 : ms);
+  if(syncTimer && syncDue <= at) return;
+  clearTimeout(syncTimer); syncDue = at;
+  syncTimer = setTimeout(() => { syncTimer = null; syncNow(false); }, Math.max(0, at - Date.now()));
+}
 
 window.addEventListener('storage', (e) => {
   if(!e.key || !shellUser || !shellUser.sub) return;
-  if(syncKeyRegex(shellUser.sub).test(e.key) || PREF_KEYS.indexOf(e.key) >= 0) scheduleSync(150);
+  if(syncKeyRegex(shellUser.sub).test(e.key) || PREF_KEYS.indexOf(e.key) >= 0) scheduleSync(Math.max(150, holdLeft(e.key)));
 });
-document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') syncNow(false); });
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'hidden') flushSync(); });
 window.addEventListener('online', () => syncNow(true));
 setInterval(() => syncNow(false), 60000);
 // Pick up work saved on another device while this one is open: pull when the app comes back
@@ -5415,7 +5436,7 @@ function pullSoon(){
 }
 document.addEventListener('visibilitychange', pullSoon);
 window.addEventListener('focus', pullSoon);
-setInterval(pullSoon, 120000);
+setInterval(() => { if(!rtOkAt || Date.now() - lastPullAt > 600000) pullSoon(); }, 120000);   // while live updates arrive by themselves this is only a safety net
 
 // Live note updates: the Notes page asks for a quick check of just the note it has open, so an edit
 // made on another device shows up within seconds instead of at the next full sync (focus / 2 min).
@@ -5447,7 +5468,7 @@ async function pullNotesList(){
   if(syncBusy) return false;
   // Supabase egress: while realtime pings work, another device's change triggers this check at once (the ping resets nlLastAt),
   // so the timer only needs to be a slow safety net.
-  if(document.visibilityState !== 'visible' || Date.now() - nlLastAt < (rtOkAt ? 30000 : 8000)) return false;
+  if(document.visibilityState !== 'visible' || Date.now() - nlLastAt < (rtOkAt ? 120000 : 15000)) return false;
   const sub = shellUser.sub, s = readWorkerSession();
   if(!s || !s.token || (s.sub && s.sub !== sub)) return false;
   nlLastAt = Date.now(); syncBusy = true; syncBusySince = Date.now();
@@ -5685,28 +5706,29 @@ async function pushOneKey(shortKey){
   const sub = shellUser.sub, full = 'chalkline:' + String(shortKey);
   if(full.indexOf('chalkline:notes:' + sub + ':') !== 0 || !syncKeyRegex(sub).test(full)) return;
   const st = pnState[full] || (pnState[full] = {});
+  // While you write, strokes and text already reach your other open devices live (sendInk), so the full copy goes up at most every 5 s.
+  const soon = (st.at || 0) + 5000 - Date.now();
+  if(!st.busy && soon > 0 && document.visibilityState === 'visible'){ if(!st.timer) st.timer = setTimeout(() => { st.timer = 0; pushOneKey(shortKey); }, soon); return; }
   if(st.busy){ st.again = true; return; }   // a newer save arrived mid-upload: send the latest once this one lands
-  st.busy = true;
+  st.busy = true; st.at = Date.now(); clearTimeout(st.timer); st.timer = 0;
   try{
     do{
       st.again = false;
       const v = await lsGet(full); if(v === null) break;
       const m0 = loadSyncMeta(sub)[full]; if(m0 && m0.h === fnv(v)) break;
       const t0 = performance.now();
-      let payload = v;
-      if(v.length > 60000 && typeof CompressionStream !== 'undefined'){   // ink notes are big: compress before sending
-        try{ const z = await gzipToB64(v); if(z.length < v.length * 0.9) payload = z; }catch(e){}
-      }
+      const payload = await packForCloud(v);
       const res = await workerStorage('set', { key: full, value: payload });
       const meta = loadSyncMeta(sub); meta[full] = { h: fnv(v) }; if(res && res.t) meta[full].t = res.t; saveSyncMeta(sub, meta); nmSaveBase(full, v);
       sendNotesPing();
       console.log('[live] pushed note (' + Math.round(v.length / 1024) + ' KB' + (payload !== v ? ', sent ' + Math.round(payload.length / 1024) + ' KB' : '') + ') in ' + Math.round(performance.now() - t0) + ' ms');
-    } while(st.again);
+    } while(st.again && document.visibilityState !== 'visible');
   } catch(e){
     console.warn('Live upload failed, falling back to normal sync:', (e && e.message) || e);
     scheduleSync(800);
   } finally {
     st.busy = false;
+    if(st.again){ st.again = false; pushOneKey(shortKey); }   // changed while it was going up: the newest copy follows, after the same short wait
   }
 }
 
@@ -5922,7 +5944,7 @@ function signOutShell(){
   localStorage.removeItem(SHELL_AUTH_STORAGE_KEY);
   closeProfileModal();
   localStorage.removeItem(SESSION_STORAGE_KEY);
-  clearTimeout(syncTimer);
+  clearTimeout(syncTimer); syncTimer = null;
   if(typeof google !== 'undefined' && google.accounts) google.accounts.id.disableAutoSelect();
   toggleShellAccountMenu(false);
   document.getElementById('shell-account-chip').style.display = 'none';
@@ -7074,7 +7096,7 @@ function replayTutorial(){
   }catch(e){}
   try{ window.ChalklineTour.replay(course); }catch(e){ console.error(e); }
 }
-function openSettingsModal(){
+function openSettingsModal(){ try{ flushSync(); }catch(e){}   /* signing out starts here: anything waiting goes up first */
   stPage = '';
   clReviews.load().then(j => { if(j && j.owner && !stPage && document.getElementById('settings-modal-overlay').classList.contains('open')) renderSettingsModal(); });
   renderSettingsModal();
@@ -7287,7 +7309,7 @@ window.addEventListener('message', (e)=>{
   if(typeof d.homeScrolled === 'boolean') document.body.classList.toggle('home-scrolled', d.homeScrolled);
   // A page just saved something worth uploading right away (lessons autosave often).
   if(d.syncSoon) scheduleSync(100);   // progress / lesson saves go straight to the cloud (tiny delay just batches a burst of writes)
-  if(d.flushSync) syncNow(false);
+  if(d.flushSync) flushSync();
   if(d.pushNote && typeof d.key === 'string'){ pushOneKey(d.key); }
   if(d.liveInk && typeof d.key === 'string'){ sendInk(d, 'ink'); }
   if(d.liveText && typeof d.key === 'string'){ sendInk(d, 'text'); }
@@ -8257,6 +8279,7 @@ let pageFxTok = 0;
 function clAddr(page){ return page === 'home' ? location.pathname + location.search : '#' + page; }
 function navTo(page, pushHistory, navPayload, isInitialLoad){
   if(page !== ASSISTANT_PAGE_KEY && !frames[page]) page = 'home';
+  if(window.__clLastScreen === 'whiteboard' && page !== 'whiteboard') setTimeout(() => { try{ flushSync(); }catch(e){} }, 1500);   // the lesson was left: send its last changes up now
   // Analytics: which screen is open (the screen's name only; never lesson content, notes or who the person is)
   try{ if(window.__clLastScreen !== page){ const first = window.__clLastScreen === undefined; window.__clLastScreen = page;
     (window.dataLayer = window.dataLayer || []).push({ event:'cl_screen', screen_name:String(page) });
