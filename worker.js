@@ -2826,7 +2826,7 @@ async function quizFinish(request, env, headers) {
 
 // ---- the leaderboard ----
 // Names are made up for everyone at first. A student may choose their own: letters, numbers and _, nothing rude, nothing that looks like a phone number.
-const NAME_BAD = /fuck|shit|cunt|bitch|nigg|fagg|faggot|rapist|porn|penis|vagina|pussy|dickhead|asshole|arsehole|whore|slut|nazi|hitler|retard|wank|bastard|suicide|killyou|chalkline|admin|moderator|official|\d{7,}/;
+const NAME_BAD = /fuck|shit|cunt|bitch|nigg|fagg|faggot|rapist|porn|penis|vagina|pussy|dickhead|asshole|arsehole|whore|slut|nazi|hitler|retard|wank|bastard|suicide|killyou|chalkline|admin|moderator|official|snapchat|insta|whatsapp|telegram|onlyfans|discord|\d{7,}/;
 function nameOk(v) {
   const n = String(v || "").trim();
   if (!/^[A-Za-z0-9_]{3,16}$/.test(n)) return { why: "Use 3 to 16 letters, numbers or _." };
@@ -2857,7 +2857,8 @@ async function leaderboard(request, env, action, headers) {
    never stored. People are shown by leaderboard username and avatar only. The rules live in tools/db/live_lessons.sql.
      /live/start { title, pub, resume? }   /live/beat /live/end /live/remove { code, mid } /live/invite { code, name }     the host
      /live/peek { code } (no sign-in)      /live/join /live/leave /live/nothanks { code }                                 the guest
-     /friends    /friends/ask { name }     /friends/set { name, what: yes | no | remove | block }
+     /friends    /friends/ask { name }     /friends/set { name, what: yes | no | remove | block | report }
+     /friends/show { on, level, grade, subjects }     /friends/here     being found by students of the same age group who study the same things: off until they turn it on
    ===================================================================== */
 const LIVE_SEATS = { free: 1, paid: 5 };
 const LIVE_CODE = /^[A-Za-z0-9]{16,24}$/;
@@ -2875,9 +2876,19 @@ async function liveTell(env, sub, note) {
     for (const row of rows.slice(0, 5)) await sendPush(env, row, note, { ttl: 900, urgency: "high" }).catch(() => {});
   } catch (e) { console.log("[live] notification skipped:", e && e.message); }
 }
+const SOCIAL_SUBJECTS = new Set(["maths", "statistics", "physics", "chemistry", "biology", "science", "economics", "accounting", "business", "finance", "marketing", "geography", "history", "english", "languages", "computing", "engineering", "psychology", "sociology", "law", "politics", "philosophy", "medicine", "art", "music"]);
+// A student was reported: the owner hears about it. After three different students the person is no longer shown to anyone (friend_set).
+async function reportMail(env, name, n) {
+  const to = String(env.ALERT_EMAIL || env.OWNER_ACCOUNTS || "").split(",").map((x) => x.trim()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)), from = String(env.EMAIL_FROM || "").trim();
+  if (!to.length || !from || !env.RESEND_API_KEY) { console.log("[report] email not configured"); return; }
+  const text = "A student reported " + name + " on Chalkline.\n\nReports so far: " + n + (n >= 3 ? ". They are no longer shown to other students." : ". At 3 they are no longer shown to other students.") + "\n\nThe student who reported them has also blocked them.";
+  const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.RESEND_API_KEY, "Idempotency-Key": "report-" + name + "-" + n },
+    body: JSON.stringify({ from, to, subject: "A student was reported on Chalkline", text }) });
+  if (!r.ok && r.status !== 409) console.log("[report] email refused", r.status);
+}
 async function liveRoute(request, env, ctx, path, headers) {
   const no = (status, code, message) => qzNo(headers, status, code, message), ok = (v) => json(v || { ok: true }, 200, headers), later = (p) => { if (ctx && ctx.waitUntil) ctx.waitUntil(p); };
-  const GONE = "This live lesson has ended.";
+  const GONE = "Lesson ended";
   if (path === "live/peek") {
     if (!env.SUPABASE_SERVICE_ROLE_KEY) return no(503, "not_ready", "This isn't available right now.");
     if (memBump("lp:" + (request.headers.get("CF-Connecting-IP") || ""), 60) > 40) return no(429, "rate_limited", "Wait a few seconds and try again.");
@@ -2889,19 +2900,28 @@ async function liveRoute(request, env, ctx, path, headers) {
   if (memBump(sub + "::lv", 60) > 60) return no(429, "rate_limited", "You're going a bit fast. Wait a few seconds and try again.");
   const name = typeof b.name === "string" && /^[A-Za-z0-9_]{3,16}$/.test(b.name.trim()) ? b.name.trim() : "";
 
+  if (path === "friends/here") { await sbRpc(env, "social_here", { p_sub: sub }); return ok(); }
+  if (path === "friends/show") {
+    const band = b.level === "middle" || b.level === "high" ? "school" : b.level === "college" || b.level === "other" ? "adult" : ""; if (!band) return no(400, "level", "Add your level first");
+    const g = band === "school" ? parseInt(b.grade, 10) : NaN, grade = g >= 7 && g <= 13 ? g : null; if (b.on && band === "school" && !grade) return no(400, "level", "Add your grade first");
+    const subjects = [...new Set((Array.isArray(b.subjects) ? b.subjects : []).filter((x) => SOCIAL_SUBJECTS.has(x)))].slice(0, 12);
+    await sbRpc(env, "social_show", { p_sub: sub, p_shown: b.on === true, p_band: band, p_grade: grade, p_subjects: subjects });
+    return ok(await sbRpc(env, "friends_view", { p_sub: sub }));
+  }
   if (path === "friends") return ok(await sbRpc(env, "friends_view", { p_sub: sub }));
   if (path === "friends/ask") {
-    if (!name) return no(400, "name", "Type their Chalkline username.");
-    if (memBump(sub + "::fa", 3600) > 30) return no(429, "rate_limited", "That's a lot of requests. Try again later.");
+    if (!name) return no(400, "name", "Type a username");
+    if (memBump(sub + "::fa", 3600) > 30) return no(429, "rate_limited", "Too many requests. Try later.");
     const r = await sbRpc(env, "friend_ask", { p_sub: sub, p_name: name });
     if (r.to) later(liveTell(env, r.to));
-    const bad = { none: "No student has that username. Check the spelling.", self: "That's you!", many: "You have a lot of requests waiting. Let some of them answer first.", blocked: "You blocked this student." }[r.say];
+    const bad = { none: "No one has that username", self: "That's you!", many: "Too many requests waiting", blocked: "You blocked this student." }[r.say];
     return bad ? no(400, r.say, bad) : ok({ say: r.say });
   }
   if (path === "friends/set") {
-    if (!name || !["yes", "no", "remove", "block"].includes(b.what)) return no(400, "bad_request", "That request couldn't be read.");
+    if (!name || !["yes", "no", "remove", "block", "report"].includes(b.what)) return no(400, "bad_request", "That request couldn't be read.");
     const r = await sbRpc(env, "friend_set", { p_sub: sub, p_name: name, p_what: b.what });
     if (r.to) later(liveTell(env, r.to));
+    if (b.what === "report" && r.reports) later(reportMail(env, name, r.reports).catch((e) => console.log("[report] email failed:", e && e.message)));
     return ok({ say: r.say });
   }
 
@@ -2914,8 +2934,8 @@ async function liveRoute(request, env, ctx, path, headers) {
   if (path === "live/join") {
     const r = await sbRpc(env, "live_join", { p_sub: sub, p_code: b.code, p_mid: liveId(10) });
     if (!r.no) return ok(r);
-    return r.no === "full" ? no(409, "full", r.cap > 1 ? "This lesson is full." : "This lesson is full. Only one friend can join at a time.")
-      : r.no === "own" ? no(409, "own", "This is your own lesson. Send the link to a friend.") : r.no === "removed" ? no(403, "removed", "You can't join this lesson.") : no(404, "gone", GONE);
+    return r.no === "full" ? no(409, "full", "This lesson is full")
+      : r.no === "own" ? no(409, "own", "This is your own lesson") : r.no === "removed" ? no(403, "removed", "You can't join this lesson.") : no(404, "gone", GONE);
   }
   if (path === "live/leave") { await sbRpc(env, "live_leave", { p_sub: sub, p_code: b.code }); return ok(); }
   if (path === "live/nothanks") { await sbRpc(env, "live_no_thanks", { p_sub: sub, p_code: b.code }); return ok(); }
@@ -2928,7 +2948,7 @@ async function liveRoute(request, env, ctx, path, headers) {
   if (path === "live/invite") {
     const r = name ? await sbRpc(env, "live_invite", { p_sub: sub, p_code: b.code, p_name: name }) : { say: "none" };
     if (r.to) later(liveTell(env, r.to, { title: r.from + " invited you to a live lesson", body: r.title + ". Tap to join.", url: "./?live=" + b.code, tag: "chalkline-live" }));
-    return r.say === "ok" ? ok({ say: "ok" }) : r.say === "gone" ? no(404, "gone", GONE) : no(400, "none", "You can only invite your friends.");
+    return r.say === "ok" ? ok({ say: "ok" }) : r.say === "gone" ? no(404, "gone", GONE) : no(400, "none", "Add them as a friend first");
   }
   return no(404, "bad_request", "Not found.");
 }

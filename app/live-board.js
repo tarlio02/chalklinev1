@@ -15,6 +15,8 @@ function el(t, c, x){ var e = document.createElement(t); if(c) e.className = c; 
 function enc(v){ return JSON.stringify(v, function(k, x){ return x instanceof Map ? { $m:Array.from(x) } : x instanceof Set ? { $s:Array.from(x) } : typeof x === 'number' && !isFinite(x) ? { $n:String(x) } : typeof x === 'function' ? undefined : x; }); }
 function dec(t){ return JSON.parse(t, function(k, x){ if(k === '__proto__' || k === 'constructor') return undefined; if(x && typeof x === 'object'){ if(Array.isArray(x.$m)) return new Map(x.$m); if(Array.isArray(x.$s)) return new Set(x.$s); if(typeof x.$n === 'string') return Number(x.$n); } return x; }); }
 var J = JSON.stringify;
+// friends may only just have met: phone numbers, addresses and handles are not passed on
+function contact(t){ return /[^\s@]+@[^\s@]+\.[a-z]{2,}|https?:\/\/|\bwww\.|(^|\s)@[\w.]{3,}|(?:\+|\b0)\d(?:[\s()-]?\d){7,}|\b\d{3}[\s-]\d{3}[\s-]\d{4}\b|\b(snapchat|insta(gram)?|whats\s?app)\b|\b(add|dm|text|message|call|follow) me\b|\bmy (number|cell|phone|snap|insta|ig|discord|telegram|address)\b/i.test(String(t)); }
 
 /* ================= the host ================= */
 var S = null;   // what the friends already have: els, order, specs, files; the turn being played
@@ -43,16 +45,16 @@ function snap(to){
 function title(){ var t = ''; try{ t = B.title(); }catch(e){} return String(t || 'Live lesson').slice(0, 80); }
 var asked = null;
 function pump(){   // a friend's question waits for its turn, like a hand up
-  if(!S || !S.asks.length || asked || !B.free()) return; var a = S.asks.shift(); asked = a; tell('asked', { by:a.name, mid:a.mid }); toast(a.name + ' asked Emma a question');
+  if(!S || !S.asks.length || asked || !B.free()) return; var a = S.asks.shift(); asked = a; tell('asked', { by:a.name, mid:a.mid }); toast(a.name + ' asked Emma');
   B.askNow('My friend ' + a.name + ', who is in this lesson with me, asks: ' + a.q).then(function(ok){ if(ok === false) tell('no', { mid:a.mid, why:'time' }); }, function(){}).then(function(){ asked = null; });
 }
 function hear(m){
   if(!S || !host) return; if(m.t === '_up'){ if(S.met) tell('ka', { n:S.n }); return; } if(m.t.charAt(0) === '_') return; var p = host.find(m.from), d = m.d || {};
   if(!p){ if(m.t === 'hi' || m.t === 'ask'){ var tries = S.known['?' + m.from] = (S.known['?' + m.from] || 0) + 1; if(tries < 6) host.refresh().then(function(){ if(S && host && host.find(m.from)) hear(m); }); } return; }
-  if(m.t === 'hi'){ S.met = true; if(S.said !== m.from + (p.at || '') && !S.known[m.from]){ S.known[m.from] = 1; if(!S.greeted) S.greeted = {}; if(!S.greeted[m.from]){ S.greeted[m.from] = 1; toast(p.name + ' joined your lesson'); } } if(!S.els.size && !S.turn) flush(); snap(m.from); host.changed(); }
-  else if(m.t === 'bye'){ toast(p.name + ' left the lesson'); if(S.greeted) delete S.greeted[m.from]; setTimeout(function(){ if(host) host.refresh(); }, 900); }
+  if(m.t === 'hi'){ S.met = true; if(S.said !== m.from + (p.at || '') && !S.known[m.from]){ S.known[m.from] = 1; if(!S.greeted) S.greeted = {}; if(!S.greeted[m.from]){ S.greeted[m.from] = 1; toast(p.name + ' joined'); } } if(!S.els.size && !S.turn) flush(); snap(m.from); host.changed(); }
+  else if(m.t === 'bye'){ toast(p.name + ' left'); if(S.greeted) delete S.greeted[m.from]; setTimeout(function(){ if(host) host.refresh(); }, 900); }
   else if(m.t === 'ask'){
-    var q = String(d.x || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 300); if(!q) return; if(!host.canAsk()) return tell('no', { mid:m.from, why:'off' }); if(S.asks.some(function(a){ return a.mid === m.from; }) || asked && asked.mid === m.from) return tell('no', { mid:m.from, why:'one' });
+    var q = String(d.x || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 300); if(!q) return; if(contact(q)) return tell('no', { mid:m.from, why:'contact' }); if(!host.canAsk()) return tell('no', { mid:m.from, why:'off' }); if(S.asks.some(function(a){ return a.mid === m.from; }) || asked && asked.mid === m.from) return tell('no', { mid:m.from, why:'one' });
     S.asks.push({ mid:m.from, name:p.name, q:q }); tell('asked', { mid:m.from, wait:1 }); pump();
   }
 }
@@ -93,7 +95,7 @@ function listen(m){
   if(d.q != null && m.t !== 'snap' && m.t !== 'ka'){ if(!GS.on || d.q > GS.q + 1){ if(GS.on) again(); if(!GS.on) return; } GS.q = Math.max(GS.q, d.q); }
   if(m.t === 'snap'){
     if(GS.want) GS.want.ended = 1; if(GS.cur){ B.hush(); GS.cur.ended = 1; } GS.on = true;   // whatever was playing is replaced by this
-    GS.q = d.q; GS.allow = d.ask !== false; store(d, true); if(d.hs) B.setGeo(d.hs); B.setLog(d.log || []); head(d.title); GS.chain = GS.chain.then(function(){ apply(); if(!GS.home){ GS.home = true; B.home(); if(innerWidth < 600 && innerHeight > innerWidth && d.hs && d.hs[0] < 1.6) setTimeout(function(){ if(!GS.over) toast('Turn your phone sideways to see it bigger'); }, 2500); } }); GS.stat = d.stat || ''; show(); ask();
+    GS.q = d.q; GS.allow = d.ask !== false; store(d, true); if(d.hs) B.setGeo(d.hs); B.setLog(d.log || []); head(d.title); GS.chain = GS.chain.then(function(){ apply(); if(!GS.home){ GS.home = true; B.home(); if(innerWidth < 600 && innerHeight > innerWidth && d.hs && d.hs[0] < 1.6) setTimeout(function(){ if(!GS.over) toast('Turn your phone sideways'); }, 2500); } }); GS.stat = d.stat || ''; show(); ask();
     if(d.turn && d.turn.m) play(d.turn.m, { i:d.turn.i, t:d.turn.at || 0, at:Date.now(), st:d.turn.st }); if(d.paused) B.TL.pause(); else B.TL.resume(); return;
   }
   if(m.t === 'file'){ if(typeof d.u === 'string' && /^data:image\/(png|jpe?g|webp|gif|svg\+xml)[;,]/i.test(d.u) && typeof d.id === 'string') B.api().addFiles([{ id:d.id, mimeType:String(d.m || 'image/png'), dataURL:d.u, created:Date.now() }]); return; }
@@ -107,10 +109,10 @@ function listen(m){
   if(m.t === 'pause'){ B.TL.pause(); note(GS.host + ' paused the lesson'); return; } if(m.t === 'go'){ B.TL.resume(); note(''); return; }
   if(m.t === 'seek'){ if(GS.cur && GS.cur.n === d.n && B.TL.turn && B.TL.turn.i === d.i) B.TL.request(d.k, d.s); return; }
   if(m.t === 'set'){ if('ask' in d){ GS.allow = !!d.ask; ask(); } if(d.title) head(d.title); return; }
-  if(m.t === 'asked'){ if(d.mid === room.o.mid) toast(d.wait ? 'Sent. Emma will answer when she reaches it.' : 'Emma is answering your question'); else if(!d.wait && d.by) toast(d.by + ' asked a question'); return; }
-  if(m.t === 'no'){ if(d.mid === room.o.mid) toast(d.why === 'time' ? GS.host + '’s lesson time is used up for today.' : d.why === 'off' ? GS.host + ' turned questions off.' : 'Emma has your last question. Wait for that answer first.'); return; }
-  if(m.t === 'moved'){ if(d.out !== room.o.mid) g0.rekey(); else end('You were removed from this lesson.'); return; }
-  if(m.t === 'bye') end('This live lesson has ended');
+  if(m.t === 'asked'){ if(d.mid === room.o.mid) toast(d.wait ? 'Question sent' : 'Emma is answering'); else if(!d.wait && d.by) toast(d.by + ' asked Emma'); return; }
+  if(m.t === 'no'){ if(d.mid === room.o.mid) toast(d.why === 'time' ? 'No lesson time left today' : d.why === 'off' ? 'Questions are off' : d.why === 'contact' ? 'No contact details, please' : 'Wait for Emma’s answer'); return; }
+  if(m.t === 'moved'){ if(d.out !== room.o.mid) g0.rekey(); else end('You were removed'); return; }
+  if(m.t === 'bye') end('Lesson ended');
 }
 function end(t){ if(!GS || GS.over) return; GS.over = true; try{ B.hush(); }catch(e){} g0.over(t); }
 // the line under the board while Emma is quiet
@@ -183,9 +185,9 @@ LB = window.clLB = {
     })();
   },
   stat:function(t){ if(LB.host && S && S.stat !== t && crowd()){ S.stat = t; clearTimeout(S.st); S.st = setTimeout(function(){ if(S) tell('stat', { s:S.stat }); }, 120); } },
-  log:function(w, t){ if(LB.host && S){ S.log.push([w, String(t).slice(0, 4000)]); if(S.log.length > 80) S.log.shift(); if(crowd()) tell('log', { w:w, x:String(t).slice(0, 4000) }); } },
+  log:function(w, t){ if(w === 'you' && contact(t)) t = '•••'; if(LB.host && S){ S.log.push([w, String(t).slice(0, 4000)]); if(S.log.length > 80) S.log.shift(); if(crowd()) tell('log', { w:w, x:String(t).slice(0, 4000) }); } },
   // ---- the guest's side of the ask box
-  ask:function(){ var q = document.getElementById('q'), x = q.value.trim(); if(!x || !GS.on) return; if(!GS.allow) return toast('Questions are off for now.'); if(Date.now() - (GS.sentAt || 0) < 5000) return toast('One moment, your last question is on its way.'); GS.sentAt = Date.now(); q.value = ''; q.blur(); room.send('ask', { x:x.slice(0, 300) }); },
+  ask:function(){ var q = document.getElementById('q'), x = q.value.trim(); if(!x || !GS.on) return; if(!GS.allow) return toast('Questions are off'); if(contact(x)) return toast('No contact details, please'); if(Date.now() - (GS.sentAt || 0) < 5000) return toast('One moment…'); GS.sentAt = Date.now(); q.value = ''; q.blur(); room.send('ask', { x:x.slice(0, 300) }); },
   _s:function(){ return { S:S, GS:GS }; }
 };
 })();
