@@ -97,7 +97,11 @@ function enter(d){
   try{ sessionStorage.setItem(INN, d.code); localStorage.removeItem(JOIN); }catch(e){} close(); freshBoard(); navTo('whiteboard', true, { joinLive:true });
 }
 function freshBoard(){ try{ frames.whiteboard.srcdoc = ''; loaded.whiteboard = false; }catch(e){} }
-function rekey(){ var g = G; if(!g || g.re) return; g.re = true; post('/live/join', { code:g.code }).then(function(d){ if(G !== g) return; var on = g.room.on; g.room.close(); g.room = new Room({ host:false, topic:d.topic, secret:d.secret, pub:d.pub, mid:d.mid }); g.room.on = on; g.room.open(); var b = board(); if(b && b.moved) b.moved(g.room); }, function(e){ if(G === g && e.told) over(e.code === 'removed' ? 'You were removed' : 'Lesson ended'); }).then(function(){ setTimeout(function(){ g.re = false; }, 4000); }); }
+// a friend's time is their own: counted by the lesson clock in the shell, and once a minute by the server
+function day(){ var d = new Date(), p = function(n){ return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+function timeUp(){ if(G) leave(); try{ close(); clLimits.paywall('lesson'); }catch(e){} }
+setInterval(function(){ if(!G || document.hidden) return; var g = G, b = board(); if(!b || !b.watching || !b.watching()) return; post('/live/watch', { code:g.code, day:day() }).catch(function(e){ if(e.code === 'plan_limit' && G === g) b.timeUp(); }); }, 60000);
+function rekey(){ var g = G; if(!g || g.re) return; g.re = true; post('/live/join', { code:g.code, day:day() }).then(function(d){ if(G !== g) return; var on = g.room.on; g.room.close(); g.room = new Room({ host:false, topic:d.topic, secret:d.secret, pub:d.pub, mid:d.mid }); g.room.on = on; g.room.open(); var b = board(); if(b && b.moved) b.moved(g.room); }, function(e){ if(G === g && e.code === 'plan_limit') timeUp(); else if(G === g && e.told) over(e.code === 'removed' ? 'You were removed' : 'Lesson ended'); }).then(function(){ setTimeout(function(){ g.re = false; }, 4000); }); }
 function leave(quiet){ if(!G) return; var g = G; G = null; try{ sessionStorage.removeItem(INN); }catch(e){} g.room.send('bye', {}).then(function(){ g.room.close(); }); post('/live/leave', { code:g.code }).catch(function(){}); if(!quiet){ navTo('home', true, null); freshBoard(); } }
 function over(text){ if(!G) return; var g = G; G = null; g.room.close(); try{ sessionStorage.removeItem(INN); }catch(e){} card({ face:g.host, h:text, yes:'OK', go:function(){ close(); } }); navTo('home', true, null); freshBoard(); }
 
@@ -237,7 +241,7 @@ function join(code){
   function show(t){
     if(!peek){ return; } if(!peek.open){ try{ localStorage.removeItem(JOIN); }catch(e){} card({ face:peek.host, h:'Lesson ended', yes:'OK', go:close }); return; }
     var inn = signedIn(); card({ face:peek.host, live:true, h:peek.host.name + ' invited you', b:peek.title, t:t || '', yes:inn ? busy === 'card' ? 'Joining…' : 'Join' : 'Sign in free to join', no:'Not now', nogo:function(){ try{ localStorage.removeItem(JOIN); }catch(e){} if(inn) post('/live/nothanks', { code:code }).catch(function(){}); close(); },
-      go:function(){ if(!signedIn()){ keep(code); close(); try{ openStartModal(true); }catch(e){} return; } if(H) stop(true); try{ window.__chalkUnlock && window.__chalkUnlock(); }catch(e){} busy = 'card'; show(); post('/live/join', { code:code }).then(function(d){ busy = ''; enter(d); }, function(e){ busy = ''; if(e.code === 'gone'){ peek.open = false; show(); } else show(words(e)); }); } });
+      go:function(){ if(!signedIn()){ keep(code); close(); try{ openStartModal(true); }catch(e){} return; } if(H) stop(true); try{ window.__chalkUnlock && window.__chalkUnlock(); }catch(e){} busy = 'card'; show(); clLimits.gate('lessonSec').then(function(ok){ if(!ok){ var e = new Error(); e.code = 'plan_limit'; e.wall = true; throw e; } return post('/live/join', { code:code, day:day() }); }).then(function(d){ busy = ''; enter(d); }, function(e){ busy = ''; if(e.code === 'plan_limit'){ close(); if(!e.wall) timeUp(); } else if(e.code === 'gone'){ peek.open = false; show(); } else show(words(e)); }); } });
   }
   post2('/live/peek', { code:code }).then(function(d){ peek = d; show(); }, function(){ card({ h:'The lesson didn’t open', yes:'Try again', go:function(){ close(); join(code); }, no:'Not now' }); });
 }
@@ -248,7 +252,7 @@ function kept(){ try{ var j = JSON.parse(localStorage.getItem(JOIN) || 'null'); 
 var askedFor = '';
 function afterSignIn(){
   if(!signedIn()) return; var inn = ''; try{ inn = sessionStorage.getItem(INN) || ''; }catch(e){}
-  if(inn && !G){ post('/live/join', { code:inn }).then(function(d){ if(!G) enter(d); }, function(e){ if(e.told) try{ sessionStorage.removeItem(INN); }catch(x){} }); return; }   // the page was refreshed in the middle of a friend's lesson
+  if(inn && !G){ post('/live/join', { code:inn, day:day() }).then(function(d){ if(!G) enter(d); }, function(e){ if(e.told) try{ sessionStorage.removeItem(INN); }catch(x){} }); return; }   // the page was refreshed in the middle of a friend's lesson
   var c = kept(); if(!c || G || askedFor === c) return look(true); if(document.querySelector('#profile-modal-overlay.open,#av-overlay,#start-modal-overlay.open') || window.clAvatar && (clAvatar.asking() || clAvatar.due())){ setTimeout(afterSignIn, 600); return; } askedFor = c; join(c);
 }
 // invitations and friend requests show themselves once, quietly, at the top
@@ -258,7 +262,7 @@ function banner(id, who, h, p, yes, go){ css(); hideBanner(); bannerAt = id; var
 
 window.ClLive = {
   open:open, join:join, look:look, strip:function(){ if(F) strip(); }, leave:leave, close:close, signedIn:afterSignIn, keep:keep,
-  guest:function(){ return G ? { room:G.room, host:G.host, me:G.me, title:G.title, over:over, rekey:rekey, leave:function(){ guestSheet(); }, say:say } : null; },
+  guest:function(){ return G ? { room:G.room, host:G.host, me:G.me, title:G.title, over:over, timeUp:timeUp, rekey:rekey, leave:function(){ guestSheet(); }, say:say } : null; },
   host:function(){ return H ? { room:H.room, face:hostFace() } : null; },
   // called by navTo: another page was opened, or their own whiteboard
   nav:function(page, p){ if(G && !(page === 'whiteboard' && p && p.joinLive)){ var g = G; if(page === 'whiteboard' && !p) return; leave(true); freshBoard(); void g; } },

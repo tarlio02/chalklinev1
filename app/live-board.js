@@ -91,7 +91,7 @@ function put(g, s){ if(!s) return; g.steps.set(s.i, s); g.at[s.i] = Date.now(); 
 function listen(m){
   if(!GS || GS.over) return; var d = m.d || {};
   if(m.t === '_up'){ hi(); return; } if(m.t === '_down'){ note('Reconnecting…'); return; } if(m.t === '_unsigned'){ P && g0.rekey(); return; }
-  GS.heard = Date.now(); GS.away = false;
+  GS.heard = Date.now(); GS.away = false; if(m.t !== 'ka') GS.did = GS.heard;
   if(d.q != null && m.t !== 'snap' && m.t !== 'ka'){ if(!GS.on || d.q > GS.q + 1){ if(GS.on) again(); if(!GS.on) return; } GS.q = Math.max(GS.q, d.q); }
   if(m.t === 'snap'){
     if(GS.want) GS.want.ended = 1; if(GS.cur){ B.hush(); GS.cur.ended = 1; } GS.on = true;   // whatever was playing is replaced by this
@@ -136,6 +136,9 @@ function button(){
 }
 
 LB = window.clLB = {
+  // a friend's own lesson clock (the shell asks every few seconds): it runs while the lesson does
+  watching:function(){ if(!GS || GS.over || !GS.on || GS.away) return false; if(GS.cur) GS.did = Date.now(); return Date.now() - (GS.did || 0) < 180000; },
+  timeUp:function(){ var t0 = Date.now(); (function go(){ if(!GS || GS.over) return; if(GS.cur && Date.now() - t0 < 60000) return setTimeout(go, 700); GS.over = true; try{ B.hush(); }catch(e){} g0.timeUp(); })(); },   // Emma finishes what she is saying
   host:false, guest:!!g0, geo:null, get hostName(){ return GS ? GS.host : ''; },
   // the whiteboard is ready and hands over its controls
   bind:function(b){

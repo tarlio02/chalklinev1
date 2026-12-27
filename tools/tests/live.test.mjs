@@ -7,6 +7,13 @@ const start = (u, o = {}) => call('/live/start', u, { title: 'Photosynthesis', p
 let r = await start(3); const A = r.d; T('a free student opens a room', r.s === 200 && /^[A-Za-z0-9]{18}$/.test(A.code) && A.cap === 1 && A.people.length === 0, r);
 r = await start(1); const P = r.d; T('a paid student gets five seats', P.cap === 5, r.d); T('rooms are private: different channel and key', A.topic !== P.topic && A.secret !== P.secret && A.secret.length >= 43);
 T('no sign-in, no room', (await call('/live/start', null, { title: 'x', pub })).s === 401); T('no signature key, no room', (await call('/live/start', 3, { title: 'x', pub: 'no' })).s === 400);
+// a friend's time is their own
+{ const day = new Date().toISOString().slice(0, 10), R = (await start(14)).d, k = u => 'usage::' + SUB(u) + '::lesson';
+  let w = await call('/live/watch', 15, { code: R.code, day }); T('watching is counted', w.s === 200, w);
+  const { readFileSync } = await import('fs'), src = readFileSync(new URL('../../worker.js', import.meta.url), 'utf8'); T('and never on the host', /meterCall\(env, ctx, sub, plan\.subscriber \? "pro" : "free", "lesson", \{ d: b\.day \}\)/.test(src));
+  const real = Date.now; let off = 0, last; Date.now = () => real() + off; for (let i = 0; i < 40; i++) { off += 60000; last = await call('/live/watch', 15, { code: R.code, day }); if (last.s !== 200) break; } Date.now = real;
+  T('a free friend runs out of their own time', last.s === 402 && last.d.error.code === 'plan_limit', last); r = await call('/live/join', 15, { code: R.code, day }); T('and cannot come back in today', r.s === 402, r);
+  r = await call('/live/join', 16, { code: R.code, day }); T('another friend still can', r.s === 200, r); T('the host lost nothing', (await call('/live/watch', 14, { code: R.code, day })).s === 200); }
 // looking at a link
 r = await call('/live/peek', null, { code: A.code }); T('the link shows only who and what', r.s === 200 && r.d.open && r.d.title === 'Photosynthesis' && r.d.host.name && !/topic|secret|sub|pub|@/.test(JSON.stringify(Object.keys(r.d))) && !JSON.stringify(r.d).includes(A.secret), r.d);
 T('a wrong link shows nothing', (await call('/live/peek', null, { code: 'x'.repeat(18) })).d.open === false); T('rubbish is refused quietly', (await call('/live/peek', null, { code: "' or 1=1" })).d.open === false);

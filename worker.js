@@ -1780,6 +1780,12 @@ async function gateByPlan(request, env, path, ctx, sub, plan, deny) {
   return {};
 }
 
+// Is today's lesson time used up? (looks, counts nothing)
+async function lessonUsed(env, sub, plan, d) {
+  if (plan.subscriber && plan.tier === "max") return false;
+  let rec = null; try { rec = JSON.parse((await sbGet(env, USAGE_PREFIX + sub + "::lesson")) || "null"); } catch (e) {}
+  return !!rec && rec.day === meterDay(d) && rec.sec >= LESSON_SLACK((plan.subscriber ? PLAN_ALLOWANCE.pro : PLAN_ALLOWANCE.free).lessonSec);
+}
 // Counts one lesson / quiz / flashcard call against the plan. Returns null to allow it, or { status, code, message } to refuse.
 async function meterCall(env, ctx, sub, tier, kind, meter, once) {   // once: a whole quiz in one call, so its id may be used only once
   const A = PLAN_ALLOWANCE[tier] || PLAN_ALLOWANCE.free;
@@ -2856,7 +2862,7 @@ async function leaderboard(request, env, action, headers) {
    paid plan). The lesson itself goes from browser to browser over Supabase Realtime, encrypted with that key and signed by the host, and is
    never stored. People are shown by leaderboard username and avatar only. The rules live in tools/db/live_lessons.sql.
      /live/start { title, pub, resume? }   /live/beat /live/end /live/remove { code, mid } /live/invite { code, name }     the host
-     /live/peek { code } (no sign-in)      /live/join /live/leave /live/nothanks { code }                                 the guest
+     /live/peek { code } (no sign-in)      /live/join /live/watch { code, day } /live/leave /live/nothanks { code }                                 the guest
      /friends    /friends/ask { name }     /friends/set { name, what: yes | no | remove | block | report }
      /friends/show { on, level, grade, subjects }     /friends/here     being found by students of the same age group who study the same things: off until they turn it on
    ===================================================================== */
@@ -2931,7 +2937,14 @@ async function liveRoute(request, env, ctx, path, headers) {
     return ok(await sbRpc(env, "live_start", { p_sub: sub, p_code: liveId(18), p_resume: LIVE_CODE.test(b.resume) ? b.resume : "", p_title: cleanLine(b.title, 80) || "A live lesson", p_topic: "chalkline-live-" + liveId(24), p_secret: liveKey(), p_pub: pub, p_cap: cap }));
   }
   if (!LIVE_CODE.test(b.code)) return no(404, "gone", GONE);
+  // A friend's time in the lesson is their own: it counts against their own plan, never the host's.
+  if (path === "live/watch") {
+    const plan = await getPlanForSub(sub, env, email); if (plan.subscriber && plan.tier === "max") return ok();
+    let r = null; try { r = await meterCall(env, ctx, sub, plan.subscriber ? "pro" : "free", "lesson", { d: b.day }); } catch (e) { console.log("[live] time not counted:", e && e.message); }
+    return r ? no(402, "plan_limit", "No lesson time left today") : ok();
+  }
   if (path === "live/join") {
+    if (await lessonUsed(env, sub, await getPlanForSub(sub, env, email), b.day).catch(() => false)) return no(402, "plan_limit", "No lesson time left today");
     const r = await sbRpc(env, "live_join", { p_sub: sub, p_code: b.code, p_mid: liveId(10) });
     if (!r.no) return ok(r);
     return r.no === "full" ? no(409, "full", "This lesson is full")
