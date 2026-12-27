@@ -4,11 +4,11 @@ const R = new URL('../../', import.meta.url).pathname;
 const tmp = join(mkdtempSync(join(tmpdir(), 'cl-')), 'w.mjs'); writeFileSync(tmp, readFileSync(process.env.WORKER || R + 'worker.js'));
 export const db = new PGlite();
 await db.exec("create role anon; create role authenticated; create role service_role bypassrls; grant usage on schema public to service_role, anon, authenticated; create table chalkline_kv(k text primary key, v text not null, expires_at timestamptz); create table user_content(sub text, key text, value text, updated_at timestamptz default now(), primary key(sub,key)); create table push_subscriptions(sub text); create table reviews(sub text); grant all on all tables in schema public to service_role;");
-await db.exec(readFileSync(R + 'tools/db/quiz_scores.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/leaderboard_avatars.sql', 'utf8')); await db.exec('set role service_role');
+await db.exec(readFileSync(R + 'tools/db/quiz_scores.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/leaderboard_avatars.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/live_lessons.sql', 'utf8')); await db.exec('set role service_role');
 export const st = { ai: [], aiDown: false, judge: null, delay: 0, bank: null, n: 0 };
 export const SUB = (n) => String(n).repeat(21).slice(0, 21);
 const T = '2026-12-01T00:00:00Z', J = (o, s = 200) => new Response(JSON.stringify(o), { status: s }), nativeFetch = globalThis.fetch;
-const sig = { quiz_run_start: ['p_sub', 'p_n'], quiz_run_mark: ['p_run', 'p_sub', 'p_i', 'p_mark', 'p_again'], quiz_run_finish: ['p_run', 'p_sub'], leaderboard_view: ['p_sub'], leaderboard_profile: ['p_sub', 'p_avatar', 'p_xp'], leaderboard_rename: ['p_sub', 'p_name'], leaderboard_forget: ['p_sub'], leaderboard_move: ['p_from', 'p_to'] };
+const sig = Object.fromEntries((await db.query("select proname, proargnames from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and proargnames is not null")).rows.map(r => [r.proname, r.proargnames]));
 export const Q = [
   ['mc', 'Which organelle makes most of a cell\u2019s ATP?', ['Mitochondrion', 'Ribosome', 'Golgi body', 'Lysosome'], 'Most ATP is made on the inner membrane of the mitochondrion. Ribosomes build proteins.'],
   ['mc', 'What is the derivative of \\( x^2 + 3x \\)?', ['\\( 2x + 3 \\)', '\\( x + 3 \\)', '\\( 2x \\)', '\\( x^2 + 3 \\)'], 'Bring each power down: \\( 2x \\) and \\( 3 \\).'],
@@ -27,6 +27,7 @@ globalThis.fetch = async (url, o = {}) => {
   const u = new URL(url), m = o.method || 'GET', eq = (k) => (u.searchParams.get(k) || '').replace(/^eq\./, '');
   if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return nativeFetch(url, o);
   if (u.pathname === '/auth/v1/user') { const t = (o.headers.Authorization || '').slice(7), k = /user(\d+)/.exec(Buffer.from(t.split('.')[1] || '', 'base64').toString() + t); if (!k) return J({}, 401); const id = SUB(k[1]); return J({ id: '0000000' + k[1].slice(-1) + '-1111-4222-8333-444444444444', email: 'user' + k[1] + '@example.com', email_confirmed_at: T, identities: [{ provider: 'google', id, identity_data: { sub: id } }] }); }
+  if (u.pathname === '/realtime/v1/api/broadcast') { (st.pings = st.pings || []).push(...JSON.parse(o.body).messages); if (st.onPing) JSON.parse(o.body).messages.forEach(st.onPing); return new Response(null, { status: 202 }); }
   if (u.pathname.startsWith('/auth/v1/admin')) return J({});
   if (u.pathname.includes('/rpc/')) { const f = u.pathname.split('/').pop(), a = JSON.parse(o.body), names = sig[f].filter(k => a[k] !== undefined); try { const r = await db.query('select ' + f + '(' + names.map((k, i) => k + ' => $' + (i + 1)).join(',') + ') as r', names.map(k => a[k])); return J(r.rows[0].r === '' ? null : r.rows[0].r); } catch (e) { return J({ message: e.message }, 400); } }
   const tb = u.pathname.split('/').pop();

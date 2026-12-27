@@ -2714,6 +2714,7 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
         <p><strong>Content you create or upload.</strong> This includes topics you type in, notes or chapters you upload, and the lessons, whiteboard sessions, AI notes, quizzes and course lists Chalkline generates for you. This content is stored so your work is saved across devices.</p>
         <p><strong>Reviews.</strong> If you rate or review Chalkline, we store your stars and comments. We show a review on our website, with your first name, last initial and level of study, only if you tick the box that allows it. You can change your review in Settings, and it is removed if you delete your account.</p>
         <p><strong>Leaderboard.</strong> When you finish a quiz, we store the result (how many questions you got right, your medal and your points). Other signed-in students can see your username, the avatar you chose, your level, points, medals and rank on the leaderboard. Your username is made up for you at first and you can change it. We never show your real name, your email address or your Google picture there, and your place is removed if you delete your account.</p>
+        <p><strong>Friends and shared live lessons.</strong> If you add a friend, we store that the two of you are friends (or that a request is waiting, or that you blocked someone). Friends see your username, avatar and level, nothing else about you. If you share a live lesson, everyone who joins sees that lesson’s board, including your first name if Emma wrote it there, hears Emma, and sees the questions asked in that lesson. Each person needs an account. The lesson passes encrypted between the browsers of the people in it, and we do not keep a copy of what was shared. We store who opened and joined a shared lesson for two days. You can remove someone, stop sharing, end a friendship or block a student at any time, and all of this is deleted if you delete your account.</p>
         <p><strong>Usage and device data.</strong> We store app settings and session data locally on your device (using your browser's localStorage) so the app works offline and loads quickly. Signed-in data is synced to our servers so it follows you between devices.</p>
         <p><strong>Analytics and cookies.</strong> With your permission, we use Google Analytics to understand how Chalkline is used: for example, which screens are opened, roughly where visitors are in the world (country or city level), the type of device and browser, and how people found the site. Google Analytics uses cookies to do this. We send the name of the screen you are on and a few milestones: that an account was created, that a first lesson was started or finished, and that a paid plan was opened or chosen. We never send your lessons, notes, uploads, quiz answers, name or email address to Google Analytics, and we do not use advertising cookies. You can accept or decline analytics cookies when you first visit, and change your choice at any time in Settings → Usage analytics. In the EU/EEA, the UK and Switzerland, analytics cookies stay off unless you accept them.</p>
         <p><strong>Plan and billing information.</strong> If you upgrade to a paid plan, our payment provider processes your payment details directly — Chalkline itself never sees or stores your full card number.</p>
@@ -3763,6 +3764,7 @@ function updateAccountChip(page){
 }
 
 function broadcastAuthState(){
+  liveSignedIn();
   try{
     const so = document.getElementById('settings-modal-overlay');
     if(so && so.classList.contains('open')) renderSettingsModal();
@@ -4732,6 +4734,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_3M3ZN-JrPl5iDn_ar7oyVA_X2fxx9CZ";
 const supabaseClient = (typeof supabase !== 'undefined')
   ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
   : null;
+window.__clSupa = supabaseClient;   // app/live.js opens its private channel with it
 // Belt and braces: if the library ever does hand back a rotated token, store it instead of losing it.
 try{
   if(supabaseClient) supabaseClient.auth.onAuthStateChange((event, session) => {
@@ -5745,6 +5748,7 @@ function ensureRealtime(){
         livePingAt = Date.now(); liveLastAt = 0; nlLastAt = 0;
         try{ frames.notes.contentWindow.postMessage({ chalklineLivePing:true }, '*'); }catch(e){}
       })
+      .on('broadcast', { event:'social' }, () => { clLive(L => L.look()); })   // a friend request or an invitation
       .on('broadcast', { event:'data' }, (m) => { receiveDataPing(m && m.payload); })
       .on('broadcast', { event:'ink' }, (m) => { receiveInk(m && m.payload, 'ink'); })
       .on('broadcast', { event:'text' }, (m) => { receiveInk(m && m.payload, 'text'); })
@@ -6146,6 +6150,7 @@ initShellGoogleSignIn();
 document.getElementById('shell-sign-out').addEventListener('click', ()=>{ toggleShellAccountMenu(false); openSignOutConfirm(); });
 
 function signOutShell(){
+  if(window.ClLive) ClLive.out(); lvFor = '';
   // Ends THIS device's login only. (The library's signOut() defaults to every device, so signing out on the laptop used
   // to sign the iPad out too.)
   try{ const s = readWorkerSession(); if(s && s.token) fetch(SUPABASE_URL + '/auth/v1/logout?scope=local', { method:'POST', headers:{ apikey: SUPABASE_ANON_KEY, Authorization:'Bearer ' + s.token } }).catch(()=>{}); }catch(e){}
@@ -7326,6 +7331,17 @@ function openLeaderboard(){
   if(!lbLoading) lbLoading = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/leaderboard.js'; s.onload = ok; s.onerror = () => { s.remove(); lbLoading = null; no(new Error('leaderboard')); }; document.head.appendChild(s); });
   lbLoading.then(() => ClBoard.open()).catch(() => { try{ clSay('The leaderboard didn’t open. Please try again.'); }catch(e){} });
 }
+// Shared live lessons and friends (app/live.js): fetched when first needed, or quietly once the app is idle
+let lvLoading = null;
+function clLive(then){
+  if(window.ClLive) return then ? then(ClLive) : undefined;
+  if(!lvLoading) lvLoading = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/live.js'; s.onload = ok; s.onerror = () => { s.remove(); lvLoading = null; no(new Error('live')); }; document.head.appendChild(s); });
+  return lvLoading.then(() => then && then(ClLive)).catch(() => { if(then) try{ clSay('That didn’t open. Check your connection and try again.'); }catch(e){} });
+}
+let lvFor = '';
+function liveSignedIn(){ if(!shellUser || lvFor === shellUser.sub) return; lvFor = shellUser.sub; let now = false; try{ now = !!(localStorage.getItem('chalkline:live:join') || sessionStorage.getItem('cl_live_in')); }catch(e){} setTimeout(() => { if(shellUser) (window.ClLive ? Promise.resolve(clLive()) : (clLive(), lvLoading || Promise.resolve())).then(() => ClLive.signedIn()).catch(() => {}); }, now ? 500 : 6000); }
+// somebody opened a link to a live lesson: chalklinestudy.com/?live=CODE
+(function(){ let c = ''; try{ const u = new URL(location.href); c = (u.searchParams.get('live') || '').slice(0, 24); if(!c) return; u.searchParams.delete('live'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }catch(e){ return; } if(/^[A-Za-z0-9]{16,24}$/.test(c)) addEventListener('load', () => setTimeout(() => clLive(L => { L.keep(c); if(shellUser) lvFor = shellUser.sub; L.join(c); }), 300)); })();
 function openSettingsModal(){ try{ flushSync(); }catch(e){}   /* signing out starts here: anything waiting goes up first */
   stPage = '';
   clReviews.load().then(j => { if(j && j.owner && !stPage && document.getElementById('settings-modal-overlay').classList.contains('open')) renderSettingsModal(); });
@@ -7537,6 +7553,8 @@ window.addEventListener('message', (e)=>{
   }
   if(d.openSettings){ openSettingsModal(); }
   if(d.openLeaderboard){ openLeaderboard(); }
+  if(d.openFriends){ clLive(L => L.open(null)); }
+  if(d.clInvite){ clLive(L => L.open(d.clInvite)); }
   if(d.clThemeSet && window.clTheme){ clTheme.set(d.clThemeSet); document.querySelectorAll('iframe.shell-page').forEach(f => { try{ f.contentWindow.postMessage({ clTheme:1 }, '*'); }catch(_){ } }); }
   if(d.showPaywall){ openPaywall(typeof d.reason === 'string' ? d.reason : 'default'); }
   if(d.openAssistant){ navTo('assistant', true, { course: d.course || null }); }
@@ -8525,6 +8543,7 @@ let pageFxTok = 0;
 // The front page and dashboard live at the plain address (one page for search engines and shared links); the other screens keep #name.
 function clAddr(page){ return page === 'home' ? location.pathname + location.search : '#' + page; }
 function navTo(page, pushHistory, navPayload, isInitialLoad){
+  if(window.ClLive) ClLive.nav(page, navPayload);
   if(page !== ASSISTANT_PAGE_KEY && !frames[page]) page = 'home';
   if(window.__clLastScreen === 'whiteboard' && page !== 'whiteboard') setTimeout(() => { try{ flushSync(); }catch(e){} }, 1500);   // the lesson was left: send its last changes up now
   // Analytics: which screen is open (the screen's name only; never lesson content, notes or who the person is)
@@ -8984,7 +9003,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function whenReady(){
     if(!state || state.status !== 'active' || !shellUser) return;
     if(current !== 'home') return;
-    if(document.querySelector('#profile-modal-overlay.open,#av-overlay') || clAvatar.asking() || clAvatar.due()){ setTimeout(whenReady, 500); return; }
+    if(document.querySelector('#profile-modal-overlay.open,#av-overlay,#lv-overlay') || clAvatar.asking() || clAvatar.due()){ setTimeout(whenReady, 500); return; }
     showStep(state.i);
   }
   function onDashboard(isEmpty){ maybeStart(isEmpty); }
@@ -10262,7 +10281,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
   var busy=false, nextEval=0, loadedAt=Date.now(), lastTouch=parseInt(lsGet(K_SEEN),10)||0, awayMs=0;
   function onHome(){ try{ return typeof accountChipPage==='undefined'||accountChipPage==='home'; }catch(e){ return true; } }
   function overlayOpen(){
-    try{ return !!document.querySelector('#rev-overlay.open,#rev-ask.on,#delacc-overlay.open,#settings-modal-overlay.open,#paywall-overlay.open,#limit-moment.open,#start-modal-overlay.open,#profile-modal-overlay.open,#signout-modal-overlay.open,#av-overlay.open,#tour-root.on'); }catch(e){ return false; }
+    try{ return !!document.querySelector('#rev-overlay.open,#lv-overlay,#rev-ask.on,#delacc-overlay.open,#settings-modal-overlay.open,#paywall-overlay.open,#limit-moment.open,#start-modal-overlay.open,#profile-modal-overlay.open,#signout-modal-overlay.open,#av-overlay.open,#tour-root.on'); }catch(e){ return false; }
   }
   function touch(){ lastTouch=Date.now(); lsSet(K_SEEN,String(lastTouch)); }
   function arrive(){   // the app has just been opened or come back to the front

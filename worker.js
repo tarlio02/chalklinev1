@@ -254,6 +254,8 @@ const app = {
       if (url.pathname === "/leaderboard") return await leaderboard(request, env, "", headers);
       if (url.pathname === "/leaderboard/name") return await leaderboard(request, env, "name", headers);
       if (url.pathname === "/leaderboard/me") return await leaderboard(request, env, "me", headers);
+      // Shared live lessons and friends (see SHARED LIVE LESSONS)
+      if (/^\/(live|friends)(\/[a-z]+)?$/.test(url.pathname)) return await liveRoute(request, env, ctx, url.pathname.slice(1), headers);
 
 
       // ---- Server-side gate for every AI route --------------------------
@@ -425,6 +427,7 @@ const app = {
   // Cron trigger (hourly): sends the daily study reminders. See the WEB PUSH block below.
   async scheduled(event, env, ctx) {
     ctx.waitUntil(sendDueReminders(env).catch((e) => console.log("[push] cron failed:", e && e.message)));
+    ctx.waitUntil(sbRpc(env, "live_tidy", {}).catch((e) => console.log("[live] tidy failed:", e && e.message)));   // shared lessons older than two days are forgotten
     ctx.waitUntil(checkAi(env).catch((e) => console.log("[alert] check failed:", e && e.message)));   // is Emma working? (see EMMA IS DOWN)
   },
 };
@@ -1879,6 +1882,7 @@ async function adoptEmailAccount(sub, emailSub) {
     const plan = await sbGet(ENV, PLAN_PREFIX + emailSub);
     if (plan && !(await sbGet(ENV, PLAN_PREFIX + sub))) await sbPut(ENV, PLAN_PREFIX + sub, plan);
     await sbRpc(ENV, "leaderboard_move", { p_from: emailSub, p_to: sub });
+    await sbRpc(ENV, "live_move", { p_from: emailSub, p_to: sub });
     await sbPut(ENV, mark, sub);      // renewals from the payment service still name the email id: resolveAccount follows this
   }
   if (ADOPTED.size > 1000) ADOPTED.clear();
@@ -2026,6 +2030,7 @@ async function accountDelete(request, env, headers) {
     await gone("/rest/v1/user_content?sub=eq." + enc(id));
     await gone("/rest/v1/push_subscriptions?sub=eq." + enc(id));
     await gone("/rest/v1/reviews?sub=eq." + enc(id));
+    await sbRpc(env, "live_forget", { p_sub: id });
     await sbRpc(env, "leaderboard_forget", { p_sub: id });
     await gone("/rest/v1/chalkline_kv?k=in.(" + ["plan::" + id, "alias::" + id].map((k) => enc('"' + k + '"')).join(",") + ")");
     await gone("/rest/v1/chalkline_kv?k=like." + enc(USAGE_PREFIX + id + "::*"));
@@ -2722,7 +2727,7 @@ async function qzWho(request, env, headers) {
   if (!who) return { error: qzNo(headers, 401, "auth_required", "Sign-in required or expired — please sign in again.") };
   let body = null; try { body = await request.json(); } catch (e) {}
   if (!body || typeof body !== "object") return { error: qzNo(headers, 400, "bad_request", "That request couldn't be read.") };
-  return { sub: who.sub, body };
+  return { sub: who.sub, email: who.email, body };
 }
 async function quizMake(request, env, headers, ctx) {
   const { error, sub, body: b } = await qzWho(request, env, headers); if (error) return error;
@@ -2841,6 +2846,91 @@ async function leaderboard(request, env, action, headers) {
   if (avatar) await sbRpc(env, "leaderboard_profile", { p_sub: sub, p_avatar: avatar, p_xp: xp });
   if (action === "me") return json({ ok: true }, 200, headers);
   return json(await sbRpc(env, "leaderboard_view", { p_sub: sub }), 200, headers);
+}
+
+/* =====================================================================
+   SHARED LIVE LESSONS
+   ---------------------------------------------------------------------
+   A student opens a room for the lesson on their whiteboard and shares its link (chalklinestudy.com/?live=CODE), or asks a friend in.
+   This worker only decides who gets in: it hands the room's private channel and key to signed-in people with a seat (1 on Free, 5 on a
+   paid plan). The lesson itself goes from browser to browser over Supabase Realtime, encrypted with that key and signed by the host, and is
+   never stored. People are shown by leaderboard username and avatar only. The rules live in tools/db/live_lessons.sql.
+     /live/start { title, pub, resume? }   /live/beat /live/end /live/remove { code, mid } /live/invite { code, name }     the host
+     /live/peek { code } (no sign-in)      /live/join /live/leave /live/nothanks { code }                                 the guest
+     /friends    /friends/ask { name }     /friends/set { name, what: yes | no | remove | block }
+   ===================================================================== */
+const LIVE_SEATS = { free: 1, paid: 5 };
+const LIVE_CODE = /^[A-Za-z0-9]{16,24}$/;
+function liveId(n) { const A = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"; return [...crypto.getRandomValues(new Uint32Array(n))].map((x) => A[x % A.length]).join(""); }
+const liveKey = () => bytesToB64u(crypto.getRandomValues(new Uint8Array(32)));
+// A tiny "look again" to someone's open app (nothing in it), and a notification when they are away and have notifications on.
+async function liveTell(env, sub, note) {
+  try {
+    await fetch(SUPABASE_URL + "/realtime/v1/api/broadcast", { method: "POST", headers: sbHeaders(env),
+      body: JSON.stringify({ messages: [{ topic: "chalkline-notes-" + sub, event: "social", payload: {} }] }) });
+  } catch (e) { console.log("[live] ping failed:", e && e.message); }
+  if (!note) return;
+  try {
+    const rows = await pushRows(env, "sub=eq." + encodeURIComponent(sub) + "&select=endpoint,p256dh,auth");
+    for (const row of rows.slice(0, 5)) await sendPush(env, row, note, { ttl: 900, urgency: "high" }).catch(() => {});
+  } catch (e) { console.log("[live] notification skipped:", e && e.message); }
+}
+async function liveRoute(request, env, ctx, path, headers) {
+  const no = (status, code, message) => qzNo(headers, status, code, message), ok = (v) => json(v || { ok: true }, 200, headers), later = (p) => { if (ctx && ctx.waitUntil) ctx.waitUntil(p); };
+  const GONE = "This live lesson has ended.";
+  if (path === "live/peek") {
+    if (!env.SUPABASE_SERVICE_ROLE_KEY) return no(503, "not_ready", "This isn't available right now.");
+    if (memBump("lp:" + (request.headers.get("CF-Connecting-IP") || ""), 60) > 40) return no(429, "rate_limited", "Wait a few seconds and try again.");
+    let b = null; try { b = await request.json(); } catch (e) {}
+    const r = b && LIVE_CODE.test(b.code) ? await sbRpc(env, "live_peek", { p_code: b.code }) : null;
+    return ok(r || { open: false });
+  }
+  const { error, sub, email, body: b } = await qzWho(request, env, headers); if (error) return error;
+  if (memBump(sub + "::lv", 60) > 60) return no(429, "rate_limited", "You're going a bit fast. Wait a few seconds and try again.");
+  const name = typeof b.name === "string" && /^[A-Za-z0-9_]{3,16}$/.test(b.name.trim()) ? b.name.trim() : "";
+
+  if (path === "friends") return ok(await sbRpc(env, "friends_view", { p_sub: sub }));
+  if (path === "friends/ask") {
+    if (!name) return no(400, "name", "Type their Chalkline username.");
+    if (memBump(sub + "::fa", 3600) > 30) return no(429, "rate_limited", "That's a lot of requests. Try again later.");
+    const r = await sbRpc(env, "friend_ask", { p_sub: sub, p_name: name });
+    if (r.to) later(liveTell(env, r.to));
+    const bad = { none: "No student has that username. Check the spelling.", self: "That's you!", many: "You have a lot of requests waiting. Let some of them answer first.", blocked: "You blocked this student." }[r.say];
+    return bad ? no(400, r.say, bad) : ok({ say: r.say });
+  }
+  if (path === "friends/set") {
+    if (!name || !["yes", "no", "remove", "block"].includes(b.what)) return no(400, "bad_request", "That request couldn't be read.");
+    const r = await sbRpc(env, "friend_set", { p_sub: sub, p_name: name, p_what: b.what });
+    if (r.to) later(liveTell(env, r.to));
+    return ok({ say: r.say });
+  }
+
+  if (path === "live/start") {
+    const pub = typeof b.pub === "string" && /^[\w-]{80,200}$/.test(b.pub) ? b.pub : ""; if (!pub) return no(400, "bad_request", "That request couldn't be read.");
+    const plan = await getPlanForSub(sub, env, email), cap = plan && plan.subscriber ? LIVE_SEATS.paid : LIVE_SEATS.free;
+    return ok(await sbRpc(env, "live_start", { p_sub: sub, p_code: liveId(18), p_resume: LIVE_CODE.test(b.resume) ? b.resume : "", p_title: cleanLine(b.title, 80) || "A live lesson", p_topic: "chalkline-live-" + liveId(24), p_secret: liveKey(), p_pub: pub, p_cap: cap }));
+  }
+  if (!LIVE_CODE.test(b.code)) return no(404, "gone", GONE);
+  if (path === "live/join") {
+    const r = await sbRpc(env, "live_join", { p_sub: sub, p_code: b.code, p_mid: liveId(10) });
+    if (!r.no) return ok(r);
+    return r.no === "full" ? no(409, "full", r.cap > 1 ? "This lesson is full." : "This lesson is full. Only one friend can join at a time.")
+      : r.no === "own" ? no(409, "own", "This is your own lesson. Send the link to a friend.") : r.no === "removed" ? no(403, "removed", "You can't join this lesson.") : no(404, "gone", GONE);
+  }
+  if (path === "live/leave") { await sbRpc(env, "live_leave", { p_sub: sub, p_code: b.code }); return ok(); }
+  if (path === "live/nothanks") { await sbRpc(env, "live_no_thanks", { p_sub: sub, p_code: b.code }); return ok(); }
+  if (path === "live/end") { await sbRpc(env, "live_end", { p_sub: sub, p_code: b.code }); return ok(); }
+  if (path === "live/beat") { const r = await sbRpc(env, "live_beat", { p_sub: sub, p_code: b.code }); return r ? ok({ people: r }) : no(404, "gone", GONE); }
+  if (path === "live/remove") {
+    const r = /^\w{6,20}$/.test(b.mid) ? await sbRpc(env, "live_remove", { p_sub: sub, p_code: b.code, p_mid: b.mid, p_topic: "chalkline-live-" + liveId(24), p_secret: liveKey() }) : null;
+    return r ? ok(r) : no(404, "gone", GONE);
+  }
+  if (path === "live/invite") {
+    const r = name ? await sbRpc(env, "live_invite", { p_sub: sub, p_code: b.code, p_name: name }) : { say: "none" };
+    if (r.to) later(liveTell(env, r.to, { title: r.from + " invited you to a live lesson", body: r.title + ". Tap to join.", url: "./?live=" + b.code, tag: "chalkline-live" }));
+    return r.say === "ok" ? ok({ say: "ok" }) : r.say === "gone" ? no(404, "gone", GONE) : no(400, "none", "You can only invite your friends.");
+  }
+  return no(404, "bad_request", "Not found.");
 }
 
 const QSOLVE_SYS = "You are a meticulous examiner checking a multiple-choice question for a university course. Solve it yourself from scratch, step by step, BEFORE choosing. Reply with ONE JSON object and nothing else: {\"working\":\"your short working\",\"answer\":\"the exact text of the single correct option, copied from the list\"}.";

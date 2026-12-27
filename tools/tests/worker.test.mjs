@@ -36,7 +36,7 @@ globalThis.fetch = async (url, o = {}) => {
     if (m === "DELETE") { if (!sub) throw new Error("DELETE without an owner!"); const out = []; for (const k of [...content.keys()]) if (k.startsWith(sub + "|") && (!key || k === sub + "|" + key)) { content.delete(k); out.push({ key: k }); } return J(out); }
     return J([...content].filter(([k]) => k.startsWith(sub + "|") && (!key || k === sub + "|" + key)).map(([k, value]) => ({ key: k.split("|")[1], value, updated_at: T })));
   }
-  if (u.pathname.includes("/rpc/leaderboard_")) { rpcs.push(u.pathname.split("/").pop() + " " + o.body); return new Response(null, { status: 204 }); }
+  if (/\/rpc\/(leaderboard|live)_/.test(u.pathname)) { rpcs.push(u.pathname.split("/").pop() + " " + o.body); return new Response(null, { status: 204 }); }
   if (u.pathname.endsWith("/reviews")) {
     if (m === "POST") { for (const r of JSON.parse(o.body)) revs.set(r.sub, r); return new Response(null, { status: 201 }); }
     if (m === "DELETE") { if (!eq("sub")) throw new Error("DELETE without an owner!"); revs.delete(eq("sub")); return new Response(null, { status: 204 }); }
@@ -86,6 +86,7 @@ check("an approved one is, with first name and initial only", r.d.reviews.length
 await call("/reviews/save", "g2", { rating: 2, text: "changed", allowPublic: true }); r = await call("/reviews/public", "nobody"); check("a changed review needs approving again", r.d.reviews.length === 0, r.d);
 await call("/reviews/save", "mail", { rating: 5, text: "secret", allowPublic: false }); await call("/reviews/status", "own", { id: U(3), status: "approved" }); r = await call("/reviews/public", "nobody"); check("a private review can't be made public", r.d.reviews.length === 0, r.d);
 r = await call("/account/delete", "g2", { confirm: "DELETE" }); check("deleting an account removes its review only", !revs.has(G2) && revs.has(U(3)), [...revs.keys()]);
+check("friends and shared lessons go with a deleted account, and move with a linked one", rpcs.some((x) => x.startsWith("live_forget") && x.includes(G2)) && rpcs.some((x) => x.startsWith("live_move") && x.includes(U(6))), rpcs);
 check("a deleted account leaves the leaderboard; linked accounts keep their points", rpcs.some((x) => x.startsWith("leaderboard_forget") && x.includes(G2)) && rpcs.some((x) => x.startsWith("leaderboard_move") && x.includes(U(6)) && x.includes("666666666666666666666")), rpcs);
 // ---- the AI provider fails: nothing of it reaches the student, and it is never mistaken for a plan limit
 reset(); for (const [st, msg] of [[402, "Payment required: top up your DeepInfra balance"], [401, "invalid api key"], [404, "model not found"], [429, "engine overloaded"], [500, "internal"], [502, "<html>bad gateway</html>"]]) {

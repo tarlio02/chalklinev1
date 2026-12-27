@@ -545,12 +545,13 @@ q("#menubtn").addEventListener("click",function(){setTimeout(sync,30);});
 <script>window.EXCALIDRAW_ASSET_PATH="https://cdn.jsdelivr.net/npm/@excalidraw/excalidraw@0.17.6/dist/";</script>
 <script src="https://cdn.jsdelivr.net/npm/@excalidraw/excalidraw@0.17.6/dist/excalidraw.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="app/live-board.js"></script>
 <script>
 (function(){
 'use strict';
 const WORKER_URL="https://api.takundamambudzi02.workers.dev", L=window.ExcalidrawLib, E=React.createElement;
 const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slice(2,9), sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const LOG=[];let lastPlan=null;let statHold=0,statPend=null;const stat=t=>{if(Date.now()<statHold)statPend=t;else{$("stat").textContent=t;statPend=null;}if(window.chalky)window.chalky.state(t);try{tutorStat(t);}catch(e){}};function statReplied(model){const n=String(model||"").split("/").pop()||"model";const el=$("stat");if(!el)return;if(statHold<=Date.now())statPend=el.textContent;el.textContent="\u2713 "+n+" replied";el.classList.add("replied");statHold=Date.now()+3500;clearTimeout(statReplied.t);statReplied.t=setTimeout(()=>{statHold=0;el.classList.remove("replied");if(statPend!=null){el.textContent=statPend;statPend=null;}},3500);}
+const LOG=[];let lastPlan=null;let statHold=0,statPend=null;const stat=t=>{if(Date.now()<statHold)statPend=t;else{$("stat").textContent=t;statPend=null;}if(window.chalky)window.chalky.state(t);try{tutorStat(t);}catch(e){}if(window.clLB)clLB.stat(t);};function statReplied(model){const n=String(model||"").split("/").pop()||"model";const el=$("stat");if(!el)return;if(statHold<=Date.now())statPend=el.textContent;el.textContent="\u2713 "+n+" replied";el.classList.add("replied");statHold=Date.now()+3500;clearTimeout(statReplied.t);statReplied.t=setTimeout(()=>{statHold=0;el.classList.remove("replied");if(statPend!=null){el.textContent=statPend;statPend=null;}},3500);}
 function logRender(){const l=$("log");if(!l)return;const esc=x=>String(x).replace(/&/g,"&amp;").replace(/</g,"&lt;"),who=()=>{try{return TUTORS[tutorId].name;}catch(e){return "Emma";}};
   const clean=x=>{let t=String(x||"").replace(/\*\*(.+?)\*\*/g,"$1").replace(/\\\(|\\\)|\\\[|\\\]/g,"");try{if(/\\[a-z]|[\^_]\{?[\w+-]/i.test(t))t=deTeX(t);}catch(e){}const SUB="₀₁₂₃₄₅₆₇₈₉",SUP="⁰¹²³⁴⁵⁶⁷⁸⁹";t=t.replace(/([A-Za-z)])_\{?(\d+)\}?/g,(m,a,d)=>a+d.replace(/\d/g,x=>SUB[x])).replace(/([A-Za-z0-9)])\^\{?(\d+)\}?/g,(m,a,d)=>a+d.replace(/\d/g,x=>SUP[x]));return t.replace(/^\[My working for: ([\s\S]*?)\]\n?/,"✏️ My working · $1\n").trim();},cleanKeep=x=>(/^\s*/.exec(x)[0])+clean(x)+(/\S/.test(x)?/\s*$/.exec(x)[0]:"");
   const name=who();if(!l.querySelector(".tl-b")){   // built once: a line Emma says while the student is typing must not wipe their message
@@ -563,7 +564,7 @@ function logRender(){const l=$("log");if(!l)return;const esc=x=>String(x).replac
     l.querySelector(".tl-f").onsubmit=e=>{e.preventDefault();go();};
     l.querySelector(".tl-b").onclick=e=>{const b=e.target.closest("button[data-c]");if(!b)return;if(b.dataset.c==="again")chatSend("",true);else if(b.dataset.c==="board")chatToBoard();};}
   const b=l.querySelector(".tl-b"),end=b.scrollHeight-b.scrollTop-b.clientHeight<60||!b.children.length,rich=x=>esc(clean(x)),md=x=>String(x).split(/\*\*(.+?)\*\*/).map((p,i)=>i%2?"<b>"+rich(p)+"</b>":esc(cleanKeep(p))).join("");
-  const row=(w,html,cls)=>'<div class="tl-m '+w+(cls||"")+'"><i>'+(w==="y"?"You":name)+'</i><div>'+html+'</div></div>';
+  const row=(w,html,cls)=>'<div class="tl-m '+w+(cls||"")+'"><i>'+(w==="y"?window.clLB&&clLB.guest?esc(clLB.hostName):"You":name)+'</i><div>'+html+'</div></div>';
   let h=LOG.length?LOG.map(m=>row(m[0]=="you"?"y":"t",m[0]=="you"?esc(clean(m[1])):md(m[1]))).join(""):'<div class="tl-e">Ask '+name+' anything about this lesson.<br>What she says while teaching shows here too.</div>';
   if(CHAT.busy)h+=row("t",CHAT.live?md(CHAT.live):'<span class="tl-d" aria-label="'+name+' is typing"><u></u><u></u><u></u></span>');
   else if(CHAT.note)h+='<div class="tl-n">'+esc(CHAT.note.t)+(CHAT.note.retry?' <button type="button" data-c="again">Send again</button>':'')+'</div>';
@@ -611,7 +612,7 @@ async function chatSend(text,again){
   else{const out1=code==="auth_required";if(out1)try{parent.postMessage({needSignIn:true},"*");}catch(e){}CHAT.note={t:out1?"Sign in and I'll answer.":"I didn't get that one.",retry:true};}
   logRender();}
 function chatToBoard(){const q=CHAT.q;if(!q)return;const d=$("q").value;CHAT.last=null;logRender();$("log").style.display="none";$("q").value="Show me this on the board: "+q;userSend();if(!$("q").value)$("q").value=d;}
-function logAdd(w,t){LOG.push([w,t]);if(LOG.length>200)LOG.splice(0,LOG.length-200);logRender();try{schedule();}catch(e){}}
+function logAdd(w,t){if(window.clLB)clLB.log(w,t);LOG.push([w,t]);if(LOG.length>200)LOG.splice(0,LOG.length-200);logRender();try{schedule();}catch(e){}}
 /* The transcript belongs to ONE lesson (board): it is saved in that board's record and restored only when that board opens. */
 function logRestore(r){LOG.length=0;const a=r&&Array.isArray(r.tlog)?r.tlog:[];a.slice(-200).forEach(m=>{if(Array.isArray(m)&&m.length>=2)LOG.push([m[0]==="you"?"you":"tutor",String(m[1]).slice(0,2000)]);});logRender();try{const l=$("log");if(l)l.style.display="none";}catch(e){}}
 let api=null, course="", voiceOn=true, busy=false, saveT=null, boardId=null, pendingNav=null;
@@ -1547,7 +1548,7 @@ const SW=2000,HS0=1.5,TW0=1246,M=64,GX=40,GY=16,BG=48,CW=SW-2*M,MAXZ=3,SHEET_H=1
 let HS=HS0,TW=TW0;
 const PORT_HS=1.08;   // tablets held upright: everything written is 8% bigger (the column wraps a little sooner, so it still fills the sheet)
 const PHONE_HS=1.9;   // phones: everything written is 90% bigger (about 13 pixels on the screen; it was 60% and 11) so it can be read on a small screen; the column wraps sooner, so it still fills the sheet exactly
-function setHS(vw,vh){if(PHONE_WB){HS=HS0*PHONE_HS;TW=Math.round(TW0/PHONE_HS);return;}const land=!(vh>vw*1.05); /* iPads and laptops follow their screen shape */HS=land?HS0*.85:HS0*PORT_HS;TW=land?Math.round(TW0/.85):Math.round(TW0/PORT_HS);}
+function setHS(vw,vh){if(window.clLB&&clLB.geo){HS=clLB.geo[0];TW=clLB.geo[1];return;}if(PHONE_WB){HS=HS0*PHONE_HS;TW=Math.round(TW0/PHONE_HS);return;}const land=!(vh>vw*1.05); /* iPads and laptops follow their screen shape */HS=land?HS0*.85:HS0*PORT_HS;TW=land?Math.round(TW0/.85):Math.round(TW0/PORT_HS);}
 try{setHS(innerWidth,innerHeight);}catch(e){}
 const BOARD_SCALE=(()=>{let k=1;try{if(parent!==window&&parent.__clIsComputer&&parent.__clIsComputer())k=.86;}catch(e){}return()=>k;})();   /* on a laptop or desktop the sheet is drawn a little smaller (86% of the width, centred), so the writing is not oversized on a wide screen; phones and tablets: edge to edge */   // the sheet now fills the screen edge to edge (it used to be drawn at ~70% of the screen width held sideways, leaving the right side blank)
 const minZoom=vw=>BOARD_SCALE()*vw/SW;
@@ -7512,7 +7513,7 @@ function boardHit(cx,cy){
       if(i.nm&&ar<best){best=ar;part=String(i.nm);}});}catch(e){}}
   if(!label&&part){try{const t=lay(s).it.find(i=>i.k==="t"&&i.nm===part&&i.s&&i.s.trim());if(t)label=t.s.trim();}catch(e){}}
   return{id:s.id,part,label:label||"",name:label||part||String(s.label||s.kind).slice(0,40)};}
-function hotspotTap(cx,cy){const c=hotspotLive();if(!c||busy)return false;const h=boardHit(cx,cy);if(!h)return false;
+function hotspotTap(cx,cy){if(window.clLB&&clLB.guest)return false;const c=hotspotLive();if(!c||busy)return false;const h=boardHit(cx,cy);if(!h)return false;
   setQuiz(c.id,{pick:h,err:""});try{const sp=specs().get(h.id);if(sp){glow.set([{sp,part:h.part||""}]);setTimeout(()=>{try{glow.set([]);}catch(e){}},1400);}}catch(e){}return true;}
 // typing an answer (fill in the blank, calculation)
 // NUMBER / WORD CARDS: the student types straight into the card's own answer box (a real text field laid exactly over it),
@@ -7634,6 +7635,7 @@ function runPendingPick(){const pk=pendingPick;pendingPick=null;clearInterval(pi
   if(el)quizPick({el,sp:chalk(el),opt:pk.opt});
   else{stat("idle");try{$("saytxt").textContent="Tap your answer once more.";}catch(e){}}}
 function quizPick(hit){
+  if(window.clLB&&clLB.guest)return;
   if(!hit)return;
   if(hit.sp&&hit.sp.data&&hit.sp.data.type&&!hit.sp.data.reply)return quizAct(hit);
   if(busy){pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");armPickWatch();return;}
@@ -9023,6 +9025,7 @@ const teaching=()=>!!(busy||autoNext||TL.turn);
 function awayNote(on){try{if(on)localStorage.setItem(OPEN_NOW,JSON.stringify({k:"lesson",sub,id:boardId,course,at:Date.now()}));else{const n=JSON.parse(localStorage.getItem(OPEN_NOW)||"null");if(n&&n.k==="lesson")localStorage.removeItem(OPEN_NOW);}}catch(e){}}
 function awayOff(){const c=$("cl-held");if(c)c.remove();if(!awayP)return;awayP=false;awayVoice=false;try{if(TL.paused)TL.resume();}catch(e){}}
 function lessonAway(){
+  if(window.clLB&&clLB.guest){hushTutor();return true;}
   if(awayP)return true;if(!api||!boardId||!teaching())return false;
   awayP=true;try{awayVoice=!player.paused&&!player.ended;TL.pause();if(!player.paused)player.pause();}catch(e){}
   try{if(micRec)micStop(false);}catch(e){}try{brgStop();brgArm();}catch(e){}saveNow();
@@ -9040,7 +9043,8 @@ function hushTutor(){
 }
 let turnSeq=0,lastTurn=null;
 const sceneSig=()=>{try{return live().filter(e=>!e.isDeleted).map(e=>e.id+":"+(isQuizEl(e)?"q":Math.round(e.x))+","+Math.round(e.y)).sort().join("|");}catch(e){return"";}};   // what is on the board and where (a student's own ink or a moved piece changes it)
-async function playTurn(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused&&!awayP)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
+async function playTurn(plan,res){const LB=window.clLB;if(!LB||LB.guest)return playTurnNow(plan,res);const n=LB.turnStart(plan,res),e0=epoch;try{return await playTurnNow(plan,res);}finally{LB.turnEnd(n,e0!==epoch);}}   // a shared live lesson: friends play the same turn (app/live-board.js)
+async function playTurnNow(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused&&!awayP)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
   catch(e){console.error("a step of this turn failed while playing: the rest is written out at once",e);try{if(curFinish)curFinish();}catch(_){}}finally{LT.sig=sceneSig();pen.hide();const e0=epoch;
   setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
 /* ===== MATHS SYNC: every number / symbol of an equation is written at the moment the voice says it =====
@@ -9779,6 +9783,7 @@ async function playTurn0(plan,res){
       const ok=await Promise.all(waits.map(x=>res.pending.get(x)));if(talked)fillerStop();
       waits.forEach((x,k)=>{if(!ok[k]){dHint.drop(x);p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);closeGap(x);}});stat("idle");dHint.say("");}
     if(dead())return;
+    if(window.clLB){const g=await clLB.gate(i,res,p,dead);if(dead())return;if(g==="skip"){TL.req={k:"next",t:0};return;}if(g&&g.at>0)startAt=g.at;}
     ann.clear();ann.stepN++;   // marks, badges and notes belong to the step they explain
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,"");
     const S=TL.begin(sayTxt,startAt);   // the master clock for this step
@@ -10904,7 +10909,7 @@ function tutorStat(t){   // called by stat(): the mic button says "Tap to interr
   const sp=t==="speaking",on=sp||(!!busy&&!/^(idle|error|listening|tap to hear)/.test(t));
   if(sp){if(!tutSpeakAt)tutSpeakAt=performance.now();}else tutSpeakAt=0;
   if(on!==tutTalk){tutTalk=on;const b=$("mic");if(b&&!b.classList.contains("on")&&!b.classList.contains("work"))micState("idle");
-    try{const nar=innerWidth<520;$("q").placeholder=on?(nar?"Interrupt…":"Type to interrupt…"):(nar?"Ask anything":"Ask a follow-up...");}catch(e){}}
+    try{const nar=innerWidth<520;if(!(window.clLB&&clLB.guest))$("q").placeholder=on?(nar?"Interrupt…":"Type to interrupt…"):(nar?"Ask anything":"Ask a follow-up...");}catch(e){}}
 }
 /* An answer that never came: no error text, just one quiet button that asks the same thing again. It goes when anything else is asked. */
 function askAgain(q,auto,out){askAgainOff();try{stopVoice();TL.end();TL.turn=null;tlUi();}catch(e){}const b=document.createElement("button");b.type="button";b.id="again";b.textContent="↻ Try that again";
@@ -12894,6 +12899,7 @@ function lessonGate(strict){if(lessonLeft()>0){limGrace=Date.now()+300000;return
 window.__lessonActive=()=>{if(awayP)return false;const n=Date.now();if(busy)wbLastAI=n;if(!api||!boardId)return false;return busy||n-wbLastAI<180000||(n-wbLastAI<900000&&n-wbLastInput<60000);};
 window.__lessonTimeUp=()=>{const go=()=>{if(busy){setTimeout(go,1500);return;}if(lessonLeft()<=0)lessonGate(true);};go();};
 async function ask(){
+  if(window.clLB&&clLB.guest){clLB.ask();return;}   // a friend's lesson: the question goes to the one who is hosting it
   // a turn that is still playing without holding the board (the greeting): finish it at once, silently, so two turns never
   // talk over each other or fight over the board (its last redraw used to wipe out the new answer)
   if(!busy&&curFinish&&api&&$("q").value.trim()){const f=curFinish;curFinish=null;try{f();}catch(e){}epoch++;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();ptr.hide();}catch(e){}}
@@ -13140,7 +13146,7 @@ function whenLoaded(r,fn){const want=normalizeBoard(r.elements).filter(e=>!e.isD
 function camSnap(){try{if(vpWant)return vpWant;if(!api)return undefined;const c=camOf(api.getAppState());if(!c||!isFinite(c.x)||!isFinite(c.y)||!isFinite(c.z)||!(c.z>0))return undefined;const a=api.getAppState();return{x:Math.round(c.x),y:Math.round(c.y),z:+c.z.toFixed(3),k:a.width?+(c.z/homeZ(a.width,a.height)).toFixed(3):undefined};}catch(e){return undefined;}}
 function restoreExtra(r){pendRestore=(r&&typeof r.pend==="string")?r.pend.slice(0,2000):"";exState=(r&&r.ex)?EXERCISE_STATE:"";vpWant=(r&&r.vp&&isFinite(r.vp.x)&&isFinite(r.vp.y)&&r.vp.z>0)?r.vp:null;try{$("q").value=(r&&typeof r.draft==="string")?r.draft.slice(0,2000):"";}catch(e){}}
 function applyVp(retry){const v=vpWant;if(!v||!api)return false;const bid=boardId,go=()=>{try{if(boardId===bid&&api&&!busy){const a=api.getAppState();if(a.width)camTo({x:v.x,y:v.y,z:homeZ(a.width,a.height)*(v.k>0?v.k:1)},0);}}catch(e){}};go();if(retry)[150,450,900].forEach(ms=>setTimeout(go,ms));vpWant=null;return true;}
-function saveNow(){if(!api||!boardId||!sceneReady)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
+function saveNow(){if(window.clLB&&clLB.guest)return;if(!api||!boardId||!sceneReady)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
   const els=live().filter(e=>!e.isDeleted),files=api.getFiles(),ids=[];
   els.forEach(e=>{if(e.type==="image"&&e.fileId&&files[e.fileId]&&String(e.fileId).indexOf("cp-")!==0){ids.push(e.fileId);if(!savedImgs.has(e.fileId)){lset(K(boardId,"img",e.fileId),JSON.stringify(files[e.fileId]));savedImgs.add(e.fileId);}}});
   const next=({elements:packEls(els),fileIds:ids,turns,tlog:LOG.length?LOG.slice(-200):undefined,opened:(lastSaved=Date.now()),course,lesson:lessonLink&&!isSolo(lessonLink.planId)?{planId:lessonLink.planId,lessonId:lessonLink.lessonId}:undefined,solo:lessonLink&&isSolo(lessonLink.planId)&&soloPlan?soloPlan:undefined,mem:(mem&&mem.n?mem:undefined),vp:camSnap(),pend:pendQ||undefined,ex:exState?1:undefined,draft:(function(){try{const v=$("q").value;return v&&v.trim()?v.slice(0,2000):undefined;}catch(e){return undefined;}})()});const prev=rec(boardId);next.edited=lessonSig(prev)===lessonSig(next)?prev.edited:next.opened;lset(K(boardId),JSON.stringify(next));cloudSoon();}catch(e){console.warn("autosave failed",e);}}
@@ -13153,6 +13159,7 @@ function loadFiles(r){const fs=[],bid=boardId;(r.fileIds||[]).forEach(f=>{const 
     else ovGet(k).then(v=>{if(!v||boardId!==bid||!api)return;try{OVC[k]=v;api.addFiles([JSON.parse(v)]);savedImgs.add(f);}catch(e){}});});   // a picture still on its way from IndexedDB
   if(fs.length)api.addFiles(fs);[0,600,2500].forEach(ms=>setTimeout(qzPicsBack,ms));}
 function applyNav(initial){
+  if(window.clLB&&clLB.guest){pendingNav=null;return false;}
   const n=pendingNav;if(!n||!api||!boardId||!sceneReady)return false;pendingNav=null;
   if(n.orNew&&n.openBoard&&!n.newLesson&&!idx().some(x=>x.id===n.openBoard)){n.newLesson=true;n.openBoard=null;}   // saved board really is gone: start a fresh one
   if(n.newLesson&&n.preMade){return"new";}
@@ -13761,6 +13768,11 @@ function onChange(els,st){enforce(st);TMK.sync();
 
 /* ============ 8. MOUNT (after the shell tells us who is signed in, so scenes are per-user) ============ */
 function mount(){
+  if(window.clLB&&clLB.guest){   // a friend's live lesson: an empty board that shows theirs. Nothing here is saved, and none of this student's own lessons is opened
+    boardId=null;mounted=true;mode="scroll";greeted=true;
+    ReactDOM.createRoot($("root")).render(E(L.Excalidraw,{excalidrawAPI:a=>{api=a;window.__clBoardApi=a;try{window.__clBoardTheme&&setTimeout(window.__clBoardTheme,0);}catch(e){}applyTools();homeSoon();whenLoaded({elements:[]},()=>FONT_READY.then(()=>clLB.ready()));},
+      initialData:{elements:[],scrollToContent:false,appState:{currentItemFontFamily:1,viewBackgroundColor:"transparent",scrollX:0,scrollY:0}},viewModeEnabled:false,onChange:(els,st)=>{enforce(st);TMK.sync();},UIOptions:{canvasActions:{loadScene:false}},detectScroll:false,handleKeyboardGlobally:false}));
+    return;}
   let b=idx();if(!b.length){b=[{id:uid(),name:"Board 1"}];lset(K("index"),JSON.stringify(b));}
   let last=null;try{last=localStorage.getItem("chalkline:wb:last:"+sub);}catch(e){}
   boardId=(b.find(x=>x.id===last)||b.slice().sort((x,y)=>(rec(y.id).opened||0)-(rec(x.id).opened||0))[0]||b[0]).id;
@@ -13787,6 +13799,7 @@ function mount(){
    account, so if we gave up waiting and saved under "anon", a lesson's whiteboard would be invisible when the lesson is continued.
    So: wait up to 8s, and if the sign-in still arrives late, move anything saved meanwhile to the real account and reopen the right lesson. */
 function adoptSub(ns,nm){
+  if(window.clLB&&clLB.guest)return;
   if(nm)me=nm;
   if(!ns||ns===sub){   // same account: a cloud sync may have brought a newer copy of this board from another device
     try{if(api&&boardId&&!dirty&&!busy&&!down){const r=rec(boardId);if(r.opened&&r.opened>lastSaved+500){lastSaved=r.opened;turns=r.turns||turns;if(r.mem)mem=loadMem(r);if(r.solo&&r.solo.id&&soloPlan&&soloPlan.id===r.solo.id)soloPlan=r.solo;api.updateScene({elements:normalizeBoard(r.elements)});loadFiles(r);}}}catch(e){}
@@ -13828,6 +13841,14 @@ try{const fe=window.frameElement;if(fe&&window.MutationObserver){let was=fe.clas
   new MutationObserver(()=>{const now=fe.classList.contains("active");if(was&&!now)try{if(!lessonAway())hushTutor();}catch(e){}was=now;}).observe(fe,{attributes:true,attributeFilter:["class","style","hidden"]});}}catch(e){}document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){try{if(wbShown()){awayMark();lessonAway();}}catch(e){}saveNow();cloudSoon(true);}else try{if(wbShown()){awayNote(false);if(awayP&&!teaching())awayOff();}}catch(e){}});
 try{const bye=()=>saveNow();parent.addEventListener("pagehide",bye);addEventListener("pagehide",()=>parent.removeEventListener("pagehide",bye));}catch(e){}   // "unload" is blocked in embedded pages by newer browsers; pagehide is not
 window.chalkWB={localTurn,specs};
+if(window.clLB)clLB.bind({api:()=>api,live:()=>api?live():[],withPages,TL,ready:()=>!!api&&sceneReady,geo:()=>[HS,TW],setGeo:g=>{if(Array.isArray(g)&&g[0]>0&&g[1]>0){clLB.geo=[+g[0],+g[1]];HS=+g[0];TW=+g[1];}},
+  specs:els=>{if(!els)return api?specs():new Map();const m=new Map();els.forEach(e=>{const c=chalk(e);if(c&&!e.isDeleted&&!m.has(c.id))m.set(c.id,Object.assign({},c));});return m;},
+  title:()=>{try{const o=lessonLink&&planLesson(lessonLink.planId,lessonLink.lessonId);if(o&&o.lesson&&o.lesson.title)return o.lesson.title;}catch(e){}const t=[...specs().values()].find(s=>s.kind==="title"&&s.id!=="welcome"&&s.text);return (t&&deTeX(String(t.text)))||(mem&&mem.topic)||(course&&course!==QUICK_SUBJ_WB?course:"")||"Live lesson";},
+  show:els=>{api.updateScene({elements:centred(withPages(unpackEls(els))),commitToHistory:false});setTimeout(()=>{try{qzPicsBack();}catch(e){}},60);},
+  play:async(plan,res)=>{await FONT_READY;try{plan.steps.slice(0,2).forEach(s=>ttsWarm(s.say));}catch(e){}return playTurnNow(plan,res);},hush:()=>{epoch++;const f=curFinish;curFinish=null;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();ptr.hide();glow.clear();ann.clear(true);illum.clear();}catch(e){}try{TL.end();TL.turn=null;if(TL.paused)TL.resume();}catch(e){}busy=false;stat("idle");},
+  setRate:r=>{if(TL.rate!==r&&r>=.5&&r<=2)TL.rate=r;},home:()=>goHome(0),stat,logs:()=>LOG,log:(w,t)=>{LOG.push([w,String(t)]);if(LOG.length>200)LOG.shift();logRender();},setLog:a=>{LOG.length=0;a.forEach(m=>{if(Array.isArray(m))LOG.push([m[0]==="you"?"you":"tutor",String(m[1])]);});logRender();},
+  free:()=>!!api&&!busy&&!TL.turn&&!autoNext&&!IN.open&&!micRec&&!awayP,
+  askNow:async q=>{if(lessonLeft()<=0)return false;const b=$("q"),d=b.value;b.value=q;const p=ask();b.value=d;await p;return true;}});
 
 })();
 </script>
