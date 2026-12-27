@@ -6,7 +6,8 @@
      var c = ClClimb(box, { scene:'summit' });  c.begin(15, [1, 0, 1]);  c.answer(true);  c.finale({ pass:true, medal:'gold' }).then(...);  c.scene('core')
    The mountain is four small pictures (app/quiz/peak-*.webp, 110 KB together, fetched only for that scene); everything else is drawn in code on one
    canvas. It draws 60 times a second only while something is happening, rests at a gentle pace in between, and stops when it is off screen, in the
-   background, or when the device asks for less motion. */
+   background, or when the device asks for less motion. Soft sounds (app/pop.js) go with it, each tied to the movement it belongs to: boots in the snow,
+   the drop landing in the water. The Sound effects switch in Settings turns them off with all the others. */
 (function(){
 'use strict';
 var TAU = Math.PI * 2, HERE = (document.currentScript && document.currentScript.src || 'app/climb.js').replace(/climb\.js.*$/, '');
@@ -91,7 +92,7 @@ var CLOUDC = ['#5570BC', '#C99FC4', '#FFDCC4'].map(hex), FARC = ['#2B4694', '#8C
 function tri(r, d){ return d < .5 ? mixc(r[0], r[1], d * 2) : mixc(r[1], r[2], d * 2 - 1); }
 
 function Summit(E){
-  var c = E.c, cam = { x:0, y:0, z:1, ax:0, ay:0 }, mist = 0, d = 0, slip = 0, tin = {}, flakes = [], r = rnd(5), i, starTile = null, starKey = '';
+  var c = E.c, cam = { x:0, y:0, z:1, ax:0, ay:0 }, mist = 0, d = 0, slip = 0, tin = {}, foot = 0, footT = -1, flakes = [], r = rnd(5), i, starTile = null, starKey = '';
   for(i = 0; i < 34; i++) flakes.push([r(), r(), .5 + r() * 1.1, .5 + r()]);
   function stage(){ return E.pos / (E.n + 1); }
   function here(){ return onRidge(stage() * LEN); }
@@ -165,8 +166,9 @@ function Summit(E){
   /* -------- the climber. Everything is placed in the world, so his boots stay where he put them -------- */
   function bone(x0, y0, x1, y1, a, b, bend){ var dx = x1 - x0, dy = y1 - y0, D = Math.min(Math.hypot(dx, dy) || .01, a + b - .02), t = Math.atan2(dy, dx), q = Math.acos(clamp((a * a + D * D - b * b) / (2 * a * D), -1, 1)) * bend; return [x0 + Math.cos(t + q) * a, y0 + Math.sin(t + q) * a, x0 + Math.cos(t) * D, y0 + Math.sin(t) * D]; }
   function line(w, col, p){ c.strokeStyle = col; c.lineWidth = w; c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(p[0], p[1]); for(var i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.stroke(); }
+  function strides(){ return Math.max(1, Math.round(LEN / (E.n + 1) / 13)); }   // how often he puts the same boot down between two lanterns
   function climber(){
-    var gap = LEN / (E.n + 1), cyc = Math.max(1, Math.round(gap / 13)), st = gap / cyc, ph = ((E.pos * cyc) % 1 + 1) % 1, s = E.pos * gap, B, q = st / 4, feet = [], i, f, rel, up, p, L = clamp(d * 1.15, 0, 1), sit = E.mode === 'retry', win = E.mode === 'land' ? soft(seg(E.wt, .15, .7)) : 0;
+    var gap = LEN / (E.n + 1), cyc = strides(), st = gap / cyc, ph = ((E.pos * cyc) % 1 + 1) % 1, s = E.pos * gap, B, q = st / 4, feet = [], i, f, rel, up, p, L = clamp(d * 1.15, 0, 1), sit = E.mode === 'retry', win = E.mode === 'land' ? soft(seg(E.wt, .15, .7)) : 0;
     if(E.mode === 'land') s = LEN - 1; B = onRidge(s); if(sit) B = [PX[0] + 5, PY[0]];
     for(i = 0; i < 2; i++){ f = (ph + i * .5) % 1; if(f < .5){ rel = lerp(q, -q, f * 2); up = 0; } else { rel = lerp(-q, q, io(f * 2 - 1)); up = Math.sin((f * 2 - 1) * Math.PI) * 3.4; } p = onRidge(s + rel * (slip ? 1 - slip : 1) - slip * (8 + i * 3.4)); feet.push([p[0], p[1] - up]); }
     var ahead = onRidge(s + 9), behind = onRidge(s - 9), steep = clamp((behind[1] - ahead[1]) / Math.max(4, ahead[0] - behind[0]), 0, 2.4), moving = !!E.act && /up|rise/.test(E.act.k), br = Math.sin(E.T * 1.9) * .25;
@@ -230,6 +232,7 @@ function Summit(E){
     on:function(name){
       var p = here(), x = p[0], y = p[1];
       if(name === 'step') E.dust(16, function(){ return { w:1, x:x + (Math.random() - .5) * 8, y:y - 9, vx:(Math.random() - .5) * 46, vy:-14 - Math.random() * 34, g:26, l:.8 + Math.random() * .6, r:.7 + Math.random() * .9, c:'255,214,140' }; });
+      if(name === 'slip') E.snd('slide'); if(name === 'win') E.snd('gust', { d:2 }); if(name === 'fail') E.snd('gust', { d:1.5, v:1.3 });
       if(name === 'slip') E.dust(26, function(){ return { w:1, x:x + (Math.random() - .7) * 12, y:y - 2, vx:-26 - Math.random() * 60, vy:-8 - Math.random() * 34, g:92, l:.6 + Math.random() * .6, r:.7 + Math.random() * 1.5, c:'222,232,255', at:.14 + Math.random() * .3 }; });
       if(name === 'win') E.dust(E.award === 'gold' ? 70 : 44, function(){ return { x:Math.random() * E.W, y:E.H * (.35 + Math.random() * .8), vx:(Math.random() - .5) * 9, vy:-10 - Math.random() * 24, g:0, l:2 + Math.random() * 3, r:.6 + Math.random() * 1.1, c:'255,226,160', at:Math.random() * 2.2, tw:1 }; });
     },
@@ -238,7 +241,8 @@ function Summit(E){
     settled:function(){ var o = aim(); return Math.abs(cam.x - o.x) * cam.z < .5 && Math.abs(cam.z - o.z) < .004 && Math.abs(d - light()) < .004; },
     tick:function(dt){
       var o = aim(), fast = E.act && E.act.k === 'rise' ? 9 : 3.4, k = near(dt, fast), q; for(q in o) cam[q] = lerp(cam[q], o[q], q === 'x' || q === 'y' ? k : near(dt, 2.6)); mist = lerp(mist, sea(), near(dt, 1.5)); d = lerp(d, light(), near(dt, E.act && E.act.k === 'rise' ? 6 : 1.6));
-      var a = E.act; slip = a && a.k === 'down' ? soft(seg(a.t / a.d, .02, .17)) * (1 - soft(seg(a.t / a.d, .66, .98))) : 0; if(slip < .01) slip = 0;
+      var a = E.act, on = Math.floor(E.pos * strides() * 2 + .02); if(on !== foot){ if(a && (a.k === 'up' || a.k === 'rise') && E.T - footT > .135){ footT = E.T; E.snd('boot', { f:on & 1, v:.85 + Math.random() * .3 }); } foot = on; }   // a boot lands
+      slip = a && a.k === 'down' ? soft(seg(a.t / a.d, .02, .17)) * (1 - soft(seg(a.t / a.d, .66, .98))) : 0; if(slip < .01) slip = 0;
     },
     draw:function(){
       var W = E.W, H = E.H, sun = sky(); mountains(); plume(); lanterns(); camp(); flag(); climber();
@@ -324,6 +328,7 @@ function Core(E){
     failing:function(u, from){ E.pos = from * (1 - io(seg(u, .05, .9))); }, tint:function(){},
     reset:function(){ if(!E.W) return; G = geo(); lv = want(); hot = E.mode === 'land' ? 1 : 0; warm = drop = pull = beat = 0; rings = []; h.fill(0); v.fill(0); }, moved:function(){ G = geo(); lv = want(); },
     on:function(name){
+      if(name === 'step') E.snd('drip', { p:1 + .35 * clamp(E.pos / (E.n + 1), 0, 1) }); if(name === 'slip') E.snd('drain', { d:.85 }); if(name === 'rise') E.snd('fill', { d:E.act.d }); if(name === 'fail') E.snd('drain', { d:1.2 });   // the fuller the glass, the higher the plop
       if(name === 'step'){ kick(0, 210, .13); rings.push({ a:0, l:1.15, x:0 }); beat = 1; E.dust(12, function(){ var a = (Math.random() - .5) * 2; return { x:G.x + a * G.R * .12, y:level() - 2, vx:a * 46, vy:-46 - Math.random() * 60, g:210, l:.62, r:.8 + Math.random() * 1.3, c:'206,240,255' }; }); }
       if(name === 'slip'){ kick(-.4, -120, .3); kick(.45, 110, .3); }
       if(name === 'win'){ kick(0, 260, .3); rings.push({ a:0, l:1.6, x:0 }); E.dust(E.award === 'gold' ? 64 : 40, function(){ var a = Math.random() * TAU, q = G.R * (1.05 + Math.random() * .4); return { x:G.x + Math.cos(a) * q, y:G.y + Math.sin(a) * q, vx:Math.cos(a) * 16, vy:Math.sin(a) * 16 - 7, g:0, l:1.6 + Math.random() * 2.6, r:.6 + Math.random() * 1.2, c:Math.random() < .5 ? '255,232,170' : '200,232,255', at:Math.random() * 1.8, tw:1 }; }); }
@@ -359,7 +364,9 @@ window.ClClimb = function(box, opt){
   var c = cv.getContext('2d'), last = 0, raf = 0, seen = true, dead = false, manual = false, step = 0, queue = [], parts = [], pops = [], S = null, name = '', fine = 2, late = 0;
   var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');
   // what a scene can see. mode: climb while answering, land after reaching the end, retry after falling short. wt: seconds since then
-  var E = { c:c, W:0, H:0, D:1, T:0, top:34, n:10, pos:0, act:null, mode:'climb', award:null, wt:0,
+  var quiet = false;   // set while the clock is run through at once, so its sounds don't all come together
+  var E = { snd:function(n, x){ if(!quiet && !calm() && window.clSfx) try{ window.clSfx(n, x); }catch(e){} },
+    c:c, W:0, H:0, D:1, T:0, top:34, n:10, pos:0, act:null, mode:'climb', award:null, wt:0,
     dust:function(k, make){ for(var i = 0; i < k; i++){ var p = make(); p.a = -(p.at || 0); p.s = Math.random() * 6; parts.push(p); } if(parts.length > 220) parts.splice(0, parts.length - 220); },
     say:function(t, x, y, a, px){ if(a <= 0) return; a = soft(a); c.save(); c.globalAlpha = a; c.font = '700 ' + (px || clamp(Math.min(E.W / 21, E.H / 13), 14, 22)) + "px 'DM Sans',system-ui,sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle'; c.shadowColor = 'rgba(4,9,30,.55)'; c.shadowBlur = 12; c.fillStyle = '#fff'; c.fillText(t, x, y + (1 - a) * 8); c.restore(); } };
   function calm(){ return still && still.matches; }
@@ -432,13 +439,13 @@ window.ClClimb = function(box, opt){
     // the end: { pass, medal }. The promise is kept when the end is reached, or when the invitation to go again is up
     finale:function(o){ return new Promise(function(ok){
       queue = []; if(E.act && E.act.end) E.act.end(); E.act = null; E.award = o.pass && o.medal || null; var from = E.pos, d;
-      if(o.pass){ d = S.rise(E.n + 1 - from); queue.push({ k:'rise', d:d, run:function(){ E.pos = lerp(from, E.n + 1, io(clamp(this.t / d, 0, 1))); }, end:function(){ E.pos = E.n + 1; E.mode = 'land'; E.wt = 0; S.on('win'); ok(); } }); }
-      else { d = S.failDur; queue.push({ k:'fail', d:d, run:function(){ S.failing(clamp(this.t / d, 0, 1), from); }, end:function(){ E.pos = 0; E.mode = 'retry'; E.wt = 0; ok(); } }); }
+      if(o.pass){ d = S.rise(E.n + 1 - from); queue.push({ k:'rise', d:d, start:function(){ S.on('rise'); }, run:function(){ E.pos = lerp(from, E.n + 1, io(clamp(this.t / d, 0, 1))); }, end:function(){ E.pos = E.n + 1; E.mode = 'land'; E.wt = 0; S.on('win'); ok(); } }); }
+      else { d = S.failDur; queue.push({ k:'fail', d:d, start:function(){ S.on('fail'); }, run:function(){ S.failing(clamp(this.t / d, 0, 1), from); }, end:function(){ E.pos = 0; E.mode = 'retry'; E.wt = 0; ok(); } }); }
       wake(); if(calm()) ok();
     }); },
     // the picture after it is all over (looking back at an old quiz)
     rest:function(o, total){ reset(); E.n = Math.max(1, total || E.n); E.award = o.pass && o.medal || null; E.mode = o.pass ? 'land' : 'retry'; E.pos = o.pass ? E.n + 1 : 0; E.wt = 2.4; if(size()){ S.reset(); draw(); } wake(); },
-    skip:function(){ var i = 0; while((queue.length || E.act) && i++ < 400) tick(.03); if(E.mode !== 'climb') E.wt = Math.max(E.wt, 1.8); S.moved(); },
+    skip:function(){ var i = 0, was = !!E.act; quiet = true; while((queue.length || E.act) && i++ < 400) tick(.03); quiet = false; if(was) E.snd('hush'); if(E.mode !== 'climb') E.wt = Math.max(E.wt, 1.8); S.moved(); },
     stop:function(){ dead = true; cancelAnimationFrame(raf); if(io2) io2.disconnect(); if(ro) ro.disconnect(); document.removeEventListener('visibilitychange', vis); cv.remove(); },
     _hand:function(){ manual = true; cancelAnimationFrame(raf); raf = 0; }, _tick:function(dt){ if(size()){ tick(dt); draw(); } }, _state:function(){ return { scene:name, pos:E.pos, mode:E.mode, act:E.act && E.act.k, q:queue.length, parts:parts.length, raf:!!raf, wt:E.wt, pics:!!PIC.got }; }
   };

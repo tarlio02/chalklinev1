@@ -29,7 +29,7 @@
 })();
 
 // Chalkline's small sounds, made on the spot (nothing to download): clSfx('correct' | 'wrong' | 'next' | 'prev' | 'flip' | 'pop' |
-// 'win' | 'done' | 'ready' | 'bin'). One audio engine for the whole app: a page inside the shell asks the shell to play.
+// 'win' | 'done' | 'ready' | 'bin', and for the quiz scene 'boot' | 'slide' | 'gust' | 'drip' | 'drain' | 'fill' | 'hush'). One audio engine for the whole app: a page inside the shell asks the shell to play.
 // Settings has one switch for all of them ("Sound effects").
 (function(){
   var KEY = 'chalkline:sfx';
@@ -61,6 +61,8 @@
     for(var i = 0; i < 5; i++) hiss(c, out, t + len * (.12 + .15 * i + Math.random() * .05), .001, (.1 + Math.random() * .1) * v, .012, 4200 + Math.random() * 2200, 3800, 1.4);
     tone(c, out, 'sine', 150, 90, t + len * .92, .004, .2 * v, .07); hiss(c, out, t + len * .92, .002, .16 * v, .05, 1100, 700, .8);
   }
+  function at(c, out, v){ var g = c.createGain(); g.gain.value = v; g.connect(out); return g; }
+  var long = null; function held(c, out, v){ return long = at(c, out, v); }   // a longer sound, which can be cut short
   var S = {
     correct:function(c, o, t){ bar(c, o, 659.25, t, .8, .3); bar(c, o, 987.77, t + .1, 1, .55); },
     wrong:function(c, o, t){ tone(c, o, 'triangle', 233, 226, t, .008, .42, .18); tone(c, o, 'triangle', 185, 174, t + .15, .008, .48, .3); },
@@ -71,6 +73,22 @@
     bin:function(c, o, t){ hiss(c, o, t, .03, .3, .2, 2600, 500, .7); for(var i = 0; i < 6; i++) hiss(c, o, t + .02 + i * .03, .001, .2, .014, 3000 + Math.random() * 2500, 2500, 1.5); tone(c, o, 'sine', 170, 70, t + .2, .004, .34, .1); },
     ready:function(c, o, t){ bar(c, o, 659.25, t, .6, .4); bar(c, o, 880, t + .14, .75, .7); },
     done:function(c, o, t){ bar(c, o, 392, t, .75, .4); bar(c, o, 523.25, t + .14, .85, .7); },
+    // the quiz scene (app/climb.js), kept well under the right and wrong notes. A boot pressed into snow: the weight, the crust giving way, a few grains
+    boot:function(c, o, t, x){ var k = x.f ? 1.14 : 1, v = x.v || 1; o = at(c, o, 2.1); tone(c, o, 'sine', 118 * k, 66, t, .006, .17 * v, .07); hiss(c, o, t, .012, .34 * v, .075, 1500 * k, 850 * k, .8);
+      for(var i = 0; i < 4; i++) hiss(c, o, t + .012 + i * .017 + Math.random() * .008, .001, (.12 + Math.random() * .1) * v, .014, (2300 + Math.random() * 1400) * k, 2100, 1.3); },
+    // he slides back a little, then the axe bites
+    slide:function(c, o, t){ o = at(c, o, 1.5); hiss(c, o, t + .06, .13, .3, .42, 2100, 560, .7); for(var i = 0; i < 7; i++) hiss(c, o, t + .1 + i * .06 + Math.random() * .03, .001, .1 + Math.random() * .08, .02, 2600 + Math.random() * 1500, 2000, 1.3);
+      tone(c, o, 'sine', 128, 72, t + .6, .004, .22, .09); hiss(c, o, t + .6, .001, .3, .035, 2700, 1700, 1.2); },
+    // wind over the ridge
+    gust:function(c, o, t, x){ var d = x.d || 1.6; o = held(c, o, 2.1); hiss(c, o, t, d * .45, .34 * (x.v || 1), d * .8, 330, 620, .9); hiss(c, o, t + d * .12, d * .4, .1 * (x.v || 1), d * .7, 900, 1500, 1.6); },
+    // a drop falls in: the plop, the little splash, two small ones after it
+    drip:function(c, o, t, x){ var p = x.p || 1; o = at(c, o, 2.1); tone(c, o, 'sine', 330 * p, 760 * p, t, .004, .34, .085); hiss(c, o, t, .004, .16, .11, 1500, 620, .8); tone(c, o, 'sine', 560 * p, 1120 * p, t + .115, .003, .13, .05); tone(c, o, 'sine', 470 * p, 890 * p, t + .205, .003, .075, .05); },
+    // some of it runs out underneath
+    drain:function(c, o, t, x){ var d = x.d || .8, n = Math.round(d * 11); o = held(c, o, 1.7); hiss(c, o, t, d * .2, .15, d * .8, 760, 300, 1); for(var i = 0; i < n; i++){ var u = i / n, f = 430 - 210 * u + Math.random() * 50; tone(c, o, 'sine', f, f * 1.45, t + .04 + u * d * .9 + Math.random() * .025, .008, .17 * (1 - u * .55), .055); } },
+    // the glass fills to the top
+    fill:function(c, o, t, x){ var d = x.d || 1.8, n = Math.round(d * 9); o = held(c, o, 1.7); hiss(c, o, t, d * .75, .25, d * .3, 420, 1300, .9); for(var i = 0; i < n; i++){ var u = i / n, f = 270 + 420 * u + Math.random() * 60; tone(c, o, 'sine', f, f * 1.7, t + u * d * .95 + Math.random() * .03, .006, .1 + .07 * u, .06); } },
+    // the end was tapped away: a long one stops with it
+    hush:function(c, o, t){ if(!long) return; try{ long.gain.setTargetAtTime(.0001, t, .05); }catch(e){} long = null; },
     win:function(c, o, t){ [523.25, 659.25, 783.99, 1046.5].forEach(function(f, i){ bar(c, o, f, t + i * .095, .8 + i * .07, i === 3 ? 1 : .35); }); bar(c, o, 1318.5, t + .4, .4, .9); }
   };
   function play(name, x){

@@ -909,6 +909,7 @@ html body.pp-on:not(#_):not(#_) .main-area{padding-top:0!important}
         <section class="qs-panel" style="--i:1">
           <header class="qs-ph"><span class="qs-n">2</span><div><h2>Quiz length</h2></div></header>
           <div class="count-pills qs-cards" id="qz-count-pills">
+            <button type="button" class="count-pill" data-n="12"><b>Quick</b></button>
             <button type="button" class="count-pill" data-n="15"><b>Short</b></button>
             <button type="button" class="count-pill active" data-n="25"><b>Medium</b></button>
             <button type="button" class="count-pill" data-n="40"><b>Long</b></button>
@@ -1012,7 +1013,7 @@ html body.pp-on:not(#_):not(#_) .main-area{padding-top:0!important}
   <script>
   (function(){
     const $=id=>document.getElementById(id);
-    const MIN={15:13,25:22,40:35};
+    const MIN={12:10,15:13,25:22,40:35};
     let last={};
     function put(id,v){const e=$(id);if(!e||last[id]===v)return;last[id]=v;e.textContent=v;e.classList.remove('pop');void e.offsetWidth;e.classList.add('pop');}
     function upd(){
@@ -1083,7 +1084,7 @@ html[data-cp] body:not(#_) .qc-main .quiz-card{margin-top:0!important}
 html[data-cp] body:not(#_) #qz-play.qc-wide .qc-scene{grid-column:2;grid-row:1;height:min(560px,calc(100vh - 150px));height:min(560px,calc(100dvh - 150px));min-height:260px;top:18px;margin:14px 0 0}
 #qz-play.qc-wide .qc-main{grid-column:1;grid-row:1;margin-top:14px;min-width:0}
 /* on phones the button to go on is always within reach */
-@media (max-width:760px) and (min-height:660px){html[data-cp] body:not(#_) #qz-play .qz-play-actions{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:5;margin:12px 0 0!important}html[data-cp] body:not(#_) #qz-play #qz-next-btn{box-shadow:0 0 0 5px rgba(255,255,255,.85)!important}body.qc-typing #qz-play .qz-play-actions{position:static!important}}
+@media (max-width:760px) and (min-height:660px){html[data-cp] body:not(#_) #qz-play .qz-play-actions{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:5;margin:12px 0 0!important}html[data-cp] body:not(#_) #qz-play #qz-next-btn{box-shadow:0 0 0 5px rgba(255,255,255,.85)!important}html[data-cp] body:not(#_) #qz-play .qz-play-actions.on::before{content:'';position:absolute;z-index:-1;left:-4px;right:-4px;top:-12px;bottom:calc(-10px - env(safe-area-inset-bottom,0px));background:linear-gradient(rgba(255,255,255,0),#fff 14px);pointer-events:none}body.qc-typing #qz-play .qz-play-actions{position:static!important}}
 @media (max-height:480px){html[data-cp] body:not(#_) #qz-play.qc-wide .qc-scene{height:calc(100vh - 28px);height:calc(100dvh - 28px);min-height:200px;top:14px}#qz-play.qc-wide{grid-template-columns:minmax(0,1fr) clamp(230px,38%,300px);gap:14px}}
 /* an answer on its way to be marked */
 html[data-cp] body:not(#_) .quiz-opt.checking{border-color:#3B82F6!important;background:#EEF4FF!important;opacity:1!important}
@@ -2635,16 +2636,28 @@ function overrideGradeQZ(i, makeCorrect){
 function qTypeLabelQZ(q){
   return q.type === 'written' ? 'Written' : (q.type === 'fill' ? 'Fill in the blank' : (q.tf ? 'True / False' : 'Multiple choice'));
 }
+// the page scrolls inside .main-area in the app and as a whole elsewhere
+const scrollerQZ = () => { const m = document.querySelector('.main-area'); return m && m.scrollHeight > m.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(m).overflowY) ? m : document.scrollingElement; };
+function toTopQZ(){ document.querySelector('.main-area').scrollTop = 0; document.scrollingElement.scrollTop = 0; }
+// Just answered: bring the explanation up clear of the "Next question" button, but never push the start of it under the scene.
+function revealQZ(){
+  if(qzScreenShown !== 'qz-play') return;
+  const m = scrollerQZ(), card = document.getElementById('qz-card'), acts = document.querySelector('#qz-play .qz-play-actions'), scene = document.getElementById('qc-scene');
+  if(document.getElementById('qz-play').classList.contains('qc-wide')) return;   // beside the scene there is room for all of it
+  const c = card.getBoundingClientRect(), page = m === document.scrollingElement, top = page ? 0 : m.getBoundingClientRect().top, bottom = page ? innerHeight : m.getBoundingClientRect().bottom, need = c.bottom + 12 + acts.offsetHeight + 10 - bottom;
+  const first = card.querySelector('.quiz-opt.correct,.quiz-opt.incorrect,.qz-verdict,.quiz-explain.show,.written-answer'), room = first ? first.getBoundingClientRect().top - (top + 6 + (page ? 0 : parseFloat(getComputedStyle(m).paddingTop) || 0) + scene.offsetHeight) - 12 : need;
+  const by = Math.min(need, Math.max(0, room)); if(by > 4) m.scrollBy({ top:by, behavior:matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+}
 function showNextBtnQZ(total){
   const nb = document.getElementById('qz-next-btn');
-  nb.style.display = '';
+  nb.style.display = ''; nb.parentNode.classList.add('on'); requestAnimationFrame(revealQZ);
   nb.textContent = (currentQIndex === total-1) ? 'See results →' : 'Next question →';
 }
 function renderQuestion(){
   const total = currentQuestions.length;
   document.getElementById('qz-progress-label').textContent = 'Question ' + (currentQIndex+1) + ' of ' + total;
   document.getElementById('qz-progress-fill').style.width = Math.round((currentQIndex/total)*100) + '%';
-  document.getElementById('qz-next-btn').style.display = 'none';
+  const nb0 = document.getElementById('qz-next-btn'); nb0.style.display = 'none'; nb0.parentNode.classList.remove('on');
   scoreChipQZ();
   const q = currentQuestions[currentQIndex];
   const card = document.getElementById('qz-card');
@@ -2988,7 +3001,7 @@ function goNextQuestion(){
   if(currentQIndex < currentQuestions.length - 1){
     currentQIndex++;
     saveQuizRecord(false);
-    renderQuestion();
+    renderQuestion(); toTopQZ();
   } else {
     finishQuiz();
   }
@@ -4002,6 +4015,7 @@ window.addEventListener('message', (e)=>{
       document.getElementById('qz-topic-input').value = qk.topic || '';
       const click = sel => { const b = document.querySelector(sel); if(b) b.click(); };
       click('.count-pill[data-n="' + (qk.count || 25) + '"]:not([data-exam])');
+      if(qk.count >= 5 && qk.count <= 40) selectedCount = Math.round(qk.count);   // a length that has no button of its own, like the short check from the Progress page
       window.setExamModeQZ(!!qk.exam, 'quiz', qk.examMinutes || 20);
       click('#qz-type-pills .type-pill[data-t="' + (qk.qType||'mixed') + '"]');
       click('.diff-pill[data-d="' + (qk.diff||'medium') + '"]');
