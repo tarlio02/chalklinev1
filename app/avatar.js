@@ -20,11 +20,11 @@ var CSS = '#av-overlay{position:fixed;inset:0;z-index:2147482500;display:flex;al
   '#av :focus-visible{outline:3px solid #60A5FA;outline-offset:4px}html.cl-dark #av .hd{filter:invert(1) hue-rotate(180deg)}html.cl-dark #av .hd img{filter:none!important}' +
   '@media (max-height:520px){#av .hd{padding:10px 18px}#av .pv{width:56px;height:56px}#av h2{font-size:19px}#av .ft{padding:8px 18px 10px}#av .go{min-height:42px}}@media (max-width:359px){#av .pv{width:70px;height:70px}#av h2{font-size:20px}}@media (prefers-reduced-motion:reduce){#av-overlay,#av,#av .pv img{animation:none}#av .gr button{transition:none}}';
 function src(id){ return '/app/avatars/' + id + '.webp'; }
-function locked(id){ return id.charAt(0) === 'p' && !opt.paid; }
+function locked(id){ return id.charAt(0) === 'p' && !(opt.has ? opt.has(id) : opt.paid); }
 function $(q){ return root.querySelector(q); }
 function choose(id, focus){
   pick = id; [].forEach.call(root.querySelectorAll('.gr button'), function(b, i){ var on = b.dataset.id === id; b.setAttribute('aria-checked', on ? 'true' : 'false'); b.tabIndex = on || !id && !i ? 0 : -1; if(on && focus) b.focus(); });
-  if(!id) return; var i = new Image(); i.alt = ''; i.src = src(id); $('.pv').textContent = ''; $('.pv').appendChild(i); $('.go').disabled = false; $('.go').textContent = locked(id) ? 'Unlock with Pro' : opt.first ? 'Continue' : 'Save';
+  if(!id) return; var i = new Image(); i.alt = ''; i.src = src(id); $('.pv').textContent = ''; $('.pv').appendChild(i); $('.go').disabled = false; $('.go').textContent = locked(id) ? (opt.price ? 'Get it for ' + opt.price + ' credits' : 'Unlock with Pro') : opt.first ? 'Continue' : 'Save';
 }
 function keys(e){
   if(e.key === 'Escape'){ if(!opt.first){ e.preventDefault(); e.stopPropagation(); close(); } return; }
@@ -38,9 +38,9 @@ function open(o){
   root = document.createElement('div'); root.id = 'av-overlay'; root.className = 'open';
   root.innerHTML = '<div id="av" role="dialog" aria-modal="true" aria-labelledby="av-t" aria-describedby="av-d" tabindex="-1"' + (opt.first ? '' : ' class="x"') + '><div class="hd"><span class="pv" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="8" r="4.4"/><path d="M3.5 21c.6-4.7 4.1-7 8.5-7s7.9 2.3 8.5 7z"/></svg></span><div><h2 id="av-t">Choose your avatar</h2><p id="av-d">Other students see this</p></div></div>' +
     (opt.first ? '' : '<button type="button" class="x" aria-label="Close">✕</button>') + '<div class="gr" role="radiogroup" aria-label="Avatars"></div><div class="ft"><button type="button" class="go" disabled>Pick one to continue</button></div></div>';
-  var g = $('.gr'), head = function(t){ var h = document.createElement('h3'); h.textContent = t; g.appendChild(h); }, add = function(a){ var b = document.createElement('button'), i = document.createElement('img'); b.type = 'button'; b.dataset.id = a[0]; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', a[1]); i.alt = ''; i.draggable = false; i.decoding = 'async'; i.src = src(a[0]); if(locked(a[0])){ b.className = 'lk'; b.setAttribute('aria-label', a[1] + ', Pro'); } b.appendChild(i); b.onclick = function(){ choose(a[0]); }; g.appendChild(b); };
+  var g = $('.gr'), head = function(t){ var h = document.createElement('h3'); h.textContent = t; g.appendChild(h); }, add = function(a){ var b = document.createElement('button'), i = document.createElement('img'); b.type = 'button'; b.dataset.id = a[0]; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', a[1]); i.alt = ''; i.draggable = false; i.decoding = 'async'; i.src = src(a[0]); if(locked(a[0])){ b.className = 'lk'; b.setAttribute('aria-label', a[1] + ', locked'); } b.appendChild(i); b.onclick = function(){ choose(a[0]); }; g.appendChild(b); };
   if(opt.first && !opt.paid) ALL.forEach(add); else { head('Premium'); TOP.forEach(add); head('Classic'); ALL.forEach(add); }   // a new student first meets the free ones
-  if(!opt.first) $('button.x').onclick = close; $('.go').onclick = function(){ if(!pick) return; var id = pick, s = locked(id) ? opt.upgrade : opt.save; close(); if(s) s(id); };
+  if(!opt.first) $('button.x').onclick = close; $('.go').onclick = function(){ if(!pick) return; var id = pick, s = locked(id) ? (opt.price ? opt.buy : opt.upgrade) : opt.save; close(); if(s) s(id); };
   root.addEventListener('mousedown', function(e){ if(e.target === root && !opt.first) close(); }); document.addEventListener('keydown', keys, true); document.body.appendChild(root); choose(ALL.concat(TOP).some(function(a){ return a[0] === opt.current; }) ? opt.current : ''); $('#av').focus();
   if(pick){ var c = $('[aria-checked=true]'); if(c) g.scrollTop = Math.max(0, c.offsetTop - g.offsetTop - g.clientHeight / 2 + 40); }
 }

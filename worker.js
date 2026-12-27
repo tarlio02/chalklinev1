@@ -79,6 +79,8 @@
  *  13d. Checkout links, one per plan (Polar -> Products -> Checkout Links), as worker variables:
  *        POLAR_CHECKOUT_PRO_WEEKLY, POLAR_CHECKOUT_PRO_MONTHLY, POLAR_CHECKOUT_PRO_YEARLY,
  *        POLAR_CHECKOUT_MAX_WEEKLY, POLAR_CHECKOUT_MAX_MONTHLY, POLAR_CHECKOUT_MAX_YEARLY
+ *        CREDITS: three one-time products whose NAMES contain "100 credits", "220 credits" and "500 credits" (that is how a payment is recognised),
+ *        and their checkout links as POLAR_CREDITS_100, POLAR_CREDITS_220, POLAR_CREDITS_500. A pack without a link isn't offered.
  *        (POLAR_CHECKOUT_URL is used for any plan without its own link). POLAR_MAX_PRODUCT_IDS: the three Max
  *        product ids, comma-separated, so the webhook knows which payments are Max.
  *  13d2. PRO -> MAX IN PLACE (no second subscription): POLAR_ACCESS_TOKEN (secret; Polar Organization Access Token with the
@@ -254,6 +256,7 @@ const app = {
       if (url.pathname === "/leaderboard") return await leaderboard(request, env, "", headers);
       if (url.pathname === "/leaderboard/name") return await leaderboard(request, env, "name", headers);
       if (url.pathname === "/leaderboard/me") return await leaderboard(request, env, "me", headers);
+      if (/^\/credits(\/(buy|pack))?$/.test(url.pathname)) return await creditsRoute(request, env, url.pathname, headers);
       // Shared live lessons and friends (see SHARED LIVE LESSONS)
       if (/^\/(live|friends)(\/[a-z]+)?$/.test(url.pathname)) return await liveRoute(request, env, ctx, url.pathname.slice(1), headers);
 
@@ -1177,6 +1180,13 @@ async function polarWebhook(request, env, ctx) {
 
   const resolved = await resolveAccount(data, env);
 
+  // A one-time payment is never a plan: it is a pack of credits, or something Chalkline doesn't know.
+  if ((type === "order.paid" || type === "order.refunded") && !data.subscription_id && !data.subscription) {
+    const say = await creditOrder(env, type, data, resolved); console.log("[credits]", type, say);
+    await sbPut(env, SEEN_PREFIX + webhookId, "1", 24 * 60 * 60);
+    return new Response("ok", { status: 202 });
+  }
+
   // RENEWALS AND FAILED PAYMENTS. Polar renews every subscription by itself at the end of each period and tells us here:
   //   - renewal paid      -> subscription.updated / .cycled / .active (status "active") and order.paid: the plan runs on to
   //                          the new current_period_end.
@@ -1784,7 +1794,8 @@ async function gateByPlan(request, env, path, ctx, sub, plan, deny) {
 async function lessonUsed(env, sub, plan, d) {
   if (plan.subscriber && plan.tier === "max") return false;
   let rec = null; try { rec = JSON.parse((await sbGet(env, USAGE_PREFIX + sub + "::lesson")) || "null"); } catch (e) {}
-  return !!rec && rec.day === meterDay(d) && rec.sec >= LESSON_SLACK((plan.subscriber ? PLAN_ALLOWANCE.pro : PLAN_ALLOWANCE.free).lessonSec);
+  const most = (plan.subscriber ? PLAN_ALLOWANCE.pro : PLAN_ALLOWANCE.free).lessonSec;
+  return !!rec && rec.day === meterDay(d) && rec.sec >= LESSON_SLACK(most) && rec.sec >= LESSON_SLACK(most + await creditBoost(env, sub, rec.day, "lessonSec"));
 }
 // Counts one lesson / quiz / flashcard call against the plan. Returns null to allow it, or { status, code, message } to refuse.
 async function meterCall(env, ctx, sub, tier, kind, meter, once) {   // once: a whole quiz in one call, so its id may be used only once
@@ -1795,7 +1806,7 @@ async function meterCall(env, ctx, sub, tier, kind, meter, once) {   // once: a 
     const k = USAGE_PREFIX + sub + "::lesson";
     let rec = null; try { rec = JSON.parse((await sbGet(env, k)) || "null"); } catch (e) {}
     if (!rec || rec.day !== day) rec = { day, sec: 0, last: 0 };
-    if (rec.sec >= LESSON_SLACK(A.lessonSec)) {
+    if (rec.sec >= LESSON_SLACK(A.lessonSec) && rec.sec >= LESSON_SLACK(A.lessonSec + await creditBoost(env, sub, day, "lessonSec"))) {   // extra time bought with credits counts
       return { status: 402, code: "plan_limit", message: tier === "pro" ? "You've used today's Pro lesson time. Max has no limit." : "You've used today's free lesson time. Upgrade to keep learning." };
     }
     const now = Date.now();
@@ -1809,7 +1820,7 @@ async function meterCall(env, ctx, sub, tier, kind, meter, once) {   // once: a 
   const k = USAGE_PREFIX + sub + "::" + kind;
   let rec = null; try { rec = JSON.parse((await sbGet(env, k)) || "null"); } catch (e) {}
   if (!rec || rec.day !== day || !rec.runs || typeof rec.runs !== "object") rec = { day, runs: {} };
-  if (!rec.runs[g] && Object.keys(rec.runs).length >= A[kind]) {
+  if (!rec.runs[g] && Object.keys(rec.runs).length >= A[kind] && Object.keys(rec.runs).length >= A[kind] + await creditBoost(env, sub, day, kind)) {
     return { status: 402, code: "plan_limit", message: kind === "quiz" ? "You've used today's free AI quiz. Upgrade for unlimited quizzes." : "You've used today's free AI flashcards. Upgrade for unlimited flashcards." };
   }
   if ((rec.runs[g] || 0) >= (once ? 1 : GEN_CALL_CAP[kind])) {
@@ -1889,6 +1900,7 @@ async function adoptEmailAccount(sub, emailSub) {
     if (plan && !(await sbGet(ENV, PLAN_PREFIX + sub))) await sbPut(ENV, PLAN_PREFIX + sub, plan);
     await sbRpc(ENV, "leaderboard_move", { p_from: emailSub, p_to: sub });
     await sbRpc(ENV, "live_move", { p_from: emailSub, p_to: sub });
+    await sbRpc(ENV, "credits_move", { p_from: emailSub, p_to: sub });
     await sbPut(ENV, mark, sub);      // renewals from the payment service still name the email id: resolveAccount follows this
   }
   if (ADOPTED.size > 1000) ADOPTED.clear();
@@ -2037,6 +2049,7 @@ async function accountDelete(request, env, headers) {
     await gone("/rest/v1/push_subscriptions?sub=eq." + enc(id));
     await gone("/rest/v1/reviews?sub=eq." + enc(id));
     await sbRpc(env, "live_forget", { p_sub: id });
+    await sbRpc(env, "credits_forget", { p_sub: id });
     await sbRpc(env, "leaderboard_forget", { p_sub: id });
     await gone("/rest/v1/chalkline_kv?k=in.(" + ["plan::" + id, "alias::" + id].map((k) => enc('"' + k + '"')).join(",") + ")");
     await gone("/rest/v1/chalkline_kv?k=like." + enc(USAGE_PREFIX + id + "::*"));
@@ -2827,6 +2840,7 @@ async function quizFinish(request, env, headers) {
   if (!r) return qzNo(headers, 404, "no_quiz", "That quiz isn't yours, or it has expired.");
   r.keys = {};                                                               // it is over, so the questions they skipped may be shown with their answers
   for (const o of (Array.isArray(b.open) ? b.open : []).slice(0, 60)) if (o && Number.isInteger(o.i)) { const k = await qzOpen(env, run, o.i, o.seal); if (k) r.keys[o.i] = qzShow(k); }
+  if (r.medal && r.counted && !r.again) r.credits = await sbRpc(env, "credits_medal", { p_sub: sub, p_run: run }).catch(() => 0);
   return json(r, 200, headers);
 }
 
@@ -2848,13 +2862,69 @@ async function leaderboard(request, env, action, headers) {
   }
   // the student's own avatar (one of ours, by name) and XP, sent when either changes and whenever they open the board
   let avatar = /^(a([1-9]|1[0-9]|2[0-4])|p([1-9]|1[0-6]))$/.test(b.avatar) ? b.avatar : null; const xp = Number.isFinite(b.xp) && b.xp > 0 ? Math.min(Math.floor(b.xp), 2e9) : null;
-  if (avatar && avatar[0] === "p" && !(await getPlanForSub(sub, env, email)).subscriber) {   // the premium ones come with Pro and Max
-    if (action === "me") return qzNo(headers, 402, "plan_limit", "Premium avatars are part of Pro and Max."); avatar = null;
+  if (avatar && avatar[0] === "p" && !(await getPlanForSub(sub, env, email)).subscriber && !(await sbRpc(env, "credits_view", { p_sub: sub, p_day: meterDay() })).items.includes("avatar:" + avatar)) {   // with Pro and Max, or bought with credits
+    if (action === "me") return qzNo(headers, 402, "plan_limit", "Unlock this avatar first."); avatar = null;
   }
   if (action === "me" && !avatar) return qzNo(headers, 400, "avatar", "Choose one of the avatars.");
   if (avatar) await sbRpc(env, "leaderboard_profile", { p_sub: sub, p_avatar: avatar, p_xp: xp });
   if (action === "me") return json({ ok: true }, 200, headers);
   return json(await sbRpc(env, "leaderboard_view", { p_sub: sub }), 200, headers);
+}
+
+/* =====================================================================
+   CREDITS
+   ---------------------------------------------------------------------
+   Bought in packs (Polar, one-time payments: see creditOrder) or earned a few at a time by studying. The rules and the balances live in
+   tools/db/credits.sql; the prices live here and nowhere else.
+     POST /credits { day }              -> { balance, items, boost, day, earned, prices, packs }
+     POST /credits/buy { item, key, day } -> the same, after buying one thing. key: made up by the app for each tap, so a repeat is paid once
+     POST /credits/pack { n }           -> { url }: the checkout for a pack of n credits, tied to this account
+   ===================================================================== */
+const CREDIT_PACKS = { 100: 2.99, 220: 5.99, 500: 11.99 };
+const CREDIT_PRICES = { avatar: 50, pen: 30, lesson: 20, quiz: 15, cards: 15 };
+const CREDIT_GIVES = { lesson: { l: 1200, q: 0, c: 0 }, quiz: { l: 0, q: 3, c: 0 }, cards: { l: 0, q: 0, c: 3 } };   // for today
+const CREDIT_ITEM = /^(avatar:p([1-9]|1[0-6])|pen:(calli|neon|glitter|water|crayon|gold|rainbow|sunset|ocean|galaxy|stars|hearts)|lesson|quiz|cards)$/;
+// Extra allowance bought for that day. Only asked for once the normal one is used up, so ordinary calls never wait for it.
+async function creditBoost(env, sub, day, kind) {
+  try { const v = await sbRpc(env, "credits_view", { p_sub: sub, p_day: day }); return (v && v.boost && v.boost[kind]) || 0; } catch (e) { return 0; }
+}
+async function creditsRoute(request, env, path, headers) {
+  const { error, sub, email, body: b } = await qzWho(request, env, headers); if (error) return error;
+  if (memBump(sub + "::cr", 60) > 40) return qzNo(headers, 429, "rate_limited", "Wait a few seconds and try again.");
+  const day = meterDay(b.day);
+  if (path === "/credits/pack") {
+    const n = Number(b.n), link = CREDIT_PACKS[n] && env["POLAR_CREDITS_" + n];
+    if (!link) return qzNo(headers, 400, "no_pack", "This pack isn't available right now.");
+    const ref = Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) => x.toString(16).padStart(2, "0")).join("");
+    await sbPut(env, REF_PREFIX + ref, JSON.stringify({ sub, email, credits: n, t: Date.now() }), REF_TTL_SEC);
+    const u = new URL(link); u.searchParams.set("reference_id", ref); if (email) u.searchParams.set("customer_email", email);
+    return json({ url: u.toString() }, 200, headers);
+  }
+  let earned = 0;
+  if (path === "/credits/buy") {
+    const item = String(b.item || ""), key = String(b.key || ""), kind = item.split(":")[0];
+    if (!CREDIT_ITEM.test(item) || !/^[\w-]{8,60}$/.test(key)) return qzNo(headers, 400, "bad_request", "That request couldn't be read.");
+    const plan = await getPlanForSub(sub, env, email);
+    if (plan.subscriber && (kind !== "lesson" || plan.tier === "max")) return qzNo(headers, 409, "included", "It's already in your plan.");
+    const g = CREDIT_GIVES[kind] || { l: 0, q: 0, c: 0 };
+    const say = await sbRpc(env, "credits_spend", { p_sub: sub, p_item: item, p_price: CREDIT_PRICES[kind], p_day: day, p_key: key, p_lesson: g.l, p_quiz: g.q, p_cards: g.c });
+    if (say === "poor") return qzNo(headers, 402, "poor", "Not enough credits");
+    if (say === "max") return qzNo(headers, 409, "max", "That's the most for today");
+  } else {
+    let rec = null; try { rec = JSON.parse((await sbGet(env, USAGE_PREFIX + sub + "::lesson")) || "null"); } catch (e) {}
+    earned = await sbRpc(env, "credits_day", { p_sub: sub, p_day: day, p_studied: !!rec && rec.day === day && rec.sec >= 300 });
+  }
+  const v = await sbRpc(env, "credits_view", { p_sub: sub, p_day: day });
+  return json({ ...v, earned, prices: CREDIT_PRICES, packs: Object.keys(CREDIT_PACKS).filter((n) => env["POLAR_CREDITS_" + n]).map((n) => ({ n: +n, usd: CREDIT_PACKS[n] })) }, 200, headers);
+}
+// A one-time payment from Polar. How many credits it is worth comes from the product's own name in Polar's signed message, never from the app.
+async function creditOrder(env, type, o, who) {
+  const m = /\b(\d+) credits\b/i.exec(String((o.product && o.product.name) || "")), n = m && CREDIT_PACKS[m[1]] ? +m[1] : 0, id = String(o.id || "");
+  if (!n || !id) return "ignored: not a pack of credits";
+  if (!who) { console.log("[credits] PAID BUT NO ACCOUNT, add by hand: order", id); return "unmatched"; }
+  if (type === "order.paid") return (await sbRpc(env, "credits_add", { p_sub: who.sub, p_delta: n, p_kind: "buy", p_ref: "order:" + id, p_what: String(n) })) ? "added " + n : "already added";
+  const net = Number(o.net_amount != null ? o.net_amount : o.amount), back = Number(o.refunded_amount), part = o.status === "refunded" || !(net > 0) ? 1 : Math.min(1, Math.max(0, back / net));
+  return "taken back " + (part > 0 ? await sbRpc(env, "credits_refund", { p_sub: who.sub, p_order: id, p_total: Math.round(n * part) }) : 0);
 }
 
 /* =====================================================================

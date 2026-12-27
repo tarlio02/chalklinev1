@@ -15,7 +15,7 @@ function b64u(u){ return b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(
 function unb64u(t){ t = t.replace(/-/g, '+').replace(/_/g, '/'); return un64(t + '==='.slice((t.length + 3) % 4)); }
 function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 function signedIn(){ return typeof shellUser !== 'undefined' && !!(shellUser && shellUser.sub); }
-function say(t){ try{ clSay(t); }catch(e){} }
+function say(t){ clToast(t); }
 function post(path, o){
   return Promise.resolve(window.clAuthToken ? clAuthToken() : null).then(function(){ return workerFetch(path, { method:'POST', body:JSON.stringify(o || {}) }); }).then(function(r){
     return r.json().catch(function(){ return null; }).then(function(d){ if(r.ok && d) return d; var e = new Error(d && d.error && d.error.message || 'That didn’t work. Try again.'); e.code = d && d.error && d.error.code || ''; e.told = !!(d && d.error && d.error.message && r.status < 500); throw e; }); });

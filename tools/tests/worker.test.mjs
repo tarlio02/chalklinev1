@@ -36,7 +36,7 @@ globalThis.fetch = async (url, o = {}) => {
     if (m === "DELETE") { if (!sub) throw new Error("DELETE without an owner!"); const out = []; for (const k of [...content.keys()]) if (k.startsWith(sub + "|") && (!key || k === sub + "|" + key)) { content.delete(k); out.push({ key: k }); } return J(out); }
     return J([...content].filter(([k]) => k.startsWith(sub + "|") && (!key || k === sub + "|" + key)).map(([k, value]) => ({ key: k.split("|")[1], value, updated_at: T })));
   }
-  if (/\/rpc\/(leaderboard|live)_/.test(u.pathname)) { rpcs.push(u.pathname.split("/").pop() + " " + o.body); return new Response(null, { status: 204 }); }
+  if (/\/rpc\/(leaderboard|live|credits)_/.test(u.pathname)) { rpcs.push(u.pathname.split("/").pop() + " " + o.body); return new Response(null, { status: 204 }); }
   if (u.pathname.endsWith("/reviews")) {
     if (m === "POST") { for (const r of JSON.parse(o.body)) revs.set(r.sub, r); return new Response(null, { status: 201 }); }
     if (m === "DELETE") { if (!eq("sub")) throw new Error("DELETE without an owner!"); revs.delete(eq("sub")); return new Response(null, { status: 204 }); }
