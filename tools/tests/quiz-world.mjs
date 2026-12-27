@@ -4,7 +4,7 @@ const R = new URL('../../', import.meta.url).pathname;
 const tmp = join(mkdtempSync(join(tmpdir(), 'cl-')), 'w.mjs'); writeFileSync(tmp, readFileSync(process.env.WORKER || R + 'worker.js'));
 export const db = new PGlite();
 await db.exec("create role anon; create role authenticated; create role service_role bypassrls; grant usage on schema public to service_role, anon, authenticated; create table chalkline_kv(k text primary key, v text not null, expires_at timestamptz); create table user_content(sub text, key text, value text, updated_at timestamptz default now(), primary key(sub,key)); create table push_subscriptions(sub text); create table reviews(sub text); grant all on all tables in schema public to service_role;");
-await db.exec(readFileSync(R + 'tools/db/quiz_scores.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/leaderboard_avatars.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/live_lessons.sql', 'utf8')); await db.exec('set role service_role');
+await db.exec(readFileSync(R + 'tools/db/quiz_scores.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/leaderboard_avatars.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/premium_avatars.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/live_lessons.sql', 'utf8')); await db.exec('set role service_role');
 export const st = { ai: [], aiDown: false, judge: null, delay: 0, bank: null, n: 0 };
 export const SUB = (n) => String(n).repeat(21).slice(0, 21);
 const T = '2026-12-01T00:00:00Z', J = (o, s = 200) => new Response(JSON.stringify(o), { status: s }), nativeFetch = globalThis.fetch;

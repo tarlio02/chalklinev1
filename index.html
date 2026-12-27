@@ -3698,16 +3698,20 @@ const ACCOUNT_CHIP_HIDDEN_PAGES = new Set(['notes', 'whiteboard']);
 // The avatar is one of the app's own pictures (app/avatars). It lives in the profile, so it follows the account, and it is what other students see on the
 // leaderboard. The level comes from the XP earned by studying: the same sum as in app/progress.html and tools/db/leaderboard_avatars.sql.
 const clAvatar = {
-  ok: id => /^a([1-9]|1[0-9]|2[0-4])$/.test(id),
+  ok: id => /^(a([1-9]|1[0-9]|2[0-4])|p([1-9]|1[0-6]))$/.test(id),
+  // p1-p16 come with Pro and Max. On Free the nearest free animal stands in, and the chosen one is back as soon as the plan is.
+  premium: id => /^p/.test(id || ''),
+  paid: () => { try{ return clLimits.allows('avatars'); }catch(e){ return isProPlan(); } },
+  now(){ const id = shellUser && shellUser.avatar; return !this.ok(id) ? '' : !this.premium(id) || this.paid() ? id : 'a' + [10, 15, 1, 6, 23, 19, 16, 2, 14, 9, 13, 24, 22, 4, 9, 8][id.slice(1) - 1]; },
   src: id => clAvatar.ok(id) ? '/app/avatars/' + id + '.webp' : '',
-  mine: () => (shellUser && clAvatar.src(shellUser.avatar)) || '',
+  mine: () => clAvatar.src(clAvatar.now()),
   level: xp => Math.floor(Math.sqrt(Math.max(0, xp || 0) / 25)) + 1,
   from: level => 25 * (level - 1) * (level - 1),      // the XP a level starts at
   xp: () => { try{ return parseInt(localStorage.getItem('chalkline:progress:xp:' + shellUser.sub), 10) || 0; }catch(e){ return 0; } },
   load(){ return window.ClAvatars ? Promise.resolve() : this.getting || (this.getting = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/avatar.js'; s.onload = ok; s.onerror = () => { s.remove(); this.getting = null; no(new Error('avatars')); }; document.head.appendChild(s); })); },
-  open(first){ if(!shellUser) return; const sub = shellUser.sub; return this.load().then(() => { if(shellUser && shellUser.sub === sub && !(first && shellUser.avatar)) ClAvatars.open({ first:!!first, current:shellUser.avatar, save:id => clAvatar.save(id) }); }); },
+  open(first){ if(!shellUser) return; const sub = shellUser.sub; return this.load().then(() => { if(shellUser && shellUser.sub === sub && !(first && shellUser.avatar)) ClAvatars.open({ first:!!first, paid:clAvatar.paid(), current:clAvatar.now(), save:id => clAvatar.save(id), upgrade:() => clLimits.paywall('avatars') }); }); },
   save(id){
-    if(!shellUser || !this.ok(id)) return; shellUser.avatar = id;
+    if(!shellUser || !this.ok(id) || this.premium(id) && !this.paid()) return; shellUser.avatar = id;
     try{ localStorage.setItem(SHELL_AUTH_STORAGE_KEY, JSON.stringify(shellUser)); }catch(e){}
     let p = {}; try{ p = JSON.parse(localStorage.getItem(profileStorageKey(shellUser.sub)) || '{}') || {}; }catch(e){}
     ['name','given_name','eduLevel','grade','major'].forEach(f => { if(p[f] === undefined && shellUser[f] !== undefined) p[f] = shellUser[f]; }); p.avatar = id; saveProfileLocal(shellUser.sub, p);
@@ -3717,8 +3721,8 @@ const clAvatar = {
   // the leaderboard hears about a new avatar or a new level, once each
   tell(){
     if(!shellUser || !this.ok(shellUser.avatar)) return; const s = readWorkerSession(); if(!s || !s.token) return;
-    const xp = this.xp(), key = 'chalkline_avatar_sent:' + shellUser.sub, now = shellUser.avatar + ' ' + this.level(xp); try{ if(this.telling === key + now || localStorage.getItem(key) === now) return; }catch(e){} this.telling = key + now;
-    Promise.resolve(window.clAuthToken ? clAuthToken() : null).then(() => workerFetch('/leaderboard/me', { method:'POST', body:JSON.stringify({ avatar:shellUser.avatar, xp }) })).then(r => { if(r.ok) try{ localStorage.setItem(key, now); }catch(e){} else this.telling = ''; }).catch(() => { this.telling = ''; });
+    const xp = this.xp(), key = 'chalkline_avatar_sent:' + shellUser.sub, id = this.now(), now = id + ' ' + this.level(xp); try{ if(this.telling === key + now || localStorage.getItem(key) === now) return; }catch(e){} this.telling = key + now;
+    Promise.resolve(window.clAuthToken ? clAuthToken() : null).then(() => workerFetch('/leaderboard/me', { method:'POST', body:JSON.stringify({ avatar:id, xp }) })).then(r => { if(r.ok) try{ localStorage.setItem(key, now); }catch(e){} else this.telling = ''; }).catch(() => { this.telling = ''; });
   },
   // everyone signed in has to choose one, once: after the welcome questions, or the next time they are on the Dashboard with nothing else open
   due(){ return !!(shellUser && !shellUser.avatar && !this.off); },
@@ -3806,6 +3810,7 @@ const PAYWALL_CONFIG = {
     ['ASMR pen sound',                   0, 1, 1],
     ['Stylish pens in Notes (neon, glitter, galaxy…)', 0, 1, 1],
     ['Handwriting straightener in Notes', 0, 1, 1],
+    ['Premium avatars',                  0, 1, 1],
     ['Cloud sync across all devices',    1, 1, 1],
     ['No usage limits',                  0, 0, 1],
   ],
@@ -3834,6 +3839,7 @@ const PAYWALL_REASONS = {
   pen:      'The ASMR pen sound is part of Pro and Max.',
   pens:     'The stylish pens in Notes are part of Pro and Max.',
   straighten: 'Straightening your handwriting is part of Pro and Max.',
+  avatars:  'Premium avatars are part of Pro and Max.',
   courses:  'Pro lets you add as many courses as you like.',
   catalog:  'Pro lets you add as many catalogue courses as you like.',
   summary:  'Pro unlocks unlimited AI notes from PDFs, so you can digest every chapter and past paper.',
@@ -3966,6 +3972,7 @@ async function refreshPlan(){
       if(s1.plan !== next || !!s1.creator !== creator){
         saveWorkerSession(Object.assign({}, s1, { plan: next, creator }));
         try{ const ww = frames.whiteboard && frames.whiteboard.contentWindow; if(ww && ww.__clRecUi) ww.__clRecUi(); }catch(e){}
+        if(clAvatar.premium(shellUser.avatar)){ showSignedInChip(shellUser); broadcastAuthState(); clAvatar.row(); clAvatar.tell(); }
       }
       planLapse = (plan === 'free' && j && (j.lapsed === 'payment_failed' || j.lapsed === 'ended'))
         ? { reason: j.lapsed, tier: j.lapsedTier === 'max' ? 'Max' : 'Pro', at: Number(j.lapsedAt) || 0 } : null;
@@ -4059,10 +4066,11 @@ function lmContent(reason, tier){
       pen:     '🖊️ The ASMR pen sound on the board and in notes',
       pens:    '🌈 12 stylish pens in Notes: neon, glitter, galaxy, gold and more',
       straighten: '✍️ Handwriting that lines itself up as you write',
+      avatars: '👑 16 premium avatars',
       courses: '📚 As many courses as you like',
       catalog: '🗂️ As many catalogue courses as you like',
     };
-    const order = [key].concat(['lesson', 'quiz', 'cards', 'courses', 'pen', 'pens', 'straighten'].filter(k => k !== key && !(key === 'catalog' && k === 'courses')));
+    const order = [key].concat(['lesson', 'quiz', 'cards', 'courses', 'pen', 'pens', 'straighten', 'avatars'].filter(k => k !== key && !(key === 'catalog' && k === 'courses')));
     return order.map(k => ({ t:all[k], key:k === key }));
   };
   const reset = '⏰ Comes back in <b>' + lmUntilMidnight() + '</b>, at midnight.';
@@ -4105,6 +4113,11 @@ function lmContent(reason, tier){
       emma:"A neon heading makes a page so much easier to find later. ✨",
       compare:['Classic pens', 'All pens', 'All pens'], cta:'Unlock the stylish pens', later:'Not now',
       still:'The pen, pencil, marker, brush and highlighter stay free, in any colour.' },
+    avatars: { emoji:'👑', kicker:'A Pro feature', title:'Stand out',
+      sub:"16 premium avatars, included with Pro and Max.",
+      emma:"I like the galaxy fox. ✨",
+      compare:['24 avatars', 'All 40', 'All 40'], cta:'Unlock premium avatars', later:'Not now',
+      still:'The 24 classic avatars stay free.' },
     straighten: { emoji:'✍️', kicker:'A Pro feature', title:'Your handwriting, but neater',
       sub:"Write as fast as you like. When you pause, your words glide onto a straight line and your letters even out, still in your own handwriting. It's included with Pro and Max.",
       emma:"Messy notes at the end of a long lecture? This one's for you. 😄",
@@ -4194,7 +4207,7 @@ function openLimitMoment(reason){
 function openPlanWelcome(tier, back){
   const $ = id => document.getElementById(id), name = tier === 'max' ? 'Max' : 'Pro';
   const lessonPerk = tier === 'max' ? '♾️ Unlimited lesson time with Emma, every day' : '⏱️ Much more lesson time with Emma, every day';
-  const perks = [lessonPerk, '🧠 Unlimited AI quizzes and exam papers', '🃏 Unlimited AI flashcard decks', '📚 As many courses as you like, plus the whole course catalogue', '🖊️ The ASMR pen sound (switch it on or off in Settings)', '🌈 12 stylish pens in Notes: neon, glitter, galaxy, gold and more', '✍️ Handwriting that lines itself up as you write'];
+  const perks = [lessonPerk, '🧠 Unlimited AI quizzes and exam papers', '🃏 Unlimited AI flashcard decks', '📚 As many courses as you like, plus the whole course catalogue', '🖊️ The ASMR pen sound (switch it on or off in Settings)', '🌈 12 stylish pens in Notes: neon, glitter, galaxy, gold and more', '✍️ Handwriting that lines itself up as you write', '👑 16 premium avatars'];
   lmReason = 'welcome';
   $('lm-emoji').textContent = tier === 'max' ? '👑' : '⚡';
   $('lm-kicker').textContent = (back ? 'Welcome back to ' : 'Welcome to ') + name;
@@ -4476,14 +4489,14 @@ window.showPaywall = openPaywall;
 // merged by keeping each device's highest count, so a day used up on the iPad is used up on the laptop too.
 // Courses already saved are never taken away: the limits only stop NEW ones.
 const PLAN_LIMITS = {
-  free: { lessonSec:1200,     quiz:3,        cards:3,        penSound:false, stylePens:false, straighten:false, courses:3,        catalog:2 },
-  pro:  { lessonSec:2 * 3600, quiz:Infinity, cards:Infinity, penSound:true,  stylePens:true,  straighten:true,  courses:Infinity, catalog:Infinity },
-  max:  { lessonSec:Infinity, quiz:Infinity, cards:Infinity, penSound:true,  stylePens:true,  straighten:true,  courses:Infinity, catalog:Infinity },
+  free: { lessonSec:1200,     quiz:3,        cards:3,        penSound:false, stylePens:false, straighten:false, avatars:false, courses:3,        catalog:2 },
+  pro:  { lessonSec:2 * 3600, quiz:Infinity, cards:Infinity, penSound:true,  stylePens:true,  straighten:true,  avatars:true,  courses:Infinity, catalog:Infinity },
+  max:  { lessonSec:Infinity, quiz:Infinity, cards:Infinity, penSound:true,  stylePens:true,  straighten:true,  avatars:true,  courses:Infinity, catalog:Infinity },
 };
 window.clLimits = (function(){
   const F = { lessonSec:'l', quiz:'q', cards:'c' };
   const REASON = { lessonSec:'lesson', quiz:'quiz', cards:'cards' };
-  const LIMIT_REASONS = ['lesson', 'quiz', 'cards', 'pen', 'pens', 'straighten', 'courses', 'catalog'];
+  const LIMIT_REASONS = ['lesson', 'quiz', 'cards', 'pen', 'pens', 'straighten', 'avatars', 'courses', 'catalog'];
   const QUICK = 'Quick space';
   const pad = n => (n < 10 ? '0' : '') + n;
   const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
@@ -4638,6 +4651,7 @@ window.clLimits = (function(){
     if(reason === 'pen') return 'The ASMR pen sound is part of Pro and Max.';
     if(reason === 'straighten') return 'Straightening your handwriting is part of Pro and Max.';
     if(reason === 'pens') return 'The stylish pens in Notes are part of Pro and Max.';
+    if(reason === 'avatars') return 'Premium avatars are part of Pro and Max.';
     if(reason === 'courses') return 'The Free plan holds up to ' + PLAN_LIMITS.free.courses + ' courses. Pro lets you add as many courses as you like.';
     if(reason === 'catalog') return 'The Free plan includes up to ' + PLAN_LIMITS.free.catalog + ' courses from the course catalogue. Pro lets you add as many as you like.';
     return '';
@@ -6933,6 +6947,7 @@ function mkUsagePanel(){
       { k:'pen',     name:'🖊️ ASMR pen sound',                 on:L.penSound },
       { k:'pens',    name:'🌈 Stylish pens in Notes',          on:L.stylePens },
       { k:'straighten', name:'✍️ Handwriting straightener',      on:L.straighten },
+      { k:'avatars', name:'👑 Premium avatars',                on:L.avatars },
     ];
     rows.forEach(r => {
       let val, pct, state = '', hint = '';

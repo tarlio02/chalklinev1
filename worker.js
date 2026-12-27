@@ -2840,14 +2840,17 @@ function nameOk(v) {
   return NAME_BAD.test(l) || NAME_BAD.test(l.replace(/_/g, "")) || NAME_BAD.test(flat) || !/[a-z]/.test(l) ? { why: "Please choose a different name." } : { name: n };
 }
 async function leaderboard(request, env, action, headers) {
-  const { error, sub, body: b } = await qzWho(request, env, headers); if (error) return error;
+  const { error, sub, email, body: b } = await qzWho(request, env, headers); if (error) return error;
   if (memBump(sub + "::lb", 60) > 40) return qzNo(headers, 429, "rate_limited", "You're going a bit fast. Wait a few seconds and try again.");
   if (action === "name") {
     const n = nameOk(b.name); if (!n.name) return qzNo(headers, 400, "name", n.why);
     return await sbRpc(env, "leaderboard_rename", { p_sub: sub, p_name: n.name }) === "taken" ? qzNo(headers, 409, "name", "That name is taken. Try another.") : json({ ok: true, username: n.name }, 200, headers);
   }
   // the student's own avatar (one of ours, by name) and XP, sent when either changes and whenever they open the board
-  const avatar = /^a([1-9]|1[0-9]|2[0-4])$/.test(b.avatar) ? b.avatar : null, xp = Number.isFinite(b.xp) && b.xp > 0 ? Math.min(Math.floor(b.xp), 2e9) : null;
+  let avatar = /^(a([1-9]|1[0-9]|2[0-4])|p([1-9]|1[0-6]))$/.test(b.avatar) ? b.avatar : null; const xp = Number.isFinite(b.xp) && b.xp > 0 ? Math.min(Math.floor(b.xp), 2e9) : null;
+  if (avatar && avatar[0] === "p" && !(await getPlanForSub(sub, env, email)).subscriber) {   // the premium ones come with Pro and Max
+    if (action === "me") return qzNo(headers, 402, "plan_limit", "Premium avatars are part of Pro and Max."); avatar = null;
+  }
   if (action === "me" && !avatar) return qzNo(headers, 400, "avatar", "Choose one of the avatars.");
   if (avatar) await sbRpc(env, "leaderboard_profile", { p_sub: sub, p_avatar: avatar, p_xp: xp });
   if (action === "me") return json({ ok: true }, 200, headers);

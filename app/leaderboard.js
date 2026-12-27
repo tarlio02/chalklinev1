@@ -81,7 +81,7 @@ function name(b, me){
 }
 function post(path, o){ return Promise.resolve(window.clAuthToken ? clAuthToken() : null).then(function(){ return workerFetch(path, { method:'POST', body:JSON.stringify(o || {}) }); }).then(function(r){ return r.json().catch(function(){ return null; }).then(function(d){ return { ok:r.ok && !!d, status:r.status, d:d }; }); }); }
 // their own avatar and XP go along, so their row is up to date
-function mine0(){ try{ return clAvatar.ok(shellUser.avatar) ? { avatar:shellUser.avatar, xp:clAvatar.xp() } : {}; }catch(e){ return {}; } }
+function mine0(){ try{ return clAvatar.now() ? { avatar:clAvatar.now(), xp:clAvatar.xp() } : {}; }catch(e){ return {}; } }
 function load(){
   if(busy) return; if(!data) loading();
   if(!signedIn()){ signIn(); return; } busy = true;
