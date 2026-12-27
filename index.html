@@ -583,6 +583,10 @@ window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); w
     font-size:14.5px; font-family:inherit; background:#fff; color:#1D2330;
   }
   #profile-modal-form input:focus, #profile-modal-form select:focus{ outline:none; border-color:#2E7DBE; }
+  #pm-av{ display:flex; align-items:center; gap:14px; width:100%; margin:0 0 14px; padding:0; border:0; background:none; font-family:inherit; text-align:left; cursor:pointer; color:#0B1440; }
+  #pm-av[hidden]{ display:none; }
+  #pm-av img{ width:64px; height:64px; border-radius:50%; background:#E8EEF9; }
+  #pm-av span{ font-weight:700; font-size:14.5px; padding:11px 16px; border-radius:99px; background:#EEF2FA; }
   .pm-hint{ margin-top:5px; font-size:12px; color:#8a9099; line-height:1.4; }
   #pm-major-row{ display:none; }
   #pm-grade-row{ display:none; }
@@ -2709,7 +2713,7 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
         <p><strong>Account information.</strong> When you sign in with Google, we receive your name, email address and profile picture from Google. We use this only to create and identify your account and to personalise your tutor's greeting — we never receive or store your Google password. If you sign up with an email address and password instead, we store your name and email; your password is kept only in scrambled (hashed) form by our authentication provider, so nobody at Chalkline can read it.</p>
         <p><strong>Content you create or upload.</strong> This includes topics you type in, notes or chapters you upload, and the lessons, whiteboard sessions, AI notes, quizzes and course lists Chalkline generates for you. This content is stored so your work is saved across devices.</p>
         <p><strong>Reviews.</strong> If you rate or review Chalkline, we store your stars and comments. We show a review on our website, with your first name, last initial and level of study, only if you tick the box that allows it. You can change your review in Settings, and it is removed if you delete your account.</p>
-        <p><strong>Leaderboard.</strong> When you finish a quiz, we store the result (how many questions you got right, your medal and your points). Other signed-in students can see your username, points, medals and rank on the leaderboard. Your username is made up for you at first and you can change it. We never show your real name, email address or picture there, and your place is removed if you delete your account.</p>
+        <p><strong>Leaderboard.</strong> When you finish a quiz, we store the result (how many questions you got right, your medal and your points). Other signed-in students can see your username, the avatar you chose, your level, points, medals and rank on the leaderboard. Your username is made up for you at first and you can change it. We never show your real name, your email address or your Google picture there, and your place is removed if you delete your account.</p>
         <p><strong>Usage and device data.</strong> We store app settings and session data locally on your device (using your browser's localStorage) so the app works offline and loads quickly. Signed-in data is synced to our servers so it follows you between devices.</p>
         <p><strong>Analytics and cookies.</strong> With your permission, we use Google Analytics to understand how Chalkline is used: for example, which screens are opened, roughly where visitors are in the world (country or city level), the type of device and browser, and how people found the site. Google Analytics uses cookies to do this. We send the name of the screen you are on and a few milestones: that an account was created, that a first lesson was started or finished, and that a paid plan was opened or chosen. We never send your lessons, notes, uploads, quiz answers, name or email address to Google Analytics, and we do not use advertising cookies. You can accept or decline analytics cookies when you first visit, and change your choice at any time in Settings → Usage analytics. In the EU/EEA, the UK and Switzerland, analytics cookies stay off unless you accept them.</p>
         <p><strong>Plan and billing information.</strong> If you upgrade to a paid plan, our payment provider processes your payment details directly — Chalkline itself never sees or stores your full card number.</p>
@@ -3492,6 +3496,7 @@ body:has(#ld-overlay.open) #cl-consent,body:has(#start-modal-overlay.open) #cl-c
     <button type="button" id="profile-modal-close" aria-label="Close">✕</button>
     <h2 id="profile-modal-title">Tell us about you</h2>
     <p class="pm-sub" id="profile-modal-sub"></p>
+    <button type="button" id="pm-av" hidden><img alt=""><span>Change avatar</span></button>
     <form id="profile-modal-form">
       <div>
         <label for="pm-name">What should your tutor call you?</label>
@@ -3687,6 +3692,45 @@ function decodeShellIdToken(jwt){
 })();
 // The account icon (top-right) shows on every page except the landing page, Notes and the Tutor.
 const ACCOUNT_CHIP_HIDDEN_PAGES = new Set(['notes', 'whiteboard']);
+// ---- Avatars and levels ----
+// The avatar is one of the app's own pictures (app/avatars). It lives in the profile, so it follows the account, and it is what other students see on the
+// leaderboard. The level comes from the XP earned by studying: the same sum as in app/progress.html and tools/db/leaderboard_avatars.sql.
+const clAvatar = {
+  ok: id => /^a([1-9]|1[0-9]|2[0-4])$/.test(id),
+  src: id => clAvatar.ok(id) ? '/app/avatars/' + id + '.webp' : '',
+  mine: () => (shellUser && clAvatar.src(shellUser.avatar)) || '',
+  level: xp => Math.floor(Math.sqrt(Math.max(0, xp || 0) / 25)) + 1,
+  from: level => 25 * (level - 1) * (level - 1),      // the XP a level starts at
+  xp: () => { try{ return parseInt(localStorage.getItem('chalkline:progress:xp:' + shellUser.sub), 10) || 0; }catch(e){ return 0; } },
+  load(){ return window.ClAvatars ? Promise.resolve() : this.getting || (this.getting = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'app/avatar.js'; s.onload = ok; s.onerror = () => { s.remove(); this.getting = null; no(new Error('avatars')); }; document.head.appendChild(s); })); },
+  open(first){ if(!shellUser) return; const sub = shellUser.sub; return this.load().then(() => { if(shellUser && shellUser.sub === sub && !(first && shellUser.avatar)) ClAvatars.open({ first:!!first, current:shellUser.avatar, save:id => clAvatar.save(id) }); }); },
+  save(id){
+    if(!shellUser || !this.ok(id)) return; shellUser.avatar = id;
+    try{ localStorage.setItem(SHELL_AUTH_STORAGE_KEY, JSON.stringify(shellUser)); }catch(e){}
+    let p = {}; try{ p = JSON.parse(localStorage.getItem(profileStorageKey(shellUser.sub)) || '{}') || {}; }catch(e){}
+    ['name','given_name','eduLevel','grade','major'].forEach(f => { if(p[f] === undefined && shellUser[f] !== undefined) p[f] = shellUser[f]; }); p.avatar = id; saveProfileLocal(shellUser.sub, p);
+    showSignedInChip(shellUser); broadcastAuthState(); this.row(); this.tell(); if(window.ClBoard && ClBoard.face) ClBoard.face(id);
+    syncNow(false).catch(e => console.warn('Avatar sync failed (saved here, will retry):', e));
+  },
+  // the leaderboard hears about a new avatar or a new level, once each
+  tell(){
+    if(!shellUser || !this.ok(shellUser.avatar)) return; const s = readWorkerSession(); if(!s || !s.token) return;
+    const xp = this.xp(), key = 'chalkline_avatar_sent:' + shellUser.sub, now = shellUser.avatar + ' ' + this.level(xp); try{ if(this.telling === key + now || localStorage.getItem(key) === now) return; }catch(e){} this.telling = key + now;
+    Promise.resolve(window.clAuthToken ? clAuthToken() : null).then(() => workerFetch('/leaderboard/me', { method:'POST', body:JSON.stringify({ avatar:shellUser.avatar, xp }) })).then(r => { if(r.ok) try{ localStorage.setItem(key, now); }catch(e){} else this.telling = ''; }).catch(() => { this.telling = ''; });
+  },
+  // everyone signed in has to choose one, once: after the welcome questions, or the next time they are on the Dashboard with nothing else open
+  due(){ return !!(shellUser && !shellUser.avatar && !this.off); },
+  asking(){ if(!shellUser || shellUser.eduLevel) return false; try{ return !localStorage.getItem(PROFILE_DONE_PREFIX + shellUser.sub); }catch(e){ return false; } },   // the welcome questions are still to be answered
+  ask(){ clearTimeout(this.t); this.t = setTimeout(() => this.look(0), 400); },
+  look(n){
+    if(!shellUser || shellUser.avatar || current !== 'home') return;
+    const later = () => { if(n < 60) this.t = setTimeout(() => this.look(n + 1), 700); else this.off = true; };
+    if(this.asking() || cloudLoadedFor !== shellUser.sub || document.hidden || document.body.classList.contains('landing-active') || document.body.classList.contains('popup-open') || document.querySelector('[id$="overlay"].open,#limit-moment.open,#rev-ask.on,.cp-ask,#tour-root.on,#lb-ov')) return later();
+    this.off = false; this.open(true).catch(() => { this.off = true; });
+  },
+  row(hide){ const b = document.getElementById('pm-av'), src = this.mine(); if(!b) return; b.hidden = !!hide || !src; if(src) b.querySelector('img').src = src; }
+};
+window.clAvatar = clAvatar;   // the Dashboard reads it from inside its frame
 let accountChipPage = 'home';   // tracked here (not read from navTo's `current`) so it is safe to call before that is declared
 function updateAccountChip(page){
   if(page) accountChipPage = page;
@@ -3707,10 +3751,11 @@ function updateAccountChip(page){
   document.getElementById('shell-account-btn').title = fullName;
   ini.textContent = (fullName.trim()[0] || '?').toUpperCase();
   const showInitial = () => { img.style.display = 'none'; ini.style.display = 'flex'; };
-  if(shellUser.picture){
+  const face = clAvatar.mine() || shellUser.picture;
+  if(face){
     img.referrerPolicy = 'no-referrer';
     img.onerror = showInitial;
-    if(img.getAttribute('src') !== shellUser.picture) img.src = shellUser.picture;
+    if(img.getAttribute('src') !== face) img.src = face;
     img.style.display = 'block'; ini.style.display = 'none';
   } else {
     showInitial();
@@ -5069,7 +5114,7 @@ function applyStoredProfileToShellUser(){
   try{ const raw = localStorage.getItem(profileStorageKey(shellUser.sub)); if(!raw) return false; p = JSON.parse(raw); }
   catch(e){ return false; }
   let changed = false;
-  ['name','given_name','eduLevel','grade','major'].forEach(f => {
+  ['name','given_name','eduLevel','grade','major','avatar'].forEach(f => {
     if(p[f] !== undefined && shellUser[f] !== p[f]){ shellUser[f] = p[f]; changed = true; }
   });
   if(changed){ try{ localStorage.setItem(SHELL_AUTH_STORAGE_KEY, JSON.stringify(shellUser)); }catch(e){} }
@@ -5079,6 +5124,7 @@ function applyStoredProfileToShellUser(){
     try{ localStorage.setItem(PROFILE_DONE_PREFIX + shellUser.sub, '1'); }catch(e){}
     closeProfileModal();
   }
+  if(changed && shellUser.avatar && window.ClAvatars && ClAvatars.isFirst()) ClAvatars.close();   // chosen on another device already
   return changed;
 }
 // Settings saved without an account id (pen sound, pens, paper, tutor voice, captions ...) travel as one synced
@@ -6944,11 +6990,11 @@ function renderSettingsModal(){
   top.type = 'button'; top.className = 'st-top'; top.setAttribute('aria-label', 'Edit your profile');
   top.addEventListener('click', ()=>{ closeSettingsModal(); openProfileModal(false); });
   let avatar;
-  if(shellUser.picture){
+  if(clAvatar.mine() || shellUser.picture){
     avatar = document.createElement('img');
     avatar.alt = '';
     avatar.referrerPolicy = 'no-referrer';
-    avatar.src = shellUser.picture;
+    avatar.src = clAvatar.mine() || shellUser.picture;
     avatar.addEventListener('error', ()=>{
       const fb = document.createElement('div');
       fb.className = 'st-avatar';
@@ -7345,6 +7391,7 @@ function openProfileModal(isOnboarding){
     : "";
   document.getElementById('profile-modal-close').style.display = isOnboarding ? 'none' : '';   // the welcome questions must be answered
   document.getElementById('pm-name').value = shellUser.name || shellUser.given_name || '';
+  clAvatar.row(isOnboarding);
   document.getElementById('pm-level').value = shellUser.eduLevel || '';   // starts on "Choose…" so the answer is a real one
   document.getElementById('pm-major').value = shellUser.major || '';
   pmSyncConditionalRows();
@@ -7357,6 +7404,7 @@ function openProfileModal(isOnboarding){
 function closeProfileModal(){
   document.getElementById('profile-modal-overlay').classList.remove('open');
 }
+document.getElementById('pm-av').addEventListener('click', () => { clAvatar.open().catch(() => {}); });
 document.getElementById('profile-modal-close').addEventListener('click', () => { if(!profileModalIsOnboarding) closeProfileModal(); });
 document.getElementById('profile-modal-overlay').addEventListener('click', (e)=>{
   if(e.target.id === 'profile-modal-overlay' && !profileModalIsOnboarding) closeProfileModal();
@@ -7380,11 +7428,12 @@ document.getElementById('profile-modal-form').addEventListener('submit', (e)=>{
   // so it's pulled down on any other device/browser this account signs into.
   saveProfileLocal(shellUser.sub, {
     name: shellUser.name, given_name: shellUser.given_name,
-    eduLevel: shellUser.eduLevel, grade: shellUser.grade, major: shellUser.major
+    eduLevel: shellUser.eduLevel, grade: shellUser.grade, major: shellUser.major, avatar: shellUser.avatar
   });
   showSignedInChip(shellUser);
   broadcastAuthState();
   closeProfileModal();
+  clAvatar.ask();   // next: choose an avatar
   const so = document.getElementById('settings-modal-overlay');
   if(so && so.classList.contains('open')) renderSettingsModal();
   syncNow(false).catch(e => console.warn('Profile sync to cloud failed (saved locally, will retry):', e));
@@ -7396,10 +7445,11 @@ document.getElementById('profile-modal-form').addEventListener('submit', (e)=>{
 function maybeOpenOnboarding(){
   if(!shellUser) return;
   try{
-    if(localStorage.getItem(PROFILE_DONE_PREFIX + shellUser.sub)) return;
+    if(localStorage.getItem(PROFILE_DONE_PREFIX + shellUser.sub)){ clAvatar.ask(); return; }
   }catch(e){}
   if(shellUser.eduLevel){
     try{ localStorage.setItem(PROFILE_DONE_PREFIX + shellUser.sub, '1'); }catch(e){}
+    clAvatar.ask();
     return;
   }
   setTimeout(() => {   // let the sign-in sheet finish closing first
@@ -8533,6 +8583,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
     setTimeout(release, 900);
   } else { pageFxTok++; }
   current = page;
+  if(page === 'home') clAvatar.ask();
   if(page === 'home' && ['whiteboard','quiz','summary-view','summary'].includes(previous)) try{ clReviews.afterStudy(); }catch(e){}
   if(page === 'home' && (!previous || previous === 'home' || ['whiteboard','quiz','summary-view','summary','notes'].includes(previous))) try{ clUpgrade.visit(previous && previous !== 'home' ? previous : ''); }catch(e){}
   updateAccountChip(page);
@@ -8926,11 +8977,14 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
   function startNow(){
     state = { v:3, status:'active', i: idxOf('welcome'), course:null, lessonDone:false, fb:null };
     save(state);
-    const go = (n)=>{ if(!state || state.status !== 'active' || current !== 'home') return;
-      const pm = document.getElementById('profile-modal-overlay');
-      if(pm && pm.classList.contains('open') && n < 600){ setTimeout(()=> go(n + 1), 500); return; }   // let them finish the welcome questions first
-      showStep(state.i); };
-    setTimeout(()=> go(0), 700);
+    setTimeout(whenReady, 700);
+  }
+  // The welcome questions and the avatar come first; the tour waits for both, also after a refresh in the middle of them.
+  function whenReady(){
+    if(!state || state.status !== 'active' || !shellUser) return;
+    if(current !== 'home') return;
+    if(document.querySelector('#profile-modal-overlay.open,#av-overlay') || clAvatar.asking() || clAvatar.due()){ setTimeout(whenReady, 500); return; }
+    showStep(state.i);
   }
   function onDashboard(isEmpty){ maybeStart(isEmpty); }
   // Called once the account's saved content has finished loading after sign-in.
@@ -8968,7 +9022,7 @@ function navTo(page, pushHistory, navPayload, isInitialLoad){
     let step = stepAt(state.i);
     // A step that only exists while a modal is open cannot be resumed mid-way: restart at its trigger.
     if(step && step.resumeAs){ state.i = idxOf(step.resumeAs); step = stepAt(state.i); save(state); }
-    if(step && (step.frame === current || (!step.frame && current === 'home'))) showStep(state.i);
+    if(step && !step.frame && current === 'home') whenReady(); else if(step && step.frame === current){ if(current === 'home') whenReady(); else showStep(state.i); }
   }
   function replay(course){
     if(!shellUser) return;
@@ -10207,7 +10261,7 @@ setTimeout(()=>{ try{ window.ChalklineTour && window.ChalklineTour.resume(); }ca
   var busy=false, nextEval=0, loadedAt=Date.now(), lastTouch=parseInt(lsGet(K_SEEN),10)||0, awayMs=0;
   function onHome(){ try{ return typeof accountChipPage==='undefined'||accountChipPage==='home'; }catch(e){ return true; } }
   function overlayOpen(){
-    try{ return !!document.querySelector('#rev-overlay.open,#rev-ask.on,#delacc-overlay.open,#settings-modal-overlay.open,#paywall-overlay.open,#limit-moment.open,#start-modal-overlay.open,#profile-modal-overlay.open,#signout-modal-overlay.open,#tour-root.on'); }catch(e){ return false; }
+    try{ return !!document.querySelector('#rev-overlay.open,#rev-ask.on,#delacc-overlay.open,#settings-modal-overlay.open,#paywall-overlay.open,#limit-moment.open,#start-modal-overlay.open,#profile-modal-overlay.open,#signout-modal-overlay.open,#av-overlay.open,#tour-root.on'); }catch(e){ return false; }
   }
   function touch(){ lastTouch=Date.now(); lsSet(K_SEEN,String(lastTouch)); }
   function arrive(){   // the app has just been opened or come back to the front

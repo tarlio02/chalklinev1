@@ -31,7 +31,7 @@
  *   POST /polar/webhook   -> called by Polar's servers (signature-verified, no Origin check)
  *   POST /quiz/check      -> { token, answer } -> { correct, solved, hint?, explanation?, revealed?, answer? }
  *                            (answer keys of tutor quiz cards are kept here, never sent to the browser)
- *   POST /quiz/make|answer|finish, /leaderboard, /leaderboard/name -> quizzes marked here, medals and the world leaderboard
+ *   POST /quiz/make|answer|finish, /leaderboard, /leaderboard/name, /leaderboard/me -> quizzes marked here, medals and the world leaderboard
  *                            (see QUIZZES, MEDALS AND THE WORLD LEADERBOARD; database part: tools/db/quiz_scores.sql)
  *   POST /push/key|subscribe|unsubscribe|status|test -> Home Screen push notifications (daily study reminders);
  *                            an hourly cron trigger sends them. See the WEB PUSH block at the bottom of this file.
@@ -253,6 +253,7 @@ const app = {
       if (url.pathname === "/quiz/finish") return await quizFinish(request, env, headers);
       if (url.pathname === "/leaderboard") return await leaderboard(request, env, "", headers);
       if (url.pathname === "/leaderboard/name") return await leaderboard(request, env, "name", headers);
+      if (url.pathname === "/leaderboard/me") return await leaderboard(request, env, "me", headers);
 
 
       // ---- Server-side gate for every AI route --------------------------
@@ -2602,6 +2603,7 @@ async function quizCheck(request, env, headers) {
      POST /quiz/answer  { run, i, seal, a: { c:2 } | { f:["mean"] } | { w:"text" } | { none:true }, again? } -> { right, mark, key, feedback? }
      POST /quiz/finish  { run, open:[{ i, seal }] } -> { correct, total, accuracy, medal, points, counted, why, sum, rank, keys }
      POST /leaderboard  {} -> { top:[five students], me, students }      POST /leaderboard/name { name } -> { ok } or { error }
+     POST /leaderboard/me { avatar, xp } -> { ok }: the avatar other students see, and the level worked out from the XP
    Exam papers, and quizzes made while this route can't be reached, are marked on the device as before and earn no points.
    ===================================================================== */
 async function sbRpc(env, fn, args) {
@@ -2833,6 +2835,11 @@ async function leaderboard(request, env, action, headers) {
     const n = nameOk(b.name); if (!n.name) return qzNo(headers, 400, "name", n.why);
     return await sbRpc(env, "leaderboard_rename", { p_sub: sub, p_name: n.name }) === "taken" ? qzNo(headers, 409, "name", "That name is taken. Try another.") : json({ ok: true, username: n.name }, 200, headers);
   }
+  // the student's own avatar (one of ours, by name) and XP, sent when either changes and whenever they open the board
+  const avatar = /^a([1-9]|1[0-9]|2[0-4])$/.test(b.avatar) ? b.avatar : null, xp = Number.isFinite(b.xp) && b.xp > 0 ? Math.min(Math.floor(b.xp), 2e9) : null;
+  if (action === "me" && !avatar) return qzNo(headers, 400, "avatar", "Choose one of the avatars.");
+  if (avatar) await sbRpc(env, "leaderboard_profile", { p_sub: sub, p_avatar: avatar, p_xp: xp });
+  if (action === "me") return json({ ok: true }, 200, headers);
   return json(await sbRpc(env, "leaderboard_view", { p_sub: sub }), 200, headers);
 }
 

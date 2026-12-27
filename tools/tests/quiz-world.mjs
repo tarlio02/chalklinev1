@@ -4,11 +4,11 @@ const R = new URL('../../', import.meta.url).pathname;
 const tmp = join(mkdtempSync(join(tmpdir(), 'cl-')), 'w.mjs'); writeFileSync(tmp, readFileSync(process.env.WORKER || R + 'worker.js'));
 export const db = new PGlite();
 await db.exec("create role anon; create role authenticated; create role service_role bypassrls; grant usage on schema public to service_role, anon, authenticated; create table chalkline_kv(k text primary key, v text not null, expires_at timestamptz); create table user_content(sub text, key text, value text, updated_at timestamptz default now(), primary key(sub,key)); create table push_subscriptions(sub text); create table reviews(sub text); grant all on all tables in schema public to service_role;");
-await db.exec(readFileSync(R + 'tools/db/quiz_scores.sql', 'utf8')); await db.exec('set role service_role');
+await db.exec(readFileSync(R + 'tools/db/quiz_scores.sql', 'utf8')); await db.exec(readFileSync(R + 'tools/db/leaderboard_avatars.sql', 'utf8')); await db.exec('set role service_role');
 export const st = { ai: [], aiDown: false, judge: null, delay: 0, bank: null, n: 0 };
 export const SUB = (n) => String(n).repeat(21).slice(0, 21);
 const T = '2026-12-01T00:00:00Z', J = (o, s = 200) => new Response(JSON.stringify(o), { status: s }), nativeFetch = globalThis.fetch;
-const sig = { quiz_run_start: ['p_sub', 'p_n'], quiz_run_mark: ['p_run', 'p_sub', 'p_i', 'p_mark', 'p_again'], quiz_run_finish: ['p_run', 'p_sub'], leaderboard_view: ['p_sub'], leaderboard_rename: ['p_sub', 'p_name'], leaderboard_forget: ['p_sub'], leaderboard_move: ['p_from', 'p_to'] };
+const sig = { quiz_run_start: ['p_sub', 'p_n'], quiz_run_mark: ['p_run', 'p_sub', 'p_i', 'p_mark', 'p_again'], quiz_run_finish: ['p_run', 'p_sub'], leaderboard_view: ['p_sub'], leaderboard_profile: ['p_sub', 'p_avatar', 'p_xp'], leaderboard_rename: ['p_sub', 'p_name'], leaderboard_forget: ['p_sub'], leaderboard_move: ['p_from', 'p_to'] };
 export const Q = [
   ['mc', 'Which organelle makes most of a cell\u2019s ATP?', ['Mitochondrion', 'Ribosome', 'Golgi body', 'Lysosome'], 'Most ATP is made on the inner membrane of the mitochondrion. Ribosomes build proteins.'],
   ['mc', 'What is the derivative of \\( x^2 + 3x \\)?', ['\\( 2x + 3 \\)', '\\( x + 3 \\)', '\\( 2x \\)', '\\( x^2 + 3 \\)'], 'Bring each power down: \\( 2x \\) and \\( 3 \\).'],
