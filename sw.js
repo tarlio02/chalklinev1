@@ -6,7 +6,7 @@ const C = 'https://cdnjs.cloudflare.com/ajax/libs/';
 const APP = ['./', './index.html'];
 // The app's pages are separate files the shell fetches when they are opened; saved here too so they open offline.
 const PAGES = ['home', 'whiteboard', 'tutor', 'plan', 'summary', 'summary-history', 'summary-view', 'quiz-history', 'progress', 'notes', 'quiz']
-  .map(p => './app/' + p + '.html').concat('./app/emma.webp', './app/emma-rig.js', './app/emma/rig.json', './app/emma/mouth.json', './app/emma/mouth.webp', './app/emma/talk.webp', './app/emma/idle.webp', './app/emma/think.webp', './app/emma/parts.png', './app/brain.js', './app/climb.js', './app/quiz/peak-night.webp', './app/quiz/peak-dawn.webp', './app/quiz/peak-far.webp', './app/quiz/peak-cloud.webp', './app/leaderboard.js', './app/live.js', './app/live-board.js', './app/avatar.js', './app/credits.js', './app/candy.css', './app/pop.js', './app/logo-lg.webp', './app/logo.webp', './app/hand.woff2', './app/hand.ttf', ['emma', 'quiz', 'summary', 'notes', 'cards', 'exam', 'trophy', 'books', 'solve', 'fox', 'm_on', 'm_off', 'm_now'].concat('stats maths code mind globe econ calc coins horn case dna flask atom plant temple people scales words'.split(' ').map(p => 's-' + p), 'age door bell star bin cookie rocket glass lock'.split(' ').map(p => 'p-' + p)).map(p => './app/candy/' + p + '.webp'));
+  .map(p => './app/' + p + '.html').concat('./app/emma.webp', './app/emma-rig.js', './app/emma/rig.json', './app/emma/mouth.json', './app/emma/mouth.webp', './app/emma/moves.json', './app/emma/move-wave.mp4', './app/emma/move-wait.mp4', './app/emma/move-tin.mp4', './app/emma/move-think.mp4', './app/emma/move-tout.mp4', './app/emma/move-listen.mp4', './app/emma/talk.webp', './app/emma/idle.webp', './app/emma/think.webp', './app/emma/parts.png', './app/brain.js', './app/climb.js', './app/quiz/peak-night.webp', './app/quiz/peak-dawn.webp', './app/quiz/peak-far.webp', './app/quiz/peak-cloud.webp', './app/leaderboard.js', './app/live.js', './app/live-board.js', './app/avatar.js', './app/credits.js', './app/candy.css', './app/pop.js', './app/logo-lg.webp', './app/logo.webp', './app/hand.woff2', './app/hand.ttf', ['emma', 'quiz', 'summary', 'notes', 'cards', 'exam', 'trophy', 'books', 'solve', 'fox', 'm_on', 'm_off', 'm_now'].concat('stats maths code mind globe econ calc coins horn case dna flask atom plant temple people scales words'.split(' ').map(p => 's-' + p), 'age door bell star bin cookie rocket glass lock'.split(' ').map(p => 'p-' + p)).map(p => './app/candy/' + p + '.webp'));
 const LIBS = [
   C + 'react/18.2.0/umd/react.production.min.js',
   C + 'react-dom/18.2.0/umd/react-dom.production.min.js',
@@ -57,8 +57,9 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Emma's video clips: left to the browser, because Safari plays video only with range requests, which this cache does not answer.
-  if (url.origin === scope.origin && /\/app\/emma\/[^/]+\.(mp4|webm|mov)$/.test(url.pathname)) return;
+  // A <video> asking for a clip itself: left to the browser, because Safari plays video only with range requests, which this cache does not answer.
+  // (Emma's movements are fetched whole by app/emma-rig.js, so those are kept for offline use like any other file.)
+  if (url.origin === scope.origin && /\/app\/emma\/[^/]+\.(mp4|webm|mov)$/.test(url.pathname) && (req.destination === 'video' || req.headers.has('range'))) return;
 
   // App pages (app/…): newest version when online, saved copy when offline.
   if (url.origin === scope.origin && url.pathname.startsWith(scope.pathname + 'app/')) {

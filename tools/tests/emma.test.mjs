@@ -28,4 +28,13 @@ let step=0,jerk=0;for(let i=2;i<F.length;i++)for(const k of[1,2,3]){step=Math.ma
 assert(step<5&&jerk<2,"her mouth jumps: "+step.toFixed(1)+" / "+jerk.toFixed(1));
 const gap=F.map(f=>f[2]-f[1]);assert(Math.max(...gap)>11,"she opens her mouth");let shut=0;
 for(const w of words)for(const g of segsOf(text.slice(w.c0,w.c1)))if(g.v==="mbp"){const mid=w.t0+(g.a+g.b)/2*(w.t1-w.t0),v=Math.min(...F.map((f,i)=>Math.abs(f[0]-mid)<.1?gap[i]:99));assert(v<3,"lips stay "+v.toFixed(1)+" apart in "+text.slice(w.c0,w.c1));shut++;}assert(shut>=8);
-console.log("emma: all passed ("+Math.round(sum/1024)+" KB)");
+// her filmed movements: every film is there, small, with her head's place in every picture, and the still pictures wait behind them
+const mv=JSON.parse(t("app/emma/moves.json")),NM=["wait","listen","tin","think","tout","wave"];assert.deepEqual(Object.keys(mv.clips).sort(),[...NM].sort());let films=0;assert(['talk','idle','think'].every(k=>mv.still[k].length===4));
+for(const n of NM){const c=mv.clips[n],q=Buffer.from(c.head,"base64"),h=new Int16Array(q.buffer.slice(q.byteOffset,q.byteOffset+q.length)),f1="app/emma/move-"+n+".mp4",b=fs.readFileSync(f(f1));films+=b.length;
+  assert(sw.includes("'./"+f1+"'"),f1+" is not kept for offline use");assert.equal(b.toString("latin1",4,8),"ftyp");assert(b.indexOf("moov")<b.indexOf("mdat"),f1+" must start with its index");assert.equal(h.length,c.n*10);
+  for(let i=0;i<c.n;i++){const k=i*10,d=(h[k]*h[k+3]-h[k+1]*h[k+2])/64e6;assert(d>.6&&d<1.4,"head size in "+n+" "+i);if(i)for(let j=0;j<10;j++)assert(Math.abs(h[k+j]-h[k+j-10])<(j<4?900:260),"head jumps in "+n+" "+i);}
+  if(c.loop)for(let j=0;j<10;j++)assert(Math.abs(h[j]-h[(c.n-1)*10+j])<(j<4?500:120),n+" does not close its loop");}
+assert(films<1000*1024,"the films got heavy: "+films);assert(sw.includes("'./app/emma/moves.json'")&&sw.includes("req.destination === 'video'"));assert(mv.clips.wave.hand>40&&mv.clips.wave.hand<mv.clips.wave.n);
+for(const n of NM)assert(new RegExp("\\b"+n+": '(idle|think)'").test(rig),"no still picture behind "+n);
+{const fn=[...rig.matchAll(/^  function (\w+)\(/gm)].map(x=>x[1]);assert.equal(new Set(fn).size,fn.length,"two functions share a name");for(const n of fn)assert(!new RegExp("^  var [^\\n']*[ ,]"+n+"( =|,|;)","m").test(rig),n+" is a function and a value");}
+console.log("emma: all passed ("+Math.round(sum/1024)+" KB, films "+Math.round(films/1024)+" KB)");
