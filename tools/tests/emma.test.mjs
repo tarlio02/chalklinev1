@@ -30,16 +30,13 @@ const gap=F.map(f=>f[2]-f[1]);assert(Math.max(...gap)>11,"she opens her mouth");
 for(const w of words)for(const g of segsOf(text.slice(w.c0,w.c1)))if(g.v==="mbp"){const mid=w.t0+(g.a+g.b)/2*(w.t1-w.t0),v=Math.min(...F.map((f,i)=>Math.abs(f[0]-mid)<.1?gap[i]:99));assert(v<3,"lips stay "+v.toFixed(1)+" apart in "+text.slice(w.c0,w.c1));shut++;}assert(shut>=8);
 // her filmed movements: every film is there, small, with her head's place in every picture, and the still pictures wait behind them
 const mv=JSON.parse(t("app/emma/moves.json")),NM=["wait","listen","tin","think","tout","wave"];assert.deepEqual(Object.keys(mv.clips).sort(),[...NM].sort());let films=0;assert(['talk','idle','think'].every(k=>mv.still[k].length===4));
-for(const n of NM){const c=mv.clips[n],q=Buffer.from(c.head,"base64"),h=new Int16Array(q.buffer.slice(q.byteOffset,q.byteOffset+q.length)),f1="app/emma/move-"+n+".mp4",b=fs.readFileSync(f(f1));films+=b.length;
-  assert(sw.includes("'./"+f1+"'"),f1+" is not kept for offline use");assert.equal(b.toString("latin1",4,8),"ftyp");assert(b.indexOf("moov")<b.indexOf("mdat"),f1+" must start with its index");assert.equal(h.length,c.n*10);
+for(const n of NM){const c=mv.clips[n],f1="app/emma/move-"+n+".mp4",b=fs.readFileSync(f(f1));films+=b.length;
+  assert(sw.includes("'./"+f1+"'"),f1+" is not kept for offline use");assert.equal(b.toString("latin1",4,8),"ftyp");assert(b.indexOf("moov")<b.indexOf("mdat"),f1+" must start with its index");if(n==="wave")continue;const q=Buffer.from(c.head,"base64"),h=new Int16Array(q.buffer.slice(q.byteOffset,q.byteOffset+q.length));assert.equal(h.length,c.n*10);
   for(let i=0;i<c.n;i++){const k=i*10,d=(h[k]*h[k+3]-h[k+1]*h[k+2])/64e6;assert(d>.6&&d<1.4,"head size in "+n+" "+i);if(i)for(let j=0;j<10;j++)assert(Math.abs(h[k+j]-h[k+j-10])<(j<4?900:260),"head jumps in "+n+" "+i);}
   if(c.loop)for(let j=0;j<10;j++)assert(Math.abs(h[j]-h[(c.n-1)*10+j])<(j<4?500:120),n+" does not close its loop");}
-assert(films<1000*1024,"the films got heavy: "+films);assert(sw.includes("'./app/emma/moves.json'")&&sw.includes("req.destination === 'video'"));{const L=mv.clips.wave.lips,i16=b=>{const q=Buffer.from(b,"base64");return new Int16Array(q.buffer.slice(q.byteOffset,q.byteOffset+q.length));},h=i16(L.at),g=i16(L.grid);assert.equal(h.length,mv.clips.wave.n*6);assert.equal(g.length,L.nx*L.ny*8);
-  // on the wave she looks straight at the student: the two halves of her mouth must be mirror images, and level with her eyes
-  for(let y=0;y<L.ny;y++)for(let x=0;x<L.nx;x++){const p=(y*L.nx+x)*8,q=(y*L.nx+L.nx-1-x)*8;assert(Math.abs(g[p]+g[q])<3&&Math.abs(g[p+1]-g[q+1])<3&&Math.abs(g[p+2]-g[q+2])<3&&Math.abs(g[p+3]-g[q+3])<3,"her mouth is not even on the wave");}
-  const W=mv.clips.wave,hd=i16(W.head),A=i=>Math.atan2(h[i*6+1],h[i*6])*57.3,E=i=>{const k=i*10,x=81,y=-16;return Math.atan2(hd[k+1]*x+hd[k+3]*y,hd[k]*x+hd[k+2]*y)*57.3;};
-  for(let i=0;i<W.n;i++){assert(Math.abs(A(i)-E(i))<5.5,"her mouth leans "+(A(i)-E(i)).toFixed(1)+" from her eyes on the wave, picture "+i);if(i)assert(Math.abs(A(i)-A(i-1))<4,"her mouth twists at "+i);}}
-assert(mv.clips.wave.hand>40&&mv.clips.wave.hand<mv.clips.wave.n);
-for(const n of NM)assert(new RegExp("\\b"+n+": '(idle|think)'").test(rig),"no still picture behind "+n);
+assert(films<1000*1024,"the films got heavy: "+films);assert(sw.includes("'./app/emma/moves.json'")&&sw.includes("req.destination === 'video'"));
+// she greets with her own talking face: the film brings only her arm, well clear of her face, and nothing is laid over her mouth
+{const W=mv.clips.wave;assert(!W.head&&!W.lips&&!W.loop&&W.n>60&&W.n<130);assert(W.box[0]>=480&&W.box[0]+W.box[2]<=760&&W.box[1]+W.box[3]===720,"the waving arm reaches over her face");assert(/wave: 'talk'/.test(rig)&&!/speakOn|FS_LIPS|P\.lips/.test(rig),"her greeting must use her own mouth");}
+for(const n of NM)assert(new RegExp("\\b"+n+": '(idle|think|talk)'").test(rig),"no still picture behind "+n);
 {const fn=[...rig.matchAll(/^  function (\w+)\(/gm)].map(x=>x[1]);assert.equal(new Set(fn).size,fn.length,"two functions share a name");for(const n of fn)assert(!new RegExp("^  var [^\\n']*[ ,]"+n+"( =|,|;)","m").test(rig),n+" is a function and a value");}
 console.log("emma: all passed ("+Math.round(sum/1024)+" KB, films "+Math.round(films/1024)+" KB)");
