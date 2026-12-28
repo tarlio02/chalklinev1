@@ -34,7 +34,9 @@ for(const n of NM){const c=mv.clips[n],q=Buffer.from(c.head,"base64"),h=new Int1
   assert(sw.includes("'./"+f1+"'"),f1+" is not kept for offline use");assert.equal(b.toString("latin1",4,8),"ftyp");assert(b.indexOf("moov")<b.indexOf("mdat"),f1+" must start with its index");assert.equal(h.length,c.n*10);
   for(let i=0;i<c.n;i++){const k=i*10,d=(h[k]*h[k+3]-h[k+1]*h[k+2])/64e6;assert(d>.6&&d<1.4,"head size in "+n+" "+i);if(i)for(let j=0;j<10;j++)assert(Math.abs(h[k+j]-h[k+j-10])<(j<4?900:260),"head jumps in "+n+" "+i);}
   if(c.loop)for(let j=0;j<10;j++)assert(Math.abs(h[j]-h[(c.n-1)*10+j])<(j<4?500:120),n+" does not close its loop");}
-assert(films<1000*1024,"the films got heavy: "+films);assert(sw.includes("'./app/emma/moves.json'")&&sw.includes("req.destination === 'video'"));assert(mv.clips.wave.hand>40&&mv.clips.wave.hand<mv.clips.wave.n);
+assert(films<1000*1024,"the films got heavy: "+films);assert(sw.includes("'./app/emma/moves.json'")&&sw.includes("req.destination === 'video'"));{const L=mv.clips.wave.lips,i16=b=>{const q=Buffer.from(b,"base64");return new Int16Array(q.buffer.slice(q.byteOffset,q.byteOffset+q.length));},h=i16(L.at);assert.equal(h.length,mv.clips.wave.n*6);assert.equal(i16(L.grid).length,L.nx*L.ny*2);   // where her talking lips sit while she waves: never a jump, never a big lean
+  for(let i=0;i<mv.clips.wave.n;i++){const k=i*6,lean=Math.atan2(h[k+1],h[k])*57.3,sz=Math.hypot(h[k],h[k+1])/8000;assert(lean>0&&lean<18&&sz>.88&&sz<1.15,"her mouth leans on the wave: "+i);if(i)assert(Math.abs(lean-Math.atan2(h[k-5],h[k-6])*57.3)<4,"her mouth twists at "+i);}}
+assert(mv.clips.wave.hand>40&&mv.clips.wave.hand<mv.clips.wave.n);
 for(const n of NM)assert(new RegExp("\\b"+n+": '(idle|think)'").test(rig),"no still picture behind "+n);
 {const fn=[...rig.matchAll(/^  function (\w+)\(/gm)].map(x=>x[1]);assert.equal(new Set(fn).size,fn.length,"two functions share a name");for(const n of fn)assert(!new RegExp("^  var [^\\n']*[ ,]"+n+"( =|,|;)","m").test(rig),n+" is a function and a value");}
 console.log("emma: all passed ("+Math.round(sum/1024)+" KB, films "+Math.round(films/1024)+" KB)");
