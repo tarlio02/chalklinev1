@@ -350,13 +350,14 @@ def feature_page(f, topics=()):
     return h + '\n'.join(body) + foot()
 
 
-GUIDE_KIND = {'study': ('How to study', '#2563EB'), 'compare': ('Comparisons', '#9333EA'), 'blog': ('Study blog', '#0F766E')}
+GUIDE_KIND = {'study': ('How to study', '#2563EB'), 'matric': ('Matric (South Africa)', '#B45309'), 'compare': ('Comparisons', '#9333EA'), 'blog': ('Study blog', '#0F766E')}
 
 
 def guides():
     from guides_study import GUIDES as a
     from guides_compare import GUIDES as b
-    return a + b
+    from guides_matric import GUIDES as c
+    return a + c + b
 
 
 def posts():
@@ -444,13 +445,13 @@ def guide_page(g):
 def guides_hub():
     gs = guides()
     url = SITE + '/guides/'
-    desc = 'Clear study guides and honest comparisons: how to study for exams, active recall, spaced repetition, blurting, and which AI and flashcard apps are worth it.'
+    desc = 'Clear study guides and honest comparisons: how to study for exams, active recall, spaced repetition, matric Maths and Science, and which study apps are worth it.'
     schema = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Study guides', 'url': url, 'description': desc,
               'hasPart': [{'@type': 'Article', 'headline': g['title'], 'url': '%s/guides/%s/' % (SITE, g['slug'])} for g in gs]}
     h = HEAD.format(title='Study Guides: How to Study, and Which Tools Are Worth It | Chalkline', desc=E(desc), url=url, ogtitle='Study guides that get to the point', site=SITE,
                     schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
     parts = ['<main class="art hub"><h1>Study guides that get to the point</h1><p class="lede">How to study so it sticks, and which tools are worth your time. Short answers first, with links to the research.</p>']
-    for k in ('study', 'compare'):
+    for k in ('study', 'matric', 'compare'):
         name, col = GUIDE_KIND[k]
         parts.append('<section class="subj" style="--c:%s"><h2>%s</h2><div class="cards">%s</div></section>' % (col, name, ''.join(guide_card(g) for g in gs if g['kind'] == k)))
     parts.append('<section class="end"><h2>Looking for a topic?</h2><p>We also explain over 50 biology, chemistry, physics, maths and economics topics, with diagrams and exam-style questions.</p><a class="cta" href="/learn/">See all topics</a></section>')
