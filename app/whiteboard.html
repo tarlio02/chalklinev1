@@ -1663,6 +1663,7 @@ function normalizeBoard(els){
   return withPages(els);
 }
 
+/*==CAMERA-START==*/
 // ---- bounded camera ----
 let pendingCam=null,camFlushRaf=0;   // camera moves are collected and applied once per frame (touch/pen/wheel fire far more often than the screen refreshes)
 const camOf=a=>pendingCam?{x:pendingCam.x,y:pendingCam.y,z:pendingCam.z}:({x:a.scrollX,y:a.scrollY,z:a.zoom.value});
@@ -1680,17 +1681,39 @@ function flushCam(inFrame){if(camFlushRaf){cancelAnimationFrame(camFlushRaf);cam
 function setCam(c,now){const a=api.getAppState(),e=live(),k=clampCam(c,a.width,a.height,Math.max(botC(e),reach),rgtC(e));
   pendingCam=k;if(now){flushCam();return;}if(!camFlushRaf)camFlushRaf=requestAnimationFrame(()=>{camFlushRaf=0;flushCam(true);});}
 let camRes=null;   // resolves the move in progress, so anything waiting on it is never left hanging when a newer move takes over
-function camStop(){cancelAnimationFrame(camAnim);if(camRes){const r0=camRes;camRes=null;r0();}}
-function camTo(c,ms){
+function camStop(){cancelAnimationFrame(camAnim);if(easing){if(!lean)lean={z:easing.z,x:null,y:null};easing=null;}   // stopped on the way back to the student's own zoom: it still goes there later
+  if(camRes){const r0=camRes;camRes=null;r0();}}
+function camTo(c,ms,own){
+  if(own)easing=null;else if(Math.abs(c.z-camOf(api.getAppState()).z)>1e-4)lean=easing=null;else if(lean)lean.x=null;   // (not own: moved by the student or the page, not by Emma)
   camStop();
   if(!ms){setCam(c,true);return Promise.resolve();}
+  if(own&&!lean)easing=c;
   const s=camOf(api.getAppState()),t0=performance.now();
   return new Promise(res=>{camRes=res;
     const step=now=>{const k=Math.min(1,(now-t0)/ms),e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
       setCam({x:s.x+(c.x-s.x)*e,y:s.y+(c.y-s.y)*e,z:s.z+(c.z-s.z)*e});
-      if(k<1)camAnim=requestAnimationFrame(step);else{if(camRes===res)camRes=null;res();}};
+      if(k<1)camAnim=requestAnimationFrame(step);else{if(easing===c)easing=null;if(camRes===res)camRes=null;res();}};
     camAnim=requestAnimationFrame(step);});
 }
+// LEAN IN: while Emma points, the board comes 5% closer to that spot (above all a graph or a diagram) and eases back when she writes on or is done.
+// HANDS FIRST: once the student scrolls or zooms, the board is theirs. It goes back to where Emma is HAND_MS after they last moved it.
+const LEAN=1.05,HAND_MS=4000;
+let lean=null,handT=-1e9,handOn=false,handTm=0,camLast=null,easing=null;   // easing: where the board is on its way back to. lean: the view she leans in from (x null: the student has scrolled since). camLast: the last place Emma wanted on screen
+const calmCam=(()=>{try{return matchMedia("(prefers-reduced-motion: reduce)").matches;}catch(e){return false;}})();
+const camHeld=()=>handOn||!!penId||performance.now()-handT<HAND_MS;
+const camWait=ms=>{if(!handTm)handTm=setTimeout(camBack,ms);};
+function camHand(zoomed){handT=performance.now();if(lean){if(zoomed)lean=null;else lean.x=null;}camWait(HAND_MS+30);}
+function camBack(){clearTimeout(handTm);handTm=0;if(!api)return;
+  if(camHeld()){camWait(Math.max(200,HAND_MS-(performance.now()-handT)+30));return;}
+  if(!busy||!TL.turn){camRelax();return;}
+  if(TL.paused){camWait(400);return;}   // a paused lesson stays where the student put it
+  const w=camLast;if(!w)return;
+  if(w.point){camZoomOn(w.x1,w.y1,w.x2,w.y2,700,w.close);return;}
+  const a=api.getAppState(),q=pen.p&&pen.el&&pen.el.style.display!=="none"&&pen.el.style.opacity==="1"?pen.p:null;   // she is writing: her pen is what matters
+  if(q&&(w.y2-w.y1>a.height*.8/camBase(a,camOf(a)).z||q[1]<w.y1-20||q[1]>w.y2+20))camFocus(q[0]-160,q[1]-140,q[0]+160,q[1]+140);else camFocus(w.x1,w.y1,w.x2,w.y2);}
+// the view without the lean
+function camBase(a,c){if(!lean)return easing||c;if(lean.x!=null)return lean;const z=lean.z;return{z,x:c.x+(a.width/z-a.width/c.z)/2,y:c.y+(a.height/z-a.height/c.z)/2};}
+function camRelax(ms){if(!lean||!api||camHeld())return;const a=api.getAppState(),B=camBase(a,camOf(a));lean=null;camTo(B,ms||700,true);}
 // Default view: the whole width of the sheet if that is readable, otherwise the writing column, at the top.
 // PORTRAIT (a phone or tablet held upright): the writing column fills the width with slim margins and is a little larger
 // (the writing never runs off the side). Landscape is unchanged.
@@ -1705,7 +1728,7 @@ let lastPort=null;
 function goHome(ms){
   const a=api&&api.getAppState();if(!a||!a.width)return false;
   const z=homeZ(a.width,a.height);lastPort=isPortrait(a.width,a.height);
-  reach=0;camTo({x:homeX(a.width,z,a.height),y:0,z},ms||0);return true;
+  reach=0;lean=null;handT=-1e9;camTo({x:homeX(a.width,z,a.height),y:0,z},ms||0);return true;
 }
 // turning the device over: the view takes the right size for the new shape, keeping the same place on the board
 (function(){let t=0,t2=0;const run=()=>{try{if(!api)return;centreQuizzes();const a=api.getAppState();if(!a.width||!a.height)return;
@@ -1715,39 +1738,38 @@ function goHome(ms){
   addEventListener("resize",re);addEventListener("orientationchange",re);try{parent.addEventListener("resize",re);}catch(e){}})();
 function homeSoon(){let n=0;const iv=setInterval(()=>{if((api&&goHome(0))||++n>50)clearInterval(iv);},80);}
 // Bring a region into view (zoom out only if it does not fit), through the clamp.
-function camFocus(x1,y1,x2,y2){
-  const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height,pad=PORT_PAD;   // upright phone: only zoom out if the writing truly does not fit
+function camFocus(x1,y1,x2,y2,keep){   // keep: she is about to point here, so a view that is already close stays close
+  camLast={x1,y1,x2,y2};if(camHeld())return;
+  const a=api.getAppState(),c=camBase(a,camOf(a)),vw=a.width,vh=a.height,pad=PORT_PAD;   // upright phone: only zoom out if the writing truly does not fit
   const z=Math.min(c.z,vw/(x2-x1+2*pad),vh/(y2-y1+2*pad)),mx=Math.min(PORT_PAD,Math.max(0,(vw/z-(x2-x1))/2)),my=Math.max(24,vh*.1/z);
-  if(z>=c.z-1e-6&&x1>=-c.x+mx&&x2<=-c.x+vw/c.z-mx&&y1>=-c.y+my&&y2<=-c.y+vh/c.z-my)return;   // already comfortably in view
-  camTo({z,x:panX(c.x,z,vw,x1,x2,mx),y:panY(c.y,z,vh,y1,y2,my,my)},450);
+  if(z>=c.z-1e-6&&x1>=-c.x+mx&&x2<=-c.x+vw/c.z-mx&&y1>=-c.y+my&&y2<=-c.y+vh/c.z-my){if(lean&&!keep)camRelax(560);return;}   // already comfortably in view
+  lean=null;camTo({z,x:panX(c.x,z,vw,x1,x2,mx),y:panY(c.y,z,vh,y1,y2,my,my)},450,true);
 }
 // Sideways, the camera moves only as far as it must to show [x1,x2] (so the writing column keeps its place, and on a phone
 // held upright no line gets cut off at the right); something wider than the screen is centred.
 function panX(cx,z,vw,x1,x2,m){const lo=m-x1,hi=vw/z-x2-m;return lo<=hi?Math.min(Math.max(cx,lo),hi):vw/(2*z)-(x1+x2)/2;}
 // Up and down, the same rule: move only as far as needed to show [y1,y2] (top margin mt, bottom margin mb); taller than the screen: its top goes to the top.
 function panY(cy,z,vh,y1,y2,mt,mb){const lo=mt-y1,hi=vh/z-y2-mb;return lo<=hi?Math.min(Math.max(cy,lo),hi):lo;}
-// Zoom IN on what the tutor is pointing at so the student sees it big and close (zooms out only if it does not fit).
-// A tiny target (one number, a dot on a curve) gets a minimum patch of surrounding context so it never fills the whole screen.
-// Returns a promise that resolves when the move is done.
-const ZPOINT=1.9;
-function camZoomOn(x1,y1,x2,y2,ms){
+// What Emma is pointing at. CALM CAMERA: the board glides only when the target is off screen (or under the caption), and then only just far enough
+// to bring it in. close: it also leans in, 5% closer than the student's own view, towards the target. Resolves when the move is done.
+function camZoomOn(x1,y1,x2,y2,ms,close){
   const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height;
   if(!(vw>0)||!(vh>0))return Promise.resolve();
-  const cx=(x1+x2)/2,cy=(y1+y2)/2,pad=100,w=Math.max(x2-x1+2*pad,1000),h=Math.max(y2-y1+2*pad,620);
-  // a VERY slight zoom: at most ~10% closer than the normal view, so the student keeps the whole picture and the board never lurches;
-  // mostly the camera just glides so the pointed-at part is comfortably on screen
-  const hz=homeZ(vw,vh);
-  let z=zClamp(vw,Math.min(vw/w,vh/h,ZPOINT,Math.max(c.z,hz*1.1)));
-  z=c.z;   // no zoom when pointing (the student decides the zoom): the board only glides
-  // already about this close and the target sits comfortably on screen: leave the camera alone (no jitter between neighbouring points)
-  // CALM CAMERA: the board stays still while the target is on screen (above the caption at the bottom). Only when it is off screen
-  // does the board glide, and then only just far enough to bring it in, never re-centring on every point.
-  {const top=-c.y+vh*.03/z,bot=-c.y+vh*.84/z,lft=-c.x+4/z,rgt=-c.x+vw/z-4/z,sy=(cy+c.y)*z;
-    const xOk=x1>=lft&&x2<=rgt||(x2-x1)>vw/z*.9&&cx>lft&&cx<rgt;
+  camLast={x1,y1,x2,y2,point:1,close:!!close};if(camHeld())return Promise.resolve();
+  const cx=(x1+x2)/2,cy=(y1+y2)/2,B=camBase(a,c),z=B.z;
+  const seen=v=>{const top=-v.y+vh*.03/v.z,bot=-v.y+vh*.84/v.z,lft=-v.x+4/v.z,rgt=-v.x+vw/v.z-4/v.z,sy=(cy+v.y)*v.z;
+    const xOk=x1>=lft&&x2<=rgt||(x2-x1)>vw/v.z*.9&&cx>lft&&cx<rgt;
     const yOk=y1>=top&&y2<=bot||(y2-y1)>(bot-top)*.9&&sy>vh*.12&&sy<vh*.72;
-    if(xOk&&yOk)return Promise.resolve();}
-  return camTo({z,x:panX(c.x,z,vw,x1,x2,Math.max(16,vw*.06/z)),y:panY(c.y,z,vh,y1,y2,vh*.08/z,vh*.22/z)},ms||650);
+    return xOk&&yOk;};
+  const go=v=>clampCam(v,vw,vh,Math.max(botC(live()),reach),rgtC(live()));
+  const fit=()=>seen(B)?B:go({z,x:panX(B.x,z,vw,x1,x2,Math.max(16,vw*.06/z)),y:panY(B.y,z,vh,y1,y2,vh*.08/z,vh*.22/z)});
+  if(!close||calmCam){if(seen(c))return Promise.resolve();const V=fit();lean=null;return camTo(V,ms||650,true);}
+  const V=fit(),zc=zClamp(vw,V.z*LEAN),T=go({z:zc,x:(cx+V.x)*V.z/zc-cx,y:(cy+V.y)*V.z/zc-cy});   // closer about the target itself: it stays where it is on the screen and grows
+  const near=lean&&Math.abs(T.z-c.z)<1e-3&&Math.hypot(T.x-c.x,T.y-c.y)*c.z<10&&seen(c);   // as good as there: no jitter between neighbouring points
+  lean={z:V.z,x:V.x,y:V.y};if(near)return Promise.resolve();
+  return camTo(T,ms===0?0:Math.max(ms||0,760),true);
 }
+/*==CAMERA-END==*/
 // Safety net for every native gesture (pinch, wheel, trackpad): after Excalidraw moves the view, pull it back inside the sheet.
 function enforce(st){
   if(!api||!st||!st.width)return;
@@ -8561,9 +8583,9 @@ function runTurn(plan){
   return{S,per,errs,skip};
 }
 // One turn = one undo step: intermediate frames are not committed to history, only the last is.
-function focus(els){els=els.filter(e=>e&&!e.isDeleted);if(!els.length)return;try{
+function focus(els,keep){els=els.filter(e=>e&&!e.isDeleted);if(!els.length)return;try{
   const x1=Math.min(...els.map(e=>e.x)),y1=Math.min(...els.map(e=>e.y)),x2=Math.max(...els.map(e=>e.x+(e.width||0))),y2=Math.max(...els.map(e=>e.y+(e.height||0)));
-  reach=Math.max(reach,y2);camFocus(x1,y1,x2,y2);}catch(e){console.warn("focus failed",e);}}
+  reach=Math.max(reach,y2);camFocus(x1,y1,x2,y2,keep);}catch(e){console.warn("focus failed",e);}}
 /* ---- a diagram on its way: its place on the board pulses, and Emma's bubble says what she is drawing ---- */
 const DH_KINDS=new Set(["drawing","plot","graph","flow","image","topic","numline","photo"]);
 const dHint={el:null,bx:new Map(),raf:0,dead:null,
@@ -8875,6 +8897,7 @@ const ann={svg:null,nb:null,items:[],on:false,note0:null,spot0:null,stepN:0,
 // Like a teacher's marker: one stroke per line of actual words, from the first letter to the last, never a block over empty space.
 // its = laid-out items; only the text in them counts. Lines are found by how the words sit (superscripts stay on their line).
 const HL_TEXTK=new Set(["rich","callout","heading"]);
+const LEAN_K=new Set(["plot","drawing","graph","flow","numline","table","image","photo","topic","node"]);   // graphs, diagrams, tables, pictures: the board leans in for every point at these
 function hlTextRows(sp,its){const rows=[];
   its.forEach(i=>{if(i.k!=="t")return;const str=String(i.s==null?"":i.s),body=str.trim();if(!body)return;
     const lead=str.length-str.replace(/^\s+/,"").length,x1=i.x+(lead?tw(str.slice(0,lead),i.fs):0),x2=x1+tw(body,i.fs),a=i.y-ASC*i.fs,b=i.y+(LH-ASC)*i.fs;
@@ -9038,7 +9061,7 @@ function hushTutor(){
   autoNext=false;viaAuto=false;pendingPick=null;try{clearInterval(pickTimer);}catch(e){}
   try{if(micRec)micStop(false);}catch(e){}try{brgStop();brgArm();}catch(e){}
   epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
-  try{glow.clear();ann.clear(true);illum.clear();}catch(e){}try{camStop();}catch(e){}try{TL.end();TL.turn=null;if(TL.paused)TL.resume();tlUi();}catch(e){}
+  try{glow.clear();ann.clear(true);illum.clear();}catch(e){}try{camStop();camRelax();}catch(e){}try{TL.end();TL.turn=null;if(TL.paused)TL.resume();tlUi();}catch(e){}
   try{$("send").disabled=false;}catch(e){}try{stat("idle");}catch(e){}try{saveNow();}catch(e){}
 }
 let turnSeq=0,lastTurn=null;
@@ -9046,7 +9069,7 @@ const sceneSig=()=>{try{return live().filter(e=>!e.isDeleted).map(e=>e.id+":"+(i
 async function playTurn(plan,res){const LB=window.clLB;if(!LB||LB.guest)return playTurnNow(plan,res);const n=LB.turnStart(plan,res),e0=epoch;try{return await playTurnNow(plan,res);}finally{LB.turnEnd(n,e0!==epoch);}}   // a shared live lesson: friends play the same turn (app/live-board.js)
 async function playTurnNow(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused&&!awayP)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
   catch(e){console.error("a step of this turn failed while playing: the rest is written out at once",e);try{if(curFinish)curFinish();}catch(_){}}finally{LT.sig=sceneSig();pen.hide();const e0=epoch;
-  setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
+  setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();camRelax();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
 /* ===== MATHS SYNC: every number / symbol of an equation is written at the moment the voice says it =====
    The voice (Kokoro) gives no word timings, so each spoken word gets a weight (syllables, digits, pauses at punctuation), the weights give an
    estimated position in the speech, and the REAL audio clock (player.currentTime / duration) then releases each symbol when its word is reached. */
@@ -9766,7 +9789,7 @@ async function playTurn0(plan,res){
   aff.forEach(x=>{if(before.has(x))shown.add(x);});   // what was already on the board stays visible until the step that edits, moves or rubs it out
   const quiet=new Set([...aff].filter(id=>before.has(id)&&res.S.has(id)&&strip(before.get(id))===strip(res.S.get(id))));   // only a circle/highlight changed: no re-writing
   const foc=new Set();res.per.forEach(p=>p.touched.forEach(x=>foc.add(x)));const hlAcc=[];let lastSpec=new Map(before);
-  let camSaved=null;   // the view before the camera zoomed in on something being pointed at, so it can zoom back out afterwards
+  camLast=null;   // this turn has not asked for a place on the board yet
   const N=plan.steps.length,entry=[];   // entry[i]: the board and the player's state as step i began (to restart or seek inside it, or step back to it)
   TL.turn={n:N,i:0,S:res.S};TL.req=null;tlUi();
 
@@ -9852,7 +9875,7 @@ async function playTurn0(plan,res){
       let zoomed=Promise.resolve(),bb=null;
       if(o.auto&&!o.t.label)try{if(!onView(ptrRegion(o.sp)))return;}catch(e){return;}   // a point nobody asked for never moves the board
       try{bb=ptrRegion(o.sp);if(o.sp2){const b2=ptrRegion(o.sp2);bb={x1:Math.min(bb.x1,b2.x1),y1:Math.min(bb.y1,b2.y1),x2:Math.max(bb.x2,b2.x2),y2:Math.max(bb.y2,b2.y2)};}   // a connection: frame both ends
-        if(bb&&!(revealing&&inView(bb))){if(!camSaved)camSaved=camOf(api.getAppState());zoomed=camZoomOn(bb.x1,bb.y1,bb.x2,bb.y2,jump?0:fast?300:480);}}catch(e){console.warn("zoom failed",e);}
+        const wr=revealing&&nw.length>0;if(bb&&!(wr&&inView(bb)))zoomed=camZoomOn(bb.x1,bb.y1,bb.x2,bb.y2,jump?0:fast?300:480,!wr&&o.sp.kind!=="quiz"&&(!o.auto||LEAN_K.has(o.sp.kind)));}catch(e){console.warn("zoom failed",e);}
       ann.dropNote();
       if(o.t.spot&&bb&&!o.sp2)ann.spot(bb);else ann.unspot();
       const gp=sp=>({sp,part:sp.ptr===true?"":(sp.ptr?String(sp.ptr):"")}),hc=o.t.hl&&HLC[o.t.hl]?HLC[o.t.hl]:null;
@@ -9877,7 +9900,7 @@ async function playTurn0(plan,res){
             if(ck)await ptr.trace(pa,ck);else if(!S.words.length||talkDone){if(bg>500)await ptr.trace(pa);}}}}
       if(!fast&&(important(o.sp)||(o.t.emph|0)>=2)&&budget(o)>500)await sleep(260);   // a short rest on a definition, formula or answer (only when there is time before the next point)
       if(o.sp.kind==="quiz"&&!o.auto){await sleep(200);ptr.tap();await sleep(450);ptr.tap();await sleep(350);}};
-    if(pts.length)focus(pts.slice(0,2).flatMap(o=>own(o.sp.id)));else ptr.hide();
+    if(pts.length)focus(pts.slice(0,2).flatMap(o=>own(o.sp.id)),true);else{ptr.hide();if(!p.changed.size)camRelax();}
     const rubEls=[...p.deleted].filter(x=>shown.has(x)&&lastSpec.get(x)).flatMap(x=>build(lastSpec.get(x),res.S)).filter(e=>!isRingEl(e)),keptEls=[],movedOnly=new Set();   // rubbed out at the start of this step
     p.deleted.forEach(x=>{shown.delete(x);lastSpec.delete(x);});
     // An object that was already drawn (earlier in this turn or before it) and only got a pointer, highlight or circle in this step
@@ -9942,7 +9965,7 @@ async function playTurn0(plan,res){
     // the writing's own clock: where the next piece is due (animation ms). Seeking starts it as far in as the speech already is.
     const W0=TL.aNow()-(startAt>0?startAt*1000/VOICE_SPEED:0);
     const reveal=(async()=>{ if(lead){await sleep(200);await pointAt(lead,false);
-        if(nw.length){camSaved=null;try{focus(startEls());}catch(e){}}}   // new writing is never left off screen (the board moves only if it is not already in view; no swing back)
+        if(nw.length)try{focus(startEls());}catch(e){}}   // new writing is never left off screen (the board moves only if it is not already in view; no swing back)
       leadRes();   // the other pointers may start now, in parallel with the writing
       if(rubEls.length&&!(startAt>0)){   // RUB OUT: the strokes an edit removes fade away under the pen, like a board rubber, before the new ones are written
         if(!lead)try{focus(rubEls.concat(startEls()));}catch(e){}
@@ -10057,7 +10080,6 @@ async function playTurn0(plan,res){
       for(let j=0;j<autoPts.length;j++){const isQz=autoPts[j].sp.kind==="quiz";if(talkDone&&!isQz)break;await sleep(j?500:200);if(talkDone&&!isQz)break;await pointAt(autoPts[j]);}})();
     const talk=say(plan.steps[i].say,false,startAt).then(()=>{talkDone=true;}),nx=plan.steps[i+1],nx2=plan.steps[i+2];if(nx)ttsWarm(nx.say);if(nx2)setTimeout(()=>ttsWarm(nx2.say),1500);   // the next two steps' voice is made while this one plays
     await Promise.all([reveal,more,auto,talk,controls]);if(dead())return;if(plan.steps[i].say)await sleep(650);if(dead())return;
-    camSaved=null;   // the board stays where it is after pointing (no swing back up or down)
     return true;
   }
 
@@ -10065,8 +10087,8 @@ async function playTurn0(plan,res){
   let i=0,startAt=0;
   try{
     while(i<N){if(ep!==epoch)return;
-      if(!entry[i])entry[i]={els:live(),shown:new Set(shown),lastSpec:new Map(lastSpec),hl:hlAcc.slice(),cam:camSaved};
-      else{const e0=entry[i];us({elements:e0.els,commitToHistory:false});shown=new Set(e0.shown);lastSpec=new Map(e0.lastSpec);hlAcc.length=0;e0.hl.forEach(x=>hlAcc.push(x));camSaved=e0.cam;
+      if(!entry[i])entry[i]={els:live(),shown:new Set(shown),lastSpec:new Map(lastSpec),hl:hlAcc.slice()};
+      else{const e0=entry[i];us({elements:e0.els,commitToHistory:false});shown=new Set(e0.shown);lastSpec=new Map(e0.lastSpec);hlAcc.length=0;e0.hl.forEach(x=>hlAcc.push(x));
         glow.clear();ann.clear(true);pen.hide();}
       const done=await runStep(i,startAt);if(ep!==epoch)return;
       const q=done?null:TL.take();
@@ -13087,7 +13109,7 @@ function memFallback(plan){
   if(!mem.topic)mem.topic=mclip(heads[0]||course||"",120);
 }
 /* What is written on this board right now (titles and headings, top to bottom), read from the board itself. */
-window.__wbOrg={marks:()=>({frames:TMK.frames,running:[...TMK.tasks.keys()],highlights:ann.items.filter(o=>o.k==="hl"||o.k==="hlp").length}),logAdd:(w,t)=>logAdd(w,t),workBox:()=>workBox,localTurn:c=>localTurn(c),boardToNote:()=>boardToNote(),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),api:()=>api,actions:()=>lastActs};   // read by the Contents panel
+window.__wbOrg={marks:()=>({frames:TMK.frames,running:[...TMK.tasks.keys()],highlights:ann.items.filter(o=>o.k==="hl"||o.k==="hlp").length}),logAdd:(w,t)=>logAdd(w,t),workBox:()=>workBox,localTurn:c=>localTurn(c),boardToNote:()=>boardToNote(),playPlan:async p=>{const r=runTurn(p);if(!r.errs.length)await playTurn(p,r);return r.errs;},geo:()=>({TW,HS}),specs:()=>specs(),camOf:a=>camOf(a),camTo:(c,ms)=>camTo(c,ms),hand:()=>camHand(),api:()=>api,actions:()=>lastActs};   // read by the Contents panel
 function boardRecap(){
   try{const a=[...specs().values()].filter(c=>(c.kind==="title"||c.kind==="heading")&&typeof c.text==="string"&&c.text.trim()&&isFinite(c.y)).sort((x,y)=>x.y-y.y);
     const seen=new Set(),out=[];a.forEach(c=>{const t=mclip(c.text,80);if(t&&!seen.has(t)){seen.add(t);out.push(t);}});
@@ -13143,7 +13165,7 @@ function whenLoaded(r,fn){const want=normalizeBoard(r.elements).filter(e=>!e.isD
     sceneReady=true;fn();};
   setTimeout(t,60);}
 /* ===== RESUME: remember the view, an unanswered question, unsent typing and exercise mode, so a refresh continues where the student was ===== */
-function camSnap(){try{if(vpWant)return vpWant;if(!api)return undefined;const c=camOf(api.getAppState());if(!c||!isFinite(c.x)||!isFinite(c.y)||!isFinite(c.z)||!(c.z>0))return undefined;const a=api.getAppState();return{x:Math.round(c.x),y:Math.round(c.y),z:+c.z.toFixed(3),k:a.width?+(c.z/homeZ(a.width,a.height)).toFixed(3):undefined};}catch(e){return undefined;}}
+function camSnap(){try{if(vpWant)return vpWant;if(!api)return undefined;const c=camBase(api.getAppState(),camOf(api.getAppState()));if(!c||!isFinite(c.x)||!isFinite(c.y)||!isFinite(c.z)||!(c.z>0))return undefined;const a=api.getAppState();return{x:Math.round(c.x),y:Math.round(c.y),z:+c.z.toFixed(3),k:a.width?+(c.z/homeZ(a.width,a.height)).toFixed(3):undefined};}catch(e){return undefined;}}
 function restoreExtra(r){pendRestore=(r&&typeof r.pend==="string")?r.pend.slice(0,2000):"";exState=(r&&r.ex)?EXERCISE_STATE:"";vpWant=(r&&r.vp&&isFinite(r.vp.x)&&isFinite(r.vp.y)&&r.vp.z>0)?r.vp:null;try{$("q").value=(r&&typeof r.draft==="string")?r.draft.slice(0,2000):"";}catch(e){}}
 function applyVp(retry){const v=vpWant;if(!v||!api)return false;const bid=boardId,go=()=>{try{if(boardId===bid&&api&&!busy){const a=api.getAppState();if(a.width)camTo({x:v.x,y:v.y,z:homeZ(a.width,a.height)*(v.k>0?v.k:1)},0);}}catch(e){}};go();if(retry)[150,450,900].forEach(ms=>setTimeout(go,ms));vpWant=null;return true;}
 function saveNow(){if(window.clLB&&clLB.guest)return;if(!api||!boardId||!sceneReady)return;if(!idx().some(x=>x.id===boardId))return;dirty=false;rememberBoard();try{
@@ -13243,7 +13265,7 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
   q.addEventListener("blur",()=>{clearTimeout(t);t=setTimeout(()=>{if(document.activeElement!==q)document.documentElement.classList.remove("qtyping");},300);});})();
 // Scrolling, zooming and panning are always on (no need to switch Drawing tools on). Wheel / trackpad scrolling eases, one finger or the mouse pans and keeps coasting,
 // two fingers (or ctrl + wheel / trackpad pinch) zoom around the fingers. Everything goes through clampCam, so the view never leaves the sheet.
-(function(){const sf=$("surface"),pts=new Map(),ign=new Set();let pan=null,pinch=null,tx=null,ty=null,raf=0,coast=0,penUpAt=0;
+(function(){const sf=$("surface"),pts=new Map(),ign=new Set();let pan=null,pinch=null,moved=false,tx=null,ty=null,raf=0,coast=0,penUpAt=0;
   const isPen=e=>e.pointerType==="pen",cv=e=>e.target&&e.target.tagName==="CANVAS";
   const clampTo=(c,a)=>{const e=live();return clampCam(c,a.width,a.height,Math.max(botC(e),reach),rgtC(e));};
   const stopMotion=()=>{camStop();cancelAnimationFrame(raf);cancelAnimationFrame(coast);raf=coast=0;tx=ty=null;};
@@ -13253,11 +13275,11 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
   function glide(vx,vy){let last=performance.now();
     const step=now=>{coast=0;if(!api)return;const dt=Math.min(34,now-last);last=now;
       const a=api.getAppState(),c=camOf(a),wx=c.x+vx*dt,wy=c.y+vy*dt,k=clampTo({x:wx,y:wy,z:c.z},a);
-      setCam(k);const f=Math.pow(.955,dt/16.7);vx*=f;vy*=f;if(Math.abs(k.x-wx)>.5)vx=0;if(Math.abs(k.y-wy)>.5)vy=0;
+      setCam(k);camHand();const f=Math.pow(.955,dt/16.7);vx*=f;vy*=f;if(Math.abs(k.x-wx)>.5)vx=0;if(Math.abs(k.y-wy)>.5)vy=0;
       if(Math.abs(vx)<.015&&Math.abs(vy)<.015)return;coast=requestAnimationFrame(step);};
     coast=requestAnimationFrame(step);}
   sf.addEventListener("wheel",e=>{e.preventDefault();e.stopPropagation();if(!api)return;
-    camStop();cancelAnimationFrame(coast);coast=0;
+    camStop();cancelAnimationFrame(coast);coast=0;camHand(e.ctrlKey);
     const a=api.getAppState(),c=camOf(a);let dx=e.deltaX,dy=e.deltaY;
     if(e.deltaMode===1){dx*=16;dy*=16;}else if(e.deltaMode===2){dx*=a.height;dy*=a.height;}
     if(e.ctrlKey){tx=ty=null;const r=sf.getBoundingClientRect(),f=Math.exp(-Math.max(-25,Math.min(25,dy))*.01),
@@ -13271,14 +13293,14 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
     if(mode==="auto"&&api){
       if(isPen(e)){   // the stylus: hand it to Excalidraw's drawing tool, and drop anything a resting palm had started
         penId=e.pointerId;barrel=(e.buttons&32)===32||e.button===5;
-        pts.forEach((v,id)=>ign.add(id));pts.clear();pan=pinch=null;
+        pts.forEach((v,id)=>ign.add(id));pts.clear();pan=pinch=null;handOn=false;
         if(!cv(e))return;
         if(!onPages(e)){e.stopPropagation();return;}
         ensureTool(true);return;}
       if(e.pointerType==="touch"&&(penId||performance.now()-penUpAt<350)){   // palm rejection while the stylus is writing
         ign.add(e.pointerId);if(cv(e))e.stopPropagation();return;}}
-    pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(pts.size>=2){pan=null;e.stopPropagation();
+    pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pts.size===1)moved=false;handOn=true;   // a finger on the board: nothing slides away under it
+    if(pts.size>=2){pan=null;moved=true;e.stopPropagation();
       if(pts.size===2&&api){const q=[...pts.values()],c=camOf(api.getAppState()),r=sf.getBoundingClientRect(),mx=(q[0].x+q[1].x)/2,my=(q[0].y+q[1].y)/2;
         pinch={d:Math.hypot(q[0].x-q[1].x,q[0].y-q[1].y)||1,z:c.z,sx:(mx-r.left)/c.z-c.x,sy:(my-r.top)/c.z-c.y};}
       return;}
@@ -13289,20 +13311,22 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
     if(ign.has(e.pointerId)){e.stopPropagation();return;}
     if(mode==="auto"&&isPen(e)&&!penId){const b=(e.buttons&32)===32;if(b!==barrel){barrel=b;ensureTool();}}   // eraser end / side button picked up while hovering
     if(pts.has(e.pointerId))pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(pinch){if(pts.size>=2&&api){const q=[...pts.values()],r=sf.getBoundingClientRect(),a=api.getAppState(),d=Math.hypot(q[0].x-q[1].x,q[0].y-q[1].y)||1,
+    if(pinch){if(pts.size>=2&&api){camHand(1);const q=[...pts.values()],r=sf.getBoundingClientRect(),a=api.getAppState(),d=Math.hypot(q[0].x-q[1].x,q[0].y-q[1].y)||1,
         mx=(q[0].x+q[1].x)/2,my=(q[0].y+q[1].y)/2,z=zClamp(a.width,pinch.z*d/pinch.d);
         setCam({z,x:(mx-r.left)/z-pinch.sx,y:(my-r.top)/z-pinch.sy});}
       e.stopPropagation();return;}
     if(pts.size>1){e.stopPropagation();return;}
+    if(tools&&pts.has(e.pointerId))moved=true;
     if(!pan||e.pointerId!==pan.id||!api)return;
     const z=camOf(api.getAppState()).z,now=performance.now(),dt=now-pan.lt;
+    if(!moved&&Math.hypot(e.clientX-pan.x,e.clientY-pan.y)>3)moved=true;if(moved)camHand();
     setCam({x:pan.sx+(e.clientX-pan.x)/z,y:pan.sy+(e.clientY-pan.y)/z,z});
     if(dt>0){pan.vx=pan.vx*.5+((e.clientX-pan.lx)/z/dt)*.5;pan.vy=pan.vy*.5+((e.clientY-pan.ly)/z/dt)*.5;}
     pan.lx=e.clientX;pan.ly=e.clientY;pan.lt=now;e.stopPropagation();},true);
   const end=e=>{
     if(ign.delete(e.pointerId))return;
-    if(mode==="auto"&&isPen(e)){if(penId===e.pointerId){penId=0;barrel=false;penUpAt=performance.now();setTimeout(ensureTool,0);}return;}
-    pts.delete(e.pointerId);const p=pan;pan=null;
+    if(mode==="auto"&&isPen(e)){if(penId===e.pointerId){penId=0;barrel=false;penUpAt=performance.now();camHand();setTimeout(ensureTool,0);}return;}
+    const mine=pts.delete(e.pointerId),p=pan;pan=null;if(mine&&!pts.size){handOn=false;if(moved)camHand();else camBack();}   // only a tap: whatever it stopped goes on
     if(pinch){if(pts.size<2){pinch=null;
       if(pts.size===1&&!tools&&api){const id=[...pts.keys()][0],v=pts.get(id),c=camOf(api.getAppState());   // one finger left: carry on panning with it
         pan={id,x:v.x,y:v.y,sx:c.x,sy:c.y,lx:v.x,ly:v.y,lt:performance.now(),vx:0,vy:0};}}
@@ -13315,9 +13339,9 @@ $("ccb").onclick=()=>{ccOn=!ccOn;applyCC();};applyCC();
   ["gesturestart","gesturechange","gestureend"].forEach(t=>window.addEventListener(t,e=>{e.preventDefault();e.stopImmediatePropagation();
     if(t==="gestureend"||!api||pts.size){gz=0;return;}
     const a=api.getAppState(),c=camOf(a);if(t==="gesturestart"){stopMotion();gz=c.z;return;}
-    if(!gz)return;const r=sf.getBoundingClientRect(),px=(e.clientX||r.left+r.width/2)-r.left,py=(e.clientY||r.top+r.height/2)-r.top,z=zClamp(a.width,gz*e.scale);
+    if(!gz)return;camHand(1);const r=sf.getBoundingClientRect(),px=(e.clientX||r.left+r.width/2)-r.left,py=(e.clientY||r.top+r.height/2)-r.top,z=zClamp(a.width,gz*e.scale);
     setCam({z,x:px/z-(px/c.z-c.x),y:py/z-(py/c.z-c.y)});},{capture:true,passive:false}));
-  window.addEventListener("blur",()=>{pts.clear();ign.clear();pan=pinch=null;penId=0;barrel=false;});
+  window.addEventListener("blur",()=>{pts.clear();ign.clear();pan=pinch=null;penId=0;barrel=false;handOn=false;});
 })();
 // Full screen button (beside Exit Lesson): drives the page's own full-screen toggle, so it behaves exactly like it.
 (function(){const b=$("fs");let P=null,D=null;try{P=parent.document.getElementById("fullscreen-toggle");D=parent.document;}catch(e){}
@@ -13557,7 +13581,7 @@ $("exit").onclick=showWrapUp;
   b.onclick=async e=>{e.stopPropagation();const r=R();if(!r)return;if(r.active())r.stop();else await r.start();recUi();};
   setInterval(recUi,1000);recUi();})();
 // ZOOM BUTTONS: zoom about the middle of the screen; the fit button goes back to the whole board, fully zoomed out
-function zoomBy(f){if(!api)return;const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height,z=zClamp(vw,c.z*f),mx=vw/(2*c.z)-c.x,my=vh/(2*c.z)-c.y;camTo({z,x:vw/(2*z)-mx,y:vh/(2*z)-my},220);}
+function zoomBy(f){if(!api)return;camHand(1);const a=api.getAppState(),c=camOf(a),vw=a.width,vh=a.height,z=zClamp(vw,c.z*f),mx=vw/(2*c.z)-c.x,my=vh/(2*c.z)-c.y;camTo({z,x:vw/(2*z)-mx,y:vh/(2*z)-my},220);}
 
 $("replay").onclick=async()=>{const T=lastTurn;if((!lastPlan&&!T)||busy)return;const ep=epoch;busy=true;
   try{
@@ -14017,7 +14041,7 @@ async function showFiles(I){
 function count(){var b=$("tocb");if(!b)return;var n=heads().length;b.querySelector(".tn").textContent=n?String(n):"";}
 function open(v){var t=$("toc");if(v){try{$("menu").style.display="none";}catch(e){}tab=null;render();}else fileBusy++;t.style.display=v?"flex":"none";$("tocb").classList.toggle("on",!!v);$("tocb").setAttribute("aria-expanded",v?"true":"false");}
 window.openContentsWB=open;
-function jump(c){try{var O=__wbOrg,a=O.api().getAppState(),z=O.camOf(a).z;O.camTo({x:O.camOf(a).x,y:-(c.y-Math.max(24,a.height*.06)/z),z:z},450);}catch(e){}}
+function jump(c){try{var O=__wbOrg;O.hand();var a=O.api().getAppState(),z=O.camOf(a).z;O.camTo({x:O.camOf(a).x,y:-(c.y-Math.max(24,a.height*.06)/z),z:z},450);}catch(e){}}
 function init(){
   if($("tocb"))return;
   var b=document.createElement("button");b.type="button";b.id="tocb";b.title="Contents";b.setAttribute("aria-label","Contents");b.setAttribute("aria-expanded","false");
