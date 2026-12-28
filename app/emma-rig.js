@@ -44,7 +44,7 @@
   function wordAt(W, t) { var a = 0, b = W.length - 1; while (a < b) { var m = (a + b + 1) >> 1; if (W[m].t0 <= t) a = m; else b = m - 1; } return a; }
   // every sound leans on its neighbours; lips always close for m b p and touch the teeth for f v
   function lips(t, S) {
-    var W = S.words, i, k, j, w = .02, at = t + .03, lo = wordAt(W, at); acc.fill(0);
+    var W = S.words, i, k, j, w = .02, at = t + (J ? .135 : .03), lo = wordAt(W, at); acc.fill(0);
     function add(n, mid, d) { var h = n === 'mbp' || n === 'fv', sg = Math.max(h ? .036 : .046, d * (h ? .42 : .56)), x = Math.abs(at - mid) / sg; if (x > 4) return; var g = (PULL[n] || 1.3) * Math.exp(-.5 * Math.pow(x, 2.4)), v = TB[n]; for (var q = 0; q < NN; q++) acc[q] += g * v[q]; w += g; }
     for (i = Math.max(0, lo - 1); i <= Math.min(W.length - 1, lo + 2); i++) {
       var d = W[i], L = d.t1 - d.t0, sg = d._lip; if (!sg) { try { sg = d._lip = G('segs')(S.clean.slice(d.c0, d.c1)); } catch (e) { sg = []; } }
@@ -53,8 +53,8 @@
     }
     for (i = 0; i < NN; i++) acc[i] /= w;
   }
-  function loud() {   // 0..1, or -1 when this browser cannot tell
-    var a = G('al'), p = G('player'); if (!a || !a.rms || !p || p.paused) return -1; var i = Math.floor((p.currentTime || 0) * 100), R = a.rms, s = 0, n = 0;
+  function loud(ahead) {   // 0..1, or -1 when this browser cannot tell
+    var a = G('al'), p = G('player'); if (!a || !a.rms || !p || p.paused) return -1; var i = Math.floor(((p.currentTime || 0) + (ahead || 0)) * 100), R = a.rms, s = 0, n = 0;
     for (var k = -2; k <= 3; k++) { var v = R[i + k]; if (v != null) { s += v; n++; } } if (!n) return -1; s /= n; return s <= Math.max(.03, (a.thr || 0) * .8) ? 0 : Math.min(1, s);
   }
   var babT = 0, babS = 'rest';
@@ -63,7 +63,7 @@
     if (st !== 'speaking' || (tl && tl.paused)) { acc.fill(0); if (J) acc.set(TB.rest); }
     else if (S && S.words && S.words.length) lips(clock(S, dt), S);
     else { if (now > babT) { babT = now + 80 + Math.random() * 90; babS = ['aa', 'dd', 'ih', 'oo', 'mbp', 'ae', 'kk'][Math.floor(Math.random() * 7)]; } acc.set(TB[babS]); }
-    var q = st === 'speaking' ? loud() : -1, want = q < 0 ? .8 : q; lvl += (want - lvl) * (1 - Math.exp(-dt * 26));
+    var q = st === 'speaking' ? loud(J ? .09 : 0) : -1, want = q < 0 ? .8 : q; lvl += (want - lvl) * (1 - Math.exp(-dt * 26));
     if (J) {   // quiet moments fall back towards her closed smile
       var hush = q >= 0 && lvl < .1 ? lvl / .1 : 1, e = 1 - Math.exp(-dt * 38); if (calm) hush *= .75;
       for (i = 0; i < NN; i++) { var z = TB.rest[i] + (acc[i] - TB.rest[i]) * hush; M[i] += (z - M[i]) * e; } pick(dt); return;
