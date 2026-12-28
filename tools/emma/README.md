@@ -1,4 +1,21 @@
-# Emma's video clips
+# Emma, moving
+
+`app/emma-rig.js` draws the live Emma: her own picture on a shaped sheet (WebGL), so she turns her head, blinks, moves her
+arm and hand, and her lips follow the word timing of the voice. It uses no video and costs nothing per lesson.
+
+| file | what it is |
+|------|------------|
+| `app/emma/talk.webp`, `idle.webp`, `think.webp` | the same Emma in three poses, 760x720, head in exactly the same place |
+| `app/emma/rig.json` | how her skin moves for each mouth muscle, lip line, eyelids, which cells hold picture |
+| `app/emma/parts.png` | outline of her face, softened mouth corners, upper teeth |
+
+- The voice and word timing come from `window.__clSpeech` (set in `app/whiteboard.html`).
+- Mouth shapes for each sound are the table `S3` at the top of `app/emma-rig.js`; gestures are in `move()`.
+- No WebGL, a missing file, or a device that cannot keep up: the older portrait in `whiteboard.html` stays.
+- Check by hand in the console: `__emma.hold(); __emma.draw({pose:'talk', m:__emma.test().S3.aa})`; add `from:'think'` to see a pose change halfway.
+- Tests: `node tools/tests/emma.test.mjs`.
+
+# Emma's video clips (older option, not used)
 
 The whiteboard plays short looping videos of Emma when `app/emma/clips.json` lists them. With an empty list
 (as now) she stays the code-animated portrait, exactly as before.
