@@ -9757,10 +9757,16 @@ function smartPts(pts0,say,res,vis,isNew,opt){
 }
 
 async function playTurn0(plan,res){
-  const ep=epoch,sleep=asleep,us=o=>{if(ep===epoch)api.updateScene(Object.assign({},o,{elements:centred(o.elements)}));};   // every wait in a turn runs on the animation clock: a pause stops it
+  let warm=[];
+  const ep=epoch,sleep=asleep,us=o=>{if(ep===epoch)api.updateScene(Object.assign({},o,{elements:centred(o.elements).concat(warm)}));};   // every wait in a turn runs on the animation clock: a pause stops it
   const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
+  // NO GREY BOXES: the board takes up to half a second to load a picture (every coloured shape of a drawing is one) and shows a grey box until then.
+  // So the pictures of this step and the next are put on the board unseen, a little ahead of the pen. (page: it is not writing; nothing else counts or saves it)
+  const warmed=new Set(),warmUp=ids=>{try{const F=api.getFiles(),add=[];ids.forEach(x=>{if(shown.has(x)||!res.S.has(x)||/^(rich|equation|heading|rule|text|title|callout|edge|table|plot|numline)$/.test(res.S.get(x).kind))return;own(x).forEach(e=>{if(e.type!=="image"||!e.fileId||warmed.has(e.fileId)||!F[e.fileId])return;warmed.add(e.fileId);
+      add.push(Object.assign({},e,{id:"warm-"+e.fileId,opacity:0,locked:true,groupIds:[],boundElements:null,customData:{page:1}}));});});
+    if(add.length){warm=warm.concat(add);setTimeout(()=>{warm=warm.filter(e=>!add.includes(e));},2500);}}catch(e){console.warn("warm pictures",e);}};
   // if the turn is cut short (Exit Lesson, leaving the page, the student speaking), the rest of what it was writing appears at once, silently
   const fin=()=>{if(ep!==epoch)return;try{const files=api.getFiles(),ids=[...aff].filter(x=>res.S.has(x));
     const els=ids.flatMap(x=>{const b=own(x);return b.some(e=>e.type==="image"&&!files[e.fileId])?(shown.has(x)?b.filter(e=>e.type!=="image"):[]):b;});   // a picture still being made is left out
@@ -9806,6 +9812,7 @@ async function playTurn0(plan,res){
       const ok=await Promise.all(waits.map(x=>res.pending.get(x)));if(talked)fillerStop();
       waits.forEach((x,k)=>{if(!ok[k]){dHint.drop(x);p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);closeGap(x);}});stat("idle");dHint.say("");}
     if(dead())return;
+    if(!(startAt>0))warmUp([...p.changed].concat(res.per[i+1]?[...res.per[i+1].changed]:[]));
     if(window.clLB){const g=await clLB.gate(i,res,p,dead);if(dead())return;if(g==="skip"){TL.req={k:"next",t:0};return;}if(g&&g.at>0)startAt=g.at;}
     ann.clear();ann.stepN++;   // marks, badges and notes belong to the step they explain
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,"");
@@ -10101,7 +10108,7 @@ async function playTurn0(plan,res){
   }finally{if(ep===epoch){TL.end();TL.turn=null;}tlUi();}
   if(ep!==epoch)return;
   try{if(voiceOn){const qs=endQs(plan);if(qs.length)$("saytxt").textContent=qs.join(" ");}}catch(e){}   /* the turn is over: every question just asked stays in the caption, not only the last sentence */
-  if(aff.size)us({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
+  warm=[];if(aff.size)us({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
   reach=0;if(curFinish===fin)curFinish=null;
 }
 /* the questions the tutor asked at the end of a turn: all of them in the last spoken step (and the step before, if the last one only adds a few words) */
