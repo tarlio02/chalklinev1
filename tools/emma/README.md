@@ -8,11 +8,18 @@ arm and hand, and her lips follow the word timing of the voice. It uses no video
 | `app/emma/talk.webp`, `idle.webp`, `think.webp` | the same Emma in three poses, 760x720, head in exactly the same place |
 | `app/emma/rig.json` | how her skin moves for each mouth muscle, lip line, eyelids, which cells hold picture |
 | `app/emma/parts.png` | outline of her face, softened mouth corners, upper teeth |
+| `app/emma/mouth.webp` | her filmed mouth for 14 sounds, all laid out alike, two soft edges, and four stages of her filmed blink |
+| `app/emma/mouth.json` | for each sound, where every point of that layout (lips, teeth, chin) sits on her face; where the blink goes |
 
 - The voice and word timing come from `window.__clSpeech` (set in `app/whiteboard.html`).
-- Mouth shapes for each sound are the table `S3` at the top of `app/emma-rig.js`; gestures are in `move()`.
+- While she talks the points of the mouth layout slide from sound to sound and the pictures blend on top (`useMouth`, `lips`, `mouth`),
+  so nothing ever flips. `EASE` is how softly. A sound's weights are in `__emma.muscles`, in the order of `names` in `mouth.json`.
+- Without `mouth.json` she uses the drawn mouth: the table `S3` at the top of `app/emma-rig.js`. Gestures are in `move()`.
+- The filmed mouth and blink come from one Higgsfield clip of her. `tools/emma/mouth/`: `marks.py` has the hand-placed lip, teeth and chin
+  points, `geo.py` turns them into layouts, `export.py <tiles.jpg>` writes `mouth.json` and `mouth.webp`.
+- She draws 60 pictures a second, 30 while the board slides on a device that is falling behind.
 - No WebGL, a missing file, or a device that cannot keep up: the older portrait in `whiteboard.html` stays.
-- Check by hand in the console: `__emma.hold(); __emma.draw({pose:'talk', m:__emma.test().S3.aa})`; add `from:'think'` to see a pose change halfway.
+- Check by hand in the console: `__emma.hold(); __emma.draw({pose:'talk', blink:0, m:__emma.test().S3.aa})`; add `from:'think'` to see a pose change halfway.
 - Tests: `node tools/tests/emma.test.mjs`.
 
 # Emma's video clips (older option, not used)

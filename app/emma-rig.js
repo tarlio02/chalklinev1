@@ -25,15 +25,19 @@
     oo: [.4, 0, 0, -.3, 0, .22, .62, 0, 0], uw: [.13, 0, 0, -.3, 0, 0, 1, 0, 0], ch: [.12, .28, 0, -.2, 0, 0, .55, 0, .1], dd: [.13, .2, 0, -.1, 0, 0, 0, 0, .7],
     ll: [.26, .12, 0, -.15, 0, 0, 0, 0, 1], kk: [.24, .12, 0, -.15, 0, 0, 0, 0, .1], rr: [.2, .1, 0, -.2, 0, 0, .42, 0, .3]
   }, PULL = { mbp: 9, fv: 6, rest: 1.4, dd: .55, kk: .5, rr: .8, ll: .9 };
-  // app/emma/mouth.webp holds photographs-of-her mouths (one small tile each); mouth.json says where each one sits in a space of
-  // mouth shapes and where every sound sits in it. While she talks the nearest picture to the sound is shown, blended into the next.
-  var J = null, NN = N, TB = S3, cur = { a: 0, b: 0, f: 1 };
-  function useMouth(j) { J = j; NN = J.p[0].length; TB = { rest: J.p[0] }; for (var k in J.v) TB[k] = J.v[k]; Object.keys(S3).forEach(function (k) { if (!TB[k]) TB[k] = TB.dd || TB.ih; }); for (var i = 0; i < NN; i++) M[i] = acc[i] = J.p[0][i]; }
-  function pick(dt) {
-    cur.f = Math.min(1, cur.f + dt / .052); if (cur.f < 1) return;
-    var best = 1e18, k = 0, P0 = J.p, c = P0[cur.b]; for (var i = 0; i < P0.length; i++) { var p = P0[i], d = 0, q = 0; for (var n = 0; n < NN; n++) { var x = p[n] - M[n], y = p[n] - c[n]; d += x * x; q += y * y; } d += .12 * q; if (d < best) { best = d; k = i; } }
-    if (k !== cur.b) { cur.a = cur.b; cur.b = k; cur.f = 0; } else cur.a = k;
+  // app/emma/mouth.webp holds her filmed mouth for each sound, all laid out alike; mouth.json says where every point of that layout
+  // (lips, teeth, chin) sits on her face for each sound. While she talks the points slide from sound to sound and the pictures
+  // are blended on top of them, so lips and jaw really move: nothing jumps and nothing is seen double.
+  var J = null, NN = N, TB = S3, am = [0, 0];
+  function useMouth(j) {
+    J = j; NN = J.names.length; TB = {}; J.names.forEach(function (n, i) { var v = new Float32Array(NN); v[i] = 1; TB[n] = v; }); acc.fill(0); M.fill(0); M[0] = acc[0] = 1;
+    var b = b64(J.grids), a = new Int16Array(b.buffer, 0, b.length >> 1), n = J.nr * J.nc; J.g = []; J.n = n;
+    for (var t = 0; t <= NN; t++) { var g = new Float32Array(n * 2); for (var i = 0; i < n; i++) for (var c = 0; c < 2; c++) g[i * 2 + c] = a[t * n * 2 + c * n + i] / J.q + (t && t < NN ? J.g[t - 1][i * 2 + c] : 0); J.g.push(g); }
+    J.uv = J.g.pop().map(function (v, i) { return v / J.box[2 + (i & 1)]; }); J.pos = new Float32Array(n * 2); J.ix = [];
+    for (var y = 0; y < J.nr - 1; y++) for (var x = 0; x < J.nc - 1; x++) { var k = y * J.nc + x; J.ix.push(k, k + J.nc, k + 1, k + 1, k + J.nc, k + J.nc + 1); }
   }
+  // is there really no voice around this moment? (the short gaps inside words do not count)
+  function hushed() { var a = G('al'), p = G('player'); if (!a || !a.rms || !p || p.paused) return false; var i = Math.floor((p.currentTime || 0) * 100), R = a.rms, m = 0, n = 0; for (var k = -10; k <= 17; k++) { var v = R[i + k]; if (v != null) { n++; if (v > m) m = v; } } return n > 0 && m <= Math.max(.03, (a.thr || 0) * .8); }
   var acc = new Float32Array(16), M = new Float32Array(16), clk = { t: 0, tok: null }, lvl = 0;
   function G(n) { var w = window.__clSpeech; try { return !w ? null : n === 'al' ? w.align() : w[n]; } catch (e) { return null; } }   // shared by whiteboard.html
   // the speech clock, smoothed: some browsers move an audio element's time on only every few frames
@@ -43,18 +47,25 @@
   }
   function wordAt(W, t) { var a = 0, b = W.length - 1; while (a < b) { var m = (a + b + 1) >> 1; if (W[m].t0 <= t) a = m; else b = m - 1; } return a; }
   // every sound leans on its neighbours; lips always close for m b p and touch the teeth for f v
+  // her mouth is already on its way to the next sound while it leaves this one: a soft average over the moments around now
+  var EASE = [.03, .11, .22, .28, .22, .11, .03], soft = new Float32Array(16);
   function lips(t, S) {
-    var W = S.words, i, k, j, w = .02, at = t + (J ? .135 : .03), lo = wordAt(W, at); acc.fill(0);
-    function add(n, mid, d) { var h = n === 'mbp' || n === 'fv', sg = Math.max(h ? .036 : .046, d * (h ? .42 : .56)), x = Math.abs(at - mid) / sg; if (x > 4) return; var g = (PULL[n] || 1.3) * Math.exp(-.5 * Math.pow(x, 2.4)), v = TB[n]; for (var q = 0; q < NN; q++) acc[q] += g * v[q]; w += g; }
-    for (i = Math.max(0, lo - 1); i <= Math.min(W.length - 1, lo + 2); i++) {
+    if (!J) { moment(t + .03, S); return; }
+    soft.fill(0); for (var j = 0; j < 7; j++) { moment(t + .07 + (j - 3) * .021, S); for (var i = 0; i < NN; i++) soft[i] += acc[i] * EASE[j]; } acc.set(soft);
+  }
+  function moment(at, S) {
+    var W = S.words, i, k, j, w = .02, lo = wordAt(W, at); acc.fill(0);
+    function add(n, mid, d) { var h = n === 'mbp' || n === 'fv', sg = J ? Math.max(h ? .042 : .054, d * (h ? .44 : .62)) : Math.max(h ? .036 : .046, d * (h ? .42 : .56)), x = Math.abs(at - mid) / sg; if (x > 4) return; var g = (PULL[n] || 1.3) * Math.exp(-.5 * Math.pow(x, J ? 2 : 2.4)), v = TB[n]; for (var q = 0; q < NN; q++) acc[q] += g * v[q]; w += g; }
+    for (i = Math.max(0, lo - 3); i <= Math.min(W.length - 1, lo + 4); i++) {
       var d = W[i], L = d.t1 - d.t0, sg = d._lip; if (!sg) { try { sg = d._lip = G('segs')(S.clean.slice(d.c0, d.c1)); } catch (e) { sg = []; } }
       for (k = 0; k < sg.length; k++) if (S3[sg[k].v]) add(sg[k].v, d.t0 + (sg[k].a + sg[k].b) / 2 * L, (sg[k].b - sg[k].a) * L);
       j = W[i + 1]; if (!j || j.t0 - d.t1 > .09) add('rest', j ? (d.t1 + j.t0) / 2 : d.t1 + .15, j ? j.t0 - d.t1 : .3);
     }
     for (i = 0; i < NN; i++) acc[i] /= w;
+    if (J) { for (k = 1, i = 0; i < NN; i++) k -= acc[i]; acc[0] += Math.max(0, k); for (w = 0, i = 0; i < NN; i++) w += acc[i] = Math.pow(acc[i], 1.3); for (i = 0; i < NN; i++) acc[i] /= w; }   // the leading sound wins clearly: closed lips close
   }
-  function loud(ahead) {   // 0..1, or -1 when this browser cannot tell
-    var a = G('al'), p = G('player'); if (!a || !a.rms || !p || p.paused) return -1; var i = Math.floor(((p.currentTime || 0) + (ahead || 0)) * 100), R = a.rms, s = 0, n = 0;
+  function loud() {   // 0..1, or -1 when this browser cannot tell
+    var a = G('al'), p = G('player'); if (!a || !a.rms || !p || p.paused) return -1; var i = Math.floor((p.currentTime || 0) * 100), R = a.rms, s = 0, n = 0;
     for (var k = -2; k <= 3; k++) { var v = R[i + k]; if (v != null) { s += v; n++; } } if (!n) return -1; s /= n; return s <= Math.max(.03, (a.thr || 0) * .8) ? 0 : Math.min(1, s);
   }
   var babT = 0, babS = 'rest';
@@ -63,10 +74,10 @@
     if (st !== 'speaking' || (tl && tl.paused)) { acc.fill(0); if (J) acc.set(TB.rest); }
     else if (S && S.words && S.words.length) lips(clock(S, dt), S);
     else { if (now > babT) { babT = now + 80 + Math.random() * 90; babS = ['aa', 'dd', 'ih', 'oo', 'mbp', 'ae', 'kk'][Math.floor(Math.random() * 7)]; } acc.set(TB[babS]); }
-    var q = st === 'speaking' ? loud(J ? .09 : 0) : -1, want = q < 0 ? .8 : q; lvl += (want - lvl) * (1 - Math.exp(-dt * 26));
-    if (J) {   // quiet moments fall back towards her closed smile
-      var hush = q >= 0 && lvl < .1 ? lvl / .1 : 1, e = 1 - Math.exp(-dt * 38); if (calm) hush *= .75;
-      for (i = 0; i < NN; i++) { var z = TB.rest[i] + (acc[i] - TB.rest[i]) * hush; M[i] += (z - M[i]) * e; } pick(dt); return;
+    var q = st === 'speaking' ? loud() : -1, want = q < 0 ? .8 : q; lvl += (want - lvl) * (1 - Math.exp(-dt * 26));
+    if (J) {
+      var said = S && S.words && S.words.length, on1 = st === 'speaking' && !(tl && tl.paused) && !(said && hushed()) ? calm ? .7 : 1 : 0, e = 1 - Math.exp(-dt * 24); am[0] += (on1 - am[0]) * e; am[1] += (am[0] - am[1]) * e;
+      e = 1 - Math.exp(-dt * (said ? 60 : 15)); for (i = 0; i < NN; i++) M[i] += (acc[i] * am[1] + (i ? 0 : 1 - am[1]) - M[i]) * e; return;
     }
     acc[0] *= (.94 + .4 * lvl) * (calm ? .7 : 1); if (q >= 0 && lvl < .1) for (i = 0; i < N; i++) acc[i] *= lvl / .1;
     var k = 1 - Math.exp(-dt * 42); for (i = 0; i < N; i++) M[i] += (acc[i] - M[i]) * k;
@@ -110,7 +121,7 @@
     R.brow = spring('brow', now < brT ? brV : st === 'listening' ? .55 : st === 'thinking' ? .3 : 0, 210, 22, dt);
     R.gx = spring('gx', gx, 260, 28, dt); R.gy = spring('gy', gy, 260, 28, dt);
     if (blS < 0 && now > blAt) { blS = now; blAt = now + (Math.random() < .16 ? 260 : rnd(2100, 5600)); }
-    var b = blS < 0 ? 0 : now - blS; R.blink = 0; if (blS >= 0) { if (b > 215) blS = -1; else R.blink = b < 65 ? b / 65 : b < 100 ? 1 : 1 - (b - 100) / 115; R.blink = Math.max(0, R.blink); R.blink = R.blink * R.blink * (3 - 2 * R.blink); }
+    var b = blS < 0 ? 0 : now - blS; R.blink = 0; if (blS >= 0) { if (b > 275) blS = -1; else R.blink = b < 85 ? b / 85 : b < 125 ? 1 : 1 - (b - 125) / 150; R.blink = Math.max(0, R.blink); R.blink = R.blink * R.blink * (3 - 2 * R.blink); }
     // which picture: arms down when she waits or listens, open hand when she talks, hand on chin when she thinks
     var want = talk || st === 'hint' || (st !== 'listening' && now - talkEnd < 1500 && st !== 'thinking') ? 'talk' : st === 'thinking' && now - stAt > 220 ? 'think' : st === 'thinking' || (st === 'idle' && now - thinkEnd < 1600) ? pose : 'idle';   // (from thinking straight to talking, while the voice loads)
     if (want !== pose && now - fadeAt > 340) { was = pose; pose = want; fadeAt = now; }
@@ -158,9 +169,11 @@
     'if(md<3.5){float v=clamp(x.x,0.,1.),h=(v-.55)/.22;vec3 lo=p.x<350.?(im(vec2(300.,254.)).rgb+im(vec2(313.,257.)).rgb)*.5:(im(vec2(385.,237.)).rgb+im(vec2(394.,235.)).rgb)*.5;vec3 c=lo*(mix(vec3(.66,.64,.68),vec3(.95),sm(v*1.25))+vec3(.1)*exp(-h*h)*sin(3.1416*x.y)-.13*clamp((v-.8)/.2,0.,1.));' +
       'float a=sm(x.x*x.z/8.)*sm(min(x.y,1.-x.y)/.13)*x.w;gl_FragColor=vec4(c*a,a);return;}' +
     'float a=clamp((1.-abs(x.x))*x.z*px*.5,0.,1.)*clamp(min(x.y+.02,1.02-x.y)/.07,0.,1.)*x.w;gl_FragColor=vec4(vec3(.086,.043,.051)*a,a);}';
-  var FS_MOUTH = 'precision mediump float;varying vec2 p;uniform sampler2D pic;uniform vec4 bx,ab,mk;uniform vec2 sz,al;uniform float f;' +
+  var FS_MOUTH = 'precision mediump float;varying vec2 p;varying vec4 x;uniform sampler2D pic;uniform vec4 bx,oa,ob,wt;uniform vec2 sz,al,mk;uniform float am;' +
     'vec3 ti(vec2 o,vec2 u){return texture2D(pic,(o+clamp(u*sz,vec2(.5),sz-.5))/al).rgb;}' +
-    'void main(){vec2 u=(p-bx.xy)/bx.zw;vec3 c=mix(ti(ab.xy,u),ti(ab.zw,u),f);float a=ti(mk.xy,u).r;gl_FragColor=vec4(c*a,a);}';
+    'void main(){vec3 c=ti(oa.xy,x.xy)*wt.x+ti(oa.zw,x.xy)*wt.y+ti(ob.xy,x.xy)*wt.z+ti(ob.zw,x.xy)*wt.w;float a=ti(mk,(p-bx.xy)/bx.zw).r*am;gl_FragColor=vec4(c*a,a);}';
+  var FS_EYES = 'precision mediump float;varying vec2 p;varying vec4 x;uniform sampler2D pic;uniform vec4 bx,oa;uniform vec2 sz,al,mk;uniform float f,am;uniform vec3 gn;' +
+    'vec3 ti(vec2 o,vec2 u){return texture2D(pic,(o+clamp(u*sz,vec2(.5),sz-.5))/al).rgb;}void main(){vec2 u=(p-bx.xy)/bx.zw;vec3 c=min(mix(ti(oa.xy,u),ti(oa.zw,u),f)*gn,1.);float a=ti(mk,u).r*am;gl_FragColor=vec4(c*a,a);}';
   var VS_MIX = 'attribute vec2 q;varying vec2 v;void main(){v=q*.5+.5;gl_Position=vec4(q,0.,1.);}', FS_MIX = 'precision mediump float;varying vec2 v;uniform sampler2D pic,face;uniform float m;void main(){gl_FragColor=mix(texture2D(pic,v),texture2D(face,v),m);}';
 
   function program(vs, fs, at) {
@@ -210,7 +223,7 @@
   }
   function seam(x) { var f = clamp((x - D.sx) / D.sd, 0, D.seam.length - 1.001), i = f | 0; return D.seam[i] + (D.seam[i + 1] - D.seam[i]) * (f - i); }
   function at(s, x, y, c) { var a = pos[s], u = clamp((x - D.box[0]) / 3, 0, gw - 1.001), v = clamp((y - D.box[1]) / 3, 0, gh - 1.001), i = u | 0, j = v | 0, p = u - i, q = v - j, k = (j * gw + i) * 2 + c, w = gw * 2; return (a[k] * (1 - p) + a[k + 2] * p) * (1 - q) + (a[k + w] * (1 - p) + a[k + w + 2] * p) * q; }
-  function face(pic, talking) {
+  function face(pic, talking, who) {
     var Q = P.face, u = Q.u, s = F.face.w / PW, i, k, m, n = gw * gh, amt = 0; if (!J) for (i = 0; i < N; i++) amt = Math.max(amt, Math.abs(M[i])); var mo = !J && talking && amt > .012, dj = J ? [0, 0] : [D.jaw[0] * M[0], D.jaw[1] * M[0]], jc = [0, 0], ew = 0, c0 = 0, c1 = 0;
     if (mo) {
       for (var h = 0; h < 2; h++) {
@@ -234,16 +247,27 @@
       strp(B.strip, 0, 82, 1); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.gridI); gl.uniform1f(u.md, 2);
       [1, 0].forEach(function (z) { gl.uniform1f(u.side, z ? 1 : -1); attr(0, B.pos[z], 2); attr(1, B.rest, 4); gl.drawElements(gl.TRIANGLES, B.gridN, gl.UNSIGNED_SHORT, 0); });
     }
-    if (J && talking && (cur.b || (cur.a && cur.f < 1))) {
-      var K = P.mouth, z = function (n) { return [n % J.cols * J.w, Math.floor(n / J.cols) * J.h]; }, za = z(cur.a), zb = z(cur.b), zm = z(J.p.length); gl.useProgram(K.p); gl.bindTexture(gl.TEXTURE_2D, T.mouth); gl.uniform1i(K.u.pic, 0);
-      gl.uniform4f(K.u.pt, PX, PY, PW, PH); gl.uniform4f(K.u.bx, J.box[0], J.box[1], J.box[2], J.box[3]); gl.uniform4f(K.u.ab, za[0], za[1], zb[0], zb[1]); gl.uniform4f(K.u.mk, zm[0], zm[1], 0, 0); gl.uniform2f(K.u.sz, J.w, J.h); gl.uniform2f(K.u.al, J.aw, J.ah); gl.uniform1f(K.u.f, sm(cur.f));
-      attr(0, B.mouth, 2, 24, 0); attr(1, B.mouth, 4, 24, 8); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.useProgram(Q.p); gl.bindTexture(gl.TEXTURE_2D, pic);
-    }
-    if (R.blink > .02) {
+    if (J && talking && M[0] < .997) mouth(pic);
+    if (R.blink > .02 && J && J.eyes) eyes(who);
+    else if (R.blink > .02) {
       var bl = R.blink, fd = Math.min(1, bl / .3); k = 0;
       D.lids.forEach(function (L, e) { for (var pass = 0; pass < 2; pass++) for (i = 0; i < 22; i++) { var q = i / 21, x = L.x0 + (L.x1 - L.x0) * q, tp = L.t[i] - 6.5, ed = L.t[i] + Math.max(0, L.b[i] - L.t[i] - 2) * bl; if (!pass) lidV.set([x, tp, 0, q, ed + 1 - tp, fd, x, ed + 1, 1, q, ed + 1 - tp, fd], k); else { var z = e ? q : 1 - q, th = 1.6 + 3.75 * Math.pow(z, 1.3); lidV.set([x, ed - .45 * th - .5, -1, q, th / 2 + .5, fd, x, ed + .55 * th + .5, 1, q, th / 2 + .5, fd], k); } k += 12; } });
       gl.bindBuffer(gl.ARRAY_BUFFER, B.lid); gl.bufferSubData(gl.ARRAY_BUFFER, 0, lidV); strp(B.lid, 0, 44, 3); strp(B.lid, 88, 44, 3); strp(B.lid, 44, 44, 4); strp(B.lid, 132, 44, 4);
     }
+  }
+  function eyes(who) {   // her filmed blink: open, half, nearly shut, shut
+    var K = P.eyes, u = K.u, e = J.eyes, s = clamp(R.blink, 0, 1) * e.n, i = Math.max(0, Math.min(e.n - 2, Math.floor(s - 1))), b = e.box, g = e.gain[who] || [1, 1, 1];
+    gl.useProgram(K.p); gl.bindTexture(gl.TEXTURE_2D, T.mouth); gl.uniform1i(u.pic, 0); gl.uniform4f(u.pt, PX, PY, PW, PH); gl.uniform4f(u.bx, b[0], b[1], b[2], b[3]); gl.uniform4f(u.oa, i * e.w, e.y, (i + 1) * e.w, e.y); gl.uniform2f(u.sz, e.w, e.h); gl.uniform2f(u.al, J.aw, J.ah); gl.uniform2f(u.mk, e.mask[0], e.mask[1]);
+    gl.uniform1f(u.f, clamp(s - 1 - i, 0, 1)); gl.uniform1f(u.am, clamp(s, 0, 1)); gl.uniform3f(u.gn, g[0], g[1], g[2]); attr(0, B.eyes, 2, 24, 0); attr(1, B.eyes, 4, 24, 8); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  function mouth(pic) {
+    var K = P.mouth, u = K.u, i, k, o = J.pos, n = J.n * 2, id = [0, 0, 0, 0], w = [0, 0, 0, 0], fifth = 0, sum = 0; o.fill(0);
+    for (k = 0; k < NN; k++) { var m = M[k]; if (m < .0005) continue; sum += m; var g = J.g[k]; for (i = 0; i < n; i++) o[i] += g[i] * m; var a = m, b = k; for (i = 0; i < 4; i++) if (a > w[i]) { var t = w[i], q = id[i]; w[i] = a; id[i] = b; a = t; b = q; } if (a > fifth) fifth = a; }
+    for (i = 0; i < n; i++) o[i] = o[i] / sum + J.box[i & 1]; for (sum = 0, i = 0; i < 4; i++) sum += w[i] = Math.max(0, w[i] - fifth);
+    var at = function (t) { return [t % J.cols * J.w, Math.floor(t / J.cols) * J.h]; }, A = at(id[0]).concat(at(id[1])), Z = at(id[2]).concat(at(id[3])), mk = at(NN);
+    gl.useProgram(K.p); gl.bindTexture(gl.TEXTURE_2D, T.mouth); gl.uniform1i(u.pic, 0); gl.uniform4f(u.pt, PX, PY, PW, PH); gl.uniform4f(u.bx, J.box[0], J.box[1], J.box[2], J.box[3]); gl.uniform4fv(u.oa, A); gl.uniform4fv(u.ob, Z); gl.uniform4f(u.wt, w[0] / sum, w[1] / sum, w[2] / sum, w[3] / sum);
+    gl.uniform2f(u.mk, mk[0], mk[1]); gl.uniform2f(u.sz, J.w, J.h); gl.uniform2f(u.al, J.aw, J.ah); gl.uniform1f(u.am, sm((1 - M[0]) / .12));
+    gl.bindBuffer(gl.ARRAY_BUFFER, B.mpos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, o); attr(0, B.mpos, 2); attr(1, B.muv, 2); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.mix); gl.drawElements(gl.TRIANGLES, J.ix.length, gl.UNSIGNED_SHORT, 0); gl.useProgram(P.face.p); gl.bindTexture(gl.TEXTURE_2D, pic);
   }
   function body(pic, arm, to) {
     var Q = P.body, u = Q.u; gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(Q.p);
@@ -253,7 +277,7 @@
   }
   function draw(now) {
     var m = was ? clamp((now - fadeAt) / 330, 0, 1) : 1; if (m >= 1) was = null;
-    function one(p, to) { face(T[p], p === 'talk'); body(T[p], p === 'talk' ? 1 : 0, to); }
+    function one(p, to) { face(T[p], p === 'talk', p); body(T[p], p === 'talk' ? 1 : 0, to); }
     if (!was) { one(pose, null); return; }
     F.a = target(F.a, cv.width, cv.height); F.b = target(F.b, cv.width, cv.height); one(was, F.a); one(pose, F.b);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(P.mix.p); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, F.b.t); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.a.t);
@@ -262,7 +286,7 @@
 
   /* ---------- running ---------- */
   function stop(why) { dead = true; on = false; if (box) box.classList.remove('rig'); if (cv) cv.remove(); if (why === 'slow') try { sessionStorage.setItem('chalkline:emma', 'slow'); } catch (e) {} }
-  var last = 0, rcT = 0, slow = 0, cnt = 0, cap = 760, gap = 0;
+  var last = 0, rcT = 0, slow = 0, cnt = 0, cap = 760, gap = 10, tick = 0, pace = 17, tired = false;   // gap 10: a 120 Hz screen still gets 60 pictures a second
   function size(now) {
     if (now - rcT < 400 && R.rc) return; rcT = now; var r = box.getBoundingClientRect(); R.rc = r; if (!r.width) return;
     var w = Math.min(cap, Math.round(r.width * VW / IH * Math.min(3, window.devicePixelRatio || 1))), h = Math.round(w * VH / VW); if (cv.width !== w) { cv.width = w; cv.height = h; }
@@ -271,8 +295,9 @@
   function frame(now) {
     if (dead) return; requestAnimationFrame(frame); hook();
     if (document.hidden || root.dataset.t !== 'emma' || root.style.display === 'none') { last = now; return; }
-    var pan = on && window.__camAt && now - window.__camAt < 250;   // while the board slides she draws less often, but never stops: she may be talking
-    if (now - last < (pan ? cap > 420 ? 26 : 60 : gap)) return; var raw = now - last, dt = Math.min(.05, raw / 1000); last = now;
+    var pan = on && window.__camAt && now - window.__camAt < 250;
+    pace += (Math.min(60, now - tick) - pace) * .15; tick = now; tired = pan && (tired || pace > 21);   // while the board slides, a device that is falling behind draws her less often, but never stops: she may be talking
+    if (now - last < (tired ? cap > 420 ? 26 : 60 : pan && cap <= 420 ? 30 : gap)) return; var raw = now - last, dt = Math.min(.05, raw / 1000); last = now;
     try {
       size(now); if (!R.rc || !R.rc.width) return; var t = G('TL'), S = t && t.step, st = root.dataset.s || 'idle'; mouthNow(now, dt, st, S); move(now, dt, st, S); draw(now);
       if (!on) { on = true; box.classList.add('rig'); }
@@ -291,11 +316,11 @@
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST);
       P.body = program(VS_BODY, FS_BODY, ['p', 'w']); P.face = program(VS_FACE, FS_FACE, ['q', 'r']); P.mix = program(VS_MIX, FS_MIX, ['q']);
       T.talk = texture(a[1], 1); T.idle = texture(a[2], 1); T.think = texture(a[3], 1); T.parts = texture(a[4], 0); sheet(); grid();
-      if (a[5]) { useMouth(a[5][0]); J.aw = a[5][1].naturalWidth; J.ah = a[5][1].naturalHeight; T.mouth = texture(a[5][1], 0); P.mouth = program(VS_FACE, FS_MOUTH, ['q', 'r']); var b = J.box; B.mouth = buf(gl.ARRAY_BUFFER, new Float32Array([b[0], b[1], 0, 0, 0, 0, b[0] + b[2], b[1], 0, 0, 0, 0, b[0], b[1] + b[3], 0, 0, 0, 0, b[0] + b[2], b[1] + b[3], 0, 0, 0, 0])); } box.appendChild(cv); last = performance.now(); requestAnimationFrame(frame);
+      if (a[5]) { useMouth(a[5][0]); J.aw = a[5][1].naturalWidth; J.ah = a[5][1].naturalHeight; T.mouth = texture(a[5][1], 0); P.mouth = program(VS_FACE, FS_MOUTH, ['q', 'r']); if (J.eyes) { P.eyes = program(VS_FACE, FS_EYES, ['q', 'r']); var b = J.eyes.box, c = b[0] + b[2], d = b[1] + b[3]; B.eyes = buf(gl.ARRAY_BUFFER, new Float32Array([b[0], b[1], 0, 0, 0, 0, c, b[1], 0, 0, 0, 0, b[0], d, 0, 0, 0, 0, c, d, 0, 0, 0, 0])); } B.muv = buf(gl.ARRAY_BUFFER, J.uv); B.mpos = buf(gl.ARRAY_BUFFER, J.pos, gl.DYNAMIC_DRAW); B.mix = buf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(J.ix)); } box.appendChild(cv); last = performance.now(); requestAnimationFrame(frame);
     }).catch(function (e) { stop(); if (window.console) console.warn(e && e.message); });
   }
   // after the lesson page has settled: she is never what a student waits for
   var go = function () { (window.requestIdleCallback || function (f) { setTimeout(f, 300); })(start, { timeout: 2500 }); };
   if (document.readyState === 'complete') go(); else addEventListener('load', go, { once: true });
-  window.__emma = { state: R, muscles: M, mouth: cur, test: function (o) { return { S3: TB, on: on, dead: dead, pose: pose }; }, draw: function (o) { for (var k in o) if (k !== 'm' && k !== 'pose' && k !== 'from') R[k] = o[k]; if (o.m) M.set(o.m); if (o.pose) { pose = o.pose; was = o.from || null; fadeAt = performance.now() - 165; } size(performance.now() + 1e6); draw(performance.now()); }, hold: function () { dead = true; } };
+  window.__emma = { state: R, muscles: M, test: function (o) { return { S3: TB, on: on, dead: dead, pose: pose }; }, draw: function (o) { for (var k in o) if (k !== 'm' && k !== 'pose' && k !== 'from') R[k] = o[k]; if (o.m) M.set(o.m); if (o.pose) { pose = o.pose; was = o.from || null; fadeAt = performance.now() - 165; } size(performance.now() + 1e6); draw(performance.now()); }, hold: function () { dead = true; } };
 })();

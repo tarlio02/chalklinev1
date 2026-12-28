@@ -12,7 +12,20 @@ const segs=[...new Set([...wb.slice(wb.indexOf("function lipSegs")-4000,wb.index
 for(const k in vm.S3)assert.equal(vm.S3[k].length,9,k);for(const v of segs)assert(vm.S3[v],"no mouth shape for "+v);
 assert(vm.S3.mbp[0]===0&&vm.S3.mbp[1]===0&&vm.PULL.mbp>5,"lips must close on m, b and p");
 assert(rig.includes("webglcontextlost")&&rig.includes("stop('slow')")&&rig.includes("prefers-reduced-motion")&&!/\bfy\b/.test(rig),"fallbacks");
-const m=JSON.parse(t("app/emma/mouth.json"));assert(m.p.length>=60&&m.p.length<m.cols*20&&m.p.every(x=>x.length===6&&x.every(Number.isInteger)));
-for(const k in vm.S3)if(k!=="rest")assert(m.v[k]&&m.v[k].length===6,"no filmed mouth for "+k);
-const near=v=>{let b=1e18,k=0;m.p.forEach((q,i)=>{const d=q.reduce((s,x,n)=>s+(x-v[n])**2,0);if(d<b){b=d;k=i;}});return k;};assert(new Set(["mbp","aa","oo","uw","ee","ch","dd"].map(k=>near(m.v[k]))).size===7,"each main sound has its own picture");
+// her filmed mouth: a layout for every sound, plus the shared one and the soft edge
+const m=JSON.parse(t("app/emma/mouth.json"));assert.deepEqual([...m.names].sort(),Object.keys(vm.S3).sort(),"a filmed mouth for every sound");
+assert.equal(Buffer.from(m.grids,"base64").length,(m.names.length+1)*m.nr*m.nc*2*2);assert(m.names.length<m.cols*4&&m.eyes.n>=3&&["talk","idle","think"].every(k=>m.eyes.gain[k].length===3));
+// run the app's own lip code on a sentence, 60 pictures a second: no jumps, lips meet on m b p, always real numbers
+const grab=(s,a)=>{const i=s.indexOf(a);let d=0;for(let k=s.indexOf("{",i);;k++){if(s[k]==="{")d++;if(s[k]==="}"&&!--d)return s.slice(i,k+1);}};
+let at=wb.indexOf("function lipSegs"),L=at;while(!/const VIS|LIP_|LIPS|const LV/.test(wb.slice(L,at))&&at-L<6000)L=wb.lastIndexOf("\n",L-1);
+const segsOf=new Function(wb.slice(L,at)+grab(wb,"function lipSegs")+";return lipSegs;")(),o={};
+new Function("o","segsOf","Buffer",'var window={__clSpeech:null},calm=false;function b64(s){return new Uint8Array(Buffer.from(s,"base64"));}'+rig.slice(rig.indexOf("var N = 9, S3"),rig.indexOf("  function loud()"))+';G=function(n){return n==="segs"?segsOf:null;};o.use=useMouth;o.acc=acc;o.lips=lips;o.J=function(){return J;};')(o,segsOf,Buffer);o.use(m);
+const text="Hey Thando, plants make their own food from sunlight, carbon dioxide and warm water. Maybe five big bees hum above you!";let T0=.3;
+const words=[...text.matchAll(/\S+/g)].map(x=>{const w=x[0],n=w.replace(/\W/g,"").length,t0=T0,t1=t0+.09+.062*n;T0=t1+(/[.,!]$/.test(w)?.28:.01);return{t0,t1,c0:x.index,c1:x.index+w.length,br:0};}),S={words,clean:text},G=o.J().g,P=(r,c)=>(r*m.nc+c)*2+1,ys=[P(4,12),P(7,12),P(9,12)];
+const F=[];for(let q=-1;q<T0+2;q+=1/60){o.lips(q,S);const w=[...o.acc.slice(0,m.names.length)];assert(w.every(Number.isFinite)&&Math.abs(w.reduce((a,b)=>a+b)-1)<.01,"her lips lost their place at "+q.toFixed(2)+" s");F.push([q,...ys.map(i=>w.reduce((s,v,k)=>s+v*G[k][i],0)),w]);}
+assert(F[0][4][0]>.99&&F.at(-1)[4][0]>.99,"her mouth rests before and after she speaks");
+let step=0,jerk=0;for(let i=2;i<F.length;i++)for(const k of[1,2,3]){step=Math.max(step,Math.abs(F[i][k]-F[i-1][k]));jerk=Math.max(jerk,Math.abs(F[i][k]-2*F[i-1][k]+F[i-2][k]));}
+assert(step<5&&jerk<2,"her mouth jumps: "+step.toFixed(1)+" / "+jerk.toFixed(1));
+const gap=F.map(f=>f[2]-f[1]);assert(Math.max(...gap)>11,"she opens her mouth");let shut=0;
+for(const w of words)for(const g of segsOf(text.slice(w.c0,w.c1)))if(g.v==="mbp"){const mid=w.t0+(g.a+g.b)/2*(w.t1-w.t0),v=Math.min(...F.map((f,i)=>Math.abs(f[0]-mid)<.1?gap[i]:99));assert(v<3,"lips stay "+v.toFixed(1)+" apart in "+text.slice(w.c0,w.c1));shut++;}assert(shut>=8);
 console.log("emma: all passed ("+Math.round(sum/1024)+" KB)");
