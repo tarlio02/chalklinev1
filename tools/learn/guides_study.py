@@ -122,7 +122,7 @@ GUIDES = [
    ('What should I study first?', '<p>The topic worth a lot of marks that you half know. It is the quickest way to turn an hour into marks.</p>')],
   'sources': [SLEEP, TESTING],
   'related': ['how-to-study-for-exams', 'blurting-method', 'best-ai-for-studying'],
-  'end': ('Short on time? Start with your worst topic', 'Tell Emma what you do not get. She draws it out and explains it in a few minutes, then checks you have got it. The free plan gives you 20 minutes a day.')},
+  'end': ('Short on time? Start with your worst topic', 'Tell Emma what you do not get. She draws it out and explains it in a few minutes, then checks you have got it. You can start free.')},
 
  {
   'slug': 'active-recall', 'kind': 'study', 'nav': 'Active recall',

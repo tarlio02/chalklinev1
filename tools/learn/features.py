@@ -21,7 +21,7 @@ FEATURES = [
   ('How it works', '<ol><li><strong>Share what you are working on</strong>: a topic, your notes, or a photo of a question.</li><li><strong>Get a lesson built for it</strong>, taught step by step on the whiteboard.</li><li><strong>Ask, and keep asking</strong>: Emma adapts until the idea actually clicks, then helps you lock it in with flashcards and quizzes.</li></ol>'),
  ],
  'faqs': [
-  ('Is Chalkline free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day, plus 3 AI quizzes and 3 flashcard sets a day. Pro and Max give you more lesson time and unlimited quizzes and flashcards. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is Chalkline free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit, plus 3 AI quizzes and 3 flashcard sets a day. Pro and Max give you more lesson time and unlimited quizzes and flashcards. See <a href="/pricing/">pricing</a>.</p>'),
   ('Does the AI tutor do my homework for me?', '<p>Emma explains and works through problems with you so you understand them, and asks you to try the next step yourself. The goal is that you can do the next one on your own.</p>'),
   ('Which devices does it work on?', '<p>Chalkline runs in your web browser on iPad, Windows and Mac computers, Chromebooks and Android tablets and phones. You can also install it to your home screen like an app.</p>'),
   ('Can it explain my own notes?', '<p>Yes. Upload a PDF, slides or photos of your notes and Emma builds a lesson from them, teaching to your syllabus.</p>'),
@@ -114,7 +114,7 @@ FEATURES = [
   ('See your progress', '<p>Every lesson, quiz, note and card review counts toward your streak and your progress page, which shows the topics you have nailed and the ones that need another look.</p>'),
  ],
  'faqs': [
-  ('Is the study planner free?', '<p>Yes, you can build a study plan on the free plan. Lesson time is limited to 20 minutes a day on Free, and longer on Pro and Max. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the study planner free?', '<p>Yes, you can build a study plan on the free plan. Free has a daily limit on lesson time, and Pro and Max give you more. See <a href="/pricing/">pricing</a>.</p>'),
   ('Can I change the plan?', '<p>Yes. Move your exam date or add material and the plan adjusts.</p>'),
  ],
 },
@@ -132,7 +132,7 @@ FEATURES = [
  ],
  'faqs': [
   ('Can I upload a photo of my homework?', '<p>Yes. Use the attach button to add a photo or PDF, and Emma reads the question and works through it with you.</p>'),
-  ('Is it free?', '<p>Yes, with 20 minutes of whiteboard lessons a day on the free plan. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is it free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
  ],
 },
 {
@@ -154,7 +154,7 @@ FEATURES = [
   ('What is an AI whiteboard tutor?', '<p>A tutor that teaches by drawing. Instead of replying with paragraphs, it writes and sketches on a board while it talks, and you can interrupt it with questions.</p>'),
   ('How is it different from a chatbot?', '<p>A chatbot gives you finished text. Chalkline builds the explanation up on a board one step at a time, out loud, and checks you are following as it goes.</p>'),
   ('Can it get things wrong?', '<p>Yes. Like any AI, Emma can make mistakes, so check anything important against your textbook, your teacher or a mark scheme.</p>'),
-  ('Is the AI whiteboard free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day. Pro and Max give you more. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the AI whiteboard free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. Pro and Max give you more. See <a href="/pricing/">pricing</a>.</p>'),
   ('Can I draw on the whiteboard myself?', '<p>For maths questions you get a working box to write your own working, which is marked line by line. For freehand notes, use Chalkline\'s <a href="/note-taking-app/">handwritten notes</a>.</p>'),
   ('Does it work on an iPad?', '<p>Yes. Chalkline runs in the browser on iPad, Windows, Mac, Chromebook and Android.</p>'),
  ],
@@ -172,7 +172,7 @@ FEATURES = [
   ('Check it', '<p>Make a <a href="/ai-quiz-generator/">quiz or an exam-style paper</a> on any topic or your own material. It is marked with explanations, and your progress page shows which topics still need work.</p>'),
   ('Keep it', '<p><a href="/ai-flashcard-maker/">Flashcards</a> come back just before you would forget them. Your <a href="/note-taking-app/">handwritten notes</a> and <a href="/pdf-annotator/">marked-up PDFs</a> sit next to the lesson they belong to.</p>'),
   ('A simple way to use them together', '<ol><li><strong>Monday:</strong> a 20-minute lesson on one topic you find hard.</li><li><strong>Tuesday:</strong> draw it from memory in your notes, then check it.</li><li><strong>Thursday:</strong> a short quiz. Save what you missed as flashcards.</li><li><strong>Every day:</strong> five minutes of cards.</li></ol><p>Short sessions on different days beat one long one. Here is <a href="/guides/spaced-repetition-schedule/">when to come back to a topic</a>, and <a href="/blog/how-to-study-with-ai/">how to use AI without letting it think for you</a>.</p>'),
-  ('What the free plan includes', '<ul><li>20 minutes of whiteboard lessons a day</li><li>3 quizzes or exam papers and 3 flashcard sets a day</li><li>Notes and a study plan</li></ul><p>See <a href="/pricing/">pricing</a> for what Pro and Max add.</p>'),
+  ('What the free plan includes', '<ul><li>Whiteboard lessons every day, up to a daily limit</li><li>3 quizzes or exam papers and 3 flashcard sets a day</li><li>Notes and a study plan</li></ul><p>See <a href="/pricing/">pricing</a> for what Pro and Max add.</p>'),
  ],
  'faqs': [
   ('What is the best AI study tool?', '<p>It depends on the job. For understanding a topic, use one that teaches and asks you questions. For long-term memory, use flashcards. We <a href="/guides/best-ai-for-studying/">compared eight tools</a> and say where another one is the better choice.</p>'),
@@ -199,7 +199,7 @@ FEATURES = [
   ('Can AI help me prepare for an exam?', '<p>Yes, if it makes you practise. Use it to explain topics you are stuck on, then to test you. Asking it for answers feels productive but does little for the exam.</p>'),
   ('Can it make a practice exam from my notes?', '<p>Yes. Upload your notes or slides and the questions are written from that material.</p>'),
   ('Are the practice papers official?', '<p>No. They are exam-style papers written by AI. Chalkline is not connected to any exam board, so check your board\'s own past papers and mark schemes too.</p>'),
-  ('Is it free?', '<p>The free plan includes 3 quizzes or exam papers and 20 minutes of lessons a day. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is it free?', '<p>The free plan includes 3 quizzes or exam papers a day, and lessons up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
  ],
 },
 {
@@ -217,7 +217,7 @@ FEATURES = [
   ('Homework tonight, test on Friday', '<p>Snap a photo of a problem and work through it together, then ask for a similar one to do alone. Before a test, <a href="/ai-quiz-generator/">make a practice quiz</a> or an <a href="/ai-exam-preparation/">exam-style paper</a> on the unit. If you follow examples but freeze on your own, try <a href="/blog/worked-examples/">fading the steps</a>.</p>'),
  ],
  'faqs': [
-  ('Is the AI math tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day, with no credit card. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the AI math tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit, with no credit card. See <a href="/pricing/">pricing</a>.</p>'),
   ('Will it just give me the answer?', '<p>It works through the method with you and asks you to try the next step. The goal is that you can do the next problem without it.</p>'),
   ('Can it help with SAT or ACT math?', '<p>Yes, with the topics those tests cover, such as linear equations, functions, geometry and data. Chalkline is not connected to the College Board or ACT, so practice with their official tests too.</p>'),
   ('Can I take a picture of a math problem?', '<p>Yes. Attach a photo or PDF and Emma reads the problem and works through it with you.</p>'),
@@ -236,7 +236,7 @@ FEATURES = [
   ('Your choice of sound', '<p>Turn the voice off when you are somewhere quiet and read along instead, or keep it on and follow with captions. Lessons work either way.</p>'),
  ],
  'faqs': [
-  ('Is the talking AI tutor free?', '<p>Yes. The free plan includes 20 minutes of spoken whiteboard lessons a day. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the talking AI tutor free?', '<p>Yes. The free plan includes spoken whiteboard lessons every day, up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
   ('Can I ask questions by voice?', '<p>Yes. Tap to talk, ask your question, and Emma answers out loud. Your browser will ask for microphone permission the first time.</p>'),
   ('Can I use it without sound?', '<p>Yes. Switch the voice off and follow the board and text instead.</p>'),
  ],
@@ -273,7 +273,7 @@ FEATURES = [
   ('Plan for the spring 2027 test dates', '<p>Open your SAT course and tap <strong>March 6</strong>, <strong>May 1</strong> or <strong>June 5, 2027</strong> as your test date, and your lessons are fitted in before it. Registration closes weeks earlier, so check dates and deadlines with the College Board.</p>'),
  ],
  'faqs': [
-  ('Is the SAT tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons and 3 quizzes a day, and you can add both SAT courses. Pro gives you much more lesson time and unlimited practice tests. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the SAT tutor free?', '<p>Yes. The free plan includes whiteboard lessons and 3 quizzes a day, and you can add both SAT courses. Pro gives you much more lesson time and unlimited practice tests. See <a href="/pricing/">pricing</a>.</p>'),
   ('Are these real SAT questions?', '<p>No. The questions are written by AI in the style of the digital SAT, so check anything that looks wrong. For official questions, use the free practice tests from the College Board alongside Chalkline.</p>'),
   ('Does it give me an SAT score?', '<p>No. You see how many you got right overall and in each skill area. A real SAT score comes from the College Board\'s own scoring, so we do not guess one.</p>'),
   ('Is Chalkline linked to the College Board?', '<p>No. SAT is a trademark of the College Board, which is not affiliated with Chalkline and does not endorse it.</p>'),
@@ -295,7 +295,7 @@ FEATURES = [
   ('Use your own past papers', '<p>Snap a photo of a past-paper question you are stuck on and Emma works through it with you on the board, then gives you a similar one to try.</p>'),
  ],
  'faqs': [
-  ('Is the GCSE AI tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day, plus 3 quizzes and 3 flashcard sets a day. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the GCSE AI tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit, plus 3 quizzes and 3 flashcard sets a day. See <a href="/pricing/">pricing</a>.</p>'),
   ('Which GCSE subjects does it cover?', '<p>Maths, biology, chemistry and physics have ready-made courses. For anything else, including economics, computer science, history and English, upload your specification or type the topic and Emma teaches from that.</p>'),
   ('Can I add the ready-made courses for free?', '<p>Yes. The free plan includes two courses from the catalogue. Pro and Max have no limit.</p>'),
   ('Does it follow my exam board?', '<p>Tell Emma your exam board and tier and she pitches the lesson to that course. You can also upload your specification so your plan covers exactly what you will be examined on.</p>'),
@@ -314,7 +314,7 @@ FEATURES = [
   ('Built around your course', '<p>Upload your specification, lecture slides or textbook chapters and Emma teaches from them. Set your exam dates and Chalkline spreads the work into a day-by-day plan.</p>'),
  ],
  'faqs': [
-  ('Is the A level AI tutor free?', '<p>Yes. The free plan includes 20 minutes of whiteboard lessons a day. Pro gives you much more. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the A level AI tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. Pro gives you much more. See <a href="/pricing/">pricing</a>.</p>'),
   ('Which A level subjects does it cover?', '<p>Maths and further maths, biology, chemistry, physics, economics and many more. Tell Emma your subject and exam board.</p>'),
   ('Can it help with essay subjects?', '<p>Yes. Emma can explain theories, plan essays and give evaluation points for subjects like economics, history and psychology.</p>'),
  ],
@@ -332,7 +332,7 @@ FEATURES = [
   ('Stuck on a question?', '<p>Snap a photo of a homework or past-paper question and Emma works through it with you, then gives you a similar one to try on your own.</p>'),
  ],
  'faqs': [
-  ('Is the AI maths tutor free?', '<p>Yes, with 20 minutes of whiteboard lessons a day on the free plan. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the AI maths tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
   ('What levels of maths does it cover?', '<p>From early secondary and GCSE to A level, further maths and university maths and statistics.</p>'),
   ('Can I photograph a maths question?', '<p>Yes. Attach a photo or PDF and Emma reads the question and works through it with you.</p>'),
  ],
@@ -350,7 +350,7 @@ FEATURES = [
   ('Practise and remember', '<p>Generate exam-style quizzes on any topic, make flashcards for tests and definitions, and snap a photo of a question you are stuck on.</p>'),
  ],
  'faqs': [
-  ('Is the AI chemistry tutor free?', '<p>Yes, with 20 minutes of whiteboard lessons a day on the free plan. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the AI chemistry tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
   ('Does it cover organic chemistry?', '<p>Yes, from alkanes and alkenes at GCSE to reaction mechanisms at A level and beyond.</p>'),
  ],
 },
@@ -367,7 +367,7 @@ FEATURES = [
   ('Remember the words', '<p>Biology marks depend on precise terms. Make flashcards from any lesson and review them with spaced repetition, then test yourself with exam-style questions.</p>'),
  ],
  'faqs': [
-  ('Is the AI biology tutor free?', '<p>Yes, with 20 minutes of whiteboard lessons a day on the free plan. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the AI biology tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
   ('Which levels does it cover?', '<p>GCSE, A level, IB and university biology. Tell Emma your course and she pitches the lesson to match.</p>'),
  ],
 },
@@ -384,7 +384,7 @@ FEATURES = [
   ('Practise the maths', '<p>Generate exam-style calculation questions, write your working, and snap a photo of any question you are stuck on.</p>'),
  ],
  'faqs': [
-  ('Is the AI physics tutor free?', '<p>Yes, with 20 minutes of whiteboard lessons a day on the free plan. See <a href="/pricing/">pricing</a>.</p>'),
+  ('Is the AI physics tutor free?', '<p>Yes. The free plan includes whiteboard lessons every day, up to a daily limit. See <a href="/pricing/">pricing</a>.</p>'),
   ('Which levels does it cover?', '<p>GCSE, A level, IB and university physics.</p>'),
  ],
 },
@@ -395,10 +395,10 @@ PRICING = {
  'slug': 'pricing', 'nav': 'Pricing',
  'seo_title': 'Pricing: Free, Pro and Max Plans | Chalkline',
  'title': 'Simple pricing. Start free.',
- 'desc': 'Chalkline is free to start: 20 minutes of AI whiteboard lessons a day, 3 quizzes and 3 flashcard sets. Pro from $12.99 a month, or Max with no usage limits.',
+ 'desc': 'Chalkline is free to start: AI whiteboard lessons, 3 quizzes and 3 flashcard sets every day. Pro from $12.99 a month, or Max with no usage limits.',
  'lede': 'Start learning free, no credit card needed. Upgrade when you want more time with Emma.',
  'plans': [
-  ('Free', '$0', 'forever', ['20 minutes of whiteboard lessons a day', '3 AI quizzes or exam papers a day', '3 AI flashcard sets a day', 'Handwritten notes and PDF annotation', 'Up to 3 courses']),
+  ('Free', '$0', 'forever', ['Whiteboard lessons every day, up to a daily limit', '3 AI quizzes or exam papers a day', '3 AI flashcard sets a day', 'Handwritten notes and PDF annotation', 'Up to 3 courses']),
   ('Pro', '$12.99', 'a month, or $59.99 a year', ['Much more whiteboard lesson time (a daily limit applies)', 'Unlimited quizzes and exam papers', 'Unlimited flashcard sets', 'Unlimited courses', 'Weekly plan also available']),
   ('Max', '$19.99', 'a month, or $89.99 a year', ['No usage limits', 'Unlimited lessons, quizzes and flashcards', 'Everything in Pro', 'Weekly plan also available']),
  ],

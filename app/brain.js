@@ -315,7 +315,7 @@ if(typeof window === 'object' && document.getElementById('sb-panel')) (function(
   }
   function notes(){   // only what the student should know; nothing here to press
     var late = R.courses.filter(function(c){ return c.missed && c.days > 0; }), h = late.map(function(c){
-      return '<li class="warn"><b>' + esc(c.name) + ':</b> ' + c.missed + ' lesson' + (c.missed === 1 ? '' : 's') + ' won’t fit before your exam on ' + esc(nice(c.exam)) + (R.capped ? ', because the Free plan has 20 minutes of lessons a day' : '') + '.</li>'; }).join('');
+      return '<li class="warn"><b>' + esc(c.name) + ':</b> ' + c.missed + ' lesson' + (c.missed === 1 ? '' : 's') + ' won’t fit before your exam on ' + esc(nice(c.exam)) + (R.capped ? ', because the Free plan has a daily lesson limit' : '') + '.</li>'; }).join('');
     if(S.min > S.lvl) h += '<li>Your days are longer than usual for now, to fit in ' + (late.length ? 'as much as possible' : 'everything') + ' before your exams.</li>';
     return h ? '<ul class="sb-n">' + h + '</ul>' : '';
   }

@@ -35,7 +35,7 @@ GUIDES = [
   'sections': [
    ('The eight tools side by side',
     '<div class="scroll"><table><tr><th>Tool</th><th>Best for</th><th>Free version</th><th>Paid from</th><th>Watch out for</th></tr>'
-    '<tr><td><b>Chalkline</b> (ours)</td><td>Being taught a topic out loud, with diagrams</td><td>20 minutes of lessons, 3 quizzes and 3 flashcard sets a day</td><td>$12.99 a month or $59.99 a year</td><td>The daily free limit; no big library of ready-made sets</td></tr>'
+    '<tr><td><b>Chalkline</b> (ours)</td><td>Being taught a topic out loud, with diagrams</td><td>Lessons up to a daily limit, 3 quizzes and 3 flashcard sets a day</td><td>$12.99 a month or $59.99 a year</td><td>The daily free limit; no big library of ready-made sets</td></tr>'
     '<tr><td><b>ChatGPT study mode</b></td><td>Talking a problem through in text</td><td>Yes, on every plan</td><td>ChatGPT\'s paid plans raise the limits</td><td>Easy to switch off and just take the answer</td></tr>'
     '<tr><td><b>Gemini Guided Learning</b></td><td>Step-by-step help if you already use Google</td><td>Yes</td><td>Google AI plans</td><td>You have to tell it your level and steer it</td></tr>'
     '<tr><td><b>Gemini Notebook</b> (was NotebookLM)</td><td>Questions, quizzes and audio from your own files</td><td>Up to 100 notebooks with 50 sources each</td><td>Google AI plans</td><td>Only as good as the notes you upload</td></tr>'
@@ -65,7 +65,7 @@ GUIDES = [
     '<li><strong>Close it and do one alone.</strong> If you cannot do a similar question with the AI shut, you have not learned it yet.</li>'
     '<li><strong>Check anything that matters.</strong> Every AI makes confident mistakes. Compare facts with your textbook or mark scheme.</li></ol>')],
   'faqs': [
-   ('Is there a completely free AI for studying?', '<p>Yes. ChatGPT study mode, Gemini Guided Learning and Gemini Notebook all work on free accounts, and Anki is free on computers and Android. Chalkline has a free plan with 20 minutes of lessons a day.</p>'),
+   ('Is there a completely free AI for studying?', '<p>Yes. ChatGPT study mode, Gemini Guided Learning and Gemini Notebook all work on free accounts, and Anki is free on computers and Android. Chalkline has a free plan with lessons every day, up to a daily limit.</p>'),
    ('Is ChatGPT good for studying?', '<p>It can be, if you use study mode and answer its questions. Used as an answer machine it can hurt: in one study of nearly 1,000 students, those who practised with a plain chatbot scored 17% lower in the exam that followed.</p>'),
    ('What happened to NotebookLM?', '<p>Google renamed it Gemini Notebook in July 2026. It is the same tool, and it is still free with a Google account.</p>'),
    ('Is using AI to study cheating?', '<p>Using it to understand a topic, quiz yourself or get feedback on practice is studying. Handing in work it wrote is cheating at almost every school. If work is graded, follow your school\'s rules and ask if you are unsure.</p>')],
@@ -92,7 +92,7 @@ GUIDES = [
     '<tr><td><b>Wolfram|Alpha</b></td><td>Solver</td><td>No: answers are free, steps are not</td><td>$60 a year, or $9.99 a month</td><td>Exact answers, calculus, harder algebra</td></tr>'
     '<tr><td><b>ChatGPT study mode</b></td><td>Tutor (text)</td><td>Yes</td><td>ChatGPT\'s paid plans raise the limits</td><td>Talking a method through</td></tr>'
     '<tr><td><b>Khanmigo</b></td><td>Tutor (text)</td><td>No free learner plan</td><td>$4 a month, US only</td><td>School maths alongside Khan Academy</td></tr>'
-    '<tr><td><b>Chalkline</b> (ours)</td><td>Tutor (drawn and spoken)</td><td>Yes, 20 minutes a day</td><td>$12.99 a month or $59.99 a year</td><td>Seeing a method built line by line, and having your working marked</td></tr></table></div>' + PRICE_NOTE),
+    '<tr><td><b>Chalkline</b> (ours)</td><td>Tutor (drawn and spoken)</td><td>Yes, up to a daily limit</td><td>$12.99 a month or $59.99 a year</td><td>Seeing a method built line by line, and having your working marked</td></tr></table></div>' + PRICE_NOTE),
    ('Why the kind matters more than the brand',
     '<p>In a study of nearly 1,000 high school maths students, one group practised with a normal chatbot. They did 48% better in practice. Then the chatbot was taken away for the exam, and they scored 17% <em>below</em> students who had never had it.</p>'
     '<p>Nothing was wrong with the AI\'s maths help in general. The students had let it do the part that builds skill. A third group used a version that gave hints instead of answers, and mostly escaped the drop.</p>'
@@ -116,7 +116,7 @@ GUIDES = [
     '<li>It does not have a value: 1/x is undefined at 0 and the integral diverges. A tool that says "0" without a word about that is pattern-matching.</li></ol></div></details>'
     '<p>Question 3 is the one that separates tutors from solvers. Finding someone else\'s mistake is a different skill from getting the answer.</p>')],
   'faqs': [
-   ('What is the best free AI for maths?', '<p>For steps from a photo, Photomath: its step-by-step solutions are free. For being taught a method, ChatGPT study mode is free, and Chalkline is free for 20 minutes of lessons a day.</p>'),
+   ('What is the best free AI for maths?', '<p>For steps from a photo, Photomath: its step-by-step solutions are free. For being taught a method, ChatGPT study mode is free, and Chalkline has free lessons every day, up to a daily limit.</p>'),
    ('Does Wolfram|Alpha show steps for free?', '<p>No. Answers are free, but step-by-step solutions need the Pro plan, which was listed at $60 a year in late 2026.</p>'),
    ('Can AI get maths wrong?', '<p>Yes. Chat-style AI can slip on arithmetic or miss a condition in a word problem. Check by substituting the answer back into the question, or with a calculator engine such as Wolfram|Alpha.</p>'),
    ('Will using AI for maths make me worse at maths?', '<p>It can, if it does the work for you. Attempt every question first and finish by doing a similar one with the AI closed.</p>')],
@@ -146,7 +146,7 @@ GUIDES = [
     '<tr><td><b>Brainscape</b></td><td>Unlimited cards you make, with spaced repetition</td><td>$7.99 a month, billed yearly</td><td>Quick reviews on your phone</td></tr>'
     '<tr><td><b>RemNote</b></td><td>Unlimited notes and cards; limits on PDFs and AI</td><td>$8 a month, billed yearly</td><td>Turning your notes into cards as you write</td></tr>'
     '<tr><td><b>Gemini Notebook</b> (was NotebookLM)</td><td>Flashcards and quizzes made from your own files</td><td>Google AI plans</td><td>Courses with lots of reading</td></tr>'
-    '<tr><td><b>Chalkline</b> (ours)</td><td>3 AI flashcard sets and 3 quizzes a day, with spaced repetition, plus 20 minutes of tutoring</td><td>$12.99 a month or $59.99 a year</td><td>Cards that come with a teacher</td></tr></table></div>' + PRICE_NOTE),
+    '<tr><td><b>Chalkline</b> (ours)</td><td>3 AI flashcard sets and 3 quizzes a day, with spaced repetition, plus tutoring up to a daily limit</td><td>$12.99 a month or $59.99 a year</td><td>Cards that come with a teacher</td></tr></table></div>' + PRICE_NOTE),
    ('Do you need to leave Quizlet at all?',
     '<p>Not always. Stay if:</p><ul><li>Your teacher shares sets through a Quizlet class. Learn and Test are free and unlimited on those when you open them from the class page.</li><li>You mostly flip cards and play Match.</li><li>The exact set you need is already there and good.</li></ul>'
     '<p>Before you pay for Quizlet Plus, check what the cheaper plan includes. Quizlet shows different plans to different people, and one version of Plus still limits Learn to 20 rounds a month. If unlimited Learn is what you want, that is the Plus Unlimited plan, or one of the free options above.</p>'),
@@ -238,7 +238,7 @@ GUIDES = [
    ('The short comparison',
     '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Solvely</th></tr>'
     '<tr><td><b>Best at</b></td><td>Teaching you a topic from the start</td><td>Solving a question, step by step</td></tr>'
-    '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>2 solves</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: lessons up to a daily limit, 3 quizzes or exam papers and 3 flashcard sets</td><td>2 solves</td></tr>'
     '<tr><td><b>Monthly</b></td><td>$12.99</td><td>$12.99</td></tr>'
     '<tr><td><b>Yearly</b></td><td>$59.99</td><td>$67.99</td></tr>'
     '<tr><td><b>Weekly</b></td><td>$1.99 the first week, then $6.99</td><td>$3.99 the first week, then $8.99</td></tr>'
@@ -287,7 +287,7 @@ GUIDES = [
     '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Quizlet</th></tr>'
     '<tr><td><b>Best at</b></td><td>Teaching a topic, then testing you on it</td><td>Memorising terms and facts</td></tr>'
     '<tr><td><b>Ready-made sets</b></td><td>None. It writes them from your topic or notes</td><td>Millions, made by other people</td></tr>'
-    '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>Make and flip cards. Learn and practice tests are limited, and there are ads</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: lessons up to a daily limit, 3 quizzes or exam papers and 3 flashcard sets</td><td>Make and flip cards. Learn and practice tests are limited, and there are ads</td></tr>'
     '<tr><td><b>Yearly</b></td><td>Pro $59.99</td><td>$35.99 to $59.99, depending on the plan you are shown</td></tr>'
     '<tr><td><b>Monthly</b></td><td>Pro $12.99</td><td>$7.99 to $12.99</td></tr>'
     '<tr><td><b>Lessons</b></td><td>Spoken and drawn on a whiteboard</td><td>No. It makes study guides from your notes</td></tr>'
@@ -339,7 +339,7 @@ GUIDES = [
     '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Photomath</th></tr>'
     '<tr><td><b>Best at</b></td><td>Teaching you a method</td><td>Showing the steps for one question</td></tr>'
     '<tr><td><b>Subjects</b></td><td>Maths, sciences, economics, humanities and more</td><td>Maths only</td></tr>'
-    '<tr><td><b>Free plan</b></td><td>Every day: 20 minutes of lessons, 3 quizzes or exam papers and 3 flashcard sets</td><td>Step-by-step explanations</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: lessons up to a daily limit, 3 quizzes or exam papers and 3 flashcard sets</td><td>Step-by-step explanations</td></tr>'
     '<tr><td><b>Monthly</b></td><td>Pro $12.99</td><td>Plus $9.99</td></tr>'
     '<tr><td><b>Yearly</b></td><td>Pro $59.99</td><td>Plus $69.99, as reported by reviews</td></tr>'
     '<tr><td><b>What paying adds</b></td><td>Much more daily lesson time, unlimited quizzes and flashcards</td><td>Animated tutorials, extra tips and textbook solutions</td></tr>'
