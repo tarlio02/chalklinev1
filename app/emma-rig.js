@@ -113,7 +113,7 @@
     if (st === 'thinking') { yaw = yaw * .35; rol = rol * .4 + .015 * sn(t * 1.1); pit *= .4; gx = gy = 0; }
     if (st === 'listening') lean += .012;
     if (st === 'error') rol += .02 * sn(t * 9);
-    if (look.slice(-1) === '~') { yaw *= .3; pit *= .3; rol *= .3; gx = gy = 0; g = [0, 0, 0, 0]; }   // the film already moves her
+    if (look.slice(-1) === '~') { yaw *= .3; pit *= .3; rol *= .3; gx = gy = 0; g = [0, 0, 0, 0]; if (look === 'wave~' && FM && FM.c.wave.i >= 0) { var wh = FM.c.wave.h, wk = FM.c.wave.i * 10; rol += .55 * (Math.atan2(wh[1], wh[0]) - Math.atan2(wh[wk + 1], wh[wk])) / AMT; } }   // the film already moves her
     var nd = now - nodT; if (nd < 620) pit += .075 * sn(nd / 620 * Math.PI * 2.5);
     yaw += .022 * sn(t * 1.13 + .4); rol += .012 * sn(t * .93 + 1); pit += .009 * sn(t * 1.7);
     R.yaw = spring('yaw', yaw * AMT, 46, 11.5, dt); R.pitch = spring('pitch', pit * AMT, 130, 17, dt); R.roll = spring('roll', rol * AMT, 42, 11, dt);
@@ -137,11 +137,13 @@
     var net = navigator.connection; if (calm || cap <= 420 || FM || (net && (net.saveData || /2g/.test(net.effectiveType || '')))) return;
     fetch(BASE + 'moves.json').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) {
       P.film = program(VS_BODY, FS_FILM, ['p', 'w']); var X = 49, Y = 63, v = new Float32Array(X * Y * 7), I = [], b = j.box;
-      for (var y = 0; y < Y; y++) for (var x = 0; x < X; x++) { var a = y * X + x, px = b[0] + x * b[2] / (X - 1), py = b[1] + y * (720 - b[1]) / (Y - 1), S = shape(px, py); v.set([px, y === Y - 1 ? 736 : py, S[0], S[1], S[2], 0, 0], a * 7); if (x < X - 1 && y < Y - 1) I.push(a, a + X, a + 1, a + 1, a + X, a + X + 1); }
+      for (var y = 0; y < Y; y++) for (var x = 0; x < X; x++) { var a = y * X + x, px = b[0] + x * b[2] / (X - 1), py = b[1] + y * (720 - b[1]) / (Y - 1), S = shape(px, py); v.set([px, y === Y - 1 ? 736 : py, S[0], S[1] * (1 - sm((px - 458) / 46) * sm((py - 185) / 45)), S[2], 0, 0], a * 7);   // (a waving hand beside her head does not turn with it)
+        if (x < X - 1 && y < Y - 1) I.push(a, a + X, a + 1, a + 1, a + X, a + X + 1); }
       B.film = buf(gl.ARRAY_BUFFER, v); B.filmN = I.length; B.filmI = buf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(I)); 
-      var Q = j.clips.wave && j.clips.wave.lips;   // her lips on the wave: the talking mouth opened out to a front view, and where it sits in every picture
-      if (J && Q) { P.lips = program(VS_BODY.replace('v=p.xy;', 'v=w.zw;'), FS_LIPS, ['p', 'w']); X = Q.nx; Y = Q.ny; v = new Float32Array(X * Y * 7); I = []; var q = new Int16Array(b64(Q.grid).buffer); Q.h = new Int16Array(b64(Q.at).buffer);
-        for (y = 0; y < Y; y++) for (x = 0; x < X; x++) { a = y * X + x; px = PX + x * PW / (X - 1); py = PY + y * PH / (Y - 1); v.set([q[a * 2] / 20, q[a * 2 + 1] / 20, shape(px, py)[0], 1, 0, px, py], a * 7); if (x < X - 1 && y < Y - 1) I.push(a, a + X, a + 1, a + 1, a + X, a + X + 1); } B.lips = buf(gl.ARRAY_BUFFER, v); B.lipsN = I.length; B.lipsI = buf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(I)); }
+      // her lips on the wave: she looks straight at the student there, so the half of her talking mouth nearest the camera is used on both sides, lit like the film
+      var Q = j.clips.wave && j.clips.wave.lips;
+      if (J && Q) { P.lips = program(VS_BODY.replace('v=p.xy;', 'v=w.zw;li=lt;').replace('varying vec2 v;', 'varying vec2 v;attribute vec4 lt;varying vec4 li;'), FS_LIPS, ['p', 'w', 'lt']); X = Q.nx; Y = Q.ny; v = new Float32Array(X * Y * 11); I = []; var q = new Int16Array(b64(Q.grid).buffer); Q.h = new Int16Array(b64(Q.at).buffer);
+        for (y = 0; y < Y; y++) for (x = 0; x < X; x++) { a = y * X + x; var k = a * 8, ux = q[k + 2] / 20, uy = q[k + 3] / 20; v.set([q[k] / 100, q[k + 1] / 100, shape(ux, uy)[0], 1, 0, ux, uy, q[k + 4] / 1000, q[k + 5] / 1000, q[k + 6] / 1000, q[k + 7] / 1000], a * 11); if (x < X - 1 && y < Y - 1) I.push(a, a + X, a + 1, a + 1, a + X, a + X + 1); } B.lips = buf(gl.ARRAY_BUFFER, v); B.lipsN = I.length; B.lipsI = buf(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(I)); }
       FM = { j: j, on: true, c: {} };
       return ['wave', 'wait', 'tin', 'think', 'tout', 'listen'].reduce(function (p, n) { return p.then(function () { return FM && !dead && reel(n, j); }); }, Promise.resolve());
     }).catch(function () {});
@@ -195,8 +197,8 @@
   }
   function speakOn(c, at, to) {   // her talking lips, laid over a film where its own mouth would be
     gl.bindFramebuffer(gl.FRAMEBUFFER, F.face.f); gl.viewport(0, 0, F.face.w, F.face.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); mouth(c.t, 1);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, cv.width, cv.height); var K = P.lips, u = K.u, W0 = HT, X0 = HX, k = c.i * 6, a = [at[k] / 8000, at[k + 1] / 8000, at[k + 2] / 8000, at[k + 3] / 8000, at[k + 4] / 20, at[k + 5] / 20]; HT = join(W0, a); HX = H0; gl.useProgram(K.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.face.t); gl.uniform1i(u.pic, 0); gl.uniform4f(u.pt, PX, PY, PW, PH);
-    posed(u, 0, 1); attr(0, B.lips, 3, 28, 0); attr(1, B.lips, 4, 28, 12); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.lipsI); gl.drawElements(gl.TRIANGLES, B.lipsN, gl.UNSIGNED_SHORT, 0); HT = W0; HX = X0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, cv.width, cv.height); var K = P.lips, u = K.u, W0 = HT, X0 = HX, k = c.i * 6, a = [at[k] / 4000, at[k + 1] / 4000, at[k + 2] / 4000, at[k + 3] / 4000, at[k + 4] / 20, at[k + 5] / 20]; HT = join(W0, a); HX = H0; gl.useProgram(K.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.face.t); gl.uniform1i(u.pic, 0); gl.uniform4f(u.pt, PX, PY, PW, PH);
+    posed(u, 0, 1); attr(0, B.lips, 3, 44, 0); attr(1, B.lips, 4, 44, 12); attr(2, B.lips, 4, 44, 28); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.lipsI); gl.drawElements(gl.TRIANGLES, B.lipsN, gl.UNSIGNED_SHORT, 0); gl.disableVertexAttribArray(2); HT = W0; HX = X0;
   }
   function join(a, b) { return [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]; }
   function pauseFilms() { if (FM) for (var n in FM.c) if (!FM.c[n].v.paused) FM.c[n].v.pause(); }
@@ -252,7 +254,7 @@
   // a filmed movement: her picture above, her outline below; the film ends a little higher than the stills, so the last bit of hoodie is stretched
   var FS_FILM = 'precision highp float;varying vec2 v;uniform sampler2D pic;uniform vec4 bx,sz;void main(){vec2 q=v;if(q.y>640.)q.y=640.+(q.y-640.)*.48;vec2 u=(q-bx.xy)/bx.zw;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.){gl_FragColor=vec4(0.);return;}' +
     'u=clamp(u,vec2(.002),vec2(.998))*sz.xy;float a=clamp((texture2D(pic,u+vec2(0.,sz.z)).g-.03)*1.07,0.,1.);gl_FragColor=vec4(texture2D(pic,u).rgb*a,a);}';
-  var FS_LIPS = 'precision highp float;varying vec2 v;uniform sampler2D pic;uniform vec4 pt;void main(){gl_FragColor=texture2D(pic,(v-pt.xy)/pt.zw);}';
+  var FS_LIPS = 'precision highp float;varying vec2 v;varying vec4 li;uniform sampler2D pic;uniform vec4 pt;void main(){vec4 c=texture2D(pic,(v-pt.xy)/pt.zw);gl_FragColor=vec4(min(c.rgb*li.rgb,c.a),c.a)*li.a;}';
   var VS_MIX = 'attribute vec2 q;varying vec2 v;void main(){v=q*.5+.5;gl_Position=vec4(q,0.,1.);}', FS_MIX = 'precision highp float;varying vec2 v;uniform sampler2D pic,face;uniform float m;void main(){vec4 a=texture2D(pic,v),b=texture2D(face,v);gl_FragColor=mix(a,b,mix(m,smoothstep(.28,.72,m),abs(a.a-b.a)));}';   // where only one of the two pictures has hair or a sleeve it goes quickly, so no ghost hangs around her
 
   function program(vs, fs, at) {

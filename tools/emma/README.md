@@ -23,7 +23,7 @@ arm and hand, and her lips follow the word timing of the voice. It uses no video
   Talking uses `talk.webp`. No films with less motion, a data saver, a slow device, or a phone that refuses to play them: the still pictures stay.
 - The films come from one Higgsfield clip of her. `tools/emma/moves/`: `lib.py` loads the cut-out frames and lists the stretches (`SEQ`), `logo.py`,
   `track.py` and `paint.py` print the Chalkline logo on her hoodie, `align.py` and `spots.py` find her head, hair tie and logo, `tone.py` matches the colours,
-  `lips.py` takes the wave's own smile out and says where her talking mouth goes there (same middle, level with her eyes), `encode.py` writes the files.
+  `lips.py` takes the wave's own smile out and says where her talking mouth goes there (the near half used on both sides, same middle, level with her eyes), `encode.py` writes the files.
 - She draws 60 pictures a second, 30 while the board slides on a device that is falling behind.
 - No WebGL, a missing file, or a device that cannot keep up: the older portrait in `whiteboard.html` stays.
 - Check by hand in the console: `__emma.hold(); __emma.draw({pose:'talk', blink:0, m:__emma.test().S3.aa})`; add `from:'think'` to see a pose change halfway.
