@@ -430,6 +430,14 @@ html.kb-on body:not(#_) #bar{background:#fff!important;box-shadow:0 8px 0 #fff,0
 #liveb[aria-pressed=true] .lt::after{content:" on"}
 @media (max-width:760px){#liveb .lt{display:none}#bar>.ui #liveb.circ{padding:0!important;width:var(--ph)!important;justify-content:center}}
 html.qtyping #bar>.ui:has(#liveb){display:none!important}
+/* pause: only there while the tutor is teaching; it takes the place of Replay, which can do nothing then */
+#pausew{display:none}#pausew.on{display:block}html.qtyping #pausew.on:not(.held){display:none}
+#bar>.ui #pauseb.circ{width:auto!important;min-width:var(--ph);height:var(--ph)!important;padding:0 12px 0 9px!important;border-radius:999px!important;display:inline-flex!important;align-items:center;justify-content:center;gap:5px;background:#fff;color:#0B1440;border:2px solid #CBD5E1!important;font:700 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;white-space:nowrap;touch-action:manipulation}
+#pauseb svg{width:14px;height:14px;flex:none;fill:currentColor}#pauseb .pt{font-size:12.5px}
+#bar>.ui.held #pauseb.circ{background:#0B1440;color:#fff;border-color:#0B1440!important}
+#bar:has(#pausew.on) #replay{display:none}
+@media (max-width:760px){#pausew:not(.held) .pt{display:none}#bar>.ui:not(.held) #pauseb.circ{padding:0!important;width:var(--ph)!important}#bar:has(#pausew.held)>.ui:has(#liveb){display:none!important}}
+@media (max-width:360px){#bar:has(#pausew.held) #mic.big.talk .mt{display:none!important}}
 #ur,#undob,#redob{display:none!important}   /* no undo / redo buttons on any device */
 @media (max-width:760px),(pointer:coarse) and (max-height:500px){#drawbtn{display:none!important}}   /* phones: no Write on/off button */
 /* typing in the ask box: Tap to talk shrinks to a mic circle and the transcript button steps aside, so the box gets the room */
@@ -483,6 +491,7 @@ q("#menubtn").addEventListener("click",function(){setTimeout(sync,30);});
 <div id="resume" role="dialog" aria-label="Welcome back"></div>
 <div id="bar">
  <div class="ui"><button class="circ big talk" id="mic" aria-label="Tap to talk" title="Tap to talk to the tutor"><span class="mi">🎙</span><span class="mt">Tap to talk</span></button></div><div class="ui"><button class="circ" id="liveb" type="button" aria-pressed="false" aria-label="Live listening: off" title="Live listening: talk hands-free, no tapping"><span class="li">🎧</span><span class="lt">Live</span></button></div>
+ <div class="ui" id="pausew"><button class="circ" id="pauseb" type="button" aria-label="Pause the lesson" title="Pause the lesson"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2h3v12h-3zM9.5 2h3v12h-3z"/></svg><span class="pt">Pause</span></button></div>
  <div id="pill"><button class="circ dark" id="attach" aria-label="Attach">📎</button><input id="q" placeholder="Ask a follow-up..." enterkeyhint="send"><button class="circ dark" id="replay" aria-label="Replay" title="Replay">🔈</button><button class="circ dark" id="send" aria-label="Ask">➤</button></div>
  <div class="ui"><button class="circ" id="tr" aria-label="Chat with Emma" title="Chat with Emma">💬</button><small>Chat</small></div>
 </div>
@@ -7660,7 +7669,7 @@ function quizPick(hit){
   if(window.clLB&&clLB.guest)return;
   if(!hit)return;
   if(hit.sp&&hit.sp.data&&hit.sp.data.type&&!hit.sp.data.reply)return quizAct(hit);
-  if(busy){pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");armPickWatch();return;}
+  if(busy){if(heldP)heldOff(true);pendingPick={id:hit.sp.id,opt:hit.opt};stat("got your answer, checking when I finish");armPickWatch();return;}
   const d=hit.sp.data,o=hit.opt,old=d.picked||[];
   if(d.reply?old.length>0:(old.indexOf(d.answer)>=0||old.indexOf(o)>=0)){stat("idle");return;}
   const item=lay(hit.sp).it.find(i=>i.opt===o);if(!item){stat("idle");return;}
@@ -9046,10 +9055,24 @@ const OPEN_NOW="chalkline_open_now";
 let awayP=false,awayVoice=false;
 const teaching=()=>!!(busy||autoNext||TL.turn);
 function awayNote(on){try{if(on)localStorage.setItem(OPEN_NOW,JSON.stringify({k:"lesson",sub,id:boardId,course,at:Date.now()}));else{const n=JSON.parse(localStorage.getItem(OPEN_NOW)||"null");if(n&&n.k==="lesson")localStorage.removeItem(OPEN_NOW);}}catch(e){}}
-function awayOff(){const c=$("cl-held");if(c)c.remove();if(!awayP)return;awayP=false;awayVoice=false;try{if(TL.paused)TL.resume();}catch(e){}}
+/* THE STUDENT'S OWN PAUSE: her voice, pen and pointer stop where they are and nothing covers the board, so it can be read, scrolled and written on. A reply
+   that is still being made waits too. Continue goes on from the same word; asking something instead lets the pause go without a sound. */
+let heldP=false,heldVoice=false,heldIds=null,inkBack=null,heldN=0;   // inkBack(ids): the turn being played takes in what the student wrote or rubbed out meanwhile
+function heldOn(){if(heldP||awayP||!api||!teaching()||(window.clLB&&clLB.guest))return;heldP=true;heldN=0;
+  try{heldIds=new Set(live().map(e=>e.id));}catch(e){heldIds=null;}try{heldVoice=!player.paused&&!player.ended;TL.pause();if(!player.paused)player.pause();}catch(e){}saveNow();heldUI();}
+function heldOff(play){if(!heldP)return;heldP=false;const v=heldVoice;heldVoice=false;try{if(inkBack&&heldIds)inkBack(heldIds);}catch(e){console.warn("ink from the pause",e);}heldIds=null;
+  try{if(play)TL.resume();else{const S=TL.step;TL.step=null;try{TL.resume();}finally{TL.step=S;}}if(play&&v&&player.src&&player.paused&&!player.ended)player.play().catch(()=>{});}catch(e){}heldUI();}
+function heldUI(){const w=$("pausew"),b=$("pauseb");if(!w)return;const g=!!(window.clLB&&clLB.guest),on=!g&&(heldP||(teaching()&&!!api));
+  if(heldP&&!teaching()){if(++heldN>8){heldOff(false);return;}}else heldN=0;   // the turn ended some other way: nothing left to hold
+  if(w.classList.contains("on")!==on)w.classList.toggle("on",on);if(w.classList.contains("held")===heldP)return;w.classList.toggle("held",heldP);
+  b.querySelector("path").setAttribute("d",heldP?"M4 1.8v12.4L14 8z":"M3.5 2h3v12h-3zM9.5 2h3v12h-3z");b.querySelector(".pt").textContent=heldP?"Continue":"Pause";b.title=heldP?"Continue the lesson":"Pause the lesson";b.setAttribute("aria-label",b.title);
+  try{if(!$("mic").classList.contains("on")&&!$("mic").classList.contains("work"))micState("idle");const nar=innerWidth<520;$("q").placeholder=heldP||!tutTalk?(nar?(heldP?"Ask…":"Ask anything"):"Ask a follow-up..."):(nar?"Interrupt…":"Type to interrupt…");}catch(e){}}
+$("pauseb").onclick=()=>{if(heldP)heldOff(true);else heldOn();};setInterval(heldUI,250);
+function awayOff(){heldOff(false);const c=$("cl-held");if(c)c.remove();if(!awayP)return;awayP=false;awayVoice=false;try{if(TL.paused)TL.resume();}catch(e){}}
 function lessonAway(){
   if(window.clLB&&clLB.guest){hushTutor();return true;}
   if(awayP)return true;if(!api||!boardId||!teaching())return false;
+  if(heldP){try{if(micRec)micStop(false);}catch(e){}saveNow();return true;}   // already paused by the student: it simply stays so
   awayP=true;try{awayVoice=!player.paused&&!player.ended;TL.pause();if(!player.paused)player.pause();}catch(e){}
   try{if(micRec)micStop(false);}catch(e){}try{brgStop();brgArm();}catch(e){}saveNow();
   const h=document.createElement("div");h.id="cl-held";h.setAttribute("role","dialog");h.setAttribute("aria-label","Lesson paused");h.innerHTML='<div><h2>Lesson paused</h2><button type="button">Continue</button></div>';
@@ -9067,7 +9090,7 @@ function hushTutor(){
 let turnSeq=0,lastTurn=null;
 const sceneSig=()=>{try{return live().filter(e=>!e.isDeleted).map(e=>e.id+":"+(isQuizEl(e)?"q":Math.round(e.x))+","+Math.round(e.y)).sort().join("|");}catch(e){return"";}};   // what is on the board and where (a student's own ink or a moved piece changes it)
 async function playTurn(plan,res){const LB=window.clLB;if(!LB||LB.guest)return playTurnNow(plan,res);const n=LB.turnStart(plan,res),e0=epoch;try{return await playTurnNow(plan,res);}finally{LB.turnEnd(n,e0!==epoch);}}   // a shared live lesson: friends play the same turn (app/live-board.js)
-async function playTurnNow(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused&&!awayP)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
+async function playTurnNow(plan,res){const sq=++turnSeq;glow.clear();ann.clear(true);illum.clear();if(TL.paused&&!awayP&&!heldP)TL.resume();const LT=lastTurn={plan,res,base:live(),sig:""};try{await playTurn0(plan,res);}
   catch(e){console.error("a step of this turn failed while playing: the rest is written out at once",e);try{if(curFinish)curFinish();}catch(_){}}finally{LT.sig=sceneSig();pen.hide();const e0=epoch;
   setTimeout(()=>{if(sq!==turnSeq)return;ptr.hide();camRelax();ann.unspot();if(e0===epoch&&!busy)ann.clear();},2200);}}   // a newer turn already running keeps its pointer
 /* ===== MATHS SYNC: every number / symbol of an equation is written at the moment the voice says it =====
@@ -9759,8 +9782,10 @@ function smartPts(pts0,say,res,vis,isNew,opt){
 async function playTurn0(plan,res){
   let warm=[];
   const ep=epoch,sleep=asleep,us=o=>{if(ep===epoch)api.updateScene(Object.assign({},o,{elements:centred(o.elements).concat(warm)}));};   // every wait in a turn runs on the animation clock: a pause stops it
-  const base=live(),aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
+  let base=live();const aff=new Set();res.per.forEach(p=>{p.changed.forEach(x=>aff.add(x));p.deleted.forEach(x=>aff.add(x));});
   const keep=()=>base.map(e=>{const c=chalk(e);return c&&aff.has(c.id)?kill(e):e;});
+  inkBack=ids=>{if(ep!==epoch)return;const now=new Map(live().map(e=>[e.id,e])),had=new Set(base.map(e=>e.id)),mine=e=>!chalk(e)&&!(e.customData&&e.customData.page);
+    base=base.filter(e=>!mine(e)||now.has(e.id)||!ids.has(e.id)).map(e=>mine(e)&&now.get(e.id)||e).concat([...now.values()].filter(e=>mine(e)&&!ids.has(e.id)&&!had.has(e.id)));};
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
   // NO GREY BOXES: the board takes up to half a second to load a picture (every coloured shape of a drawing is one) and shows a grey box until then.
   // So the pictures of this step and the next are put on the board unseen, a little ahead of the pen. (page: it is not writing; nothing else counts or saves it)
@@ -10111,7 +10136,7 @@ async function playTurn0(plan,res){
   if(ep!==epoch)return;
   try{if(voiceOn){const qs=endQs(plan);if(qs.length)$("saytxt").textContent=qs.join(" ");}}catch(e){}   /* the turn is over: every question just asked stays in the caption, not only the last sentence */
   warm=[];if(aff.size)us({elements:keep().concat([...shown].flatMap(own)),commitToHistory:true});
-  reach=0;if(curFinish===fin)curFinish=null;
+  reach=0;inkBack=null;if(curFinish===fin)curFinish=null;
 }
 /* the questions the tutor asked at the end of a turn: all of them in the last spoken step (and the step before, if the last one only adds a few words) */
 function endQs(plan){const sp=(plan&&plan.steps||[]).map(s=>String(s&&s.say||"").replace(/\s+/g," ").trim()).filter(Boolean);if(!sp.length)return[];
@@ -10906,10 +10931,11 @@ function say(t,isF,startAt){
           let seen=-1,still=0;watch=setInterval(()=>{if(TL.paused){still=0;return;}if(player.currentTime!==seen){seen=player.currentTime;still=0;}else if(++still>=8)fin();},1000);
           player.ontimeupdate=()=>{if(!S&&player.duration)$("saytxt").textContent=caption(speechFrac());};
           player.onended=()=>{if(S&&TL.step===S)TL.partEnded(k);k+1<bits.length?playBit(k+1):fin();};player.onerror=()=>fail(new Error("the audio could not be played"));
-          player.play().then(()=>{if(done||tok!==speakTok)return;if(TL.paused&&S){player.pause();return;}if(isF)fillerPlaying=true;stat("speaking");if(!beat)beat=setInterval(()=>{if(window.chalky&&!TL.paused)window.chalky.beat();},280);})
-            .catch(e=>{if(done||tok!==speakTok)return;if(e&&e.name==="NotAllowedError"){if(isF){fin();return;}blockedText=String(t);$("saytxt").textContent=String(t);setBtn();stat("tap to hear");
-              if(S&&TL.step===S){TL.toVirtual();(async()=>{while(TL.step===S&&tok===speakTok&&TL.now()<S.dur)await asleep(40);fin();})();}else fin();}else fail(e);});};
-        if(S)TL.whenPlaying(start);else start();
+          const play1=()=>{if(done||tok!==speakTok)return;player.play().then(()=>{if(done||tok!==speakTok)return;if(TL.paused){player.pause();TL.whenPlaying(play1);return;}if(isF)fillerPlaying=true;stat("speaking");if(!beat)beat=setInterval(()=>{if(window.chalky&&!TL.paused)window.chalky.beat();},280);})
+            .catch(e=>{if(done||tok!==speakTok)return;if(TL.paused&&e&&e.name==="AbortError"){TL.whenPlaying(play1);return;}   // paused in the very moment it was starting
+              if(e&&e.name==="NotAllowedError"){if(isF){fin();return;}blockedText=String(t);$("saytxt").textContent=String(t);setBtn();stat("tap to hear");
+              if(S&&TL.step===S){TL.toVirtual();(async()=>{while(TL.step===S&&tok===speakTok&&TL.now()<S.dur)await asleep(40);fin();})();}else fin();}else fail(e);});};play1();};
+        TL.whenPlaying(start);
       },fail);
     };
     playBit(S&&startAt>0?TL.partAt(startAt).k:0);
@@ -10943,7 +10969,7 @@ function tutorStat(t){   // called by stat(): the mic button says "Tap to interr
     try{const nar=innerWidth<520;if(!(window.clLB&&clLB.guest))$("q").placeholder=on?(nar?"Interrupt…":"Type to interrupt…"):(nar?"Ask anything":"Ask a follow-up...");}catch(e){}}
 }
 /* An answer that never came: no error text, just one quiet button that asks the same thing again. It goes when anything else is asked. */
-function askAgain(q,auto,out){askAgainOff();try{stopVoice();TL.end();TL.turn=null;tlUi();}catch(e){}const b=document.createElement("button");b.type="button";b.id="again";b.textContent="↻ Try that again";
+function askAgain(q,auto,out){askAgainOff();try{stopVoice();heldOff(false);TL.end();TL.turn=null;tlUi();}catch(e){}const b=document.createElement("button");b.type="button";b.id="again";b.textContent="↻ Try that again";
   if(out)try{parent.postMessage({needSignIn:true},"*");}catch(e){}   // the sign-in has ended: asking again can only work after signing in
   setTimeout(()=>{if(b.isConnected)$("saytxt").textContent=out?"Sign in and I'll carry on.":"I lost my train of thought there.";},80);
   b.onclick=async()=>{askAgainOff();if(busy)return;const d=$("q").value;$("q").value=q;viaAuto=!!auto;try{const p=ask();$("q").value=d;await p;}finally{viaAuto=false;}};document.body.appendChild(b);}
@@ -10971,7 +10997,7 @@ async function brgStart(quiet){
 }
 function brgTick(g){
   if(brg!==g)return;
-  if(vRec||recBusy||micRec||!tutSpeakAt||document.hidden){g.loud=0;return;}   // only while the tutor is talking and nobody is recording
+  if(vRec||recBusy||micRec||!tutSpeakAt||TL.paused||document.hidden){g.loud=0;return;}   // only while the tutor is talking and nobody is recording
   g.an.getByteTimeDomainData(g.buf);let sum=0;for(let i=0;i<g.buf.length;i++){const v=(g.buf[i]-128)/128;sum+=v*v;}const rms=Math.sqrt(sum/g.buf.length);
   if(performance.now()-tutSpeakAt<700){g.ema=g.ema*.9+rms*.1;g.loud=0;return;}   // first learn how loud her own voice is in the microphone
   if(rms>Math.max(.07,g.ema*2.8+.03))g.loud+=40;else{g.loud=Math.max(0,g.loud-25);g.ema=g.ema*.98+rms*.02;}
@@ -10983,14 +11009,15 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let micRec=null,voiceQ=false;
 function interruptTurn(){   // the student wants to talk: stop the tutor where it is
   try{const c=interruptCtx();if(c)intrCtx=c;}catch(e){}   // remember what she had said and what she had not said yet
+  if(heldP){try{stopVoice();}catch(e){}heldOff(false);}
   if(!busy){try{stopVoice();}catch(e){}return;}
   {const fin=curFinish;curFinish=null;if(fin)try{fin();}catch(e){}}
   epoch++;busy=false;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();}catch(e){}try{ptr.hide();}catch(e){}
   try{glow.clear();ann.clear();}catch(e){}try{$("send").disabled=false;}catch(e){}stat("idle");
 }
 function micState(st){const b=$("mic");b.classList.toggle("on",st==="listen");b.classList.toggle("work",st==="work");if(st!=="listen")b.style.removeProperty("--lvl");
-  const t=b.querySelector(".mt");if(t)t.textContent=st==="listen"?"Listening…":st==="work"?"Writing…":(tutTalk?"Interrupt":(liveOn?"Live":"Tap to talk"));
-  b.setAttribute("aria-label",st==="listen"?"Stop and send":st==="work"?"Writing down what you said":(tutTalk?"Tap to interrupt the tutor":"Tap to talk"));}
+  const t=b.querySelector(".mt");if(t)t.textContent=st==="listen"?"Listening…":st==="work"?"Writing…":(tutTalk&&!heldP?"Interrupt":(liveOn?"Live":"Tap to talk"));
+  b.setAttribute("aria-label",st==="listen"?"Stop and send":st==="work"?"Writing down what you said":(tutTalk&&!heldP?"Tap to interrupt the tutor":"Tap to talk"));}
 function micUI(on){micState(on?"listen":"idle");}
 function micStop(send){if(!micRec)return;micRec.__send=send;try{micRec.stop();}catch(e){}}
 /* RECORDED VOICE (works on iPad, iPhone, Android and desktop, inside the app's frame too): the board records the microphone,
@@ -11090,7 +11117,7 @@ brgLabel();brgArm();
    mode (made in the tap that turns it on, which iPhone and iPad need). */
 var liveOn=false,liveCtx=null,liveStream=null,liveIdleAt=0,liveLoop=0;
 function liveIdle(){let pl=null;try{pl=player;}catch(e){}
-  return !busy&&!tutTalk&&!vRec&&!micRec&&!recBusy&&!fillerActive&&(!pl||pl.paused||pl.ended)&&document.visibilityState==="visible"&&!document.documentElement.classList.contains("qtyping")&&!(document.activeElement&&/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));}
+  return !heldP&&!busy&&!tutTalk&&!vRec&&!micRec&&!recBusy&&!fillerActive&&(!pl||pl.paused||pl.ended)&&document.visibilityState==="visible"&&!document.documentElement.classList.contains("qtyping")&&!(document.activeElement&&/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));}
 function liveUI(){const b=$("liveb");if(!b)return;b.setAttribute("aria-pressed",liveOn?"true":"false");b.setAttribute("aria-label","Live listening: "+(liveOn?"on":"off"));if(!vRec&&!recBusy)micState("idle");}
 async function liveSet(on){
   if(on===liveOn)return;
@@ -12927,7 +12954,7 @@ window.__clMeter={k:"lesson"};   /* every AI call from this page is lesson time,
 addEventListener("pointermove",e=>{if(e.buttons||e.pointerType==="pen")wbLastInput=Date.now();},true);
 function lessonLeft(){try{const L=parent!==window&&parent.clLimits;return L?L.left("lessonSec"):Infinity;}catch(e){return Infinity;}}
 function lessonGate(strict){if(lessonLeft()>0){limGrace=Date.now()+300000;return true;}if(!strict&&(busy||Date.now()<limGrace))return true;try{parent.clLimits.check("lessonSec");}catch(e){}return false;}
-window.__lessonActive=()=>{if(window.clLB&&clLB.guest)return clLB.watching();if(awayP)return false;const n=Date.now();if(busy)wbLastAI=n;if(!api||!boardId)return false;return busy||n-wbLastAI<180000||(n-wbLastAI<900000&&n-wbLastInput<60000);};
+window.__lessonActive=()=>{if(window.clLB&&clLB.guest)return clLB.watching();if(awayP||heldP)return false;const n=Date.now();if(busy)wbLastAI=n;if(!api||!boardId)return false;return busy||n-wbLastAI<180000||(n-wbLastAI<900000&&n-wbLastInput<60000);};
 window.__lessonTimeUp=()=>{if(window.clLB&&clLB.guest){if(lessonLeft()<=0)clLB.timeUp();return;}const go=()=>{if(busy){setTimeout(go,1500);return;}if(lessonLeft()<=0)lessonGate(true);};go();};
 async function ask(){
   if(window.clLB&&clLB.guest){clLB.ask();return;}   // a friend's lesson: the question goes to the one who is hosting it
@@ -12937,6 +12964,7 @@ async function ask(){
   const ep=epoch;
   if(!busy&&api&&$("q").value.trim()&&!/^I have written my working for/.test($("q").value)){const ex=wsTidy();if(ex)$("q").value=$("q").value.trim()+ex;}
   const q=$("q").value.trim();if(!q||busy||!api){voiceQ=false;return;}
+  if(heldP&&!viaAuto)heldOff(false);
   if(!lessonGate(true)){voiceQ=false;return;}askAgainOff();   /* today's lesson time is used up: the paywall is open, the question stays in the box */
   const spoken=voiceQ;voiceQ=false;
   const wasDone=(()=>{try{const i=resumeInfo();return !!(i&&i.finished);}catch(e){return false;}})();hideResume();try{workBox.close();}catch(e){}busy=true;pendQ=q.slice(0,2000);$("q").value="";stat("thinking");logAdd("you",q);try{saveNow();}catch(e){}
@@ -13258,7 +13286,7 @@ $("drawbtn").onclick=()=>{mode=mode==="scroll"?lastDrawMode:"scroll";penId=0;bar
   const fmt=n=>{const h=Math.floor(n/3600),m=Math.floor(n%3600/60),x=n%60;return "⏱ "+(h?h+":"+(m<10?"0":""):"")+m+":"+(x<10?"0":"")+x;};
   setInterval(()=>{if(!boardId)return;
     const k=key();if(k!==cur){cur=k;secs=0;try{secs=+localStorage.getItem(k)||0;}catch(e){}}
-    if(document.hidden||innerWidth<2||awayP)return;
+    if(document.hidden||innerWidth<2||awayP||heldP)return;
     secs++;el.textContent=fmt(secs);if(++since>=5){since=0;try{localStorage.setItem(k,String(secs));}catch(e){}}},1000);
   addEventListener("pagehide",()=>{try{if(cur)localStorage.setItem(cur,String(secs));}catch(e){}});
 })();
@@ -13881,7 +13909,7 @@ if(window.clLB)clLB.bind({api:()=>api,live:()=>api?live():[],withPages,TL,ready:
   show:els=>{api.updateScene({elements:centred(withPages(unpackEls(els))),commitToHistory:false});setTimeout(()=>{try{qzPicsBack();}catch(e){}},60);},
   play:async(plan,res)=>{await FONT_READY;try{plan.steps.slice(0,2).forEach(s=>ttsWarm(s.say));}catch(e){}return playTurnNow(plan,res);},hush:()=>{epoch++;const f=curFinish;curFinish=null;try{stopVoice();}catch(e){}try{fillerStop();}catch(e){}try{pen.hide();ptr.hide();glow.clear();ann.clear(true);illum.clear();}catch(e){}try{TL.end();TL.turn=null;if(TL.paused)TL.resume();}catch(e){}busy=false;stat("idle");},
   setRate:r=>{if(TL.rate!==r&&r>=.5&&r<=2)TL.rate=r;},home:()=>goHome(0),stat,logs:()=>LOG,log:(w,t)=>{LOG.push([w,String(t)]);if(LOG.length>200)LOG.shift();logRender();},setLog:a=>{LOG.length=0;a.forEach(m=>{if(Array.isArray(m))LOG.push([m[0]==="you"?"you":"tutor",String(m[1])]);});logRender();},
-  free:()=>!!api&&!busy&&!TL.turn&&!autoNext&&!IN.open&&!micRec&&!awayP,
+  free:()=>!!api&&!busy&&!TL.turn&&!autoNext&&!IN.open&&!micRec&&!awayP&&!heldP,
   askNow:async q=>{if(lessonLeft()<=0)return false;const b=$("q"),d=b.value;b.value=q;const p=ask();b.value=d;await p;return true;}});
 
 })();
