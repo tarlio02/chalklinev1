@@ -25,7 +25,16 @@
     oo: [.4, 0, 0, -.3, 0, .22, .62, 0, 0], uw: [.13, 0, 0, -.3, 0, 0, 1, 0, 0], ch: [.12, .28, 0, -.2, 0, 0, .55, 0, .1], dd: [.13, .2, 0, -.1, 0, 0, 0, 0, .7],
     ll: [.26, .12, 0, -.15, 0, 0, 0, 0, 1], kk: [.24, .12, 0, -.15, 0, 0, 0, 0, .1], rr: [.2, .1, 0, -.2, 0, 0, .42, 0, .3]
   }, PULL = { mbp: 9, fv: 6, rest: 1.4, dd: .55, kk: .5, rr: .8, ll: .9 };
-  var acc = new Float32Array(N), M = new Float32Array(N), clk = { t: 0, tok: null }, lvl = 0;
+  // app/emma/mouth.webp holds photographs-of-her mouths (one small tile each); mouth.json says where each one sits in a space of
+  // mouth shapes and where every sound sits in it. While she talks the nearest picture to the sound is shown, blended into the next.
+  var J = null, NN = N, TB = S3, cur = { a: 0, b: 0, f: 1 };
+  function useMouth(j) { J = j; NN = J.p[0].length; TB = { rest: J.p[0] }; for (var k in J.v) TB[k] = J.v[k]; Object.keys(S3).forEach(function (k) { if (!TB[k]) TB[k] = TB.dd || TB.ih; }); for (var i = 0; i < NN; i++) M[i] = acc[i] = J.p[0][i]; }
+  function pick(dt) {
+    cur.f = Math.min(1, cur.f + dt / .052); if (cur.f < 1) return;
+    var best = 1e18, k = 0, P0 = J.p, c = P0[cur.b]; for (var i = 0; i < P0.length; i++) { var p = P0[i], d = 0, q = 0; for (var n = 0; n < NN; n++) { var x = p[n] - M[n], y = p[n] - c[n]; d += x * x; q += y * y; } d += .12 * q; if (d < best) { best = d; k = i; } }
+    if (k !== cur.b) { cur.a = cur.b; cur.b = k; cur.f = 0; } else cur.a = k;
+  }
+  var acc = new Float32Array(16), M = new Float32Array(16), clk = { t: 0, tok: null }, lvl = 0;
   function G(n) { var w = window.__clSpeech; try { return !w ? null : n === 'al' ? w.align() : w[n]; } catch (e) { return null; } }   // shared by whiteboard.html
   // the speech clock, smoothed: some browsers move an audio element's time on only every few frames
   function clock(S, dt) {
@@ -36,13 +45,13 @@
   // every sound leans on its neighbours; lips always close for m b p and touch the teeth for f v
   function lips(t, S) {
     var W = S.words, i, k, j, w = .02, at = t + .03, lo = wordAt(W, at); acc.fill(0);
-    function add(n, mid, d) { var h = n === 'mbp' || n === 'fv', sg = Math.max(h ? .036 : .046, d * (h ? .42 : .56)), x = Math.abs(at - mid) / sg; if (x > 4) return; var g = (PULL[n] || 1.3) * Math.exp(-.5 * Math.pow(x, 2.4)), v = S3[n]; for (var q = 0; q < N; q++) acc[q] += g * v[q]; w += g; }
+    function add(n, mid, d) { var h = n === 'mbp' || n === 'fv', sg = Math.max(h ? .036 : .046, d * (h ? .42 : .56)), x = Math.abs(at - mid) / sg; if (x > 4) return; var g = (PULL[n] || 1.3) * Math.exp(-.5 * Math.pow(x, 2.4)), v = TB[n]; for (var q = 0; q < NN; q++) acc[q] += g * v[q]; w += g; }
     for (i = Math.max(0, lo - 1); i <= Math.min(W.length - 1, lo + 2); i++) {
       var d = W[i], L = d.t1 - d.t0, sg = d._lip; if (!sg) { try { sg = d._lip = G('segs')(S.clean.slice(d.c0, d.c1)); } catch (e) { sg = []; } }
       for (k = 0; k < sg.length; k++) if (S3[sg[k].v]) add(sg[k].v, d.t0 + (sg[k].a + sg[k].b) / 2 * L, (sg[k].b - sg[k].a) * L);
       j = W[i + 1]; if (!j || j.t0 - d.t1 > .09) add('rest', j ? (d.t1 + j.t0) / 2 : d.t1 + .15, j ? j.t0 - d.t1 : .3);
     }
-    for (i = 0; i < N; i++) acc[i] /= w;
+    for (i = 0; i < NN; i++) acc[i] /= w;
   }
   function loud() {   // 0..1, or -1 when this browser cannot tell
     var a = G('al'), p = G('player'); if (!a || !a.rms || !p || p.paused) return -1; var i = Math.floor((p.currentTime || 0) * 100), R = a.rms, s = 0, n = 0;
@@ -51,10 +60,14 @@
   var babT = 0, babS = 'rest';
   function mouthNow(now, dt, st, S) {
     var i, tl = G('TL');
-    if (st !== 'speaking' || (tl && tl.paused)) acc.fill(0);
+    if (st !== 'speaking' || (tl && tl.paused)) { acc.fill(0); if (J) acc.set(TB.rest); }
     else if (S && S.words && S.words.length) lips(clock(S, dt), S);
-    else { if (now > babT) { babT = now + 80 + Math.random() * 90; babS = ['aa', 'dd', 'ih', 'oo', 'mbp', 'ae', 'kk'][Math.floor(Math.random() * 7)]; } acc.set(S3[babS]); }
+    else { if (now > babT) { babT = now + 80 + Math.random() * 90; babS = ['aa', 'dd', 'ih', 'oo', 'mbp', 'ae', 'kk'][Math.floor(Math.random() * 7)]; } acc.set(TB[babS]); }
     var q = st === 'speaking' ? loud() : -1, want = q < 0 ? .8 : q; lvl += (want - lvl) * (1 - Math.exp(-dt * 26));
+    if (J) {   // quiet moments fall back towards her closed smile
+      var hush = q >= 0 && lvl < .1 ? lvl / .1 : 1, e = 1 - Math.exp(-dt * 38); if (calm) hush *= .75;
+      for (i = 0; i < NN; i++) { var z = TB.rest[i] + (acc[i] - TB.rest[i]) * hush; M[i] += (z - M[i]) * e; } pick(dt); return;
+    }
     acc[0] *= (.94 + .4 * lvl) * (calm ? .7 : 1); if (q >= 0 && lvl < .1) for (i = 0; i < N; i++) acc[i] *= lvl / .1;
     var k = 1 - Math.exp(-dt * 42); for (i = 0; i < N; i++) M[i] += (acc[i] - M[i]) * k;
   }
@@ -145,6 +158,9 @@
     'if(md<3.5){float v=clamp(x.x,0.,1.),h=(v-.55)/.22;vec3 lo=p.x<350.?(im(vec2(300.,254.)).rgb+im(vec2(313.,257.)).rgb)*.5:(im(vec2(385.,237.)).rgb+im(vec2(394.,235.)).rgb)*.5;vec3 c=lo*(mix(vec3(.66,.64,.68),vec3(.95),sm(v*1.25))+vec3(.1)*exp(-h*h)*sin(3.1416*x.y)-.13*clamp((v-.8)/.2,0.,1.));' +
       'float a=sm(x.x*x.z/8.)*sm(min(x.y,1.-x.y)/.13)*x.w;gl_FragColor=vec4(c*a,a);return;}' +
     'float a=clamp((1.-abs(x.x))*x.z*px*.5,0.,1.)*clamp(min(x.y+.02,1.02-x.y)/.07,0.,1.)*x.w;gl_FragColor=vec4(vec3(.086,.043,.051)*a,a);}';
+  var FS_MOUTH = 'precision mediump float;varying vec2 p;uniform sampler2D pic;uniform vec4 bx,ab,mk;uniform vec2 sz,al;uniform float f;' +
+    'vec3 ti(vec2 o,vec2 u){return texture2D(pic,(o+clamp(u*sz,vec2(.5),sz-.5))/al).rgb;}' +
+    'void main(){vec2 u=(p-bx.xy)/bx.zw;vec3 c=mix(ti(ab.xy,u),ti(ab.zw,u),f);float a=ti(mk.xy,u).r;gl_FragColor=vec4(c*a,a);}';
   var VS_MIX = 'attribute vec2 q;varying vec2 v;void main(){v=q*.5+.5;gl_Position=vec4(q,0.,1.);}', FS_MIX = 'precision mediump float;varying vec2 v;uniform sampler2D pic,face;uniform float m;void main(){gl_FragColor=mix(texture2D(pic,v),texture2D(face,v),m);}';
 
   function program(vs, fs, at) {
@@ -195,7 +211,7 @@
   function seam(x) { var f = clamp((x - D.sx) / D.sd, 0, D.seam.length - 1.001), i = f | 0; return D.seam[i] + (D.seam[i + 1] - D.seam[i]) * (f - i); }
   function at(s, x, y, c) { var a = pos[s], u = clamp((x - D.box[0]) / 3, 0, gw - 1.001), v = clamp((y - D.box[1]) / 3, 0, gh - 1.001), i = u | 0, j = v | 0, p = u - i, q = v - j, k = (j * gw + i) * 2 + c, w = gw * 2; return (a[k] * (1 - p) + a[k + 2] * p) * (1 - q) + (a[k + w] * (1 - p) + a[k + w + 2] * p) * q; }
   function face(pic, talking) {
-    var Q = P.face, u = Q.u, s = F.face.w / PW, i, k, m, n = gw * gh, amt = 0; for (i = 0; i < N; i++) amt = Math.max(amt, Math.abs(M[i])); var mo = talking && amt > .012, dj = [D.jaw[0] * M[0], D.jaw[1] * M[0]], jc = [0, 0], ew = 0, c0 = 0, c1 = 0;
+    var Q = P.face, u = Q.u, s = F.face.w / PW, i, k, m, n = gw * gh, amt = 0; if (!J) for (i = 0; i < N; i++) amt = Math.max(amt, Math.abs(M[i])); var mo = !J && talking && amt > .012, dj = J ? [0, 0] : [D.jaw[0] * M[0], D.jaw[1] * M[0]], jc = [0, 0], ew = 0, c0 = 0, c1 = 0;
     if (mo) {
       for (var h = 0; h < 2; h++) {
         var o = pos[h]; for (i = 0; i < n; i++) { o[i * 2] = rest[i * 4]; o[i * 2 + 1] = rest[i * 4 + 1]; }
@@ -211,12 +227,17 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER, F.face.f); gl.viewport(0, 0, F.face.w, F.face.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(Q.p);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.parts); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, pic); gl.uniform1i(u.pic, 0); gl.uniform1i(u.parts, 1);
     gl.uniform4f(u.pt, PX, PY, PW, PH); gl.uniform4f(u.bx, D.box[0], D.box[1], D.box[2], D.box[3]); gl.uniform2f(u.ps, D.pw, D.ph); gl.uniform2f(u.ms, D.mw, D.mh); gl.uniform4f(u.tb, D.tb[0], D.tb[1], D.tb[2], D.tb[3]); gl.uniform2f(u.ts, D.tw, D.th);
-    var tk = mo ? clamp(amt / .12, 0, 1) : 0, tu = clamp(M[8], 0, 1), bs = seam(362) + dj[1] * .95; gl.uniform1f(u.talk, tk); gl.uniform2f(u.jc, jc[0], jc[1]); gl.uniform1f(u.px, s); gl.uniform1f(u.ew, ew); gl.uniform2f(u.cr, c0, c1); gl.uniform3f(u.tg, tu, 361 + dj[0] * .8 + 2 * tu, bs + 1.2 - (5.5 + dj[1] * .55) * tu);
+    var tk = mo ? clamp(amt / .12, 0, 1) : 0, tu = J ? 0 : clamp(M[8], 0, 1), bs = seam(362) + dj[1] * .95; gl.uniform1f(u.talk, tk); gl.uniform2f(u.jc, jc[0], jc[1]); gl.uniform1f(u.px, s); gl.uniform1f(u.ew, ew); gl.uniform2f(u.cr, c0, c1); gl.uniform3f(u.tg, tu, 361 + dj[0] * .8 + 2 * tu, bs + 1.2 - (5.5 + dj[1] * .55) * tu);
     function strp(b, first, count, mode) { attr(0, b, 2, 24, 0); attr(1, b, 4, 24, 8); gl.uniform1f(u.md, mode); gl.drawArrays(gl.TRIANGLE_STRIP, first, count); }
     strp(B.quad, 0, 4, 0);
     if (mo) {
       strp(B.strip, 0, 82, 1); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.gridI); gl.uniform1f(u.md, 2);
       [1, 0].forEach(function (z) { gl.uniform1f(u.side, z ? 1 : -1); attr(0, B.pos[z], 2); attr(1, B.rest, 4); gl.drawElements(gl.TRIANGLES, B.gridN, gl.UNSIGNED_SHORT, 0); });
+    }
+    if (J && talking && (cur.b || (cur.a && cur.f < 1))) {
+      var K = P.mouth, z = function (n) { return [n % J.cols * J.w, Math.floor(n / J.cols) * J.h]; }, za = z(cur.a), zb = z(cur.b), zm = z(J.p.length); gl.useProgram(K.p); gl.bindTexture(gl.TEXTURE_2D, T.mouth); gl.uniform1i(K.u.pic, 0);
+      gl.uniform4f(K.u.pt, PX, PY, PW, PH); gl.uniform4f(K.u.bx, J.box[0], J.box[1], J.box[2], J.box[3]); gl.uniform4f(K.u.ab, za[0], za[1], zb[0], zb[1]); gl.uniform4f(K.u.mk, zm[0], zm[1], 0, 0); gl.uniform2f(K.u.sz, J.w, J.h); gl.uniform2f(K.u.al, J.aw, J.ah); gl.uniform1f(K.u.f, sm(cur.f));
+      attr(0, B.mouth, 2, 24, 0); attr(1, B.mouth, 4, 24, 8); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.useProgram(Q.p); gl.bindTexture(gl.TEXTURE_2D, pic);
     }
     if (R.blink > .02) {
       var bl = R.blink, fd = Math.min(1, bl / .3); k = 0;
@@ -262,17 +283,19 @@
   function image(n) { return new Promise(function (ok, no) { var i = new Image(); i.decoding = 'async'; i.onload = function () { ok(i); }; i.onerror = function () { no(Error('Emma picture ' + n)); }; i.src = BASE + n; }); }
   function start() {
     box = root.querySelector('.ckGirl'); if (!box) { setTimeout(start, 500); return; }
-    Promise.all([fetch(BASE + 'rig.json').then(function (r) { if (!r.ok) throw Error('Emma data'); return r.json(); }), image('talk.webp'), image('idle.webp'), image('think.webp'), image('parts.png')]).then(function (a) {
+    Promise.all([fetch(BASE + 'rig.json').then(function (r) { if (!r.ok) throw Error('Emma data'); return r.json(); }), image('talk.webp'), image('idle.webp'), image('think.webp'), image('parts.png'),
+      fetch(BASE + 'mouth.json').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) { return image('mouth.webp').then(function (i) { return [j, i]; }); }).catch(function () { return null; })]).then(function (a) {
       D = a[0]; cv = document.createElement('canvas'); cv.className = 'gr'; cv.setAttribute('aria-hidden', 'true'); cv.style.cssText = 'position:absolute;pointer-events:none;left:' + (VX / IH * 100).toFixed(3) + '%;top:' + (VY / IH * 100).toFixed(3) + '%;width:' + (VW / IH * 100).toFixed(3) + '%;height:' + (VH / IH * 100).toFixed(3) + '%;transform:scale(.95);transform-origin:46% 100%';
       gl = cv.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, powerPreference: 'low-power' }); if (!gl) return;
       cv.addEventListener('webglcontextlost', function (e) { e.preventDefault(); stop(); });
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST);
       P.body = program(VS_BODY, FS_BODY, ['p', 'w']); P.face = program(VS_FACE, FS_FACE, ['q', 'r']); P.mix = program(VS_MIX, FS_MIX, ['q']);
-      T.talk = texture(a[1], 1); T.idle = texture(a[2], 1); T.think = texture(a[3], 1); T.parts = texture(a[4], 0); sheet(); grid(); box.appendChild(cv); last = performance.now(); requestAnimationFrame(frame);
+      T.talk = texture(a[1], 1); T.idle = texture(a[2], 1); T.think = texture(a[3], 1); T.parts = texture(a[4], 0); sheet(); grid();
+      if (a[5]) { useMouth(a[5][0]); J.aw = a[5][1].naturalWidth; J.ah = a[5][1].naturalHeight; T.mouth = texture(a[5][1], 0); P.mouth = program(VS_FACE, FS_MOUTH, ['q', 'r']); var b = J.box; B.mouth = buf(gl.ARRAY_BUFFER, new Float32Array([b[0], b[1], 0, 0, 0, 0, b[0] + b[2], b[1], 0, 0, 0, 0, b[0], b[1] + b[3], 0, 0, 0, 0, b[0] + b[2], b[1] + b[3], 0, 0, 0, 0])); } box.appendChild(cv); last = performance.now(); requestAnimationFrame(frame);
     }).catch(function (e) { stop(); if (window.console) console.warn(e && e.message); });
   }
   // after the lesson page has settled: she is never what a student waits for
   var go = function () { (window.requestIdleCallback || function (f) { setTimeout(f, 300); })(start, { timeout: 2500 }); };
   if (document.readyState === 'complete') go(); else addEventListener('load', go, { once: true });
-  window.__emma = { state: R, muscles: M, test: function (o) { return { S3: S3, on: on, dead: dead, pose: pose }; }, draw: function (o) { for (var k in o) if (k !== 'm' && k !== 'pose' && k !== 'from') R[k] = o[k]; if (o.m) M.set(o.m); if (o.pose) { pose = o.pose; was = o.from || null; fadeAt = performance.now() - 165; } size(performance.now() + 1e6); draw(performance.now()); }, hold: function () { dead = true; } };
+  window.__emma = { state: R, muscles: M, mouth: cur, test: function (o) { return { S3: TB, on: on, dead: dead, pose: pose }; }, draw: function (o) { for (var k in o) if (k !== 'm' && k !== 'pose' && k !== 'from') R[k] = o[k]; if (o.m) M.set(o.m); if (o.pose) { pose = o.pose; was = o.from || null; fadeAt = performance.now() - 165; } size(performance.now() + 1e6); draw(performance.now()); }, hold: function () { dead = true; } };
 })();
