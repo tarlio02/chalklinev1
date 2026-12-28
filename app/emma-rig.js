@@ -60,7 +60,7 @@
   }
 
   /* ---------- how she moves ---------- */
-  var sp = {}, st0 = 'idle', stAt = 0, pose = 'idle', was = null, fadeAt = 0, talkEnd = -9e9, pen = { x: 0, y: 0, t: -9e9 }, wi = -1, ges = [0, 0, 0, 0], gesAt = 0, hd = [0, 0, 0], hdAt = 0,
+  var sp = {}, st0 = 'idle', stAt = 0, pose = 'idle', was = null, fadeAt = 0, talkEnd = -9e9, thinkEnd = -9e9, pen = { x: 0, y: 0, t: -9e9 }, wi = -1, ges = [0, 0, 0, 0], gesAt = 0, hd = [0, 0, 0], hdAt = 0,
     brT = 0, brV = 0, blAt = 1500, blS = -1, glance = [0, 0], glAt = 0, hello = false, waveT = -9e9, nodT = -9e9, R = {};
   function spring(n, to, k, c, dt) { var o = sp[n] || (sp[n] = { p: to, v: 0 }), s = Math.max(1, Math.ceil(dt / .012)), h = dt / s; while (s--) { o.v += ((to - o.p) * k - o.v * c) * h; o.p += o.v * h; } return o.p; }
   function kick(n, v) { var o = sp[n]; if (o) o.v += v * AMT; }
@@ -68,7 +68,7 @@
   function hook() { var c = window.chalky; if (!c || c._rigHook) return; var f = c.aiLook; c.aiLook = function (x, y) { if (x != null) { pen.x = x; pen.y = y; pen.t = performance.now(); } return f.apply(this, arguments); }; c._rigHook = 1; }
   function move(now, dt, st, S) {
     var sn = Math.sin, t = now / 1000, W = S && S.words, talk = st === 'speaking', i;
-    if (st !== st0) { if (st0 === 'listening' && st === 'thinking') nodT = now; if (talk) { gesAt = 0; if (!hello) { hello = true; waveT = now + 120; } } if (st0 === 'speaking') talkEnd = now; st0 = st; stAt = now; wi = -1; }
+    if (st !== st0) { if (st0 === 'listening' && st === 'thinking') nodT = now; if (talk) { gesAt = 0; if (!hello) { hello = true; waveT = now + 120; } } if (st0 === 'speaking') talkEnd = now; if (st0 === 'thinking') thinkEnd = now; st0 = st; stAt = now; wi = -1; }
     if (talk && W && W.length) {
       i = wordAt(W, clk.t);
       if (i !== wi && clk.t >= W[i].t0 - .03) {
@@ -99,7 +99,7 @@
     if (blS < 0 && now > blAt) { blS = now; blAt = now + (Math.random() < .16 ? 260 : rnd(2100, 5600)); }
     var b = blS < 0 ? 0 : now - blS; R.blink = 0; if (blS >= 0) { if (b > 215) blS = -1; else R.blink = b < 65 ? b / 65 : b < 100 ? 1 : 1 - (b - 100) / 115; R.blink = Math.max(0, R.blink); R.blink = R.blink * R.blink * (3 - 2 * R.blink); }
     // which picture: arms down when she waits or listens, open hand when she talks, hand on chin when she thinks
-    var want = talk || st === 'hint' || (st !== 'listening' && now - talkEnd < 1500 && st !== 'thinking') ? 'talk' : st === 'thinking' && now - stAt > 220 ? 'think' : st === 'thinking' ? pose : 'idle';
+    var want = talk || st === 'hint' || (st !== 'listening' && now - talkEnd < 1500 && st !== 'thinking') ? 'talk' : st === 'thinking' && now - stAt > 220 ? 'think' : st === 'thinking' || (st === 'idle' && now - thinkEnd < 1600) ? pose : 'idle';   // (from thinking straight to talking, while the voice loads)
     if (want !== pose && now - fadeAt > 340) { was = pose; pose = want; fadeAt = now; }
   }
 
@@ -249,14 +249,15 @@
   }
   function frame(now) {
     if (dead) return; requestAnimationFrame(frame); hook();
-    if (document.hidden || root.dataset.t !== 'emma' || root.style.display === 'none' || (window.__camAt && now - window.__camAt < 250 && on)) { last = now; return; }
-    if (now - last < gap) return; var raw = now - last, dt = Math.min(.05, raw / 1000); last = now;
+    if (document.hidden || root.dataset.t !== 'emma' || root.style.display === 'none') { last = now; return; }
+    var pan = on && window.__camAt && now - window.__camAt < 250;   // while the board slides she draws less often, but never stops: she may be talking
+    if (now - last < (pan ? cap > 420 ? 26 : 60 : gap)) return; var raw = now - last, dt = Math.min(.05, raw / 1000); last = now;
     try {
       size(now); if (!R.rc || !R.rc.width) return; var t = G('TL'), S = t && t.step, st = root.dataset.s || 'idle'; mouthNow(now, dt, st, S); move(now, dt, st, S); draw(now);
       if (!on) { on = true; box.classList.add('rig'); }
     } catch (e) { stop(); if (window.console) console.warn('Emma falls back to her still portrait:', e && e.message); return; }
     // a device that cannot keep up gets a smaller, calmer drawing first, and today's portrait if that is not enough
-    if (++cnt > 40 && raw < 400) { slow += ((raw > 52 ? 1 : 0) - slow) * .02; if (slow > .6) { slow = 0; cnt = 0; if (cap > 420) { cap = 420; gap = 30; rcT = 0; } else stop('slow'); } }
+    if (!pan && ++cnt > 40 && raw < 400) { slow += ((raw > 52 ? 1 : 0) - slow) * .02; if (slow > .6) { slow = 0; cnt = 0; if (cap > 420) { cap = 420; gap = 30; rcT = 0; } else stop('slow'); } }
   }
   function image(n) { return new Promise(function (ok, no) { var i = new Image(); i.decoding = 'async'; i.onload = function () { ok(i); }; i.onerror = function () { no(Error('Emma picture ' + n)); }; i.src = BASE + n; }); }
   function start() {
