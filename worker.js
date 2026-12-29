@@ -236,6 +236,8 @@ const app = {
       if (url.pathname === "/storage/set") return await storageSet(request, env, headers);
       if (url.pathname === "/storage/delete") return await storageDelete(request, env, headers);
       if (url.pathname === "/storage/list") return await storageList(request, env, headers);
+      if (url.pathname === "/storage/picture/keep") return await pictureKeep(request, env, headers);
+      if (url.pathname === "/storage/picture/get") return await pictureGet(request, env, headers);
 
       if (url.pathname === "/account/delete") return await accountDelete(request, env, headers);
       if (url.pathname.startsWith("/reviews/")) return await reviews(request, env, url.pathname.slice(9), headers);
@@ -2232,6 +2234,42 @@ async function kvLegacyList(env, sub, prefix) {
 async function kvLegacyDelete(env, sub, key) {
   if (!env.CHALKLINE_KV) return;
   try { await env.CHALKLINE_KV.delete(kvKeyFor(sub, key)); } catch (e) {}
+}
+
+// PICTURES IN SAVED LESSONS. An AI-made picture is 100-250 KB, and every lesson of every student used to keep its own copy in Supabase.
+// Now the app hands the finished picture over once, and the lesson keeps only its id. The id is the SHA-256 of the picture, so the same
+// picture is stored once however many lessons show it, and nobody can guess an id. They live in the PICTURES KV namespace under
+// "shot::" with no end date, because a lesson may be opened again years later. Only AI-made pictures come here: photos and files a
+// student adds stay in their own account. If this can't store one (no namespace, KV's daily allowance used up), the app saves a full copy as before.
+//   POST /storage/picture/keep { idToken, image: dataURL } -> { id }      POST /storage/picture/get { idToken, id } -> { image }
+const SHOT_PREFIX = "shot::", SHOT_MAX_CHARS = 2000000;
+async function pictureKeep(request, env, headers) {
+  const { error, sub, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  const lib = picLib(env);
+  if (!lib) return json({ error: { message: "No picture store.", code: "no_store" } }, 501, headers);
+  const image = String(body.image || "");
+  const m = image.length <= SHOT_MAX_CHARS ? /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+\/]+={0,2})$/.exec(image) : null;
+  if (!m) return json({ error: { message: "Not a picture this store takes." } }, 400, headers);
+  const bytes = b64ToBytes(m[2]), at = (i, s) => [...s].every((c, j) => bytes[i + j] === c.charCodeAt(0));
+  const real = m[1] === "image/jpeg" ? bytes[0] === 0xff && bytes[1] === 0xd8 : m[1] === "image/png" ? at(1, "PNG") : at(0, "RIFF") && at(8, "WEBP");
+  if (!real || bytesToB64(bytes) !== m[2]) return json({ error: { message: "Not a picture this store takes." } }, 400, headers);
+  if (memBump(sub + "::shot", 3600) > 120) return json({ error: { message: "Too many pictures at once.", code: "rate_limited" } }, 429, headers);
+  const id = await sha256Hex(image), key = SHOT_PREFIX + id;
+  const have = await lib.getWithMetadata(key, "stream").catch(() => null);
+  if (have && have.value) { try { await have.value.cancel(); } catch (e) {} return json({ id, shared: true }, 200, headers); }
+  try { await lib.put(key, bytes, { metadata: { m: m[1] } }); }
+  catch (e) { console.log("[pictures] couldn't keep one:", e && e.message); return json({ error: { message: "The picture store is full for now.", code: "store_busy" } }, 503, headers); }
+  return json({ id }, 200, headers);
+}
+async function pictureGet(request, env, headers) {
+  const { error, body } = await readAuthedBody(request, env, headers);
+  if (error) return error;
+  const id = String(body.id || ""), lib = picLib(env);
+  if (!/^[0-9a-f]{64}$/.test(id) || !lib) return json({ error: { message: "No such picture." } }, 404, headers);
+  const r = await lib.getWithMetadata(SHOT_PREFIX + id, "arrayBuffer");
+  if (!r || !r.value) return json({ error: { message: "No such picture." } }, 404, headers);
+  return json({ image: "data:" + ((r.metadata && r.metadata.m) || "image/webp") + ";base64," + bytesToB64(r.value) }, 200, headers);
 }
 
 async function storageGet(request, env, headers) {

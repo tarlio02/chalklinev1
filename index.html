@@ -5028,7 +5028,46 @@ async function gzipToB64(str){
 }
 // Everything saved to the cloud (lessons, AI notes, written notes, quizzes, plans) goes up compressed when that makes it smaller:
 // text and ink shrink several times, which keeps the database small. Every download path unpacks it, so pages never see this.
-async function packForCloud(v){
+// PICTURES IN LESSONS. On this device a picture is always kept whole; only the cloud copy is made small, and unpackCloud() gives back
+// exactly the same text, so the sync's comparisons still hold.
+//   pic1: an AI-made picture is stored once in the shared picture store, and the account keeps its id (see pictureKeep in worker.js).
+//   svg1: a picture the app draws itself is plain text that was saved as base64, which hardly compresses. It is compressed as text.
+// Photos and files a student adds are neither: they stay in the account as they are.
+const PIC_PREFIX = 'pic1:', SVG_PREFIX = 'svg1:', SVG_HEAD = 'data:image/svg+xml;base64,';
+const isScenePic = k => /^chalkline:scene:[^:]+:[^:]+:img:/.test(k), isPackedPic = v => typeof v === 'string' && (v.indexOf(PIC_PREFIX) === 0 || v.indexOf(SVG_PREFIX) === 0);
+async function packPicture(k, v){
+  try{
+    const url = JSON.parse(v).dataURL, part = '"dataURL":"' + url + '"', at = typeof url === 'string' ? v.indexOf(part) : -1;
+    if(at < 0) return null;
+    const shell = v.slice(0, at) + '"dataURL":"@"' + v.slice(at + part.length);
+    if(shell.split('"dataURL":"@"').length !== 2) return null;
+    let out = null;
+    if(url.indexOf(SVG_HEAD) === 0){
+      const text = decodeURIComponent(escape(atob(url.slice(SVG_HEAD.length))));
+      out = SVG_PREFIX + await gzipToB64(JSON.stringify([shell, text]));
+    } else if(/:img:(?:gen|nb)[^:]*$/.test(k) && /^data:image\/(?:webp|jpeg|png);base64,/.test(url) && url.length > 12000){
+      const kept = await workerStorage('picture/keep', { image: url });
+      if(kept && /^[0-9a-f]{64}$/.test(kept.id || '')) out = PIC_PREFIX + kept.id + shell;
+    }
+    return out && out.length < v.length * 0.9 && (out.indexOf(PIC_PREFIX) === 0 || await unpackCloud(out) === v) ? out : null;
+  }catch(e){ if(e && e.message === 'session expired') throw e; return null; }   // anything unusual: the whole picture is saved, as before
+}
+async function unpackCloud(v){
+  if(typeof v !== 'string') return v;
+  if(v.indexOf(GZ_PREFIX) === 0) return await gunzipFromB64(v);
+  if(v.indexOf(SVG_PREFIX) === 0){
+    const [shell, text] = JSON.parse(await gunzipFromB64(v.slice(SVG_PREFIX.length)));
+    return shell.replace('"dataURL":"@"', () => '"dataURL":"' + SVG_HEAD + btoa(unescape(encodeURIComponent(text))) + '"');
+  }
+  if(v.indexOf(PIC_PREFIX) === 0){
+    const at = PIC_PREFIX.length + 64, got = await workerStorage('picture/get', { id: v.slice(PIC_PREFIX.length, at) });
+    if(!got || !/^data:image\//.test(got.image || '')) throw new Error('picture not found');
+    return v.slice(at).replace('"dataURL":"@"', () => '"dataURL":"' + got.image + '"');
+  }
+  return v;
+}
+async function packForCloud(v, k){
+  if(k && isScenePic(k) && typeof v === 'string' && v.length > 1500 && typeof CompressionStream !== 'undefined'){ const p = await packPicture(k, v); if(p) return p; }
   if(typeof v !== 'string' || v.length < 1500 || v.indexOf(GZ_PREFIX) === 0 || typeof CompressionStream === 'undefined') return v;
   try{ const z = await gzipToB64(v); return z.length < v.length * 0.9 ? z : v; }catch(e){ return v; }
 }
@@ -5457,7 +5496,7 @@ async function pullCloud(sub, authoritative){
   const fresh = new Set();
   for(const k of cloudKeys){ const m = meta[k], t = stamps[k];
     if(!t || !m || !m.t || m.t !== t || m.skip || !m.h || liveUploadBusy(k)) continue;
-    const here = await lsGet(k); if(here !== null && fnv(here) === m.h) fresh.add(k); }
+    const here = await lsGet(k); if(here !== null && fnv(here) === m.h && !isPackedPic(here)) fresh.add(k); }   // (a packed picture was saved here by an older page: fetch it properly)
   const pulledH = new Map();
   const orderedKeys = Array.from(cloudKeys).filter(k => !fresh.has(k)), isPri = k => /^chalkline:(?:courses|profile|progress|plan|tutorial|tourdone):/.test(k);
   const phases = authoritative ? [orderedKeys.filter(isPri), orderedKeys.filter(k => !isPri(k))] : [orderedKeys];
@@ -5473,8 +5512,8 @@ async function pullCloud(sub, authoritative){
     if(!got || got.value == null) continue;
     if(!authoritative && liveUploadBusy(key)) continue;   // mid-upload: this device's base/meta are stale until it lands, and merging now resurrects things you just erased
     let value = got.value;
-    if(typeof value === 'string' && value.indexOf(GZ_PREFIX) === 0){
-      try{ value = await gunzipFromB64(value); }
+    if(typeof value === 'string' && (value.indexOf(GZ_PREFIX) === 0 || isPackedPic(value))){
+      try{ value = await unpackCloud(value); }
       catch(err){ console.warn('Could not unpack cloud item', key, err); continue; }
     }
     const h = fnv(value);
@@ -5601,7 +5640,7 @@ async function pushLocal(sub){
           }
         } catch(err){ if(err && err.message === 'session expired') throw err; }
       }
-      const res = await workerStorage('set', { key: job.k, value: await packForCloud(job.v) });
+      const res = await workerStorage('set', { key: job.k, value: await packForCloud(job.v, job.k) });
       meta[job.k] = { h: fnv(job.v) }; if(res && res.t) meta[job.k].t = res.t;   // saved at t: the next start need not download it
       nmSaveBase(job.k, job.v);
       if(String(job.k).indexOf('chalkline:notes:') === 0) pushedNotes = true; else pushedData.k.push(job.k);
@@ -5702,7 +5741,7 @@ async function applyCloudKeyN(sub, key, meta, stamp){
   const got = await workerStorage('get', { key });
   if(!got || got.value == null || liveUploadBusy(key)) return false;
   let value = got.value;
-  if(typeof value === 'string' && value.indexOf(GZ_PREFIX) === 0) value = await gunzipFromB64(value);
+  value = await unpackCloud(value);
   const h = fnv(value), m = meta[key], t = got.t || stamp || '';   // when this cloud copy was saved: lets the next checks skip it
   if(m && m.h === h){ if(t) m.t = t; return false; }
   const local = await lsGet(key);
