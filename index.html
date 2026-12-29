@@ -7893,6 +7893,36 @@ const PEN_SFX = '<script>(' + function(){
   // load the sound engine as the pen hovers or first touches anything, so the very first stroke is not silent while it loads
   addEventListener('pointerover', function(e){ if(!off && e.pointerType === 'pen' && !syn && planOK()) ensure(); }, true);
   window.clPenSound = function(on){ off = !on; try{ localStorage.setItem('chalkline:penSound', on ? 'on' : 'off'); }catch(e){} };
+  // EMMA'S PENCIL. The whiteboard reports where her pencil is while she writes and draws (pen.at in app/whiteboard.html), and the same
+  // sound follows it, under the same switch and plan as the student's. Her pencil glides along a line, so the up and down of handwriting
+  // (about 4.6 strokes a second) is put back here. A jump to another place is a lift and a new landing. It sits 15 dB below her voice,
+  // and about 5 dB lower still while she is talking.
+  var E = { syn:null, lvl:null, x:0, y:0, t:0, v:0, sp:[], ref:0, ang:0, on:false, talk:false, tm:0 }, LEVEL = 0.63;
+  function eOk(){ try{ off = localStorage.getItem('chalkline:penSound') === 'off'; }catch(_){} return !off && planOK(); }
+  function eReady(){
+    if(E.syn) return true; if(!ensure()) return false;
+    var c = ctx.createDynamicsCompressor(); c.threshold.value = -9; c.ratio.value = 3; c.attack.value = 0.002; c.release.value = 0.06;
+    E.lvl = ctx.createGain(); E.lvl.gain.value = LEVEL; c.connect(E.lvl); E.lvl.connect(ctx.destination); E.syn = new Synth(ctx, c); return true;
+  }
+  function eStop(){ clearInterval(E.tm); E.tm = 0; E.on = false; if(E.syn) E.syn.stop(ctx.currentTime); }
+  function eTick(){
+    if(!E.on || performance.now() - E.t > 170 || document.hidden){ eStop(); return; }   // the pencil rests, or the lesson is paused
+    E.ang += 6.2832 * 4.6 * 0.02;
+    E.lvl.gain.setTargetAtTime(LEVEL * (E.talk ? 0.55 : 1), ctx.currentTime, 0.06);
+    E.syn.set(Math.min(1.25, 0.35 + 0.8 * E.v / (E.ref || E.v || 1)) * (0.25 + 0.75 * Math.abs(Math.sin(E.ang))), 0.45, ctx.currentTime, E.ang);
+  }
+  window.clEmmaPen = function(x, y, talking){   // x, y in screen pixels, without the board's own scrolling
+    var now = performance.now(), dt = now - E.t, d = Math.hypot(x - E.x, y - E.y), v = dt > 0 ? d / dt : 0, far = E.ref && v > E.ref * 8 && d > 60;
+    E.x = x; E.y = y; if(d < 0.3) return; E.t = now; E.talk = !!talking;
+    if(!eOk()){ if(E.on) eStop(); return; }
+    if(!eReady() || ctx.state !== 'running'){ if(ctx && ctx.state !== 'running') try{ ctx.resume(); }catch(_){} return; }
+    if(dt > 200 || far || !E.on){ E.v = E.ref || 0.3; E.ang = 0; E.syn.tick(ctx.currentTime, 0.16); }   // the pencil lands
+    else { E.sp.push(v); if(E.sp.length > 60) E.sp.shift(); E.ref = E.sp.slice().sort(function(a, b){ return a - b; })[Math.floor(E.sp.length * 0.75)]; E.v += (v - E.v) * 0.5; }
+    if(!E.on){ E.on = true; E.tm = setInterval(eTick, 20); }
+  };
+  // browsers let sound start only after a tap on the page
+  addEventListener('pointerdown', function(){ if(ctx && ctx.state !== 'running') try{ ctx.resume(); }catch(_){} }, true);
+  window.__emmaPenDbg = function(){ var n = E.syn && E.syn.node; return { on:E.on, state:ctx && ctx.state, amp:n ? n.parameters.get('amp').value : null, lvl:E.lvl && E.lvl.gain.value, ref:E.ref }; };
 } + ')();<\/script>';
 // WHAT A STUDENT MAY READ WHEN SOMETHING FAILS. clPlain(error, "our own sentence") gives the error's message only if it was written
 // for people; anything technical (a provider's name, an HTTP number, JSON, "failed to fetch"...) becomes our own sentence.
