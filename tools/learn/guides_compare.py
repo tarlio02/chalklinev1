@@ -74,6 +74,55 @@ GUIDES = [
   'end': ('See it on a topic you are stuck on', 'Give Emma the topic you have been avoiding. She will draw it, explain it and check you have got it. Free, no card needed.')},
 
  {
+  'slug': 'best-ai-whiteboard-tutors', 'kind': 'compare', 'nav': 'Best AI whiteboard tutors', 'published': '2026-12-29',
+  'seo_title': 'Best AI Whiteboard Tutors: ahaboard and 6 Others Compared',
+  'title': 'The best AI whiteboard tutors, compared fairly',
+  'desc': 'Seven AI whiteboard tutors that talk and draw, side by side: ahaboard, Studdy, Solvely, Dudely, HeyPapin, StudyPrime and Chalkline. Free plans, prices and limits.',
+  'card': 'Seven tutors that talk and draw. Free plans, prices and limits.',
+  'lede': 'An AI whiteboard tutor teaches by drawing. It writes on a board while it talks, and you can stop it to ask why. Most of these apps are new, and their free plans are very different. Here is what each one gives you.',
+  'answer': [
+   '<strong>You want free lessons every day:</strong> ahaboard, Studdy, Solvely or Chalkline.',
+   '<strong>You want notes, flashcards and exam papers in the same place:</strong> Chalkline, which we make.',
+   '<strong>You want to draw on the board yourself:</strong> HeyPapin.',
+   '<strong>You want an app from the App Store:</strong> Studdy or Dudely.',
+   '<strong>You want the lowest monthly price here:</strong> StudyPrime.'],
+  'sections': [
+   ('The seven side by side',
+    '<div class="scroll"><table><tr><th>Tutor</th><th>Best for</th><th>Free version</th><th>Paid from</th><th>Watch out for</th></tr>'
+    '<tr><td><b>Chalkline</b> (ours)</td><td>Lessons plus notes, quizzes and a study plan</td><td>Lessons every day up to a daily limit, 3 quizzes and 3 flashcard sets a day</td><td>$12.99 a month or $59.99 a year</td><td>Not in the app stores: it runs in your browser</td></tr>'
+    '<tr><td><b>ahaboard</b></td><td>One question or topic at a time, in many languages</td><td>30 minutes to start, then 2 lessons a day of up to 10 minutes</td><td>$14.99 a week, $78 for 3 months or $164 a year</td><td>No monthly plan, and saving the board as a picture is paid</td></tr>'
+    '<tr><td><b>Studdy</b></td><td>Lessons built from your slides, notes and PDFs</td><td>2 lessons a day, no card</td><td>Not shown on its homepage</td><td>Check the price before you upload a whole course</td></tr>'
+    '<tr><td><b>Solvely</b></td><td>Homework answers and whiteboard lessons in one app</td><td>10 minutes of whiteboard tutoring a day, reported in November 2026</td><td>$12.99 a month or $67.99 a year</td><td>The free whiteboard time is short</td></tr>'
+    '<tr><td><b>Dudely</b></td><td>Maths, physics, chemistry and engineering</td><td>3 chat questions a day</td><td>Not shown on its homepage</td><td>The live whiteboard is only on paid plans</td></tr>'
+    '<tr><td><b>HeyPapin</b></td><td>Moving boxes and drawing on the board yourself</td><td>7 days, with limited use</td><td>Not shown on its homepage</td><td>The free start is a trial, not a free plan</td></tr>'
+    '<tr><td><b>StudyPrime</b></td><td>A low monthly price</td><td>3 live lessons every 7 days</td><td>$8.99 a month or $59 a year</td><td>Up to 6 answers in each free lesson</td></tr></table></div>'
+    '<p class="note">We make Chalkline, so we are not neutral. We did not test the others. This compares what each company publishes, checked on 29 December 2026, in US dollars. Free plans and prices change often, so check before you pay.</p>'),
+   ('What to look for in a whiteboard tutor',
+    '<ol><li><strong>Does it draw while it talks?</strong> A finished picture is only a picture. Watching it built line by line is what makes the steps clear.</li>'
+    '<li><strong>Can you interrupt it?</strong> You should be able to stop it on the exact line that lost you.</li>'
+    '<li><strong>Does it make you do some of the work?</strong> Look for one that asks you a question before it moves on.</li>'
+    '<li><strong>Can it teach from your own notes?</strong> Then you learn your teacher\'s method, not a different one.</li>'
+    '<li><strong>What happens after the lesson?</strong> You forget quickly unless you test yourself. Quizzes and flashcards help with that.</li></ol>'),
+   ('Looking for an ahaboard alternative?',
+    '<p>ahaboard is the best-known name here, from the team behind ThetaWave. Other websites use the same name. The one we describe is at ahaboard.ai.</p>'
+    '<ul><li><strong>The two free lessons run out too soon:</strong> try Chalkline, Studdy or Solvely. All three have a free allowance that starts again each day.</li>'
+    '<li><strong>You want to pay by the month:</strong> StudyPrime, Chalkline and Solvely have monthly plans.</li>'
+    '<li><strong>You want to keep what you learned:</strong> Chalkline puts the lesson next to your <a href="/note-taking-app/">handwritten notes</a>, <a href="/ai-flashcard-maker/">flashcards</a> and <a href="/ai-quiz-generator/">exam papers</a>.</li></ul>'
+    '<p>If ahaboard already works for you, there is no reason to move.</p>'),
+   ('What a lesson on Chalkline looks like',
+    '<p>Type a topic or upload your notes. Emma draws each step while she explains it, stops when you ask something, and gives you a question before she moves on. You can <a href="/learn/newtons-laws-of-motion/">watch a full 2½ minute lesson on Newton\'s second law</a> without an account, or read <a href="/ai-whiteboard-tutor/">how the whiteboard tutor works</a>.</p>'),
+   ('Is a whiteboard tutor better than ChatGPT?',
+    '<p>For understanding a diagram, a graph or a long calculation, often yes, because you see each step appear as it is explained. For a quick definition or help with an essay, a chat is faster.</p>'
+    '<p>What matters most is who does the thinking. In a Harvard study of 194 physics students, a carefully designed AI tutor that gave one step at a time led to more learning, in less time, than a class. That was one course and a tutor built for it, so do not expect the same from every app.</p>')],
+  'faqs': [
+   ('What is the best free AI whiteboard tutor?', '<p>ahaboard, Studdy, Solvely and Chalkline all have a free allowance every day. Try the same topic in two of them and keep the one whose explanations make sense to you.</p>'),
+   ('Is ahaboard free?', '<p>Partly. New accounts get 30 minutes of lessons. After that you can start 2 lessons a day of up to 10 minutes each. Paid plans start at $14.99 a week.</p>'),
+   ('Can an AI whiteboard tutor make mistakes?', '<p>Yes, all of them can, in the words and in the drawings. Check anything important against your textbook or a mark scheme.</p>'),
+   ('Can I use one on an iPad?', '<p>Yes. Chalkline, ahaboard and Solvely run in a browser. Studdy and Dudely also have iPhone and iPad apps.</p>')],
+  'sources': [('ahaboard terms of service', 'https://ahaboard.ai/terms'), ('ThetaWave guide to ahaboard, with prices', 'https://thetawave.ai/blog/ahaboard-ai-guide'), ('Studdy', 'https://studdyai.com/'), ('Dudely', 'https://dudely.co/'), ('HeyPapin', 'https://www.heypapin.com/'), ('StudyPrime comparison, with its own prices and Solvely\'s free minutes', 'https://studyprime.ai/blog/ai-whiteboard-tutors'), ('Solvely pricing', 'https://solvely.ai/pricing'), HARVARD],
+  'related': ['best-ai-for-studying', 'chalkline-vs-solvely', 'best-ai-for-maths'],
+  'end': ('See it on a topic you are stuck on', 'Give Emma the topic you have been avoiding. She will draw it, explain it and check you have got it. Free to start, no card needed.')},
+ {
   'slug': 'best-ai-for-maths', 'kind': 'compare', 'nav': 'Best AI for maths',
   'seo_title': 'Best AI for Maths in 2026: Solver or Tutor?',
   'title': 'The best AI for maths: do you need a solver or a tutor?',
@@ -233,12 +282,12 @@ GUIDES = [
   'answer': [
    '<strong>Choose Solvely</strong> if you mostly want homework questions solved from a photo, or you want writing tools in the same app.',
    '<strong>Choose Chalkline</strong> if you want to be taught: spoken lessons drawn on a whiteboard, planned around your course.',
-   '<strong>On price they are close.</strong> Both cost $12.99 a month. Chalkline is cheaper by the year, and its free plan starts again every day.'],
+   '<strong>On price they are close.</strong> Both cost $12.99 a month. Chalkline is cheaper by the year, and its free plan includes quizzes and flashcards every day.'],
   'sections': [
    ('The short comparison',
     '<div class="scroll"><table><tr><th></th><th>Chalkline (ours)</th><th>Solvely</th></tr>'
     '<tr><td><b>Best at</b></td><td>Teaching you a topic from the start</td><td>Solving a question, step by step</td></tr>'
-    '<tr><td><b>Free plan</b></td><td>Every day: lessons up to a daily limit, 3 quizzes or exam papers and 3 flashcard sets</td><td>2 solves</td></tr>'
+    '<tr><td><b>Free plan</b></td><td>Every day: lessons up to a daily limit, 3 quizzes or exam papers and 3 flashcard sets</td><td>2 solves, and 10 minutes of whiteboard tutoring a day (reported in November 2026)</td></tr>'
     '<tr><td><b>Monthly</b></td><td>$12.99</td><td>$12.99</td></tr>'
     '<tr><td><b>Yearly</b></td><td>$59.99</td><td>$67.99</td></tr>'
     '<tr><td><b>Weekly</b></td><td>$1.99 the first week, then $6.99</td><td>$3.99 the first week, then $8.99</td></tr>'
@@ -264,13 +313,13 @@ GUIDES = [
     '<li><strong>You write notes by hand on an iPad or tablet:</strong> Chalkline.</li>'
     '<li><strong>You do not want to pay anything:</strong> Chalkline\'s free plan does more each day. There are other free choices in <a href="/guides/best-ai-for-studying/">the best AI for studying</a>.</li></ul>')],
   'faqs': [
-   ('Is Solvely free?', '<p>Only to try. Its pricing page lists 2 solves on the free Starter plan. After that, Pro is $12.99 a month or $67.99 a year.</p>'),
+   ('Is Solvely free?', '<p>Partly. Its pricing page lists 2 solves on the free Starter plan, and its whiteboard tutor is reported to be free for 10 minutes a day. After that, Pro is $12.99 a month or $67.99 a year.</p>'),
    ('What is a good alternative to Solvely?', '<p>It depends on what you use it for. For lessons that explain the whole topic, try Chalkline, which we make. For maths steps, try Photomath. For studying your own notes, try Gemini Notebook.</p>'),
    ('Can Chalkline solve a question from a photo?', '<p>Yes. Take a photo and Chalkline works through it with you. The aim is that you can do the next one yourself.</p>'),
    ('Can I cancel either one at any time?', '<p>Yes, both say so. Cancel in the place where you signed up. For Solvely that is your account page or the App Store. For Chalkline it is Settings.</p>')],
   'sources': [('Solvely pricing page, checked 25 December 2026', 'https://solvely.ai/pricing'), ('Solvely on Google Play', 'https://play.google.com/store/apps/details?id=com.solvely.photo.math.solver.calculator.ai'), ('Chalkline pricing', 'https://chalklinestudy.com/pricing/')],
   'related': ['best-ai-for-studying', 'best-ai-for-maths', 'quizlet-alternatives'],
-  'end': ('Understand it, not just answer it', 'Pick a topic and Emma will teach it to you on the whiteboard. 20 free minutes every day, no card needed.')},
+  'end': ('Understand it, not just answer it', 'Pick a topic and Emma will teach it to you on the whiteboard. Free lessons every day, no card needed.')},
  {
   'slug': 'chalkline-vs-quizlet', 'kind': 'compare', 'nav': 'Chalkline vs Quizlet', 'published': '2026-12-25',
   'seo_title': 'Chalkline vs Quizlet: Which One Do You Need? (2026)',

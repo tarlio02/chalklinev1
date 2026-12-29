@@ -350,6 +350,8 @@ def feature_page(f, topics=()):
     if v:
         body.append('<section><h2>Watch a one-minute lesson</h2><p>A nerve cell firing, drawn and explained. We made this sample to show how a lesson looks.</p>'
                     '<video class="vid" controls preload="none" playsinline poster="/learn/assets/sample-lesson.webp" width="1920" height="1080" aria-label="%s"><source src="/press/%s" type="video/mp4"></video></section>' % (E(v[1]), v[2]))
+    if f.get('film'):
+        body.append(film(asked.FILM[f['film']]))
     for hd, content in f['sections']:
         body.append('<section><h2>%s</h2>%s</section>' % (E(hd), stack(content)))
     if faqs:
