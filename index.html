@@ -5112,8 +5112,26 @@ function fnv(str){
   for(let i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h>>>0).toString(36) + ':' + str.length;
 }
-function loadSyncMeta(sub){ try{ return JSON.parse(localStorage.getItem(SYNC_META_PREFIX + sub) || '{}'); } catch(e){ return {}; } }
-function saveSyncMeta(sub, m){ try{ localStorage.setItem(SYNC_META_PREFIX + sub, JSON.stringify(m)); } catch(e){} }
+// The sync record says which copy of each item this device and the cloud already agree on. With a lot of saved lessons localStorage is
+// full, so the record could not be kept there. It was lost without a word, and every sync then uploaded and downloaded the whole account
+// again: gigabytes a day, which used up the Supabase egress allowance. Now it moves to IndexedDB when localStorage has no room for it.
+const metaOv = {}, metaKept = {};
+const metaDbKey = sub => 'syncmeta:' + sub;
+function loadSyncMeta(sub){
+  try{ const v = localStorage.getItem(SYNC_META_PREFIX + sub) || metaOv[sub]; return v ? JSON.parse(v) : {}; } catch(e){ return {}; }
+}
+function saveSyncMeta(sub, m){
+  const v = JSON.stringify(m);
+  try{ localStorage.setItem(SYNC_META_PREFIX + sub, v); if(metaOv[sub]){ delete metaOv[sub]; metaKept[sub] = clOv.del(metaDbKey(sub)); } return; }
+  catch(e){}
+  try{ localStorage.removeItem(SYNC_META_PREFIX + sub); }catch(e){}   // never leave an older record behind
+  metaOv[sub] = v; metaKept[sub] = clOv.set(metaDbKey(sub), v);
+}
+async function readySyncMeta(sub){   // before a sync: fetch the record if it is the one kept in IndexedDB (another tab may have changed it)
+  if(localStorage.getItem(SYNC_META_PREFIX + sub)){ delete metaOv[sub]; return; }
+  await metaKept[sub];
+  const v = await clOv.get(metaDbKey(sub)); if(typeof v === 'string') metaOv[sub] = v;
+}
 function localSyncKeys(sub){
   const re = syncKeyRegex(sub), out = [];
   for(let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if(k && re.test(k)) out.push(k); }
@@ -5616,6 +5634,7 @@ async function syncNow(pullFirst){
   try{
     // Never push before the cloud copy has been loaded once, or stale local data could overwrite it.
     const firstLoad = cloudLoadedFor !== sub;
+    await readySyncMeta(sub);
     if(firstLoad){
       const mm = loadSyncMeta(sub); let cleared = false;
       for(const k of Object.keys(mm)){ if(mm[k] && mm[k].skip){ delete mm[k]; cleared = true; } }
@@ -5709,6 +5728,7 @@ async function pullNotesList(){
   let changed = false;
   try{
     const { keys, stamps } = await workerStorage('list', { prefix: '' });
+    await readySyncMeta(sub);
     const pre = 'chalkline:notes:' + sub + ':', re = syncKeyRegex(sub);
     const cloud = (keys || []).filter(k => k.indexOf(pre) === 0 && re.test(k)), cloudSet = new Set(cloud);
     const meta = loadSyncMeta(sub);
@@ -5855,6 +5875,7 @@ async function applyDataPing(o, tries){
   syncBusy = true; syncBusySince = Date.now();
   let changed = false, clash = false;
   try{
+    await readySyncMeta(sub);
     const meta = loadSyncMeta(sub);
     const res = await parallelMapN(keys, 4, x => applyCloudKeyN(sub, x, meta));
     for(const [x, v] of res){ if(v === true) changed = true; else if(v !== false || !(meta[x] && meta[x].h === fnv(await lsGet(x) || ''))) clash = true; }
