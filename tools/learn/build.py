@@ -18,6 +18,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 SITE = 'https://chalklinestudy.com'
 sys.path.insert(0, HERE)
 import seo   # search titles and exam-style questions
+import asked
 
 SUBJECTS = [   # (module, subject name, colour, emoji)
     ('topics_biology', 'Biology', '#15803D', '🧬'),
@@ -47,6 +48,12 @@ def load():
             t['seo_title'] = seo.TITLES.get(t['slug'])
             t['lvl'], t['level'] = seo.level(t['slug'])
             t['exam'] = seo.EXAM.get(t['slug'], [])
+            add = asked.ASKED.get(t['slug'], {})          # answers to what students search for
+            t['sections'] = list(t['sections'])
+            for at, hd, content in sorted(add.get('sections', []), key=lambda x: -x[0]):
+                t['sections'].insert(at, (hd, content))
+            t['faqs'] = list(t.get('faqs', [])) + add.get('faqs', [])
+            t['film'] = asked.FILM.get(t['slug'])
             out.append(t)
     slugs = [t['slug'] for t in out]
     missing = [s for s in slugs if s not in seo.TITLES or len(seo.EXAM.get(s, [])) < 2]
@@ -171,6 +178,14 @@ def board(t):
               'Ask Emma about %s…' % (t['name'] if t['name'][:2].isupper() or t['name'].split()[0] in ('Newton\'s', 'Ohm\'s', 'Pythagoras\'') else t['name'][0].lower() + t['name'][1:]), pic, t['slug'])
 
 
+def film(v):
+    """A short lesson on film: the tall version on phones. Nothing loads until play is pressed."""
+    return ('<section class="film"><h2>%s</h2><video id="film" controls playsinline preload="none" poster="%s.jpg" src="%s.mp4" width="1440" height="726" aria-label="%s"></video>'
+            '<script>if(matchMedia("(max-width:640px)").matches){var f=document.getElementById("film");f.width=780;f.height=1290;f.poster="%s.webp";f.src="%s.mp4"}</script>'
+            '<details><summary>Read what Emma says</summary><div>%s</div></details></section>') % (
+            E(v['heading']), v['wide'], v['wide'], E(v['name']), v['phone'], v['phone'], ''.join('<p>%s</p>' % E(x) for x in v['script']))
+
+
 def page(t, by_slug):
     url = '%s/learn/%s/' % (SITE, t['slug'])
     title = '%s | Chalkline' % t['seo_title']
@@ -193,6 +208,10 @@ def page(t, by_slug):
     if faqs:
         schema['@graph'].append({'@type': 'FAQPage', 'mainEntity': [
             {'@type': 'Question', 'name': q, 'acceptedAnswer': {'@type': 'Answer', 'text': strip(a)}} for q, a in faqs]})
+    if t.get('film'):
+        v = t['film']
+        schema['@graph'].append({'@type': 'VideoObject', 'name': v['name'], 'description': v['desc'], 'thumbnailUrl': [SITE + v['wide'] + '.jpg'],
+                                 'uploadDate': v['date'], 'duration': v['length'], 'contentUrl': SITE + v['wide'] + '.mp4', 'transcript': ' '.join(v['script'])})
     h = HEAD.format(title=E(title), desc=E(desc), url=url, ogtitle=E(t['title']), site=SITE,
                     schema=json.dumps(schema, ensure_ascii=False).replace('</', '<\\/'))
     badge = ''.join('<span>%s</span>' % x for x in ([t['lvl']] if t['lvl'] else []) + ['Exam-style questions with answers'])
@@ -203,7 +222,9 @@ def page(t, by_slug):
     if t.get('points'):
         body.append('<section class="keys"><h2>Key points</h2><ul>%s</ul></section>' % ''.join('<li>%s</li>' % p for p in t['points']))
     for hd, content in t['sections']:
-        body.append('<section><h2>%s</h2>%s</section>' % (E(hd), content))
+        if t.get('film') and hd == t['film']['before']:
+            body.append(film(t['film']))
+        body.append('<section><h2>%s</h2>%s</section>' % (E(hd), stack(content)))
     if t['exam']:
         body.append('<section class="exam"><h2>Exam-style questions</h2><p>Try each one on paper first, then open the answer to mark it.</p>%s</section>' % ''.join(
             '<details><summary><b>%d.</b> %s <span class="mk">[%d mark%s]</span></summary><div><p>%s</p></div></details>' % (i + 1, E(q), m, '' if m == 1 else 's', a)
