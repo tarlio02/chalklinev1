@@ -2795,7 +2795,7 @@ function dPencil(srcs,cv){
     const id="pcl"+scHash(svg).toString(36)+svg.length.toString(36);
     files.push({id,dataURL:"data:image/svg+xml;base64,"+btoa(unescape(encodeURIComponent(svg))),mimeType:"image/svg+xml",created:Date.now()});
     r.img={k:"img",x:b.x,y:b.y,w:b.w,h:b.h,fileId:id,nm:r.nm};});
-  try{api.addFiles(files);}catch(e){cv.forEach(i=>{delete i.__run;});return cv;}
+  try{newFiles(files);}catch(e){cv.forEach(i=>{delete i.__run;});return cv;}
   const out=[];cv.forEach(i=>{const r=i.__run;delete i.__run;if(!r||!r.img){out.push(i);return;}if(!r.done){r.done=1;out.push(r.img);}});
   return out;
 }
@@ -6137,7 +6137,7 @@ function scToPictures(items, W, H, pencil){
     out.push({ t:"picture", name:nm, fileId:id, x:bx, y:by, w:bw, h:bh }); run = []; };
   items.forEach(z => { if(z.t === "text"){ flush(); out.push(z); return; } if(run.length && z.name !== run[0].name) flush(); run.push(z); if(z.pop) flush(); });
   flush();
-  try{ api.addFiles(files); }catch(e){ console.warn("scene pictures could not be added, drawing shapes instead", e); return items; }
+  try{ newFiles(files); }catch(e){ console.warn("scene pictures could not be added, drawing shapes instead", e); return items; }
   return out;
 }
 
@@ -7494,6 +7494,9 @@ function quizOrigin(sp){const it=lay(sp).it;
   for(const e of live()){const c=chalk(e);if(e.isDeleted||!c||c.id!==sp.id||!e.customData||e.customData.opt==null)continue;const i=it.find(x=>x.opt===e.customData.opt);if(i)return{x:e.x-i.x,y:e.y-i.y};}
   const bg=live().find(e=>{const c=chalk(e);return !e.isDeleted&&c&&c.id===sp.id&&e.type==="rectangle";});
   return bg&&it[0]&&it[0].k==="r"?{x:bg.x-it[0].x,y:bg.y-it[0].y}:{x:sp.x,y:sp.y};}
+// Adding a picture the board already has makes it load again, and until it has, the board shows a grey box in its place. These pictures are named by
+// their content, so one that is there already is the same picture: only new ones are added.
+function newFiles(files){const F=api.getFiles(),n=files.filter(f=>!F[f.id]);if(n.length)api.addFiles(n);}
 function setQuiz(id,patch){
   const S=specs(),old=S.get(id);if(!old||old.kind!=="quiz")return null;
   const o=quizOrigin(old),data=Object.assign({},old.data,patch),sp=Object.assign({},old,{x:o.x,y:o.y,data,label:quizLabel(data),hl:false,ring:null,ptr:null,ptrXY:null});
@@ -9790,8 +9793,9 @@ async function playTurn0(plan,res){
   const own=id=>res.S.has(id)?build(res.S.get(id),res.S):[];let shown=new Set();
   // NO GREY BOXES: the board takes up to half a second to load a picture (every coloured shape of a drawing is one) and shows a grey box until then.
   // So the pictures of this step and the next are put on the board unseen, a little ahead of the pen. (page: it is not writing; nothing else counts or saves it)
-  const warmed=new Set(),warmUp=ids=>{try{const F=api.getFiles(),add=[];ids.forEach(x=>{if(shown.has(x)||!res.S.has(x)||/^(rich|equation|heading|rule|text|title|callout|edge|table|plot|numline)$/.test(res.S.get(x).kind))return;own(x).forEach(e=>{if(e.type!=="image"||!e.fileId||warmed.has(e.fileId)||!F[e.fileId])return;warmed.add(e.fileId);
-      add.push(Object.assign({},e,{id:"warm-"+e.fileId,opacity:0,locked:true,groupIds:[],boundElements:null,customData:{page:1}}));});});
+  const warmed=new Set(),warmUp=ps=>{try{const F=api.getFiles(),add=[],on=new Set(live().map(e=>e.fileId));ps.forEach(q=>q.changed.forEach(x=>{const sp=(q.snap&&q.snap.get(x))||res.S.get(x);   // as the piece looks in THAT step: a later step may recolour or add to it, and those are other pictures
+      if(!sp||!res.S.has(x)||/^(rich|equation|heading|rule|text|title|callout|edge|table|plot|numline)$/.test(sp.kind))return;build(sp,res.S).forEach(e=>{if(e.type!=="image"||!e.fileId||warmed.has(e.fileId)||on.has(e.fileId)||!F[e.fileId])return;warmed.add(e.fileId);
+      add.push(Object.assign({},e,{id:"warm-"+e.fileId,opacity:0,locked:true,groupIds:[],boundElements:null,customData:{page:1}}));});}));
     if(add.length){warm=warm.concat(add);setTimeout(()=>{warm=warm.filter(e=>!add.includes(e));},2500);}}catch(e){console.warn("warm pictures",e);}};
   // if the turn is cut short (Exit Lesson, leaving the page, the student speaking), the rest of what it was writing appears at once, silently
   const fin=()=>{if(ep!==epoch)return;try{const files=api.getFiles(),ids=[...aff].filter(x=>res.S.has(x));
@@ -9838,7 +9842,7 @@ async function playTurn0(plan,res){
       const ok=await Promise.all(waits.map(x=>res.pending.get(x)));if(talked)fillerStop();
       waits.forEach((x,k)=>{if(!ok[k]){dHint.drop(x);p.changed.delete(x);p.touched.delete(x);if(p.snap)p.snap.delete(x);closeGap(x);}});stat("idle");dHint.say("");}
     if(dead())return;
-    if(!(startAt>0))warmUp([...p.changed].concat(res.per[i+1]?[...res.per[i+1].changed]:[]));
+    if(!(startAt>0))warmUp([p].concat(res.per[i+1]||[]));
     if(window.clLB){const g=await clLB.gate(i,res,p,dead);if(dead())return;if(g==="skip"){TL.req={k:"next",t:0};return;}if(g&&g.at>0)startAt=g.at;}
     ann.clear();ann.stepN++;   // marks, badges and notes belong to the step they explain
     const sayTxt=String(plan.steps[i].say||""),sayLow=sayTxt.toLowerCase().replace(/\*\*|__|\$/g,"");
@@ -10685,7 +10689,7 @@ function gesture(){
 const spoken=t=>vox(String(t).replace(/\*\*|__|\$/g,"").trim()).slice(0,2000);
 // Emma's voice acts on punctuation: a short beat after an opener ("Okay, so", "Wait, what") makes it sound like real talk.
 // Only commas are added, never words, so the word timings still match the captions.
-const VOX_OPEN=/(^|[.!?]\s+)(Okay okay|Okay|Ok|So|Wait|Look|Ooh|Oh|Ahh|Alright|Right|Yes|Nope|Boom|Real talk|Not gonna lie|Plot twist|No cap|Honestly|Bestie|Okay but hear me out)(?=\s+[A-Za-z])/g;
+const VOX_OPEN=/(^|[.!?]\s+)(Okay okay|Okay|Ok|So|Wait|Look|Ooh|Oh|Ahh|Alright|Right|Yes|Nope|Boom|Real talk|Not gonna lie|Plot twist|No cap|Honestly|Bestie|Okay but hear me out)(?=\s+(?!(?:at|ahead|for|back|out|up|down|around|into|closely|in|on|from|after|before)\b)[A-Za-z])/g;   // "Look at the line", "Right after that": not an opener, no beat
 function vox(t){return typeof tutorId!=="undefined"&&tutorId==="emma"?t.replace(VOX_OPEN,"$1$2,"):t;}
 // LETTERS THAT LOOK LIKE WORDS. The voice reads the letter a ("when a is negative") as the word a ("uh"), MR as "mister", and can read the
 // IS curve as the word "is". A letter written with a full stop ("A.", "M.R.") is always said by name, so that is what the voice is sent.
