@@ -69,7 +69,7 @@ GUIDES = [
   'slug': 'how-to-study-for-an-exam-in-one-day', 'kind': 'study', 'nav': 'Study in one day',
   'seo_title': 'How to Study for an Exam in One Day: Hour by Hour',
   'title': 'How to study for an exam in one day',
-  'desc': 'Exam tomorrow? An hour-by-hour plan for one day, how to get through four chapters, what to do with one hour left, and why you should still sleep.',
+  'desc': 'Exam tomorrow? How to prepare in one day: an hour-by-hour plan, a shorter one for tonight, tips for each subject, and what to do with one hour left.',
   'card': 'Exam tomorrow? An hour-by-hour plan that picks up marks.',
   'lede': 'You will not learn the whole course today, and you do not need to. The aim is to pick up the most marks you can in the hours you have. Take a breath, get some water, and start with the list below.',
   'answer': [
@@ -94,6 +94,16 @@ GUIDES = [
     '<tr><td><b>19:00</b></td><td>Relearn the two topics that cost you the most marks</td></tr>'
     '<tr><td><b>20:30</b></td><td>Write one page of formulas, dates and definitions from memory</td></tr>'
     '<tr><td><b>21:15</b></td><td>Pack your bag, set two alarms, stop</td></tr></table></div>'),
+   ('Only have this evening? A four-hour plan',
+    '<p>Same order, fewer topics. Three done properly beat eight skimmed.</p>'
+    '<div class="scroll"><table><tr><th>Time</th><th>Do this</th></tr>'
+    '<tr><td><b>18:00</b></td><td>Pick three topics that are worth a lot of marks and that you half know</td></tr>'
+    '<tr><td><b>18:20</b></td><td>One 40-minute round on each (method below), with 5 minutes between them</td></tr>'
+    '<tr><td><b>20:30</b></td><td>Eat something and walk around</td></tr>'
+    '<tr><td><b>20:50</b></td><td>Real exam questions on all three topics, mixed up</td></tr>'
+    '<tr><td><b>21:30</b></td><td>Mark them and fix what you got wrong</td></tr>'
+    '<tr><td><b>21:45</b></td><td>Write one page of key facts from memory</td></tr>'
+    '<tr><td><b>22:00</b></td><td>Pack your bag and stop</td></tr></table></div>'),
    ('How to choose what to study',
     '<p>Open the last two or three past papers and tally how many marks each topic was worth. Then score yourself honestly out of 3, where 0 is "no idea" and 3 is "solid".</p>'
     '<ul><li><strong>Big marks, and you are on 1 or 2:</strong> do these first. This is where today\'s marks are.</li>'
@@ -116,6 +126,23 @@ GUIDES = [
     '<tr><td><b>15</b></td><td>Answer three or four of the questions</td></tr>'
     '<tr><td><b>10</b></td><td>Break, away from your desk</td></tr></table></div>'
     '<p>After the last chapter, spend 45 minutes on questions from all four, mixed up. Then give half an hour to whatever you got wrong. If the chapters are not worth equal marks, take 15 minutes from the smallest one and give them to the biggest.</p>'),
+   ('How to memorise a chapter quickly',
+    '<p>Reading it again is the slow way. Turn it into questions instead.</p>'
+    '<ol><li>Write each heading as a question. "Causes of the war" becomes "What were the four main causes?"</li>'
+    '<li>Read one section, close the book, and answer its question out loud.</li>'
+    '<li>Shrink each answer to three or four key words.</li>'
+    '<li>At the end, use only the key words to talk through the whole chapter.</li>'
+    '<li>Do it once more before bed, starting with the parts you missed.</li></ol>'
+    '<p>This is <a href="/guides/active-recall/">active recall</a>, and it also works well for <a href="/guides/blurting-method/">whole topics on a blank page</a>.</p>'),
+   ('One day, by subject',
+    '<div class="scroll"><table><tr><th>Exam</th><th>Spend most of the day on</th><th>Skip</th></tr>'
+    '<tr><td><b>History</b></td><td>A one-page timeline, then essay plans: a main point and two pieces of evidence for each likely question</td><td>Rereading the textbook</td></tr>'
+    '<tr><td><b>Maths, physics</b></td><td>Past questions, closed book. Look up a method only when you are stuck, then redo the question</td><td>Reading worked examples without a pen</td></tr>'
+    '<tr><td><b>Biology, chemistry</b></td><td>Drawing processes from memory, exact definitions, and questions marked with the mark scheme</td><td>Making neat notes</td></tr>'
+    '<tr><td><b>Languages</b></td><td>The words and phrases that fit any topic, then one timed piece of writing</td><td>Long new word lists</td></tr>'
+    '<tr><td><b>English literature</b></td><td>A few short quotes for each theme, and two essay plans</td><td>Reading the whole book again</td></tr>'
+    '<tr><td><b>Economics, business</b></td><td>The main graphs or models drawn from memory, each with a real example</td><td>Copying definitions</td></tr></table></div>'
+    '<p>For numbers subjects, here is more on <a href="/guides/how-to-study-maths/">how to study maths for an exam</a>.</p>'),
    ('Only one hour before the exam?',
     '<p>You can still pick up marks. Do not open anything new.</p>'
     '<ol><li><strong>First 5 minutes:</strong> choose three things that nearly always come up.</li>'
@@ -134,6 +161,7 @@ GUIDES = [
   'faqs': [
    ('Can you really study for an exam in one day?', '<p>You can raise your mark in a day, often by more than you would think, if you pick topics by marks and practise real questions. You cannot learn a whole course from nothing.</p>'),
    ('How do I study for a final in one day?', '<p>Finals cover more, so cut harder. Use past papers to find the topics worth the most marks, learn six of them at most, and do one full paper in the afternoon. The timetable above works for a final too.</p>'),
+   ('How do I prepare for two exams in one day?', '<p>Start with the one you sit first and give it about two thirds of the day. Use the rest on the biggest topics for the second. If there is a gap between the exams, save a light review for then.</p>'),
    ('What if I have not studied at all?', '<p>Start with what you remember from class. Take one past paper, answer whatever you can with no help, and let the gaps choose your topics. It takes an hour, and it is better than starting at page one.</p>'),
    ('How many hours should I study the day before?', '<p>Six to eight focused hours with breaks is about the limit for most people. After that you are mostly tired, and tomorrow needs you awake.</p>'),
    ('Is cramming a bad idea?', '<p>It is better than nothing for tomorrow and poor for next month. If you will need this subject again, review it once more a few days after the exam.</p>'),
@@ -144,9 +172,9 @@ GUIDES = [
 
  {
   'slug': 'active-recall', 'kind': 'study', 'nav': 'Active recall',
-  'seo_title': 'How to Do Active Recall: 7 Ways, With Examples by Subject',
-  'title': 'How to do active recall, with examples for each subject',
-  'desc': 'Active recall means remembering instead of rereading. Seven ways to do it, examples for maths, science, history and languages, and a 20-minute routine.',
+  'seo_title': 'What Is Active Recall? Meaning, Examples and How to Do It',
+  'title': 'Active recall: what it is and how to do it',
+  'desc': 'Active recall means testing your memory instead of rereading. Seven ways to do it, example questions with answers for each subject, and a 20-minute routine.',
   'card': 'Seven ways to do it, with examples for each subject.',
   'lede': 'Active recall means closing the book and trying to remember. That is all it is. It feels harder than rereading, and that effort is the reason it works.',
   'answer': [
@@ -155,6 +183,14 @@ GUIDES = [
    'Do it again a few days later.',
    'If your notes are open, it is not active recall.'],
   'sections': [
+   ('What is active recall?',
+    '<p>Active recall is a way of studying where you pull information out of your memory instead of putting it in front of your eyes again. You ask yourself a question, answer it without looking, and then check.</p>'
+    '<p>The opposite is passive review: rereading, highlighting, or watching the same video twice. You may also see active recall called <em>retrieval practice</em>, <em>practice testing</em> or the <em>testing effect</em>. They all rest on the same idea.</p>'
+    '<div class="scroll"><table><tr><th>Passive review</th><th>Active recall</th></tr>'
+    '<tr><td>Notes open</td><td>Notes closed</td></tr>'
+    '<tr><td>You recognise the answer</td><td>You produce the answer</td></tr>'
+    '<tr><td>Feels easy</td><td>Feels like effort</td></tr>'
+    '<tr><td>Hides what you do not know</td><td>Shows you exactly what you do not know</td></tr></table></div>'),
    ('What the research found',
     '<p>In 2006 two psychologists gave students a short passage to learn. Some read it again and again. Others read it once, then wrote down what they could remember, several times. Then everyone was tested, some after five minutes and some after a week.</p>'
     '<div class="scroll"><table><tr><th>Tested after</th><th>Kept rereading</th><th>Kept testing themselves</th></tr>'
@@ -184,6 +220,28 @@ GUIDES = [
     '<tr><td><b>Languages</b></td><td>Reading a word list</td><td>See the English, say the word, then use it in a sentence</td></tr>'
     '<tr><td><b>Economics</b></td><td>Looking at a graph</td><td>Draw it, shift one curve, and explain what happens to price and quantity</td></tr>'
     '<tr><td><b>Accounting</b></td><td>Reading a finished statement</td><td>Rebuild it from the trial balance with the answer covered</td></tr></table></div>'),
+   ('Active recall questions you can try now',
+    '<p>Good recall questions ask for more than one word. Answer these out loud or on paper, then open the answers.</p>'
+    '<ol><li><strong>Biology:</strong> What is the difference between diffusion and osmosis?</li>'
+    '<li><strong>Chemistry:</strong> What holds the particles together in an ionic bond, and what is shared in a covalent bond?</li>'
+    '<li><strong>Physics:</strong> What happens to the current at each point in a series circuit?</li>'
+    '<li><strong>Maths:</strong> When can you use Pythagoras\' theorem, and what does it say?</li>'
+    '<li><strong>Economics:</strong> Demand rises and supply stays the same. What happens to price and quantity?</li></ol>'
+    '<details class="ans"><summary>Show the answers</summary><div><ol>'
+    '<li>Diffusion is particles spreading from a higher to a lower concentration. Osmosis is only about water, moving through a partially permeable membrane from a higher to a lower water potential.</li>'
+    '<li>Ionic: the attraction between oppositely charged ions. Covalent: atoms share pairs of electrons.</li>'
+    '<li>It is the same at every point.</li>'
+    '<li>Only in a right-angled triangle. The square of the longest side equals the sum of the squares of the other two: a² + b² = c².</li>'
+    '<li>Both rise.</li></ol></div></details>'
+    '<p>To write your own, start with <em>why</em>, <em>how</em>, <em>compare</em> or <em>what happens if</em>. A question you can answer with "yes" tests very little.</p>'),
+   ('How to make active recall notes',
+    '<p>Most notes are written to be read. These are written to be answered.</p>'
+    '<ol><li><strong>Split the page.</strong> Draw a line about a third of the way across.</li>'
+    '<li><strong>Questions on the left.</strong> One for each idea, not one for each line.</li>'
+    '<li><strong>Short answers on the right.</strong> Key words and a small sketch.</li>'
+    '<li><strong>Fold or cover the right side</strong> and work down the questions.</li>'
+    '<li><strong>Put a dot next to each one you miss.</strong> Next time, start with the dots.</li></ol>'
+    '<p>Already have pages of normal notes? Do not rewrite them. Add questions in the margin and cover the text.</p>'),
    ('How to memorise notes fast: a 20-minute routine',
     '<p>Take one page of notes, not a whole chapter.</p>'
     '<ol><li><strong>3 minutes:</strong> turn each heading into a question and write the questions on a separate sheet.</li>'
@@ -200,6 +258,7 @@ GUIDES = [
     '<li><strong>Starting before you understand.</strong> If a topic makes no sense, get it explained first. You cannot recall what never went in.</li>'
     '<li><strong>Quitting because it feels bad.</strong> Getting things wrong in week one is the method working.</li></ul>')],
   'faqs': [
+   ('What does active recall mean in simple terms?', '<p>It means testing yourself from memory. Close the book, try to remember, then check what you missed.</p>'),
    ('Is active recall better than rereading?', '<p>For anything you need to remember beyond today, yes. In the 2006 study, students who tested themselves remembered 61% after a week, against 40% for those who reread.</p>'),
    ('How do I memorise something quickly?', '<p>Read it once, close it, and say or write it. Check, then try again after a few minutes, and again tomorrow. Three short tries like that beat half an hour of reading it over and over.</p>'),
    ('How many times do I need to review something to remember it?', '<p>There is no magic number, whatever you have read about seven times. It depends on how hard it is and how long you need it. A sensible start is the next day, a few days later and a week after that. Then keep testing the ones you still get wrong.</p>'),
